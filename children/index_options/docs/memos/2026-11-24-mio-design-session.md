@@ -2248,4 +2248,63 @@ Evidence so far (28 November). No fit ran.
   over the recalibrated market. A stricter limit is costly under the owner's 10% rule: at 0.6, three stocks fail
   it in 2017-2019 (BBY, PYPL, WDC); at 0.8, sixteen of the 35 do. Nothing is changed for this; it is with the
   owner.
-- **Reviews.** Lens 1 (correctness and authority, Sonnet) is running on `bc04f58a`; lens 2 follows.
+- **Why thin curves are wrong at the ends.** The curve estimator ends the distribution at the outermost quoted
+  strikes (`tail_completion: finite_support_endpoint_completion` in `OptionPriceCDF`): the probability the
+  market places beyond them is put inside the last strike interval. `rn_interior_mass` is the probability
+  between the first and last informative knots. A curve with interior mass 0.6 therefore says the stock cannot
+  finish beyond strikes that the market itself gives a 40% chance of passing. It is a property of the
+  construction, not a data error, and every wider model already has `rn_interior_mass` as an input; the 21-input
+  models do not.
+- **Fill report of Decision D, through shipped kinds** (`build/make_fill_report.py`, `fill_report.sh`,
+  `check_fill_report.py`, `fill-report/` in the third panel's asset). The departure recorded on 28 November
+  ("no shipped reader takes this panel as it is") is closed without code: the frame is onboarded as a file
+  source (`full-span-panel-corrections-20261128`, `localblobs`), `parquet-rows` reads one quote year behind a
+  date bound, and per stock `family-availability`, keyed by expiry and quote date, counts the forecasts on which
+  a family has every value. One document per year (`docs/fill-report-YEAR.json`, 108 nodes each); seven
+  families: the 19 quantiles and the two calendar inputs (Decision D), and the whole input list of each model
+  size. Result: 375,004 forecasts, 364,232 with a curve (96.1% in 2017, 95.0% in 2020, 98.4% in 2023); the
+  calendar inputs on every forecast; complete rows by year for 21, 62, 63, 72 and 85 inputs equal to the
+  acceptance script's to four decimals, with the same lowest stock-years (TSLA 2020 97.0%, CRM 2020 96.3%,
+  REGN 2022 79.4% and 78.9%); no stock below 90% in a year of 2017-2019 for any family, the curve included
+  (lowest: PYPL 2017 90.1%, BBY 2017 90.3%, C 2017 90.8%). A set that is complete on at least 90% of a stock's
+  rows has every one of its inputs there too, so the per-input gate of Amendment 1 follows. After 2019, eleven
+  stock-years of seven stocks have a curve on fewer than 90% of forecasts (DVN 2020 68.9% and 2022, UAL 2020 and
+  2021, NEM 2020, WDC 2020, EOG 2020, EXPE 2020, VRTX 2021 to 2023): the rule tests 2017-2019 only, and an
+  earlier line of this memo named six stocks, without EXPE. Not run on the frozen panel: it is not a source of
+  this store and holds rows after 2023, so the 58.4% and 68.3% of Decision D are not reproduced here. The first
+  year ran alone as the memory measurement (1,136,500 KiB, 11 s), the other six side by side (24 s in all).
+- **Owner, 28 November, on running.** "we need to parallelize any runs we can. Free up any ram you can". The
+  overnight zoo had run its units strictly one at a time (one serial group): 8.7 hours of unit time in 9.5 hours
+  of wall time. Its receipts give per-unit peaks of 1.2 to 4.9 GiB (fits 80 minutes in all, scoring 303,
+  methods 141). A simulation from those receipts gives about 4 hours with two scoring or fitting units at once
+  and about 3.3 with three; the placement tool's dry run, without the serial group and with three GPU slots,
+  starts three fits at once. Memory, not cores, is the limit: the guard needs Windows available of 4 GiB plus
+  1.2 times the summed peaks. Freed on the owner's word: the WSL file cache, the VS Code WSL server (4 GB) and
+  two week-old Claude sessions (0.8 GB); WSL went from 8.0 GB in use to 2.9 GB.
+- **Owner, 28 November, asked as multiple choice.** Start the rerun? "Do you have anymore concerns about the data
+  quality or our data handling procedure? If so, we must address those first." The coverage finding: explain it
+  in clearer detail (done in the session; options A, add the 21 inputs plus coverage as one more candidate and
+  report by coverage band; B, a stricter limit; C, report by coverage only). The clarified wording of Amendment
+  2, Decision 1: show it first (shown; three edits, not two). No fit is authorized.
+- **Reviews of `bc04f58a`.** Lens 1 (correctness and authority, Sonnet, fresh): Critical 0, Major 0, Minor 3,
+  Nit 3; base and candidate run side by side give identical defaults, and every option equals an independent
+  reference. Lens 2 (tests and integration, Sonnet, fresh): Critical 0, Major 1, Minor 8, Nit 1. The Major is a
+  test gap, not a code defect: every interpolation fixture sat midway between its neighbours, so swapped weights
+  would have passed. No option that is on is dropped silently anywhere traced.
+- **Dispositions (follow-up commit, test-first, one Sonnet builder).** Eleven tests added, each shown to fail on
+  the named mutation: asymmetric interpolation weights, the ceiling on the put wing and at its boundary, an
+  underlying other than 100, option independence, an all-zero open-interest date, `wing_delta_width` plumbing,
+  the forecast path with two complete columns and with a non-feature column, arm-key refusals, and a full pin
+  of the volume document. Two guards, failing test first: the smoothed ratio is missing when a side's open
+  interest sums below zero (none does in the built tables), and `curve_limits` finds its quantiles by level
+  (0.01, 0.99, 0.5) and refuses a grid without them, as Decision 5 words it. One fixture grid in `test_nodes.py`
+  gained the 0.01 and 0.99 levels the guard asks for. Left open and named to the owner: the panel stage does not
+  compare the features file's recorded builder options with the panel document's (an older gap too). The third
+  panel was built by `bc04f58a`; the guards change no value on valid input, and a rebuild from the final commit
+  to prove it is still to do before any fit.
+- **Store check.** `dskit.onboarding verify` on the third panel's store: 8 snapshots, no problem.
+- **Coverage, further evidence.** By coverage band the outcome lands beyond the curve's ends about as often as
+  the probability left outside it (38.2% against 44.4% at 0.5 to 0.6; 12.2% against 13.6% at 0.8 to 0.9; 3.7%
+  against 1.9% at 0.95 and above): the market's numbers hold and the curve is cut off. Models that already take
+  coverage as an input are not better on thin curves (`f65` against `f21` below 0.8: -0.78% [-1.95, 0.39];
+  `wide-mlp64` against `fl21`: -1.34% [-2.55, -0.13]), so adding it to the 21 inputs is no longer recommended.

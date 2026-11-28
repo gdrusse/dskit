@@ -1191,12 +1191,15 @@ def contract(date, expiry, strike, right, iv, delta, oi=100, volume=10):
             "gamma": 0.01, "vega": 0.1, "underlying_price": 100.0}
 
 
-def run_hand(tmp_path, rows, name="o", **params):
-    """Run the node over hand rows; return (surface indexed by (quote_date, expiry), result, out)."""
+def run_hand(tmp_path, rows, name="o", close=100.0, **params):
+    """Run the node over hand rows; return (surface indexed by (quote_date, expiry), result, out).
+
+    ``close`` is the bars' close, which must agree with the rows' ``underlying_price`` (100 for ``contract``).
+    """
     table = pa.Table.from_pylist(rows, schema=SCHEMA).select(READER_FIELDS)
     table = table.set_column(1, "date", pc.cast(table.column("date"), pa.string()))
     table = table.set_column(2, "expiration", pc.cast(table.column("expiration"), pa.string()))
-    bars = [{"symbol": "AAA", "date": d, "close": 100.0, "split_coefficient": 1.0}
+    bars = [{"symbol": "AAA", "date": d, "close": close, "split_coefficient": 1.0}
             for d in sorted({r["date"].isoformat() for r in rows})]
     out = tmp_path / name
     result = ThetaExactExpiryTables("tables", node_params(out, **params)).run(
@@ -1395,3 +1398,103 @@ def test_the_surface_options_validate_when_well_formed(tmp_path):
                     {"wing_fallback": "interpolate", "atm_fallback": "interpolate",
                      "put_call_ratio": "smoothed", "implied_vol_max": 5}):
         assert ThetaExactExpiryTables.validate_params(node_params(tmp_path / "o", **options)) == []
+
+
+# -- the surface rules, probed with asymmetric neighbours, a non-100 underlying and the knobs one at a time ----
+
+
+def skew_rows(underlying=100.0, scale=1.0):
+    """One chain (D1, E1) whose 25-delta bands and ATM band are all empty, with lopsided neighbours.
+
+    Calls sit at |delta| 0.15 (IV 0.26) and 0.32 (IV 0.30), puts at 0.15 (IV 0.34) and 0.32 (IV 0.28), so
+    25 delta lies 0.10 above the lower and 0.07 below the upper neighbour (weights 10/17 and 7/17). Strikes
+    94 and 105 (times ``scale``) lie 6 below and 5 above a spot of 100 (times ``scale``), outside the band.
+    """
+    rows = [contract(D1, E1, 94 * scale, "call", 0.30, 0.32), contract(D1, E1, 105 * scale, "call", 0.26, 0.15),
+            contract(D1, E1, 94 * scale, "put", 0.34, -0.15), contract(D1, E1, 105 * scale, "put", 0.28, -0.32)]
+    for row in rows:
+        row["underlying_price"] = underlying
+    return rows
+
+
+def test_interpolation_weights_follow_the_distance_to_each_neighbour(tmp_path):
+    got, _, _ = run_hand(tmp_path, skew_rows(), wing_fallback="interpolate", atm_fallback="interpolate")
+    row = got.loc[(D1, E1)]
+    assert row["chain_call25_iv"] == pytest.approx(0.26 + 0.04 * 0.10 / 0.17, abs=1e-12)       # 0.2835294
+    assert row["chain_put25_iv"] == pytest.approx(0.34 - 0.06 * 0.10 / 0.17, abs=1e-12)        # 0.3047059
+    assert row["chain_atm_iv"] == pytest.approx(0.32 - 0.05 * 6 / 11, abs=1e-12)               # 0.2927273
+    assert row["chain_risk_reversal25"] == pytest.approx(row["chain_call25_iv"] - row["chain_put25_iv"])
+
+
+def test_the_atm_fallback_is_centred_on_the_chains_underlying_not_on_100(tmp_path):
+    got, _, _ = run_hand(tmp_path, skew_rows(250.0, 2.5), close=250.0, atm_fallback="interpolate")
+    # strikes 235 and 262.5 around 250: 0.32 + (0.27 - 0.32) * (250 - 235) / (262.5 - 235)
+    assert got.loc[(D1, E1), "chain_atm_iv"] == pytest.approx(0.32 - 0.05 * 15 / 27.5, abs=1e-12)
+
+
+def test_the_fallbacks_fill_only_what_they_name(tmp_path):
+    legacy, _, _ = run_hand(tmp_path, skew_rows(), "legacy")
+    atm_only, _, _ = run_hand(tmp_path, skew_rows(), "atm", atm_fallback="interpolate")
+    wing_only, _, _ = run_hand(tmp_path, skew_rows(), "wing", wing_fallback="interpolate")
+    key = (D1, E1)
+    assert all(math.isnan(legacy.loc[key, c]) for c in ("chain_atm_iv", "chain_call25_iv", "chain_put25_iv"))
+    assert math.isfinite(atm_only.loc[key, "chain_atm_iv"])
+    assert all(math.isnan(atm_only.loc[key, c]) for c in ("chain_call25_iv", "chain_put25_iv"))
+    assert all(math.isfinite(wing_only.loc[key, c]) for c in ("chain_call25_iv", "chain_put25_iv"))
+    assert math.isnan(wing_only.loc[key, "chain_atm_iv"])
+
+
+def test_the_volatility_cap_applies_to_the_put_wing_and_keeps_a_value_equal_to_it(tmp_path):
+    cap = 5.0
+    over = math.nextafter(cap, math.inf)
+    rows = [
+        # E1: a call and a put in their 25-delta bands exactly at the cap: kept.
+        contract(D1, E1, 95, "call", cap, 0.25), contract(D1, E1, 95, "put", cap, -0.25),
+        contract(D1, E1, 105, "call", 0.30, 0.50), contract(D1, E1, 105, "put", 0.30, -0.50),
+        # E2: the same just above the cap: missing, and out of the chain mean too.
+        contract(D1, E2, 95, "call", over, 0.25), contract(D1, E2, 95, "put", over, -0.25),
+        contract(D1, E2, 105, "call", 0.30, 0.50), contract(D1, E2, 105, "put", 0.30, -0.50),
+        # E3: a put placeholder next to a valid put in the band; the calls are not in it.
+        contract(D1, E3, 95, "put", PLACEHOLDER, -0.25), contract(D1, E3, 96, "put", 0.33, -0.22),
+        contract(D1, E3, 105, "call", 0.30, 0.50), contract(D1, E3, 106, "call", 0.30, 0.50)]
+    raw, _, _ = run_hand(tmp_path, rows, "raw")
+    capped, _, _ = run_hand(tmp_path, rows, "capped", implied_vol_max=cap)
+    e1, e2, e3 = (D1, E1), (D1, E2), (D1, E3)
+    assert capped.loc[e1, "chain_call25_iv"] == cap and capped.loc[e1, "chain_put25_iv"] == cap
+    assert capped.loc[e1, "chain_mean_iv"] == pytest.approx((2 * cap + 0.6) / 4)
+    assert math.isnan(capped.loc[e2, "chain_call25_iv"]) and math.isnan(capped.loc[e2, "chain_put25_iv"])
+    assert capped.loc[e2, "chain_mean_iv"] == pytest.approx(0.30)
+    assert raw.loc[e2, "chain_put25_iv"] == pytest.approx(over)                               # no cap, no change
+    assert raw.loc[e3, "chain_put25_iv"] > 1000 and capped.loc[e3, "chain_put25_iv"] == pytest.approx(0.33)
+
+
+def test_a_date_whose_open_interest_is_all_zero_still_has_a_smoothed_ratio(tmp_path):
+    rows = [contract(D1, e, k, right, 0.3, 0.5 if right == "call" else -0.5, oi=0)
+            for e in (E1, E2) for k in (95, 105) for right in ("call", "put")]
+    got, _, _ = run_hand(tmp_path, rows, put_call_ratio="smoothed")
+    assert got["chain_put_call_oi"].tolist() == [1.0, 1.0]                                 # (0 + 1) / (0 + 1)
+
+
+def test_a_wing_delta_width_reaches_the_aggregator_through_from_params_and_the_node(tmp_path):
+    from index_options.theta_exact_expiry import _SurfaceAggregator
+    aggregator = _SurfaceAggregator.from_params({"wing_delta": 0.30, "wing_delta_width": 0.10})
+    assert (aggregator.wing_delta, aggregator.wing_low, aggregator.wing_high) == pytest.approx((0.30, 0.20, 0.40))
+    default = _SurfaceAggregator.from_params({})
+    assert (default.wing_low, default.wing_high) == pytest.approx(
+        (DEFAULT_WING_DELTA - DEFAULT_WING_WIDTH, DEFAULT_WING_DELTA + DEFAULT_WING_WIDTH))
+    rows = [contract(D1, E1, 95, "call", 0.27, 0.33), contract(D1, E1, 105, "call", 0.30, 0.50)]
+    narrow, _, _ = run_hand(tmp_path, rows, "narrow")
+    wide, _, _ = run_hand(tmp_path, rows, "wide", wing_delta_width=0.10)                    # the band is 0.15 to 0.35
+    assert math.isnan(narrow.loc[(D1, E1), "chain_call25_iv"])
+    assert wide.loc[(D1, E1), "chain_call25_iv"] == pytest.approx(0.27)
+
+
+def test_a_negative_open_interest_sum_leaves_the_smoothed_ratio_missing(tmp_path):
+    rows = [
+        contract(D1, E1, 95, "call", 0.3, 0.5, oi=-1), contract(D1, E1, 105, "put", 0.3, -0.5, oi=5),     # C = -1
+        contract(D1, E2, 95, "put", 0.3, -0.5, oi=-3), contract(D1, E2, 105, "call", 0.3, 0.5, oi=2),     # P = -3
+        contract(D1, E3, 95, "put", 0.3, -0.5, oi=5), contract(D1, E3, 105, "call", 0.3, 0.5, oi=2)]      # control
+    got, _, _ = run_hand(tmp_path, rows, put_call_ratio="smoothed")
+    ratio = got["chain_put_call_oi"]
+    assert math.isnan(ratio[(D1, E1)]) and math.isnan(ratio[(D1, E2)])
+    assert ratio[(D1, E3)] == pytest.approx(2.0)                                            # (5 + 1) / (2 + 1)

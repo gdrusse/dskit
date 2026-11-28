@@ -138,13 +138,42 @@ def test_the_stock_volume_document_is_the_liquidity_document_cut_to_the_panel_st
     new, old = _json(VOLUME), _json(LIQUIDITY)
     readers = {name: node for name, node in new["pipeline"].items() if name.startswith("prices_")}
     assert len(readers) == 35 and set(readers) <= set(old["pipeline"])
-    for name, node in readers.items():
-        parent = copy.deepcopy(old["pipeline"][name])
-        assert node["params"]["read_bounds"] == {"date": {"end_before": SEALED_FROM}}
-        assert parent["params"]["read_bounds"]["date"]["end_before"] > SEALED_FROM   # the parent reads the sealed years
-        parent["params"]["read_bounds"] = node["params"]["read_bounds"]
-        assert node == parent
-    assert set(new["pipeline"]["bars"]["inputs"]) == {name[len("prices_"):] for name in readers}
+    # Everything the parent has, but for the intended differences, which are stated here and nowhere else.
+    want = {name: copy.deepcopy(old["pipeline"][name]) for name in readers}
+    for node in want.values():
+        node["params"]["read_bounds"] = {"date": {"end_before": SEALED_FROM}}
+    assert all(old["pipeline"][name]["params"]["read_bounds"]["date"]["end_before"] > SEALED_FROM
+               for name in readers)                                             # the parent reads the sealed years
+    want["bars"] = copy.deepcopy(old["pipeline"]["bars"])
+    want["bars"]["inputs"] = {name[len("prices_"):]: old["pipeline"]["bars"]["inputs"][name[len("prices_"):]]
+                              for name in readers}                              # the parent's wiring, 35 of its inputs
     for name in ("volume22", "volume66"):
-        assert new["pipeline"][name] == old["pipeline"][name]
-    assert set(new["pipeline"]) == set(readers) | {"bars", "volume22", "volume22_write", "volume66", "volume66_write"}
+        want[name] = copy.deepcopy(old["pipeline"][name])
+        want[name + "_write"] = copy.deepcopy(old["pipeline"][name + "_write"])
+        written, parent_written = new["pipeline"][name + "_write"]["params"], want[name + "_write"]["params"]
+        assert written["path"] != parent_written["path"] and written["source"] != parent_written["source"]
+        assert Path(written["path"]).name == Path(parent_written["path"]).name        # the same file, elsewhere
+        assert LIQUIDITY in written["source"] and "Amendment 3" in written["source"]
+        parent_written.update(path=written["path"], source=written["source"])
+    assert new["pipeline"] == want                                                # nothing else differs, in any node
+    for symbol, wired in new["pipeline"]["bars"]["inputs"].items():
+        assert wired == f"$prices_{symbol}.records"                               # each bars input reads its own symbol
+        assert readers["prices_" + symbol]["params"]["key"].lower() == symbol
+    for name in ("volume22", "volume66"):
+        assert new["pipeline"][name]["inputs"] == {"bars": "$bars.merged"}        # both read the one merged output
+        assert new["pipeline"][name + "_write"]["inputs"] == {"records": f"${name}.records"}
+    assert set(new) == set(old) == {"name", "notes", "pipeline", "outputs"}
+    assert set(new["outputs"]) == set(old["outputs"]) and new["outputs"] != old["outputs"]
+    assert LIQUIDITY in new["notes"] and SEALED_FROM in new["notes"]
+
+
+def test_the_panel_reads_the_stream_the_stock_volume_document_writes_under_its_own_name():
+    run, tables = _json(VOLUME), _json(CORRECTED)["data"]["keyed_tables"]["tables"]
+    assert run["name"] == VOLUME_SOURCE                                           # the build's registered source name
+    assert set(tables) == {"volume22", "volume66"}
+    for stream, table in tables.items():
+        write = run["pipeline"][stream + "_write"]["params"]
+        fields = run["pipeline"][stream]["params"]["volume_liquidity"]["fields"]
+        assert table["source"] == run["name"] and table["stream"] == stream == Path(write["path"]).stem
+        assert set(table["columns"].values()) == set(table["columns"]) == set(fields.values())
+    assert VOLUME_SOURCE in _json(CORRECTED)["data"]["notes"]

@@ -1817,3 +1817,67 @@ def test_complete_columns_refuses_a_column_the_panel_lacks(experiment_config):
     exp = CDFExperiment(experiment_config)
     with pytest.raises(IntegrityError, match="^invalid temporal predicate metadata or data$"):
         exp.load_panel()
+
+
+def test_forecast_needs_every_listed_complete_column_not_just_one(forecast_experiment):
+    import pandas as pd
+    from pathlib import Path
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    exp, spec = forecast_experiment
+    config = exp.config
+    first, second = config["arms"]["base"]["features"][:2]
+    _blank(config, [(first, "AAA", "2001-02-02"), (second, "BBB", "2001-02-03")])   # each misses only one column
+    config["arms"]["base"].update(complete_columns=[first, second])
+    exp = CDFExperiment(config)
+    exp.run("pooled")
+    result = exp.forecast(spec)
+    out = pd.read_parquet(Path(spec["output"])/"forecasts.parquet")
+    assert result["rows"] == len(out) == 4
+    assert not {("AAA", "2001-02-02"), ("BBB", "2001-02-03")} & set(zip(out.symbol, out.quote_date))
+
+
+def test_a_complete_column_that_is_no_feature_is_loaded_and_applied_in_the_fit_and_the_forecast(
+        forecast_experiment, monkeypatch):
+    import pandas as pd
+    from pathlib import Path
+    from dskit.pipeline.libs.parquet import DateBoundedParquet
+    exp, spec = forecast_experiment
+    config = exp.config
+    assert "obs" not in config["arms"]["base"]["features"]
+    _rewrite_panel(config, lambda f: f.assign(obs=1.0))
+    _blank(config, [("obs", "AAA", "2001-01-03"), ("obs", "BBB", "2001-02-03")])      # one fit row, one forecast row
+    read, projections = DateBoundedParquet.read, []
+    monkeypatch.setattr(DateBoundedParquet, "read", lambda r: (
+        projections.append((r.bounds["quote_date"].get("start"), list(r.columns))), read(r))[1])
+    _, _, absent, _ = _complete_bands(config)
+    projections.clear()
+    config["arms"]["base"].update(complete_columns=["obs"])
+    exp, frame, bands, _ = _complete_bands(config)
+    assert projections and all("obs" in columns for _, columns in projections)        # loaded, though no feature
+    assert frame["obs"].isna().sum() == 1                                             # the fit side only
+    assert all(band["obs"].notna().all() for band in bands) and len(bands[0]) == len(absent[0]) - 1
+    exp.run("pooled")
+    projections.clear()
+    result = exp.forecast(spec)
+    forecast = [columns for start, columns in projections if start == spec["start"]]
+    assert len(forecast) == 1 and "obs" in forecast[0]                                # the target read projects it
+    out = pd.read_parquet(Path(spec["output"])/"forecasts.parquet")
+    assert result["rows"] == len(out) == 5
+    assert ("BBB", "2001-02-03") not in set(zip(out.symbol, out.quote_date))
+
+
+def test_the_arm_keys_still_refuse_an_unknown_key_and_a_missing_required_key_with_complete_columns(experiment_config):
+    import copy
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    feature = experiment_config["arms"]["base"]["features"][0]
+    experiment_config["arms"]["base"]["complete_columns"] = [feature]
+    CDFExperiment(copy.deepcopy(experiment_config))                       # the document itself is accepted
+    unknown = copy.deepcopy(experiment_config)
+    unknown["arms"]["base"]["complete_column"] = [feature]                # a misspelt optional key
+    with pytest.raises(ValueError, match="^invalid arm keys$"):
+        CDFExperiment(unknown)
+    for required in sorted(CDFExperiment.ARM_KEYS):
+        missing = copy.deepcopy(experiment_config)
+        del missing["arms"]["base"][required]
+        with pytest.raises(ValueError, match="^invalid arm keys$"):
+            CDFExperiment(missing)

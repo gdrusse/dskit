@@ -1054,7 +1054,7 @@ def test_the_panel_readers_params_are_the_tail_data_read_keys_plus_columns(child
 
 
 def test_the_panel_reader_accepts_curve_limits_and_still_refuses_an_unknown_key():
-    curve = {"raw_chain": {"proxy_probabilities": [0.1, 0.5, 0.9]}}
+    curve = {"raw_chain": {"proxy_probabilities": [0.01, 0.1, 0.5, 0.9, 0.99]}}
     limits = {"min_interior_mass": 0.5, "min_central_width": 0.5, "max_abs_median": 1.0}
     assert ExactExpiryPanelRead.validate_params(_panel_read_params(curve_limits=limits, **curve)) == []
     assert ExactExpiryPanelRead("panel", _panel_read_params(curve_limits=limits, **curve)).params[

@@ -3152,6 +3152,12 @@ def panel_int_problems(config):
 
 #: The optional numbers of a panel's ``curve_limits`` (ADR-0330 amendment 2, decision 5).
 _CURVE_LIMIT_KEYS = ("min_interior_mass", "min_central_width", "max_abs_median")
+#: The levels ``min_central_width`` bounds, q_0.99 - q_0.01 (ADR-0330 Amendment 2, Decision 5).
+_CURVE_WIDTH_LEVELS = (0.01, 0.99)
+#: The level ``max_abs_median`` bounds, |q_0.50| (ADR-0330 Amendment 2, Decision 5).
+_CURVE_MEDIAN_LEVEL = 0.5
+#: The quantile levels each limit is defined at; a limit absent here needs none.
+_CURVE_LIMIT_LEVELS = {"min_central_width": _CURVE_WIDTH_LEVELS, "max_abs_median": (_CURVE_MEDIAN_LEVEL,)}
 
 
 def panel_curve_limit_problems(config):
@@ -3162,7 +3168,8 @@ def panel_curve_limit_problems(config):
     config : dict
         A panel config. ``curve_limits`` is a non-empty object of any of
         ``min_interior_mass`` (a number in (0, 1]), ``min_central_width`` and
-        ``max_abs_median`` (numbers > 0); it needs ``raw_chain.proxy_probabilities``.
+        ``max_abs_median`` (numbers > 0); it needs ``raw_chain.proxy_probabilities``, which
+        must hold the levels 0.01 and 0.99 for ``min_central_width`` and 0.5 for ``max_abs_median``.
 
     Returns
     -------
@@ -3186,6 +3193,15 @@ def panel_curve_limit_problems(config):
     raw_chain = config.get("raw_chain")
     if not (isinstance(raw_chain, dict) and raw_chain.get("proxy_probabilities")):
         problems.append("curve_limits needs raw_chain.proxy_probabilities, the curve it limits")
+    else:
+        grid = raw_chain["proxy_probabilities"]
+        if isinstance(grid, (list, tuple)) and all(number_ok(p) for p in grid):
+            held = {RawChainFeatureBuilder._qname(p) for p in grid}
+            for name, levels in _CURVE_LIMIT_LEVELS.items():
+                missing = [level for level in levels if RawChainFeatureBuilder._qname(level) not in held]
+                if name in spec and missing:
+                    problems.append(f"curve_limits.{name} is defined at the quantile level(s) {missing}, "
+                                    f"which raw_chain.proxy_probabilities lacks")
     return problems
 
 
@@ -3383,9 +3399,10 @@ class ExactExpiryCDFPanel:
         -------
         DataFrame
             ``rows`` itself without a declared ``curve_limits``. Else a row with a curve
-            fails when its ``rn_interior_mass`` is below ``min_interior_mass``, its highest
-            minus its lowest quantile is below ``min_central_width``, or the absolute value
-            of its middle quantile is above ``max_abs_median``; a missing value never fails.
+            fails when its ``rn_interior_mass`` is below ``min_interior_mass``, its 0.99 minus
+            its 0.01 quantile is below ``min_central_width``, or the absolute value of its 0.5
+            quantile is above ``max_abs_median``, each found by level (the panel refuses a
+            grid without it); a missing value never fails.
             A failing row stays and looks like a key the estimator rejected: its quantiles
             and ``RawChainFeatureBuilder.CURVE_SUMMARIES`` NaN, ``rn_proxy_eligible`` 0 and
             ``rn_proxy_reason`` ``RawChainFeatureBuilder.CURVE_LIMITS`` where those columns are.
@@ -3407,10 +3424,11 @@ class ExactExpiryCDFPanel:
                                  "rn_interior_mass column")
             fails |= (rows.rn_interior_mass < limits["min_interior_mass"]).to_numpy()
         if "min_central_width" in limits:
-            width = rows[qnames[-1]]-rows[qnames[0]]
-            fails |= (width < limits["min_central_width"]).to_numpy()
+            low, high = (rows[builder._qname(level)] for level in _CURVE_WIDTH_LEVELS)
+            fails |= ((high-low) < limits["min_central_width"]).to_numpy()
         if "max_abs_median" in limits:
-            fails |= (rows[qnames[len(qnames)//2]].abs() > limits["max_abs_median"]).to_numpy()
+            median = rows[builder._qname(_CURVE_MEDIAN_LEVEL)]
+            fails |= (median.abs() > limits["max_abs_median"]).to_numpy()
         fails &= rows[qnames].notna().all(axis=1).to_numpy()      # a row without a curve stays as it is
         refused[builder.CURVE_LIMITS] = int(fails.sum())
         if fails.any():

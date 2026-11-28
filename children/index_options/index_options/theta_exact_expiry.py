@@ -523,7 +523,10 @@ class _SurfaceAggregator:
 
     @staticmethod
     def _smoothed_ratio(frame, call, oi_listed, sums):
-        """``(P + 1) / (C + 1)`` where the chain lists both rights and its date carries any open interest."""
+        """``(P + 1) / (C + 1)`` where the chain lists both rights and its date carries any open interest.
+
+        Missing too when either sum is negative: the ratio would be infinite or negative.
+        """
         import numpy as np
 
         counted = frame.assign(put_row=~call, call_row=call, oi_seen=np.isfinite(oi_listed))
@@ -532,7 +535,7 @@ class _SurfaceAggregator:
         seen = day_seen.reindex(rows.index.get_level_values("date")).to_numpy(dtype=bool)
         both = (rows["put_row"] > 0).to_numpy() & (rows["call_row"] > 0).to_numpy()
         ratio = (sums["oi_put"] + 1) / (sums["oi_call"] + 1)
-        return ratio.where(both & seen)
+        return ratio.where(both & seen & (sums["oi_put"] >= 0).to_numpy() & (sums["oi_call"] >= 0).to_numpy())
 
     @classmethod
     def _fill(cls, values, members, x, iv, keep, at):

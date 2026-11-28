@@ -3653,3 +3653,74 @@ def test_curve_limits_accept_any_nonempty_subset_and_need_the_proxy_probabilitie
                    {"max_dte": 45, "raw_chain": {"proxy_probabilities": []}}):
         with pytest.raises(ValueError, match="proxy_probabilities"):
             ExactExpiryCDFPanel({**config, "curve_limits": {"min_central_width": .5}})
+
+
+# -- curve_limits are defined at quantile LEVELS (ADR-0330 Amendment 2, Decision 5), not at grid positions ----
+
+
+CURVE_LIMITS_ALL = {"min_central_width": .5, "max_abs_median": 1.}
+
+
+@pytest.mark.parametrize("grid, limit, missing", [
+    ([.01, .1, .5, .9], "min_central_width", .99),
+    ([.05, .1, .5, .9, .99], "min_central_width", .01),
+    ([.01, .1, .4, .9, .99], "max_abs_median", .5)])
+def test_curve_limits_refuse_a_grid_that_lacks_the_level_a_limit_is_defined_at(grid, limit, missing):
+    config = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": {limit: 1.}}
+    problems = cdf_study.panel_curve_limit_problems(config)
+    assert len(problems) == 1 and limit in problems[0] and str(missing) in problems[0]
+    with pytest.raises(ValueError, match=f"curve_limits.{limit}.*{missing}"):
+        ExactExpiryCDFPanel(config)
+
+
+def test_curve_limits_need_only_the_levels_of_the_limits_declared():
+    grid = [.1, .2, .3]                                      # none of 0.01, 0.5 and 0.99
+    only_mass = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": {"min_interior_mass": .5}}
+    assert cdf_study.panel_curve_limit_problems(only_mass) == []
+    ExactExpiryCDFPanel(only_mass)
+    both = {**only_mass, "raw_chain": {"proxy_probabilities": [.01, .2, .99]},
+            "curve_limits": {"min_central_width": .5}}
+    assert cdf_study.panel_curve_limit_problems(both) == []   # a width limit needs no median level
+    assert len(cdf_study.panel_curve_limit_problems(
+        {**both, "curve_limits": {"min_central_width": .5, "max_abs_median": 1.}})) == 1
+    assert cdf_study.panel_curve_limit_problems({**both, "raw_chain": {"proxy_probabilities": [.01, .5, .99]},
+                                                 "curve_limits": CURVE_LIMITS_ALL}) == []
+
+
+
+def _levelled_rows(grid, cells, count=3):
+    """A frame of ``count`` rows with one column per level of ``grid`` (all 0), ``cells`` overriding some.
+
+    ``cells`` maps (row, level) to a value. Returns the frame and the grid's quantile column names.
+    """
+    qnames = [RawChainFeatureBuilder._qname(level) for level in grid]
+    rows = pd.DataFrame({name: np.zeros(count) for name in qnames})
+    for (row, level), value in cells.items():
+        rows.loc[row, RawChainFeatureBuilder._qname(level)] = value
+    return rows, qnames
+
+
+def test_curve_limits_measure_the_width_and_the_median_at_their_levels_not_at_grid_positions():
+    grid = [.005, .01, .25, .5, .75, .9, .99, .995]            # even length: the middle position is 0.75
+    cells = {
+        (0, .01): -1., (0, .99): 1., (0, .5): .2, (0, .005): -.1, (0, .995): .1, (0, .75): 5.,   # passes by level
+        (1, .01): -.1, (1, .99): .1, (1, .005): -3., (1, .995): 3.,                              # width 0.2 by level
+        (2, .01): -1., (2, .99): 1., (2, .5): 1.5, (2, .75): 0.}                                 # |median| 1.5 by level
+    rows, qnames = _levelled_rows(grid, cells)
+    config = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": CURVE_LIMITS_ALL}
+    refused = {}
+    out = ExactExpiryCDFPanel(config)._within_curve_limits(rows, qnames, refused)
+    assert out[qnames].isna().all(axis=1).tolist() == [False, True, True]
+    assert refused["curve_limits"] == 2
+    for limits in ({"min_central_width": .5}, {"max_abs_median": 1.}):           # each limit alone
+        alone, counts = ExactExpiryCDFPanel({**config, "curve_limits": limits}), {}
+        flagged = alone._within_curve_limits(rows, qnames, counts)[qnames].isna().all(axis=1).tolist()
+        assert flagged == ([False, True, False] if "min_central_width" in limits else [False, False, True])
+
+
+def test_curve_limits_find_the_median_by_level_on_an_even_grid_that_holds_the_three_levels():
+    grid = [.01, .25, .5, .75, .9, .99]                         # the middle position, 3, is 0.75
+    rows, qnames = _levelled_rows(grid, {(0, .5): 2., (0, .75): 0., (1, .5): 0., (1, .75): 2.})
+    config = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": {"max_abs_median": 1.}}
+    out = ExactExpiryCDFPanel(config)._within_curve_limits(rows, qnames, {})
+    assert out[qnames].isna().all(axis=1).tolist() == [True, False, False]
