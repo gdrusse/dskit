@@ -44,8 +44,6 @@ Display only: `actions.csv` remains the complete, append-only journal.
 
 | ID | Category | Step | Execution Date | Relevant Inputs | Relevant Outputs | Database Location | Notes |
 |---|---|---|---|---|---|---|---|
-| A1516 | acquire | backfill theta-exact-expiry-tables/files | 2026-11-28T17:03:14+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source theta-exact-expiry-tables --stream files --mode backfill | 4104e8d3ef198837167b37f182bf61b3979e8e1df8e765a0687aef050d0c0eca | /mnt/d/full-span-rule-fixes-20261128/ob |  |
-| A1517 | acquire | register-source theta-exact-expiry-archive | 2026-11-28T17:03:14+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source  --stream  --mode | bc3a647e51c88a037b59a6bdfe7aa41bfe6bed90543757e9172fe90882a77b66 | /mnt/d/full-span-rule-fixes-20261128/ob | connector=localblobs |
 | A1518 | acquire | backfill theta-exact-expiry-archive/files | 2026-11-28T17:04:14+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source theta-exact-expiry-archive --stream files --mode backfill | 5419b226f74b5fac9b22e38505dccc62a48b5ead58a5a17f16f4aeb5edff0db9 | /mnt/d/full-span-rule-fixes-20261128/ob |  |
 | A1519 | acquire | register-source theta-prices-index-daily | 2026-11-28T17:04:14+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source  --stream  --mode | ac5f8a04fe47e1b9550a070142711bcf806dffe24d565fa3c72a1a5dd918c8e2 | /mnt/d/full-span-rule-fixes-20261128/ob | connector=localtables |
 | A1520 | acquire | backfill theta-prices-index-daily/index_daily | 2026-11-28T17:04:20+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source theta-prices-index-daily --stream index_daily --mode backfill | 9df9fcf43deff5c304f325c26a84d77435b7689e0d35e04d4a9559812f6341a6 | /mnt/d/full-span-rule-fixes-20261128/ob |  |
@@ -54,6 +52,8 @@ Display only: `actions.csv` remains the complete, append-only journal.
 | A1523 | acquire | register-source stock-volume-pre2024-20261128 | 2026-11-28T17:04:27+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source  --stream  --mode | c1fabab332e11460cdb998775b62993808c31c8fcdcaaa00ac594fad7c4247f7 | /mnt/d/full-span-rule-fixes-20261128/ob | connector=localtables |
 | A1524 | acquire | backfill stock-volume-pre2024-20261128/volume22 | 2026-11-28T17:04:33+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source stock-volume-pre2024-20261128 --stream volume22 --mode backfill | eef96492279ec669ae3a35f3240b37024f615724866988b267a71f1dde817426 | /mnt/d/full-span-rule-fixes-20261128/ob |  |
 | A1525 | acquire | backfill stock-volume-pre2024-20261128/volume66 | 2026-11-28T17:04:38+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source stock-volume-pre2024-20261128 --stream volume66 --mode backfill | 2d0e1558c9a810fb3b881f01b4fbb2f298490d8a8f1aa09d1f045111abae78fc | /mnt/d/full-span-rule-fixes-20261128/ob |  |
+| A1526 | acquire | register-source theta-raw-chain-features | 2026-11-28T17:12:22+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source  --stream  --mode | 2501ed0344dc6a913398ece21b701507931f32d756cd6e6b85f4753e717f4098 | /mnt/d/full-span-rule-fixes-20261128/ob | connector=localblobs |
+| A1527 | acquire | backfill theta-raw-chain-features/files | 2026-11-28T17:12:27+00:00 | --root /mnt/d/full-span-rule-fixes-20261128/ob --source theta-raw-chain-features --stream files --mode backfill | 473b0f468ade5910ea9a824a0b72d6248e58375f6e2cb5a373bb900ca2496f13 | /mnt/d/full-span-rule-fixes-20261128/ob |  |
 
 ## Path to Production
 

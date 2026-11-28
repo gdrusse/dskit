@@ -2196,3 +2196,56 @@ Scope record for the implementation workflow. Evidence is appended below as the 
 - **Risk class.** Not high-risk: optional arguments whose defaults keep today's bytes, no trust boundary and no
   irreversible effect. No Phase 0; the two final lenses apply.
 - **Locked rows cited.** A0002, A0005, A0007, A0008, A0009, A0010: none is changed.
+
+Evidence so far (28 November). No fit ran.
+
+- **Code, candidate `bc04f58a`.** Built test-first by three Opus agents, one change each, and the panel node's
+  key list by the author. New tests failing on the unchanged code for the missing behaviour: 13
+  (`complete_columns`), 9 (surface rules), 14 (`null_open_interest`), 30 (`curve_limits`), 2 (the node). Passing
+  after: `test_cdf_experiment` 176, `test_theta_exact_expiry` 126, `test_cdf_study` 272, `test_nodes` 482,
+  `test_panel_source_rule_fixes` 12. One test outside the change fails here and on the base alike
+  (`test_a_recorded_recoverability_result_recomputes_from_its_values_and_the_protocol` compares a recorded
+  worktree path with the checkout's own). The lint findings in the touched files are all outside the changed
+  lines.
+- **Stock-volume source (Decision 6).** `run-stock-volume-pre2024.json`, 35 readers bounded before 2024; its
+  latest date is 2023-12-29 and all four `vl_` inputs equal the second panel's on all 61,422 stock-days to 1e-14
+  relative (`build/check-volume.json` in the third panel's asset).
+- **Tables.** The converter ran on the 35 stocks with the four surface rules (4 minutes, 2.4 GB). Against the
+  previous tables: the same 440,212 rows, the lifecycle table identical, and only six surface columns differ.
+  The fallbacks fill 994 at-the-money and 29,129 wing values and change no value that existed; the put/call ratio
+  is missing on 71 chains (14,354 before); 76 chains lose a placeholder in `chain_mean_iv`
+  (`build/check-tables.json`).
+- **Third panel.** `/home/russell/data/index_options/derived/full-span-panel-rule-fixes/v20261128/panel/
+  frame.parquet`, sha256 `d7fd521b7de05be15e06c5bbbd6053d95783f91c9750e1b3730e6cf54863f759`; working files on
+  D: under `/mnt/d/full-span-rule-fixes-20261128/`. Acceptance (`build/accept-panel.json`): the same 375,004
+  keys in the same order as the second panel; no column outside the amendments' reach differs; no curve value
+  differs outside the cleared rows; the 19 same-day inputs equal the recount on 365,820 of 365,820 forecasts; the
+  limits clear 1,588 curves with the study's count in every stock-year (364,232 curves remain).
+- **Rows kept when nothing is filled** (2017 to 2023): 21 inputs 100%; 62 inputs (63 recorded) 99.5% to 99.9%;
+  63 inputs (64) 99.4% to 99.9%; 72 inputs (87) 95.9% to 96.9%; 85 inputs (102) 95.5% to 96.7%. No stock is
+  below 90% in a year of 2017-2019.
+- **Second pass over the data** (`runs/data-review/v20261128/third-panel/`). None of the 85 kept inputs shows a
+  sustained shift in its monthly missing share, zero share or median. Their moves across the 10 stock splits
+  are no more frequent than across ordinary dates (87 of 850 above one standard deviation; 14% to 20% of
+  ordinary windows for the most variable inputs). The largest gap in any year is 4.1%, on the one-day changes.
+  Label, calendar and price checks repeat exactly. It also found one more input to remove: `rn_median` is the
+  50% quantile itself, so seventeen inputs leave, not sixteen (Amendment 3 says so now).
+- **A finding on the market curve itself** (`third-panel/checks-e.json`; `evaluate_zoo.py --pairs ...
+  --by-support`). The curve's end quantiles are reliable only where the quoted strikes cover most of the
+  distribution. Where they cover at least 95% (61% of curves), outcomes fall below the 1% quantile 1.0% of the
+  time and above the 99% quantile 2.6%. Where they cover 50% to 60%, it is 14% and 24%. The limit of 0.5
+  removes only the worst; 17,233 curves between 0.5 and 0.8 remain. The models' measured gain sits largely
+  there, on the second panel's validation rows:
+
+| Strike coverage of the curve | Share of rows | `fl21` over raw market | `fl21` over recalibrated | Method 52 over recalibrated |
+|---|---|---|---|---|
+| Below 80% | 4.9% | 7.32% [5.07, 9.56] | 4.78% [3.08, 6.48] | 3.58% [2.36, 4.80] |
+| 80% to 90% | 11.6% | 2.65% [0.97, 4.33] | 1.10% [0.61, 1.59] | 0.81% [0.39, 1.24] |
+| 90% to 95% | 18.6% | 1.57% [-0.02, 3.16] | 0.51% [0.19, 0.83] | 0.63% [0.26, 1.00] |
+| 95% and above | 65.0% | 0.39% [-1.07, 1.86] | 0.34% [-0.09, 0.76] | 0.45% [0.05, 0.85] |
+
+  The 35% of rows with coverage below 95% carry 79% of `fl21`'s gain over the raw market and 67% of its gain
+  over the recalibrated market. A stricter limit is costly under the owner's 10% rule: at 0.6, three stocks fail
+  it in 2017-2019 (BBY, PYPL, WDC); at 0.8, sixteen of the 35 do. Nothing is changed for this; it is with the
+  owner.
+- **Reviews.** Lens 1 (correctness and authority, Sonnet) is running on `bc04f58a`; lens 2 follows.
