@@ -1977,9 +1977,11 @@ had a fair test.
   is. The gate applied was computed by a script on the panel (`panel/input-gate.json`): an input is left out of
   every model when its worst yearly missing share in 2017-2019, on rows with a curve, exceeds 10%. Four fail:
   `chain_log_skew25_change_5` and `chain_log_curvature25_change_5` (24.4%), `chain_log_atm_iv_change_5` (18.7%)
-  and `term_slope_next` (16.3%). (2) Decision 4 says no per-stock head is fitted. The recorded models `tcn` and
-  `tcn-lr1e4` have one and were fitted so that the zoo is complete (methods 18 and 19 read `tcn`); neither can
-  go forward, and they rank 94 and 85. (3) Decision 5 names A0007 beside A0005; the ranking computes A0005 only.
+  and `term_slope_next` (16.3%). (2) Decision 4 says no per-stock head is fitted. The recorded models `tcn`,
+  `tcn-lr1e4`, `dlinear` and `patchtst_hf32` have one (their documents leave `ticker_heads` at its default) and
+  were fitted so that the zoo is complete (methods 18 and 19 read `tcn`); none can go forward, and they rank
+  94, 85, 97 and 96. This record first named only the two `tcn` models; the data review found the other two.
+  (3) Decision 5 names A0007 beside A0005; the ranking computes A0005 only.
 - **Scoring.** `evaluate_zoo.py` in the run folder scores every candidate on the same 207,577 validation rows
   (52,391, 53,187, 52,404 and 49,595 for 2020 to 2023). The score is A0002's threshold-weighted CRPS on the
   13-point grid; lower is better. A gain is the paired mean difference in percent of the reference's score, with a
@@ -2089,6 +2091,64 @@ Nothing here is decided or started.
 smoothed ratio, and the two volume inputs removed. Item 2: "fix both". The calendar half of item 2 rested on the
 wrong description corrected above and is withdrawn in the proposal. Both choices are written up as ADR-0330
 Amendment 2, proposed, which waits for the owner's approval before any code. Items 3 and 4 stay open.
+
+### Data review, 28 November (owner request: review everything once)
+
+Inputs only, no fit. Asset `/home/russell/data/index_options/runs/data-review/v20261128/`. Method: a profile of
+all 238 panel columns (`profile_panel.py`: fill, range, monthly breaks, duplicate columns, keys, label and curve
+checks); three independent code reviews (label, prices and calendar; vendor option data to the market curve; fit,
+folds and scoring); then every suspected problem tested on the data before being accepted (`checks_*.py`).
+
+**Checked and sound.**
+
+- Rows: 375,004, no duplicate key, all 1,755 sessions for every stock except three stock-days (AAPL 2019-09-11,
+  BA 2020-03-12, NVDA 2019-09-05; the price bar exists, the option day does not).
+- Label: equals log(terminal price / spot) exactly; the 40 largest are real moves (BA and UAL in March 2020, EXPE
+  in November 2019). The vendor's stock price, which anchors the curve, equals the bar close to within 0.0004% on
+  99% of rows and 0.92% at most; 74 of 61,422 stock-days differ by more than 0.01%.
+- Price inputs: each lag equals the previous day's shorter lag on all 61,384 adjacent stock-day pairs; `rv_22`
+  is the root mean square of the 22 lags; the scale floor of 0.001 never binds. No input has a rank correlation
+  above 0.036 with the next session's return.
+- Market curve: the 19 quantiles are present together and strictly ordered on all 365,820 curves. The parity
+  forward over spot has a yearly median of 1.0003 to 1.0029, in line with interest rates; its day-to-day noise is
+  0.02% of spot in the median and below 0.30% on 99% of series-days. Curves on the 10 stock-split dates are
+  normal: the vendor lists old and new contracts together that day, the old ones without quotes.
+- Folds: in every fold the last training label settles before the first validation quote, no key is in both, the
+  recalibration map is the same whichever method folder it is read from, and every validation row is
+  market-eligible.
+
+**Findings.**
+
+| Finding | Affects | Size |
+|---|---|---|
+| The panel reader loads the stock-volume tables with no date bound, and their source was built through 2025 | The no-2024 rule | Every panel build, 27 November included, decoded 2024-2025 stock-volume rows; none can reach a panel row (exact match on stock and quote date) |
+| Stock prices are back-adjusted for splits made in 2024 (NVDA, PANW) | Price levels | No input uses a price level; returns and the label are unchanged by it |
+| Vendor quoted sizes fall in steps from May to July 2017 and then stay flat | `chain_log_quote_depth`, `chain_node_04_log_depth` (wider models) | Monthly median of the log: 10.0 in April, 8.75 in July (a factor of 3.7); one step of -0.56 on 6 July, 27 of 35 stocks |
+| Open interest is counted in contracts, so it jumps at a stock split | `chain_log_open_interest`, and by the same unit the other contract-count inputs (wider models) | 10 splits, 8 stocks; the 20-day median of the log rises by 0.6 to 2.2 |
+| `chain_log_contracts` doubles on a split date | One input of the wider models | 12 stock-days |
+| A vendor placeholder volatility enters `chain_mean_iv` | Not a model input | 60 chains; the volatility inputs are clean |
+| Four fitted models have per-stock heads, not two as recorded above | The zoo record | `dlinear` and `patchtst_hf32` as well as `tcn` and `tcn-lr1e4`; ranks 97, 96, 94 and 85 |
+| Intervals clustered by expiry are too narrow, since neighbouring expiries share most of their window | Every interval above | By expiry month they are 40% to 50% wider |
+| The notes inside the generated documents still describe the recorded runs | Provenance | Text only; the fields are right |
+
+- **Intervals by expiry month.** `fl21` over the recalibrated market stays clear of zero, 0.67% [0.17, 1.17], as
+  does `fl21-e1` over the raw market, 1.19% [0.39, 1.99]. `f21` over `f65`, the same network with 63 inputs, is
+  0.65% [-0.06, 1.36]. `evaluate_zoo.py --pairs ... --by-month` reproduces these.
+- **Why every model loses in 2022.** The market curve is priced for risk, not a forecast. The share of outcomes
+  below its median is 34% in 2017, 39% in 2019, 36% in 2020, 43% in 2021 and 44% in 2023, but 51% in 2018 and 54%
+  in 2022; outcomes above its 99% quantile are 2.2% to 6.9% of rows by year. A model trained on mostly rising
+  years learns to shift the curve up, which pays in a rising year and costs in 2022. Not a data fault.
+- **More inputs do not help.** With one network and one recipe, 21 inputs score 0.52196, 63 inputs 0.52536, 87
+  inputs 0.52359 and 102 inputs 0.52261. The 63-input set is nearly complete (2% to 4% of rows with a filled
+  input), so the fills do not explain its deficit.
+- **Stated conventions, not defects.** Planned sessions; a price-return label with dividends ignored (special
+  dividends of EOG and DVN move a few labels by 1% to 2%); undiscounted parity with one pair as the minimum and no
+  dispersion guard; the per-name baseline built from the training window only.
+
+**Consequence.** Nothing found requires a rebuild for the 21-input models. Every finding that touches inputs
+touches only inputs of the wider models. The author's recommendation changed on this evidence: build none of
+Amendment 2's Decisions 1 to 4 now, keep the curve limits for the next time the chosen model is refitted, and
+bound or drop the stock-volume read before the next panel build. The owner has not decided.
 
 ### Evidence and reproducibility
 
