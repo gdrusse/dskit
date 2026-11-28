@@ -138,6 +138,9 @@ class CDFExperiment:
 
     Each arm declares its features, eligibility columns and history gates. A
     matched-history control is another arm with the same eligibility columns.
+    An arm may also declare ``complete_columns``: a row is kept only when every
+    listed column has a value (``observed_columns`` keeps a row with at least one);
+    absent or empty keeps every row, and the document is hashed as written.
     The runner's worker partition is stable; a file lock prevents duplication.
     """
 
@@ -147,6 +150,7 @@ class CDFExperiment:
     OPTIONAL_KEYS = {"refit_full_train", "tickers_sha256", "training_telemetry", "raise_fit_errors"}
     ARM_KEYS = {"features", "sequence_indices", "context_indices", "observed_columns",
                 "min_fit", "min_cal", "min_disjoint"}
+    OPTIONAL_ARM_KEYS = {"complete_columns"}   # absent means no complete-row filter; the document is hashed as written
     CANDIDATE_KEYS = {"name", "adapters", "skip_reason"}
     OPTIONAL_POOLED_KEYS = {"ticker_heads"}   # absent means DEFAULT_TICKER_HEADS; the document is hashed as written
     DEFAULT_TICKER_HEADS = True
@@ -169,8 +173,13 @@ class CDFExperiment:
         self.identity = value_hash(config)
         if not config["tickers"] or len(set(config["tickers"])) != len(config["tickers"]):
             raise ValueError("ticker inventory must be unique")
-        if any(set(a) != self.ARM_KEYS for a in config["arms"].values()):
+        if any(set(a) - self.OPTIONAL_ARM_KEYS != self.ARM_KEYS for a in config["arms"].values()):
             raise ValueError("invalid arm keys")
+        for arm in config["arms"].values():
+            complete = self._complete_columns(arm)
+            if (type(complete) is not list or any(not isinstance(c, str) or not c for c in complete)
+                    or len(set(complete)) != len(complete)):
+                raise ValueError("invalid arm complete columns")
         candidates = config["candidates"]
         if (not candidates or any(set(a) != self.CANDIDATE_KEYS for a in candidates)
                 or len({a["name"] for a in candidates}) != len(candidates)):
@@ -300,7 +309,8 @@ class CDFExperiment:
         columns = list(dict.fromkeys([*s["identity"], s["group"], s["date"], s["end"],
             s["target"], s["reference"], s["horizon"],
             *(f for arm in c["arms"].values() for f in arm["features"]),
-            *(f for arm in c["arms"].values() for f in arm["observed_columns"])]))
+            *(f for arm in c["arms"].values() for f in arm["observed_columns"]),
+            *(f for arm in c["arms"].values() for f in self._complete_columns(arm))]))
         import pyarrow
         from dskit.pipeline.libs.parquet import DateBoundedParquet
         bounds = {s["date"]: {"end_before": c["date_upper_exclusive"]},
@@ -326,7 +336,8 @@ class CDFExperiment:
             for key in (s["date"], s["end"]):
                 pd.to_datetime(frame[key], format="%Y-%m-%d", errors="raise")
             features = list(dict.fromkeys(f for arm in c["arms"].values()
-                                         for f in [*arm["features"], *arm["observed_columns"]]))
+                                         for f in [*arm["features"], *arm["observed_columns"],
+                                                   *self._complete_columns(arm)]))
             # One column at a time: the whole-matrix float copy was the load's largest allocation. Every
             # column is cast (no short circuit), so a non-numeric column still raises as the matrix cast did.
             has_inf = any([bool(np.isinf(frame[f].to_numpy(dtype=float)).any()) for f in features])
@@ -375,6 +386,11 @@ class CDFExperiment:
         except (ValueError, TypeError, KeyError) as error:
             raise IntegrityError("malformed forecast identity schema") from error
 
+    @staticmethod
+    def _complete_columns(arm):
+        """Return the columns an arm's rows must all have, ``[]`` when the optional key is absent."""
+        return arm.get("complete_columns", [])
+
     def _bands(self, frame, calendar, fold, arm):
         s = self.config["study"]
         fit, cal, val = self.study.plan.bands(frame, fold, calendar)
@@ -386,6 +402,9 @@ class CDFExperiment:
                         & ~label_reaches(ends, window["val_start"])]
         if arm["observed_columns"]:
             fit, cal, val = [b[b[arm["observed_columns"]].notna().any(axis=1)]
+                             for b in (fit, cal, val)]
+        if self._complete_columns(arm):
+            fit, cal, val = [b[b[self._complete_columns(arm)].notna().all(axis=1)]
                              for b in (fit, cal, val)]
         groups, admission = [], {}
         for ticker in self.config["tickers"]:
@@ -730,6 +749,7 @@ class CDFExperiment:
         arm = self.config["arms"][spec["arm"]]
         columns = list(dict.fromkeys([*s["identity"], s["date"], s["end"], s["group"],
             s["reference"], s["horizon"], *arm["features"], *arm["observed_columns"],
+            *self._complete_columns(arm),
             *proxy["columns"], proxy["eligible"]]))
         if s["target"] in columns:
             raise IntegrityError("forecast feature projection contains the outcome")
@@ -901,6 +921,8 @@ class CDFExperiment:
             arm = self.config["arms"][spec["arm"]]
             if arm["observed_columns"]:
                 target = target[target[arm["observed_columns"]].notna().any(axis=1)]
+            if self._complete_columns(arm):
+                target = target[target[self._complete_columns(arm)].notna().all(axis=1)]
             self.check_pairing(target, target, s["identity"])
             if (target.empty or not np.isfinite(target[[s["reference"], s["horizon"]]].to_numpy(float)).all()
                     or (target[s["reference"]] <= 0).any() or (target[s["horizon"]] <= 0).any()

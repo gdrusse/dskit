@@ -734,6 +734,10 @@ def test_exact_manifest_and_agent_parity(child_root):
         "configs/zoo-rule-fixes-20261127/score-wide-tcn32.json",
         "configs/zoo-rule-fixes-20261127/score-wide.json",
         "configs/zoo-rule-fixes-20261127/score-wider-mlp64.json",
+        # ADR-0330 Amendments 2 and 3: the third panel's three documents (pinned to their parents by
+        # tests/test_panel_source_rule_fixes.py).
+        "configs/panel-source-corrections.json", "configs/run-theta-exact-expiry-tables-corrections.json",
+        "configs/run-stock-volume-pre2024.json",
     }
     ignored = {".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".git",
                "build", "dist", "ob", "pipeline_runs", ".journal.lock"}

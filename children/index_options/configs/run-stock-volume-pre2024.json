@@ -1,0 +1,917 @@
+{
+ "name": "stock-volume-pre2024-20261128",
+ "notes": "ADR-0330 Amendment 3, Decision 6. run-universe-liquidity-20261008.json cut to the third panel's 35 stocks, every reader bounded to bars dated before 2024-01-01; the two DailyBarFeatures nodes are the recorded ones. The keyed-table read loads a whole stream, so the stream must not hold later rows.",
+ "pipeline": {
+  "prices_aapl": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "AAPL": "aapl/underlying_prices.parquet"
+    },
+    "key": "AAPL",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_amzn": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "production-older-bars-20261007-v2",
+    "stream": "files",
+    "relpath_by_key": {
+     "AMZN": "amzn/underlying_prices.parquet"
+    },
+    "key": "AMZN",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_avgo": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "AVGO": "avgo/underlying_prices.parquet"
+    },
+    "key": "AVGO",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_ba": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "BA": "ba/underlying_prices.parquet"
+    },
+    "key": "BA",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_bby": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "BBY": "bby/underlying_prices.parquet"
+    },
+    "key": "BBY",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_bidu": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "BIDU": "bidu/underlying_prices.parquet"
+    },
+    "key": "BIDU",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_c": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "C": "c/underlying_prices.parquet"
+    },
+    "key": "C",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_cat": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "CAT": "cat/underlying_prices.parquet"
+    },
+    "key": "CAT",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_chtr": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "CHTR": "chtr/underlying_prices.parquet"
+    },
+    "key": "CHTR",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_cmg": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "CMG": "cmg/underlying_prices.parquet"
+    },
+    "key": "CMG",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_crm": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "CRM": "crm/underlying_prices.parquet"
+    },
+    "key": "CRM",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_dvn": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "DVN": "dvn/underlying_prices.parquet"
+    },
+    "key": "DVN",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_eog": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "EOG": "eog/underlying_prices.parquet"
+    },
+    "key": "EOG",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_expe": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "EXPE": "expe/underlying_prices.parquet"
+    },
+    "key": "EXPE",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_fdx": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "FDX": "fdx/underlying_prices.parquet"
+    },
+    "key": "FDX",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_gild": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "GILD": "gild/underlying_prices.parquet"
+    },
+    "key": "GILD",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_gm": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "GM": "gm/underlying_prices.parquet"
+    },
+    "key": "GM",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_goog": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "GOOG": "goog/underlying_prices.parquet"
+    },
+    "key": "GOOG",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_googl": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "GOOGL": "googl/underlying_prices.parquet"
+    },
+    "key": "GOOGL",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_gs": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "GS": "gs/underlying_prices.parquet"
+    },
+    "key": "GS",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_hum": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "HUM": "hum/underlying_prices.parquet"
+    },
+    "key": "HUM",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_isrg": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "ISRG": "isrg/underlying_prices.parquet"
+    },
+    "key": "ISRG",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_mu": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "MU": "mu/underlying_prices.parquet"
+    },
+    "key": "MU",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_nem": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "NEM": "nem/underlying_prices.parquet"
+    },
+    "key": "NEM",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_nflx": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "NFLX": "nflx/underlying_prices.parquet"
+    },
+    "key": "NFLX",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_now": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "NOW": "now/underlying_prices.parquet"
+    },
+    "key": "NOW",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_nvda": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "NVDA": "nvda/underlying_prices.parquet"
+    },
+    "key": "NVDA",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_panw": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "PANW": "panw/underlying_prices.parquet"
+    },
+    "key": "PANW",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_pypl": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "PYPL": "pypl/underlying_prices.parquet"
+    },
+    "key": "PYPL",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_regn": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "REGN": "regn/underlying_prices.parquet"
+    },
+    "key": "REGN",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_tsla": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "TSLA": "tsla/underlying_prices.parquet"
+    },
+    "key": "TSLA",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_ual": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "UAL": "ual/underlying_prices.parquet"
+    },
+    "key": "UAL",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_vrtx": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars",
+    "stream": "files",
+    "relpath_by_key": {
+     "VRTX": "vrtx/underlying_prices.parquet"
+    },
+    "key": "VRTX",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_wdc": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "WDC": "wdc/underlying_prices.parquet"
+    },
+    "key": "WDC",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "prices_wynn": {
+   "uses": "dskit.pipeline.libs.parquet:ParquetRows",
+   "params": {
+    "root": "/home/russell/data/index_options/ob",
+    "source": "stock-daily-bars-300",
+    "stream": "files",
+    "relpath_by_key": {
+     "WYNN": "wynn/underlying_prices.parquet"
+    },
+    "key": "WYNN",
+    "columns": {
+     "symbol": "symbol",
+     "date": "quote_date",
+     "close": "close",
+     "volume": "volume"
+    },
+    "read_bounds": {
+     "date": {
+      "end_before": "2024-01-01"
+     }
+    }
+   }
+  },
+  "bars": {
+   "uses": "concat",
+   "inputs": {
+    "aapl": "$prices_aapl.records",
+    "amzn": "$prices_amzn.records",
+    "avgo": "$prices_avgo.records",
+    "ba": "$prices_ba.records",
+    "bby": "$prices_bby.records",
+    "bidu": "$prices_bidu.records",
+    "c": "$prices_c.records",
+    "cat": "$prices_cat.records",
+    "chtr": "$prices_chtr.records",
+    "cmg": "$prices_cmg.records",
+    "crm": "$prices_crm.records",
+    "dvn": "$prices_dvn.records",
+    "eog": "$prices_eog.records",
+    "expe": "$prices_expe.records",
+    "fdx": "$prices_fdx.records",
+    "gild": "$prices_gild.records",
+    "gm": "$prices_gm.records",
+    "goog": "$prices_goog.records",
+    "googl": "$prices_googl.records",
+    "gs": "$prices_gs.records",
+    "hum": "$prices_hum.records",
+    "isrg": "$prices_isrg.records",
+    "mu": "$prices_mu.records",
+    "nem": "$prices_nem.records",
+    "nflx": "$prices_nflx.records",
+    "now": "$prices_now.records",
+    "nvda": "$prices_nvda.records",
+    "panw": "$prices_panw.records",
+    "pypl": "$prices_pypl.records",
+    "regn": "$prices_regn.records",
+    "tsla": "$prices_tsla.records",
+    "ual": "$prices_ual.records",
+    "vrtx": "$prices_vrtx.records",
+    "wdc": "$prices_wdc.records",
+    "wynn": "$prices_wynn.records"
+   },
+   "params": {
+    "shape": "records",
+    "key": "symbol",
+    "provenance_waiver": "Each disjoint symbol is verified in its source file and pinned by its own source manifest; no source is silently overlapped."
+   }
+  },
+  "volume22": {
+   "uses": "dskit.pipeline.libs.bar_features:DailyBarFeatures",
+   "inputs": {
+    "bars": "$bars.merged"
+   },
+   "params": {
+    "entity_field": "symbol",
+    "date_field": "quote_date",
+    "close_field": "close",
+    "volume_field": "volume",
+    "volume_liquidity": {
+     "window": 22,
+     "fields": {
+      "log_volume_ratio": "vl_log_volume_ratio",
+      "log_dollar_volume": "vl_log_dollar_volume",
+      "amihud": "vl_amihud"
+     }
+    }
+   }
+  },
+  "volume22_write": {
+   "uses": "records-write",
+   "inputs": {
+    "records": "$volume22.records"
+   },
+   "params": {
+    "path": "/home/russell/data/index_options/derived/full-span-panel-rule-fixes/v20261128/volume/features/volume22.jsonl",
+    "source": "ADR-0330 Amendment 3, Decision 6: run-universe-liquidity-20261008.json for 35 stocks, bars dated before 2024-01-01"
+   }
+  },
+  "volume66": {
+   "uses": "dskit.pipeline.libs.bar_features:DailyBarFeatures",
+   "inputs": {
+    "bars": "$bars.merged"
+   },
+   "params": {
+    "entity_field": "symbol",
+    "date_field": "quote_date",
+    "close_field": "close",
+    "volume_field": "volume",
+    "volume_liquidity": {
+     "window": 66,
+     "fields": {
+      "log_volume_ratio": "vl_log_volume_ratio_66"
+     }
+    }
+   }
+  },
+  "volume66_write": {
+   "uses": "records-write",
+   "inputs": {
+    "records": "$volume66.records"
+   },
+   "params": {
+    "path": "/home/russell/data/index_options/derived/full-span-panel-rule-fixes/v20261128/volume/features/volume66.jsonl",
+    "source": "ADR-0330 Amendment 3, Decision 6: run-universe-liquidity-20261008.json for 35 stocks, bars dated before 2024-01-01"
+   }
+  }
+ },
+ "outputs": {
+  "run_root": "/mnt/d/full-span-rule-fixes-20261128/volume-run"
+ }
+}

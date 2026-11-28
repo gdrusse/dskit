@@ -2182,7 +2182,10 @@ Scope record for the implementation workflow. Evidence is appended below as the 
   stock-volume source that ends before 2024, the third panel, and the data review repeated on it.
 - **Allowed paths.** `children/index_options/index_options/cdf_study.py` and `theta_exact_expiry.py`,
   `dskit/pipeline/libs/cdf_experiment.py`, their test files, documents under `children/index_options/configs/`,
-  and the package docs that list these files.
+  and the package docs that list these files. Added during the build: the key list of the panel node in
+  `children/index_options/index_options/nodes.py` with `tests/test_nodes.py` (the node refused the new panel
+  key), `tests/test_panel_source_rule_fixes.py` (pins for the three new documents) and the manifest in
+  `tests/test_configs.py`.
 - **Non-goals.** No change to the curve estimator, the calendar, the frozen panel, the A0008 recipe, its
   forecasts or its scores. No new input definitions beyond the two amendments. No fit: the zoo rerun waits for
   the owner's word.

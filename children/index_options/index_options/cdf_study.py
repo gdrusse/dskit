@@ -32,7 +32,7 @@ __all__ = ["BLOCK_GEOMETRIES", "CorporateActionRule", "DEFAULT_BLOCK_GEOMETRY",
            "ExactExpiryCDFPanel", "FROZEN_PANEL_CONVENTIONS",
            "OPTION_SOURCE_KEYS", "PANEL_CACHE_DIR", "PANEL_VINTAGE", "PRICE_FIELDS",
            "PriceCalendarCDFPanel", "READERS",
-           "panel_class", "panel_convention_problems", "panel_int_problems",
+           "panel_class", "panel_convention_problems", "panel_curve_limit_problems", "panel_int_problems",
            "panel_reader_problems",
            "RawChainFeatureBuilder", "CondorCDFDiagnostic",
            "EligibleCondorChain", "DecisionRegionContextBuilder", "CondorDecisionAudit",
@@ -2310,6 +2310,13 @@ class RawChainFeatureBuilder:
         spot) or ``no_usable_rows`` (quotes and a spot, none passing the proxy mask).
         The cut is the strikes an eligible curve left out, ``0.0`` when the estimator
         reports none, and NaN for a key without an eligible curve.
+    null_open_interest : {"missing", "zero"}, default ``NULL_OPEN_INTEREST``
+        How an empty (null or NaN) open interest is read (ADR-0330 amendment 2, decision 1).
+        ``"missing"`` keeps it empty. ``"zero"`` reads it as 0 unless every quote of that
+        symbol on that quote date has an empty open interest (a vendor outage, not "no
+        positions"), counted over all the chain rows :meth:`transform` is handed. The decode
+        runs before every quote mask, so the nodes, flows, exposures and lagged open interest
+        see it, and the curve too when ``proxy_quote_fields`` lists ``open_interest``.
 
     Examples
     --------
@@ -2340,11 +2347,20 @@ class RawChainFeatureBuilder:
     #: ``rn_proxy_reason`` of a key with a curve, and of the three kinds of key the estimator never sees.
     ELIGIBLE, NO_CHAIN_ROWS, INACTIVE_SPOT, NO_USABLE_ROWS = (
         "eligible", "no_chain_rows", "inactive_spot", "no_usable_rows")
+    #: ``rn_proxy_reason`` of a curve the panel's ``curve_limits`` removed (ADR-0330 amendment 2).
+    CURVE_LIMITS = "curve_limits"
+    #: The proxy columns besides the quantiles that a key without a curve leaves NaN
+    #: (``rn_strikes_cut`` only with ``proxy_diagnostics``).
+    CURVE_SUMMARIES = ("rn_forward_ratio", "rn_projection_distance", "rn_interior_mass",
+                       "rn_strikes_cut")
+    #: The ``null_open_interest`` choices; the first is the default.
+    NULL_OPEN_INTEREST_CHOICES = ("missing", "zero")
+    NULL_OPEN_INTEREST = NULL_OPEN_INTEREST_CHOICES[0]
 
     def __init__(self, nodes, moneyness_bounds, max_node_gap, proxy_probabilities,
                  min_wing_nodes, max_inner_gap, max_outer_gap,
                  proxy_quote_fields=QUOTE_FIELDS, proxy_estimator=PROXY_ESTIMATOR,
-                 proxy_diagnostics=PROXY_DIAGNOSTICS):
+                 proxy_diagnostics=PROXY_DIAGNOSTICS, null_open_interest=NULL_OPEN_INTEREST):
         import math
         if (type(nodes) is not int or nodes < 3 or len(moneyness_bounds) != 2
                 or moneyness_bounds[0] >= 0 or moneyness_bounds[1] <= 0
@@ -2373,6 +2389,11 @@ class RawChainFeatureBuilder:
         if type(proxy_diagnostics) is not bool:
             raise ValueError("proxy_diagnostics must be a bool")
         self.proxy_diagnostics = proxy_diagnostics
+        if (not isinstance(null_open_interest, str)
+                or null_open_interest not in self.NULL_OPEN_INTEREST_CHOICES):
+            raise ValueError(f"null_open_interest must be one of "
+                             f"{list(self.NULL_OPEN_INTEREST_CHOICES)}, got {null_open_interest!r}")
+        self.null_open_interest = null_open_interest
 
     @classmethod
     def _checked_fields(cls, fields):
@@ -2409,9 +2430,16 @@ class RawChainFeatureBuilder:
                                  self.max_inner_gap, self.max_outer_gap)
 
     def _proxy_options(self):
-        """Return the three proxy options as the JSON-ready mapping the sidecar records."""
-        return {"quote_fields": list(self.proxy_quote_fields),
-                "estimator": self.proxy_estimator, "diagnostics": self.proxy_diagnostics}
+        """Return the proxy options as the JSON-ready mapping the sidecar records.
+
+        ``null_open_interest`` is a member only when it is not its default, so a build
+        without it records and hashes what it did before the option existed.
+        """
+        options = {"quote_fields": list(self.proxy_quote_fields),
+                   "estimator": self.proxy_estimator, "diagnostics": self.proxy_diagnostics}
+        if self.null_open_interest != self.NULL_OPEN_INTEREST:
+            options["null_open_interest"] = self.null_open_interest
+        return options
 
     @classmethod
     def _default_proxy_options(cls):
@@ -2631,6 +2659,28 @@ class RawChainFeatureBuilder:
             columns["rn_proxy_reason"], columns["rn_strikes_cut"] = reason, cut
         return columns
 
+    def _decoded_open_interest(self, chain):
+        """Return ``chain`` with ``null_open_interest`` applied (``chain`` itself when nothing changes).
+
+        With ``"zero"``, a row whose open interest is empty becomes 0 unless every row of
+        its (symbol, date) has an empty open interest.
+        """
+        import pandas as pd
+        if self.null_open_interest == self.NULL_OPEN_INTEREST or chain.empty:
+            return chain
+        empty = chain["open_interest"].isna().to_numpy()
+        if not empty.any():
+            return chain
+        whole_day = (pd.Series(empty)
+                     .groupby([chain["symbol"].to_numpy(), chain["date"].to_numpy()], dropna=False)
+                     .transform("all").to_numpy(dtype=bool))
+        fill = empty & ~whole_day
+        if not fill.any():
+            return chain
+        chain = chain.copy()
+        chain["open_interest"] = chain["open_interest"].mask(fill, 0)
+        return chain
+
     def _clean_arrays(self, chain, group, spot, fields=QUOTE_FIELDS):
         """Return the cleaned rows' group index, side and numeric arrays, ordered by (group, strike, side).
 
@@ -2670,6 +2720,7 @@ class RawChainFeatureBuilder:
         proxy solve runs once per group. The nodes and aggregates always use the rows
         cleaned with every quote field; the proxy uses rows cleaned with
         ``proxy_quote_fields`` (a second pass only when that is fewer fields, ADR-0330).
+        ``null_open_interest`` is applied to ``chain`` first, before any mask.
 
         Parameters
         ----------
@@ -2698,6 +2749,7 @@ class RawChainFeatureBuilder:
         if required-set(chain) or {"symbol", "quote_date", "expiry",
                                    "chain_underlying_price"}-set(meta):
             raise ValueError("missing raw-chain or metadata columns")
+        chain = self._decoded_open_interest(chain)
         keys = ["symbol", "quote_date", "expiry"]
         lookup = {(r.symbol, r.quote_date, r.expiry): r.chain_underlying_price
                   for r in meta[keys+["chain_underlying_price"]].itertuples(index=False)}
@@ -2770,12 +2822,12 @@ class RawChainFeatureBuilder:
         the cache identity.
 
         The cache identity also binds ``proxy_quote_fields``, ``proxy_estimator``,
-        ``proxy_diagnostics`` and one sha256 over the source files of every module in the
+        ``proxy_diagnostics``, ``null_open_interest`` when it is not its default, and one sha256 over the source files of every module in the
         estimator's class lineage (:meth:`_estimator_files`), so a change made only in the
         estimator's module, or in a base of a subclass defined elsewhere, never reuses stale
         parts (ADR-0330). The ``.sources.json``
-        sidecar gains a ``proxy`` key naming the three options only when one is not its
-        default, so a default build's sidecar bytes are unchanged.
+        sidecar gains a ``proxy`` key naming the options (:meth:`_proxy_options`) only when
+        one is not its default, so a default build's sidecar bytes are unchanged.
         """
         import pandas as pd
 
@@ -2804,6 +2856,7 @@ class RawChainFeatureBuilder:
             "proxy_quote_fields": options["quote_fields"], "proxy_estimator": options["estimator"],
             "proxy_diagnostics": options["diagnostics"],
             "estimator_implementation": self._estimator_implementation(),
+            **{name: options[name] for name in ("null_open_interest",) if name in options},
         }, sort_keys=True).encode()).hexdigest()[:16]
         cache = Path(str(output)+".parts")/identity
         cache.mkdir(parents=True, exist_ok=True)
@@ -3097,6 +3150,45 @@ def panel_int_problems(config):
     return problems
 
 
+#: The optional numbers of a panel's ``curve_limits`` (ADR-0330 amendment 2, decision 5).
+_CURVE_LIMIT_KEYS = ("min_interior_mass", "min_central_width", "max_abs_median")
+
+
+def panel_curve_limit_problems(config):
+    """List what is wrong with a panel config's ``curve_limits``, when declared.
+
+    Parameters
+    ----------
+    config : dict
+        A panel config. ``curve_limits`` is a non-empty object of any of
+        ``min_interior_mass`` (a number in (0, 1]), ``min_central_width`` and
+        ``max_abs_median`` (numbers > 0); it needs ``raw_chain.proxy_probabilities``.
+
+    Returns
+    -------
+    list of str
+        Every problem; empty when the key is usable or absent.
+    """
+    if "curve_limits" not in config:
+        return []
+    spec, problems = config["curve_limits"], []
+    if not isinstance(spec, dict) or not spec:
+        return [f"curve_limits must be a non-empty object of any of {list(_CURVE_LIMIT_KEYS)}, "
+                f"got {spec!r}"]
+    problems += [f"curve_limits: unknown key {k!r}" for k in spec if k not in _CURVE_LIMIT_KEYS]
+    for name in _CURVE_LIMIT_KEYS:
+        value = spec.get(name)
+        if name not in spec or (number_ok(value) and value > 0
+                                and (name != "min_interior_mass" or value <= 1)):
+            continue
+        bound = "in (0, 1]" if name == "min_interior_mass" else "> 0"
+        problems.append(f"curve_limits.{name} must be a number {bound}, got {value!r}")
+    raw_chain = config.get("raw_chain")
+    if not (isinstance(raw_chain, dict) and raw_chain.get("proxy_probabilities")):
+        problems.append("curve_limits needs raw_chain.proxy_probabilities, the curve it limits")
+    return problems
+
+
 def panel_reader_problems(config):
     """List what is wrong with the reader-selection keys of a panel config (ADR-0230).
 
@@ -3146,7 +3238,10 @@ class ExactExpiryCDFPanel:
         absent keeps every horizon up to ``max_dte``. Optional ``min_dte`` (int from 1 to
         ``max_dte``, ADR-0330 amendment 1) keeps only rows whose ``calendar_dte`` is at least
         it; the rows kept carry the values they have without it, and the rows it drops are
-        counted in ``refused[symbol]["below_min_dte"]``. Optional ``as_of_acquisition_ms``
+        counted in ``refused[symbol]["below_min_dte"]``. Optional ``curve_limits`` (ADR-0330
+        amendment 2, decision 5; needs ``raw_chain.proxy_probabilities``): any of
+        ``min_interior_mass`` (in (0, 1]), ``min_central_width`` and ``max_abs_median`` (> 0);
+        see :meth:`_within_curve_limits`. Optional ``as_of_acquisition_ms``
         (int >= 0, ADR-0154's read vintage) bounds the acquisitions every observation read
         sees (index closes, market symbols, FRED, the surface reader's prices); keyed tables
         and price files are not bounded.
@@ -3167,7 +3262,8 @@ class ExactExpiryCDFPanel:
     def __init__(self, config, holdout_start=None):
         if holdout_start is not None and date_problem(holdout_start):
             raise ValueError("holdout_start must be an ISO date or None")
-        problems = panel_int_problems(config) + type(self).reader_problems(config)
+        problems = (panel_int_problems(config) + panel_curve_limit_problems(config)
+                    + type(self).reader_problems(config))
         if problems:
             raise ValueError("; ".join(problems))
         self.config, self.holdout_start = config, holdout_start
@@ -3270,6 +3366,61 @@ class ExactExpiryCDFPanel:
         for symbol, counts in self.refused.items():
             counts["below_min_dte"] = int(dropped.get(symbol, 0))
         return frame[~below].reset_index(drop=True)
+
+    def _within_curve_limits(self, rows, qnames, refused):
+        """Remove the curves that fail a declared ``curve_limits`` and count them.
+
+        Parameters
+        ----------
+        rows : DataFrame
+            One symbol's rows, the quantile columns already in units of ``reference_scale``.
+        qnames : list of str
+            The quantile columns, in probability order.
+        refused : dict
+            The symbol's counts; ``refused["curve_limits"]`` gets the curves removed.
+
+        Returns
+        -------
+        DataFrame
+            ``rows`` itself without a declared ``curve_limits``. Else a row with a curve
+            fails when its ``rn_interior_mass`` is below ``min_interior_mass``, its highest
+            minus its lowest quantile is below ``min_central_width``, or the absolute value
+            of its middle quantile is above ``max_abs_median``; a missing value never fails.
+            A failing row stays and looks like a key the estimator rejected: its quantiles
+            and ``RawChainFeatureBuilder.CURVE_SUMMARIES`` NaN, ``rn_proxy_eligible`` 0 and
+            ``rn_proxy_reason`` ``RawChainFeatureBuilder.CURVE_LIMITS`` where those columns are.
+
+        Raises
+        ------
+        ValueError
+            When ``min_interior_mass`` is declared and the rows carry no ``rn_interior_mass``.
+        """
+        import numpy as np
+
+        if "curve_limits" not in self.config:
+            return rows
+        limits, builder = self.config["curve_limits"], RawChainFeatureBuilder
+        fails = np.zeros(len(rows), dtype=bool)
+        if "min_interior_mass" in limits:
+            if "rn_interior_mass" not in rows:
+                raise ValueError("curve_limits.min_interior_mass needs the raw-chain features' "
+                                 "rn_interior_mass column")
+            fails |= (rows.rn_interior_mass < limits["min_interior_mass"]).to_numpy()
+        if "min_central_width" in limits:
+            width = rows[qnames[-1]]-rows[qnames[0]]
+            fails |= (width < limits["min_central_width"]).to_numpy()
+        if "max_abs_median" in limits:
+            fails |= (rows[qnames[len(qnames)//2]].abs() > limits["max_abs_median"]).to_numpy()
+        fails &= rows[qnames].notna().all(axis=1).to_numpy()      # a row without a curve stays as it is
+        refused[builder.CURVE_LIMITS] = int(fails.sum())
+        if fails.any():
+            rows = rows.copy()
+            rows.loc[fails, [n for n in (*qnames, *builder.CURVE_SUMMARIES) if n in rows]] = np.nan
+            if "rn_proxy_eligible" in rows:
+                rows.loc[fails, "rn_proxy_eligible"] = 0
+            if "rn_proxy_reason" in rows:
+                rows.loc[fails, "rn_proxy_reason"] = builder.CURVE_LIMITS
+        return rows
 
     def _horizon_cohort(self, rows):
         """Keep the rows at ``exact_dte`` when declared, else every row."""
@@ -3700,7 +3851,8 @@ class ExactExpiryCDFPanel:
         ValueError
             When any row's relative disagreement exceeds ``spot_tolerance``.
         """
-        # Reader refuses split coefficients !=1. Archive spot is a separate consistency check.
+        # IndexCloseRows refuses a row whose split_coefficient is present and not 1; a row
+        # without one is taken as is. Archive spot is a separate consistency check.
         mismatch = abs(rows.spot/rows.chain_underlying_price-1)
         if (mismatch > self.config["spot_tolerance"]).any():
             raise ValueError(f"{symbol}: close/option-snapshot disagreement {mismatch.max()}")
@@ -3807,7 +3959,10 @@ class ExactExpiryCDFPanel:
         return hashes
 
     def read(self):
-        """Construct raw-price terminal log returns and backward-only inputs.
+        """Construct terminal log returns from the price source's closes and backward-only inputs.
+
+        The closes are on whatever basis the price source supplies (split-adjusted, for
+        the Theta build); both ends of a return come from the same series.
 
         Returns
         -------
@@ -3938,8 +4093,11 @@ class ExactExpiryCDFPanel:
                 rows[name] = rows[name]/rows.reference_scale
             qnames = [RawChainFeatureBuilder._qname(p)
                       for p in c.get("raw_chain", {}).get("proxy_probabilities", [])]
+            rows = self._within_curve_limits(rows, qnames, refused[symbol])
             if qnames:
                 rows["rn_median"] = rows[qnames[len(qnames)//2]]
+                # Not an interquartile range: the second-highest minus the second-lowest
+                # configured quantile (97.5% minus 2.5% on the 19-level grid).
                 rows["rn_iqr"] = rows[qnames[-2]]-rows[qnames[1]]
                 rows["rn_left_width"] = rows[qnames[len(qnames)//2]]-rows[qnames[0]]
                 rows["rn_right_width"] = rows[qnames[-1]]-rows[qnames[len(qnames)//2]]
@@ -4033,7 +4191,11 @@ class ExactExpiryCDFPanel:
         Returns
         -------
         dict
-            ``refused`` (per-symbol exclusion counts), ``sha256`` (source
+            ``refused`` (per-symbol counts: of rows dropped, except
+            ``planned_and_actual_horizons_differ``,
+            ``unknown_dividend_window_not_entry_eligible``, ``strategy_dividend_eligible``,
+            ``strategy_dividend_ineligible``, ``iv_for_train_only_imputation`` and
+            ``curve_limits``, which count rows kept), ``sha256`` (source
             file hashes), ``readers`` (the price/index reader
             fingerprints), ``market_coverage`` and ``macro_event_status``
             (empty when the read declared neither), ``adapter_sha256``
