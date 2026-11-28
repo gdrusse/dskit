@@ -2166,3 +2166,30 @@ bound or drop the stock-volume read before the next panel build. The owner has n
   (3.43% and 2.69%) equal the method's own `tables/windows.csv`; the repository copies equal what ran
   (`twins.py check`); the recount equals the stored panel.
 - Not checked: no second agent reviewed the run scripts; the A0007 cell gate was not tabulated.
+
+## 28 November: Amendments 2 and 3, implementation record
+
+Scope record for the implementation workflow. Evidence is appended below as the work proceeds.
+
+- **Owner instruction, 28 November.** "Implement all corrections, run thru the data again to make sure their is
+  nothing peculiar and that we are doing the best feature engineering we can". It approves Amendment 2 and is
+  recorded with the further corrections as Amendment 3.
+- **Contract.** ADR-0330 Amendments 2 and 3 in `docs/architecture/decision-log.md`.
+- **Base.** Commit `e5fe7d53` on `worktree-mio-copula-20261126`.
+- **Bounded result.** Optional arguments, each with a default that reproduces today's output: the builder's
+  `null_open_interest`; the surface tables' `wing_fallback`, `atm_fallback`, `put_call_ratio` and
+  `implied_vol_max`; the panel's `curve_limits`; the fit's arm key `complete_columns`. Then the documents, a
+  stock-volume source that ends before 2024, the third panel, and the data review repeated on it.
+- **Allowed paths.** `children/index_options/index_options/cdf_study.py` and `theta_exact_expiry.py`,
+  `dskit/pipeline/libs/cdf_experiment.py`, their test files, documents under `children/index_options/configs/`,
+  and the package docs that list these files.
+- **Non-goals.** No change to the curve estimator, the calendar, the frozen panel, the A0008 recipe, its
+  forecasts or its scores. No new input definitions beyond the two amendments. No fit: the zoo rerun waits for
+  the owner's word.
+- **Exit.** The acceptance of Amendments 2 and 3: defaults byte-identical; the built same-day inputs equal the
+  recount on all 365,820 forecasts; the curve limits remove the 1,588 curves counted by stock and year; the
+  repeated data review shows nothing peculiar in any kept input; two independent review lenses with zero
+  unresolved Critical or Major.
+- **Risk class.** Not high-risk: optional arguments whose defaults keep today's bytes, no trust boundary and no
+  irreversible effect. No Phase 0; the two final lenses apply.
+- **Locked rows cited.** A0002, A0005, A0007, A0008, A0009, A0010: none is changed.
