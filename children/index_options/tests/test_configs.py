@@ -738,6 +738,14 @@ def test_exact_manifest_and_agent_parity(child_root):
         # tests/test_panel_source_rule_fixes.py).
         "configs/panel-source-corrections.json", "configs/run-theta-exact-expiry-tables-corrections.json",
         "configs/run-stock-volume-pre2024.json",
+        # ADR-0330 Decision D: the input fill report on the third panel, one document per quote year, as they ran.
+        "configs/input-fill-report-corrections-20261128/fill-report-2017.json",
+        "configs/input-fill-report-corrections-20261128/fill-report-2018.json",
+        "configs/input-fill-report-corrections-20261128/fill-report-2019.json",
+        "configs/input-fill-report-corrections-20261128/fill-report-2020.json",
+        "configs/input-fill-report-corrections-20261128/fill-report-2021.json",
+        "configs/input-fill-report-corrections-20261128/fill-report-2022.json",
+        "configs/input-fill-report-corrections-20261128/fill-report-2023.json",
     }
     ignored = {".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".git",
                "build", "dist", "ob", "pipeline_runs", ".journal.lock"}

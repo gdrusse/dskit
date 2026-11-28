@@ -2308,3 +2308,48 @@ Evidence so far (28 November). No fit ran.
   against 1.9% at 0.95 and above): the market's numbers hold and the curve is cut off. Models that already take
   coverage as an input are not better on thin curves (`f65` against `f21` below 0.8: -0.78% [-1.95, 0.39];
   `wide-mlp64` against `fl21`: -1.34% [-2.55, -0.13]), so adding it to the 21 inputs is no longer recommended.
+
+## 28 November: the market curve's tails (owner question; a proposal, no code)
+
+**Owner, after the coverage finding.** "our goal should be to not feed junk into the model. Any assumptions we
+make need to be reasonable ... Why can we not change the curve somehow to account these probability concerns? It
+feels like we need to create a dummy goalpost"; and on the three wording edits to Amendment 2, Decision 1:
+"assess whichever is the most correct and make the call". No fit ran; nothing here changes repository code.
+
+- **Wording call.** The clarified wording stays; the reasons are in the decision log under Amendment 3. The two
+  readings of a stock-day without open interest pick the same ten days of 61,597
+  (`runs/data-review/v20261128/checks_f.py`, `third-panel/checks-f.json`).
+- **What the curve does today.** `OptionPriceCDF` stops at the outermost informative strikes and prices the
+  option struck there at zero. The scoring adds its own linear tail 4 scales wide beyond the 1% and 99% points,
+  but gives it 1% of probability whatever the curve left out.
+- **Study** (`/home/russell/data/index_options/runs/tail-completion-study/v20261128/`, catalog
+  `index_options:runs:tail-completion-study:v20261128`; working files on D: under
+  `/mnt/d/full-span-rule-fixes-20261128/tail-study/`). The third panel's own feature build, run again with a
+  study subclass of the estimator named in the document (`data.raw_chain.proxy_estimator`): the shipped stage,
+  the same quotes, rules and forecasts, about four minutes a build with two workers, two builds side by side
+  (1.39 GiB peak each). Builds: `diagnostics` (the end strikes, knots and end option prices of every curve),
+  `completed` (the price-only rule) and `capped` (the proposed rule). The first pair was rebuilt after an
+  independent check found that the high-side interior knot was taken from the wrong midpoint on a plateau; the
+  numbers recorded are from the rebuilt pair. Harness checks: eligibility, forward, projection distance and
+  interior mass identical to the panel's features on all 440,212 keys; no level inside the interior knots
+  changed; the panel's curve equals the feature quantile over the reference scale exactly.
+- **Rule and choice.** Three ways to size the tail were compared on 2017-2019 only (`variants.py`,
+  `variants.json`): the scale that reprices the end option; that scale capped by the curve's own decay just
+  inside its end knot; and the curve's own decay alone. The price-only rule scores 0.18% [0.13, 0.23] better
+  than today's curve but puts the 1% point below -8 scales on 2,833 curves; the capped rule scores 0.16%
+  [0.11, 0.21] better with 1,036 such curves (today's curve already has its 1% point below -6.8 on 1% of
+  curves); the decay-only rule scores 0.13% better. The cap binds on 77% of low sides and 72% of high sides:
+  end option quotes usually imply a fatter tail than the curve's own decay. The capped rule is proposed as
+  ADR-0330 Amendment 4, with its definitions, the outcome table for both periods and what it costs.
+- **Independent check** (Sonnet, fresh, synthetic chains only, two rounds). The two quadratics, the limits and
+  exact repricing hold. Defects found: the high-side knot (fixed), the unbounded price-only tail (the cap), and
+  three small ones in `evaluate.py` (a units check that did not stop the run, now does; rows without a completed
+  curve not broken out by year, now are, and there are none). On 4,077 noisy chains the capped rule's largest
+  quantile is 0.68 in log return and it is never worse than today's curve by more than 0.004. Residual risk it
+  names: a chain whose end strike sits next to the forward, and truly fat tails, where the cap gives up most of
+  the price rule's gain.
+- **What the completion does not do.** It explains about 2 points of the 7% edge the 21-input model had over
+  the raw curve below 80% coverage, so the models add more than tail completion there. On curves covering 95% or
+  more it changes almost nothing.
+- **Waiting on the owner.** Approval of Amendment 4. Then: test-first pack code and two review lenses, a fourth
+  panel, the data review and the fill report again, and only then the zoo rerun, side by side.
