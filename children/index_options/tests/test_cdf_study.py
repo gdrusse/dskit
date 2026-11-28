@@ -1371,6 +1371,35 @@ def test_proxy_option_a_quote_without_a_finite_bid_or_ask_never_enters_the_curve
         assert out.rn_proxy_eligible.iloc[0] == 0 and out.rn_proxy_reason.iloc[0] == "insufficient_strikes"
 
 
+_TAIL_COMPLETED = "dskit.pipeline.libs.predictive_cdf:TailCompletedOptionPriceCDF"
+
+
+def test_proxy_option_tail_completed_estimator_changes_only_the_levels_beyond_the_knots():
+    chain, meta = _proxy_option_chain(), _proxy_option_meta()
+    inner = _proxy_option_builder(proxy_estimator=_INNER_BLOCK, proxy_diagnostics=True).transform(chain, meta)
+    tails = _proxy_option_builder(proxy_estimator=_TAIL_COMPLETED, proxy_diagnostics=True).transform(chain, meta)
+    assert list(tails.columns) == list(inner.columns)
+    assert tails.rn_proxy_eligible.iloc[0] == inner.rn_proxy_eligible.iloc[0] == 1
+    assert tails.rn_interior_mass.iloc[0] == inner.rn_interior_mass.iloc[0]       # still the mass between the knots
+    assert tails.rn_proxy_reason.iloc[0] == "eligible" and tails.rn_strikes_cut.iloc[0] == 0.0
+    plain = [name for name in inner if not name.startswith("rn_q_")]
+    pd.testing.assert_frame_equal(tails[plain], inner[plain])
+    before, after = inner.filter(regex="^rn_q_").to_numpy()[0], tails.filter(regex="^rn_q_").to_numpy()[0]
+    assert _PROXY_CONTRACT["proxy_probabilities"] == [.1, .25, .5, .75, .9] and np.isfinite(after).all()
+    assert (after[1:4] == before[1:4]).all()                                      # inside the knots: bit for bit
+    assert after[0] < before[0] and after[4] > before[4] and (np.diff(after) >= 0).all()   # the outer levels move out
+
+
+def test_proxy_option_tail_completed_estimator_is_its_own_cache_identity(tmp_path):
+    archive, meta = _proxy_option_archive(tmp_path)
+    default, inner = _proxy_option_builder(), _proxy_option_builder(proxy_estimator=_INNER_BLOCK)
+    tails = _proxy_option_builder(proxy_estimator=_TAIL_COMPLETED)
+    assert tails._proxy_options() != default._proxy_options() and tails._proxy_options() != inner._proxy_options()
+    identities = {name: _proxy_option_identity(builder, tmp_path, archive, meta, name)
+                  for name, builder in (("default", default), ("inner", inner), ("tails", tails))}
+    assert len(set(identities.values())) == 3
+
+
 def _proxy_option_archive(tmp_path):
     archive = tmp_path/"archive"
     (archive/"spy").mkdir(parents=True)

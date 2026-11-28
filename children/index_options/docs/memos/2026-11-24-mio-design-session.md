@@ -2353,3 +2353,28 @@ feels like we need to create a dummy goalpost"; and on the three wording edits t
   more it changes almost nothing.
 - **Waiting on the owner.** Approval of Amendment 4. Then: test-first pack code and two review lenses, a fourth
   panel, the data review and the fill report again, and only then the zoo rerun, side by side.
+
+## 28 November: Amendment 4, implementation record
+
+Scope, per `docs/skills/implementation-workflow.md`.
+
+- **Contract.** ADR-0330 Amendment 4, approved by the owner on 2026-11-28 ("Yes, don't wrap but keep working on
+  these items"), with the gate the owner added: no zoo run until no data issue is left open.
+- **Base.** `851ef48c` on `worktree-mio-copula-20261126` (origin/main `13068c94` touches none of these files).
+- **Bounded result.** A fourth panel of the same 35 names whose curve quantiles are completed beyond the last
+  usable strike, built from the locked code, accepted, reviewed again column by column and audited
+  independently.
+- **Allowed paths.** `dskit/pipeline/libs/predictive_cdf.py` (one hook in `OptionPriceCDF.estimate`, one new
+  subclass of `InnerBlockOptionPriceCDF`) and `tests/pipeline_libs/test_predictive_cdf.py`; one new panel
+  document under `children/index_options/configs/` with its pin in `tests/test_panel_source_rule_fixes.py`, its
+  line in `tests/test_configs.py` and in the child's layout note; this memo, the decision log and the journal.
+- **Non-goals.** No change to `curve_limits`, `rn_interior_mass`, the scoring's own tail, the builder or the
+  panel class. No new panel columns. No fit before the gate.
+- **Exit.** The acceptance of Amendment 4; two independent review lenses with zero unresolved Critical or Major;
+  the fourth panel's quantiles equal to the study's capped build on every forecast and every other column equal
+  to the third panel's; the data review, the fill report and an independent audit with no open data issue.
+- **Risk class.** Not high-risk by the workflow's test (an optional subclass selected by a document; with the
+  hook not overridden every existing build keeps its bytes), but it changes model inputs once selected, so the
+  design was challenged before code: the independent check of 28 November (two rounds) stands as Phase 0.
+- **Locked rows cited.** A0002, A0005, A0007, A0008, A0009, A0010: none is changed.
+

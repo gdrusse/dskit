@@ -11,6 +11,7 @@ from functools import lru_cache
 import hashlib
 import importlib
 import json
+import math
 from pathlib import Path
 import time
 import warnings
@@ -34,7 +35,8 @@ __all__ = ["MixtureCurve", "GridCurve", "CalibratedCurve", "ConvexCurve",
            "DecisionWeightedMixtureMLPCDF", "DecisionWeightedMonotoneCDF",
            "ChronologicalCDFStudy", "CDFHyperparameterStudy", "CDFThresholdAudit",
            "DiscreteCDFGrid", "MeanPreservingCDFGrid", "TorchCDF", "BoostedTorchCDF", "DecisionRegionScores",
-           "OptionPriceCDF", "InnerBlockOptionPriceCDF", "ExpiryCloseLabels", "OptionCDFPanel", "NominalStrikeMasses",
+           "OptionPriceCDF", "InnerBlockOptionPriceCDF", "TailCompletedOptionPriceCDF", "ExpiryCloseLabels",
+           "OptionCDFPanel", "NominalStrikeMasses",
            "MixtureLossSpec", "mixture_family", "MIXTURE_FAMILY_KINDS",
            "mlp_stack", "MLP_ACTIVATIONS", "mixture_parts", "CurveMoments",
            "AUTO_DEVICE", "DEVICE_KINDS", "resolve_device"]
@@ -8301,6 +8303,38 @@ class OptionPriceCDF:
         """
         return strike, price, {}
 
+    def _complete_tails(self, p, values, spot, low, high):
+        """Turn the curve's knots into the exported quantiles and the tails' completion (ADR-0330 Amendment 4).
+
+        The hook ``estimate`` calls once, where it reads its quantiles off the
+        knots. This base reads them by linear interpolation, so the curve ends
+        at its outermost informative strikes and the option struck there is
+        priced at zero. A subclass overrides it to place the probability beyond
+        those strikes; it never recomputes the knots or the end options.
+
+        Parameters
+        ----------
+        p, values : numpy.ndarray
+            The knots after the estimator's own de-duplication of flat
+            stretches: increasing probabilities from 0 to 1 and their log
+            returns. The first and last knots sit at the two end strikes.
+        spot : float
+            The spot ``values`` are log returns from.
+        low, high : tuple
+            ``(strike, price)`` of the end strike on each side and the price of
+            the out-of-the-money option struck there (the put on the low side,
+            the call on the high side), on the estimator's undiscounted basis.
+
+        Returns
+        -------
+        tuple
+            ``(quantiles, completion, diagnostics)``: the quantiles at
+            ``proxy_probabilities``, the ``tail_completion`` name, and a dict of
+            extra keys merged into the final result of ``estimate`` (empty here).
+        """
+        import numpy as np
+        return np.interp(self.proxy_probabilities, p, values), "finite_support_endpoint_completion", {}
+
     def estimate(self, rows, spot, growth=1.0):
         """Recover a proxy using consistently undiscounted option prices.
 
@@ -8405,7 +8439,9 @@ class OptionPriceCDF:
         p, values = p[keep], values[keep]
         if p[-1] < 1:
             p, values = np.r_[p, 1.], np.r_[values, np.log(strike[-1]/spot)]
-        quantiles = np.interp(self.proxy_probabilities, p, values)
+        quantiles, completion, tails = self._complete_tails(
+            p, values, spot, (float(strike[first]), float(price[first]-forward+strike[first])),
+            (float(strike[last+1]), float(price[last+1])))
         projected = price[0]+np.r_[0., np.cumsum(slope*np.diff(strike))]
         distance = float(np.sqrt(np.mean((projected-price)**2))/spot)
         if (not np.isfinite([distance, dispersion, forward/spot]).all()
@@ -8425,7 +8461,7 @@ class OptionPriceCDF:
                 "raw_projected_probabilities": (1+slope).tolist(),
                 "raw_midpoint_log_returns": np.log(
                     (strike[:-1]/2+strike[1:]/2)/spot).tolist(),
-                "tail_completion": "finite_support_endpoint_completion", **diagnostics}
+                "tail_completion": completion, **diagnostics, **tails}
 
 
 class InnerBlockOptionPriceCDF(OptionPriceCDF):
@@ -8468,6 +8504,142 @@ class InnerBlockOptionPriceCDF(OptionPriceCDF):
         while high < len(strike)-1 and not wide[high]:
             high += 1
         return strike[low:high+1], price[low:high+1], {"strikes_cut": low+len(strike)-1-high}
+
+
+class _TailSide:
+    """One side of a tail-completed curve (ADR-0330 Amendment 4): the part beyond its interior knot.
+
+    The curve runs straight, in log price against probability, from the end strike (probability ``probability``
+    beyond it) to the interior knot (``mass`` beyond it), and beyond the end strike the log return falls off
+    exponentially with ``scale``. A side left as the base made it has ``mass`` 0, so no level reaches it.
+
+    Parameters
+    ----------
+    low : bool
+        True for the low side, False for the high side.
+    mass : float
+        The tail probability beyond the interior knot on this side.
+    probability : float
+        The tail probability beyond the end strike.
+    knot, inner : float
+        The log returns of the end strike and of the interior knot.
+    scale : float or None
+        The log-return scale of the exponential tail; ``None`` for a side left alone.
+    rule : str
+        ``"price"``, ``"interior"`` or ``"none"``: which scale set it.
+    """
+
+    def __init__(self, low, mass, probability, knot, inner, scale, rule):
+        self.low, self.mass, self.probability = low, mass, probability
+        self.knot, self.inner, self.scale, self.rule = knot, inner, scale, rule
+        self.direction = 1. if low else -1.           # log(tail / probability) < 0 in the tail: outward
+
+    @classmethod
+    def absent(cls, low):
+        """Return the side that leaves the base curve as it is."""
+        return cls(low, 0., 0., 0., 0., None, "none")
+
+    @classmethod
+    def completed(cls, low, mass, knot, inner, scale, rule):
+        """Return a completed side: the density has no jump at the end strike, so ``a = c s / (L + s)``."""
+        return cls(low, mass, mass*scale/(abs(inner-knot)+scale), knot, inner, scale, rule)
+
+    def apply(self, levels, quantiles):
+        """Overwrite, in place, ``quantiles`` at the levels whose tail probability on this side is below ``mass``."""
+        import numpy as np
+        beyond = levels if self.low else 1-levels
+        reached = beyond < self.mass
+        if not reached.any():
+            return
+        tail = beyond[reached]
+        straight = self.knot+(self.inner-self.knot)*(tail-self.probability)/(self.mass-self.probability)
+        exponential = self.knot+self.direction*self.scale*np.log(tail/self.probability)
+        quantiles[reached] = np.where(tail < self.probability, exponential, straight)
+
+    def diagnostics(self):
+        """Return the probability beyond the end strike, the scale and the rule that set it."""
+        return {"probability": float(self.probability), "scale": self.scale, "rule": self.rule}
+
+
+class TailCompletedOptionPriceCDF(InnerBlockOptionPriceCDF):
+    """Option-price CDF proxy whose two tails continue beyond the last usable strike (ADR-0330 Amendment 4).
+
+    Same parameters and result as ``InnerBlockOptionPriceCDF``, plus a ``tails``
+    entry. The base curve ends at its outermost informative strikes and prices
+    the option struck there at zero. Here, on each side, with ``K`` the end
+    strike, ``c`` the probability beyond the interior knot, ``L`` the log-return
+    distance from the end knot to the interior knot and ``V`` the price of the
+    out-of-the-money option struck at ``K``:
+
+    - the tail beyond ``K`` falls off exponentially in log return with scale
+      ``s = min(s_V, s_int)``: ``s_V`` reprices that option exactly with no jump
+      in density at ``K`` (infinite where no tail can), and ``s_int`` is the
+      log-return distance over which the curve itself multiplies its tail
+      probability by ``e``, measured inward from the interior knot;
+    - the probability beyond ``K`` is ``a = c s / (L + s)``, so the density has
+      no jump at ``K``, and the curve runs straight in log price against
+      probability from the end knot (at ``a``) to the interior knot (at ``c``).
+
+    A side is left as the base made it when ``V <= 0``, when ``c >= 1/2`` or
+    when ``s`` is not a positive finite number. A level whose tail probability
+    is at least ``c`` keeps the base value. A completed curve that is not
+    finite or not nondecreasing gives NaN quantiles, which the estimate refuses.
+
+    Examples
+    --------
+    ::
+
+        proxy = TailCompletedOptionPriceCDF([.1, .5, .9], 3, 3, .08, .12)
+        out = proxy.estimate(rows, spot)
+        # -> out["tails"]["low"] == {"probability": ..., "scale": ..., "rule": "price"}
+    """
+
+    @staticmethod
+    def _price_scale(mass, length, strike, price, low):
+        """Return the scale whose tail reprices the end option with no jump in density, or infinity if none does."""
+        if low and price >= mass*strike:                       # the no-arbitrage bound of a put
+            return math.inf
+        lead, constant = strike/price, mass/length
+        middle = 1/length+(-1. if low else 1.)
+        root = math.sqrt(middle*middle+4*lead*constant)
+        # the positive root of ``lead a^2 + middle a - constant``, written so that neither sign cancels
+        probability = 2*constant/(middle+root) if middle >= 0 else (root-middle)/(2*lead)
+        return probability*length/(mass-probability) if 0 < probability < mass else math.inf
+
+    @staticmethod
+    def _interior_scale(p, values, mass, low):
+        """Return the log-return distance over which the curve multiplies its tail probability by e, inward."""
+        import numpy as np
+        target = min(math.e*mass, .5)
+        at, inward = (mass, target) if low else (1-mass, 1-target)
+        return float(abs(np.interp(inward, p, values)-np.interp(at, p, values))/math.log(target/mass))
+
+    def _tail_side(self, p, values, end, low):
+        """Return the ``_TailSide`` of one side from the knots and the price of its end option."""
+        strike, price = end
+        mass = float(p[1] if low else 1-p[-2])
+        knot, inner = (float(values[0]), float(values[1])) if low else (float(values[-1]), float(values[-2]))
+        length = abs(inner-knot)
+        if not (price > 0 and 0 < mass < .5 and length > 0):
+            return _TailSide.absent(low)
+        inward = self._interior_scale(p, values, mass, low)
+        outward = self._price_scale(mass, length, strike, price, low)
+        if not (math.isfinite(inward) and 0 < min(outward, inward)):
+            return _TailSide.absent(low)
+        return _TailSide.completed(low, mass, knot, inner, min(outward, inward),
+                                   "price" if outward < inward else "interior")
+
+    def _complete_tails(self, p, values, spot, low, high):
+        """Return the base quantiles with each side's levels beyond its interior knot moved onto its completed tail."""
+        import numpy as np
+        quantiles = super()._complete_tails(p, values, spot, low, high)[0]
+        sides = {"low": self._tail_side(p, values, low, True), "high": self._tail_side(p, values, high, False)}
+        for side in sides.values():
+            side.apply(self.proxy_probabilities, quantiles)
+        if not np.isfinite(quantiles).all() or (np.diff(quantiles) < 0).any():
+            quantiles = np.full_like(quantiles, np.nan)         # the estimate's own refusal rejects it
+        return (quantiles, "end_option_capped_exponential_tails",
+                {"tails": {name: side.diagnostics() for name, side in sides.items()}})
 
 
 class ExpiryCloseLabels(Node):

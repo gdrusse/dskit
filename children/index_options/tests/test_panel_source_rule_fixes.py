@@ -11,6 +11,9 @@ The third panel's documents (ADR-0330 Amendments 2 and 3) are pinned the same wa
 ``run-theta-exact-expiry-tables-corrections.json`` is ``run-theta-exact-expiry-tables.json`` plus four
 surface options; ``run-stock-volume-pre2024.json`` is ``run-universe-liquidity-20261008.json`` cut to the
 panel's stocks with every reader bounded before 2024.
+
+The fourth panel's document (ADR-0330 Amendment 4) is ``panel-source-corrections.json`` with the one key
+``data.raw_chain.proxy_estimator`` changed; it is pinned to it by test, and so is every other difference.
 """
 import copy
 import json
@@ -25,6 +28,8 @@ FIELDS = ("bid_size", "ask_size", "implied_volatility")
 ESTIMATOR = "dskit.pipeline.libs.predictive_cdf:InnerBlockOptionPriceCDF"
 OPTIONS = ("proxy_quote_fields", "proxy_estimator")
 CORRECTED = "panel-source-corrections.json"
+TAILS = "panel-source-tails.json"
+TAIL_ESTIMATOR = "dskit.pipeline.libs.predictive_cdf:TailCompletedOptionPriceCDF"
 TABLES, TABLES_CORRECTED = "run-theta-exact-expiry-tables.json", "run-theta-exact-expiry-tables-corrections.json"
 LIQUIDITY, VOLUME = "run-universe-liquidity-20261008.json", "run-stock-volume-pre2024.json"
 VOLUME_SOURCE = "stock-volume-pre2024-20261128"
@@ -177,3 +182,29 @@ def test_the_panel_reads_the_stream_the_stock_volume_document_writes_under_its_o
         assert table["source"] == run["name"] and table["stream"] == stream == Path(write["path"]).stem
         assert set(table["columns"].values()) == set(table["columns"]) == set(fields.values())
     assert VOLUME_SOURCE in _json(CORRECTED)["data"]["notes"]
+
+
+# -- ADR-0330 Amendment 4: the fourth panel's document -------------------------------------------
+
+def test_the_tails_document_is_the_corrections_document_with_only_the_estimator_changed():
+    new, old = _json(TAILS), _json(CORRECTED)
+    assert old["data"]["raw_chain"]["proxy_estimator"] == ESTIMATOR
+    assert new["data"]["raw_chain"].pop("proxy_estimator") == TAIL_ESTIMATOR
+    old["data"]["raw_chain"].pop("proxy_estimator")
+    assert _without(new) == _without(old)                                    # any other difference, in any key, fails
+
+
+def test_the_tails_notes_extend_the_corrections_notes_with_one_sentence_naming_the_class():
+    new, old = _json(TAILS), _json(CORRECTED)
+    assert new["notes"].startswith(old["notes"]) and new["data"]["notes"].startswith(old["data"]["notes"])
+    for added in (new["notes"][len(old["notes"]):], new["data"]["notes"][len(old["data"]["notes"]):]):
+        assert added.strip().count(". ") == 0 and added.strip().endswith(".")      # one sentence
+        assert "Amendment 4" in added and "TailCompletedOptionPriceCDF" in added and CORRECTED in added
+
+
+def test_the_tails_raw_chain_block_builds_with_the_tail_completed_estimator_and_the_rest_as_before():
+    new = RawChainFeatureBuilder(**_json(TAILS)["data"]["raw_chain"])
+    old = RawChainFeatureBuilder(**_json(CORRECTED)["data"]["raw_chain"])
+    assert new.proxy_estimator == TAIL_ESTIMATOR and old.proxy_estimator == ESTIMATOR
+    assert {**new._proxy_options(), "estimator": ESTIMATOR} == old._proxy_options()
+    assert new._proxy_class.__name__ == "TailCompletedOptionPriceCDF"
