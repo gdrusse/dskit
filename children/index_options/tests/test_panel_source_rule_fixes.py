@@ -208,3 +208,28 @@ def test_the_tails_raw_chain_block_builds_with_the_tail_completed_estimator_and_
     assert new.proxy_estimator == TAIL_ESTIMATOR and old.proxy_estimator == ESTIMATOR
     assert {**new._proxy_options(), "estimator": ESTIMATOR} == old._proxy_options()
     assert new._proxy_class.__name__ == "TailCompletedOptionPriceCDF"
+
+
+# -- ADR-0330 Amendment 5: quote quality and median-based tail cap -------------------------------
+
+def test_quote_quality_document_changes_only_the_three_approved_curve_options():
+    path = CONFIGS / "panel-source-quote-quality.json"
+    assert path.exists(), "the approved quote-quality panel document is missing"
+    new, old = _json(path.name), _json(TAILS)
+    stripped = _without(new)
+    options = stripped["data"]["raw_chain"]
+    assert options.pop("max_proxy_relative_spread") == 1.0
+    assert options["min_wing_nodes"] == 3
+    assert options["proxy_estimator"] == "dskit.pipeline.libs.predictive_cdf:MedianTailCompletedOptionPriceCDF"
+    options["min_wing_nodes"] = old["data"]["raw_chain"]["min_wing_nodes"]
+    options["proxy_estimator"] = old["data"]["raw_chain"]["proxy_estimator"]
+    assert stripped == _without(old)
+
+
+def test_quote_quality_document_constructs_the_declared_builder():
+    path = CONFIGS / "panel-source-quote-quality.json"
+    assert path.exists(), "the approved quote-quality panel document is missing"
+    builder = RawChainFeatureBuilder(**_json(path.name)["data"]["raw_chain"])
+    assert builder.max_proxy_relative_spread == 1.0
+    assert builder.min_wing_nodes == 3
+    assert builder.proxy_estimator.endswith(":MedianTailCompletedOptionPriceCDF")

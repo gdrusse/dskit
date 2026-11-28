@@ -38125,3 +38125,12 @@ The price alone fits the quotes best and cannot be used: with no cap a 1% point 
 **Acceptance.** Tests first. Without the new parameter and with the fourth panel's estimator, the builder and a panel build give today's bytes. The limit: a quote above it stays out of the curve and stays in the nodes, flows and spread inputs; a quote exactly at it enters; a declared limit changes the cache identity and the recorded options. The subclass: only `s_int` differs from Amendment 4, checked on a chain with a step next to the end knot. The fifth panel's quantiles equal the study's build (`s100n3`, `median`) on every forecast, and every column outside the curve equals the fourth panel's. The stock list is the owner's rule recounted, reported, and changed only by a logged owner decision. The data review, the fill report and both independent audits are repeated on it. Two independent review lenses, zero unresolved Critical or Major.
 
 **Status, 2026-11-28.** Asked to approve Decisions 1 to 3 (the proposed limit, a limit of 1.5, or the panel as it is), the owner answered "Explain first". Not approved; no code and no rebuild.
+
+**Approval update, 2026-11-28 (after the status above).** The owner instructed Claude:
+"if this fixes any silent imputation, data quality issues, and would make the results legit, implement that now
+and build with skeptic review"; then restricted the zoo to through 2019, following the existing warmup and
+selection windows. The owner subsequently asked Codex to finish the session. Decisions 1–3 are authorized;
+apply the existing coverage rule to exclude HUM and VRTX and the explicit GOOGL-only decision to exclude GOOG.
+This authorizes the fifth panel and focused correction/review work. Any model comparison is development-only;
+the 2020–2023 validation and 2024+ sealed windows remain outside this continuation's run scope. The owner-only
+Path is unchanged. No production trading or deployment is authorized.

@@ -2468,3 +2468,32 @@ outputs: the session scratchpad, `audit-labels/` and `audit-inputs/` (not durabl
   the 10% rule, or a limit of 1.5 keeps them with weaker curves). The relative-spread input stays unless the owner
   says otherwise. Nothing is rebuilt and no code is written until then.
 
+
+## 28 November: Codex continuation after Claude's usage limit
+
+- **Authority.** The owner's messages after ff60c753 approve Amendment 5 implementation and skeptic review,
+  followed by a zoo ending in 2019 under the established warmup assumptions. Current request: finish Claude's
+  work and explain the delay. The earlier "not approved" status is superseded for the stated corrections.
+- **Base and isolation.** ff60c753; branch codex/claude-data-finish-20261128 in
+  /home/russell/wt/codex-claude-data-finish-20261128. Claude's checkout remains unchanged.
+- **Bounded acceptance.** Curve-only quote cap, separate median-tail estimator, unchanged legacy defaults;
+  fifth-panel curve matches the prior s100n3/median study, other shared columns match panel four; coverage,
+  complete-input and timing checks; two independent final reviews with no unresolved Critical/Major.
+- **Scope.** Existing builder/estimator seams and their tests, one derived panel configuration and its pins,
+  this decision record, and cataloged build/run artifacts. No new architecture, holdout access or Path edits.
+- **Run bound.** Model work ends before 2020-01-01, including label settlement. Reuse the established earlier
+  training windows. Do not represent a 2019 development comparison as untouched validation or promotion.
+- **Cause of delay.** The preceding session repeatedly rebuilt and audited the panel after discovering
+  quote/tail construction defects. Its earlier 99-candidate zoo ran sequentially (9.5 hours elapsed);
+  the latest requested correction did not start because Claude reached its five-hour usage limit.
+
+- **Windows recovered.** The original 2019 HPO file is
+  /home/russell/wt/theta-2019-gate-20261026/children/index_options/configs/theta-broad-2019-20261027/fold-2019-chronological.jsonl:
+  fold 1 trains 2017–2018 and observes January–June 2019 as warmup; fold 2 expands through June 2019 and
+  scores July–December 2019. The owner recalled selecting on 2019; this continuation preserves those dates,
+  reports warmup separately, and limits selection to the second fold as development evidence.
+- **Focused config validation.** New document tests: RED 2 expected missing-document assertions, GREEN
+  18 passed. Config file: 650 passed after setting absolute PYTHONPATH for subprocesses; the sole manifest
+  inventory failure reproduces unchanged on ff60c753 (existing unlisted files). No manifest gate weakened.
+- **Sweep.** The repository sweep inventoried 42 refs and 96 worktrees without an equivalent option/config;
+  its final mention scan hit its existing 0.05-second timeout. Focused current-tree searches supplement it.

@@ -35,7 +35,7 @@ __all__ = ["MixtureCurve", "GridCurve", "CalibratedCurve", "ConvexCurve",
            "DecisionWeightedMixtureMLPCDF", "DecisionWeightedMonotoneCDF",
            "ChronologicalCDFStudy", "CDFHyperparameterStudy", "CDFThresholdAudit",
            "DiscreteCDFGrid", "MeanPreservingCDFGrid", "TorchCDF", "BoostedTorchCDF", "DecisionRegionScores",
-           "OptionPriceCDF", "InnerBlockOptionPriceCDF", "TailCompletedOptionPriceCDF", "ExpiryCloseLabels",
+           "OptionPriceCDF", "InnerBlockOptionPriceCDF", "TailCompletedOptionPriceCDF", "MedianTailCompletedOptionPriceCDF", "ExpiryCloseLabels",
            "OptionCDFPanel", "NominalStrikeMasses",
            "MixtureLossSpec", "mixture_family", "MIXTURE_FAMILY_KINDS",
            "mlp_stack", "MLP_ACTIVATIONS", "mixture_parts", "CurveMoments",
@@ -8640,6 +8640,42 @@ class TailCompletedOptionPriceCDF(InnerBlockOptionPriceCDF):
             quantiles = np.full_like(quantiles, np.nan)         # the estimate's own refusal rejects it
         return (quantiles, "end_option_capped_exponential_tails",
                 {"tails": {name: side.diagnostics() for name, side in sides.items()}})
+
+
+class MedianTailCompletedOptionPriceCDF(TailCompletedOptionPriceCDF):
+    """Complete option-price tails using median-to-knot decay as the cap.
+
+    The tail construction and price scale are those of
+    ``TailCompletedOptionPriceCDF``. Only the interior scale changes: the
+    log-return distance from the median to the end interior knot, divided
+    by ``log(0.5 / c)`` for tail probability ``c``. This measures decay over
+    the whole distance to the median instead of a single end interval.
+
+    Parameters
+    ----------
+    probabilities : sequence
+        Quantiles to evaluate, strictly increasing inside (0, 1).
+    min_forward_pairs, min_wing_nodes : int
+        Minimum positive parity pairs and strikes on each forward wing.
+    max_inner_gap, max_outer_gap : float
+        Maximum gaps in log strike divided by parity forward.
+    max_projection_distance, max_forward_dispersion : float or None
+        Optional guards in spot-normalized price units.
+
+    Examples
+    --------
+    ::
+
+        proxy = MedianTailCompletedOptionPriceCDF([.1, .5, .9], 3, 3, .08, .12)
+        out = proxy.estimate(rows, spot)
+    """
+
+    @staticmethod
+    def _interior_scale(p, values, mass, low):
+        """Return the exponential decay scale from the median to the end interior knot."""
+        import numpy as np
+        at = mass if low else 1-mass
+        return float(abs(np.interp(.5, p, values)-np.interp(at, p, values))/math.log(.5/mass))
 
 
 class ExpiryCloseLabels(Node):

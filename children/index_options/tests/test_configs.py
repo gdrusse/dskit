@@ -741,6 +741,7 @@ def test_exact_manifest_and_agent_parity(child_root):
         # ADR-0330 Amendment 4: the fourth panel's document, the corrections document with the tail-completed
         # estimator (pinned to it by tests/test_panel_source_rule_fixes.py).
         "configs/panel-source-tails.json",
+        "configs/panel-source-quote-quality.json",
         # ADR-0330 Decision D: the input fill report on the third panel, one document per quote year, as they ran.
         "configs/input-fill-report-corrections-20261128/fill-report-2017.json",
         "configs/input-fill-report-corrections-20261128/fill-report-2018.json",
