@@ -2462,7 +2462,9 @@ outputs: the session scratchpad, `audit-labels/` and `audit-inputs/` (not durabl
   per wing and today's cap, removes a third to a half of the artifacts and 15 stocks; the later passes found the
   cap and the strike count. The rebuilt current curve equals the panel on 3,000 of 3,000 sampled forecasts. The
   numbers are in Amendment 5.
-- **Open with the owner.** Amendment 5 (Decisions 1 to 3); the stock list it implies (HUM and VRTX leave under the
-  10% rule, or a limit of 1.5 keeps all 35 with weaker curves); GOOG and GOOGL; the relative-spread input.
-  Nothing is rebuilt and no code is written until then.
+- **Owner's answers, 2026-11-28.** Alphabet: "GOOGL only"; GOOG leaves the list at the next panel build.
+  Amendment 5, Decisions 1 to 3: "Explain first"; not approved.
+- **Open with the owner.** Amendment 5 (Decisions 1 to 3) and the stock list it implies (HUM and VRTX leave under
+  the 10% rule, or a limit of 1.5 keeps them with weaker curves). The relative-spread input stays unless the owner
+  says otherwise. Nothing is rebuilt and no code is written until then.
 
