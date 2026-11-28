@@ -2497,3 +2497,69 @@ outputs: the session scratchpad, `audit-labels/` and `audit-inputs/` (not durabl
   inventory failure reproduces unchanged on ff60c753 (existing unlisted files). No manifest gate weakened.
 - **Sweep.** The repository sweep inventoried 42 refs and 96 worktrees without an equivalent option/config;
   its final mention scan hit its existing 0.05-second timeout. Focused current-tree searches supplement it.
+
+### Continuation results before model fitting
+
+- **Repository candidate locked:** 1d52b7ba. Fresh correctness and integration reviewers both returned zero
+  Critical/Major/Minor/Nit. Reports: fifth-panel asset/review-correctness.txt and review-integration.txt, including
+  exact reviewed blob IDs. 812 estimator tests, 129 builder checks and 18 config checks pass. No full suite.
+- **Fifth panel:** /home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet,
+  342,815 rows, 32 symbols, 235 columns; SHA256
+  3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b. Original35 coverage recount removes HUM/VRTX;
+  explicit owner decision removes GOOG. Smallest kept stock-year coverage in 2017–2019:93.8789%.
+- **Acceptance:** all440,212 raw curve records exactly reproduce the approved s100n3/median study. Every shared
+  noncurve raw/panel column equals the fourth panel. Labels, rows and reference scales unchanged on kept names.
+  Both independent data audits pass: all342,815 labels recomputed from source prices with zero differences;
+  separate281-check input audit reconstructs every model band, compares every noncurve input and verifies curves.
+- **Fill report:** shipped parquet-rows/family-availability pipeline repeated for all2017–2023 years.
+  334,769 rows have a curve. Every family (21/62/63/72/85 inputs) agrees with the independent acceptance counts;
+  no stock-year fails the established2017–2019 coverage gate. Five onboarding snapshots verify without problems.
+- **Model preflight:**27 generated fit documents and11 method feature sets pass. Exact2019H1 warmup/H2 scored
+  folds; both quote and settlement upper bounds2020-01-01. No missing/infinite input in selected fit, monitor or
+  validation rows. Independent recomputation agrees with every band count. Latest selected quote2019-12-19,
+  settlement2019-12-27.
+- **Placement authority:** owner explicitly approved one-run D output exception after C capacity failed the
+  complete output estimate. Registered output asset index_options:runs:zoo-development-2019-outputs:v20261128
+  under the existing D-backed WSL volume, up to32GiB; canonical inputs remain in place. Mount verification and
+ 32GiB admission probe pass. Every actual writer retains its own disk/RAM guard; no cleanup or job interruption.
+- **Run adapter review:** candidate 2 fixes RI-1 by restricting to exact scored identities before finite-input
+  checks; selected missing, nonfinite or duplicate rows still refuse. Sixteen focused tests pass. Fresh independent
+  correctness and integration reviews both report zero findings, pinning all 21 adapter files. Reports are
+  review-run-correctness-candidate2.txt and review-run-integration-candidate2.txt in the run-control asset.
+- **Execution gate opened 2026-11-28 21:46 UTC:** gate.json records exact panel/code/settings identities and
+  hashes of the panel, input, fill, preflight and review evidence. Guarded pilot fit-fl21, fit-wide-mlp64 and
+  score-fl21 launched; their outputs are reused by the full dependency plan. Results remain pending.
+
+- **Historical selection distinction:** A0008 explicitly says the family was chosen by the full-span 2020–2023
+  zoo, then tuned on 2019 with 135 Bayesian trials plus the 15-cell follow-up; it supersedes A0004's screen rung.
+  Historical HPO pooled folds 1 and 2 (all 2019). The present H2 ranking is a bounded corrected-input development
+  comparison with H1 diagnostics, not a reproduction of that pooled HPO and not a replacement of the locked
+  five-seed recipe. locked-s11 is its one-seed analogue, not the exact five-seed incumbent. No locked Path changes.
+
+- **Pilot/runtime evidence:** fit-fl21 and fit-wide-mlp64 complete in 28.83/29.50 seconds; score-fl21 in
+  3m11.64s (194,979 scored rows including fit bands), peak RSS 3,417,536 KiB. Four main units completed.
+  One attempted locked-s11 fit hit a wrongly low inherited cap: its prior receipt measured resumed/cache work.
+  No failed output accepted. New-start HALT preserved active/completed work; candidate3 fixes whole-run RAM/cap
+  floors and rejects failed/incomplete prior receipts. HALT is now checked before every guard attempt.
+  Twenty-eight focused tests and two independent bounded reviews pass with zero findings; manifest
+  88c3b0279ccb0fae0564bcb6da53115660cb0a309e1d971ad1d358ffa385a802. Gate updated and remaining118 main units
+  resumed at 21:57 UTC, preserving four completed outputs. No model/data/fold recipe changed.
+
+- **Parallelism diagnosis (no runtime change):** current Windows baseline available RAM is about10.5–11GiB.
+  Even accurate accounting requires12.64GiB for two3.6GiB fits and16GiB for two5GiB scorers, including1.2 guard
+  margin and4GiB host reserve. The external systemd service has a different SID from the guard's systemd-run
+  client, so resident accounting is additionally conservative (service RSS is not credited against its held
+  reservation). Changing wrapper order would affect timeout/OOM cleanup and would not make a pair admissible
+  at current baseline; preserve the reviewed wrapper for this run. This is an explicit future improvement,
+  not a reason to lower reserves or interrupt current work. Scoring has no existing within-unit worker knob.
+
+- **Owner correction at22:06 UTC:** free cache or close old processes; use the same previous model-selection
+  and tuning procedure, after data fixes. Known data corrections and acceptance are already complete. The
+  current H1-warmup/H2-only ranking is not the previous pooled-2019 HPO objective. New-start HALT restored;
+  existing score finished, seven completed units retained. No result has promoted/replaced the locked recipe.
+  Clarification pending: exact prior2020–2023 family selection then all2019 tuning versus the earlier2019-only
+  bound. Do not resume dependent model work until resolved.
+- **Authorized memory recovery:** synced and dropped reclaimable WSL filesystem cache, then gracefully closed
+  the confirmed idle, usage-capped Claude process2997456 after saving its pane and checking no children.
+  No dataset/files deleted or active data collectors interrupted. Windows available RAM rose from8.3 to14.7GiB
+  after settling; evidence cache-release-20261128.json in the run-control asset. Policy reserves unchanged.
