@@ -2061,9 +2061,14 @@ re-derived by a second agent (`workflow-result.json`), and a whole-panel recount
   `term_slope_next` needs an expiry beyond 60 days in 99.7% of sampled cases. Of the unusual curves, the 1,784
   wide ones are real pricing; the 111 narrow and 69 shifted ones are mostly artefacts, and a three-part exclusion
   rule would treat 1,588 curves (0.43%) as absent.
-- **A defect in the 21-input set as well.** The trading calendar counts 5 December 2018, when the market was
-  closed, as a session. On 4,180 forecasts quoted 22 October to 4 December 2018 the count of sessions to expiry
-  is one too high and `reference_scale` is overstated by 2.15% in the median (9.54% at most). The zoo ran with it.
+- **The calendar: first recorded here as a defect, corrected the same day.** On 4,235 forecasts quoted 22 October
+  to 4 December 2018 (4,180 with a curve) the planned count of sessions to expiry is one more than the actual
+  count, because the market closed on 5 December 2018; `reference_scale` is then 2.15% larger in the median
+  (9.54% at most). This is the builder's stated convention, not an error (`cdf_study.py`: "Fixed planned
+  convention: regular holidays, never future ad-hoc closures"): the closure was announced on 1 December 2018,
+  so for the 3,815 forecasts quoted before that day the planned count is what could be known. Only the 420
+  quoted on 3 and 4 December could have known. Counting actual sessions would feed the earlier ones a closure
+  nobody knew of. The study's check, and this record at first, missed the code's comment.
 - **A rule slip, told to the owner on 28 November.** Three study scripts and one check read whole row groups of
   the vendor export, which also hold quotes of 2024 and 2025, and filtered by date afterwards. Every study output
   was scanned: no value dated 2024 or later was used, printed or saved. The recount does not read that way.
@@ -2079,6 +2084,11 @@ Nothing here is decided or started.
 3. Which candidate goes forward; whether the 35 names become the locked list (six exceed 10% without a curve in a
    later year); the Path rows that replace A0008, A0009 and A0010.
 4. The fill report of Decision D, still not run.
+
+**Owner choices, 28 November.** Asked as multiple choice after the report. Item 1: the rule fixes with the
+smoothed ratio, and the two volume inputs removed. Item 2: "fix both". The calendar half of item 2 rested on the
+wrong description corrected above and is withdrawn in the proposal. Both choices are written up as ADR-0330
+Amendment 2, proposed, which waits for the owner's approval before any code. Items 3 and 4 stay open.
 
 ### Evidence and reproducibility
 
