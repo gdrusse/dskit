@@ -2378,3 +2378,91 @@ Scope, per `docs/skills/implementation-workflow.md`.
   design was challenged before code: the independent check of 28 November (two rounds) stands as Phase 0.
 - **Locked rows cited.** A0002, A0005, A0007, A0008, A0009, A0010: none is changed.
 
+### Amendment 4: what was built and checked
+
+- **Code.** Candidate `a780a3ee`: the hook `OptionPriceCDF._complete_tails`, the private `_TailSide` and
+  `TailCompletedOptionPriceCDF`; `configs/panel-source-tails.json`. Tests first (the estimator file: 807 pass).
+- **Two review lenses (Sonnet, fresh, independent).** Lens 1: Critical 0, Major 0, Minor 1, Nit 4; 16,000 chains
+  bit-identical to the base with the hook not overridden. Lens 2: Critical 0, Major 0, Minor 5, Nit 3; 87
+  mutants, 71 killed, the 5 real gaps all Minor (a forward different from spot is exercised only by the
+  study-equality test; a low-side plateau; the high-side bound; a non-finite scale). Backlog: those four tests.
+- **Fourth panel.** `/home/russell/data/index_options/derived/full-span-panel-tails/v20261128/` (catalog
+  `index_options:derived:full-span-panel-tails:v20261128`, work root `/mnt/d/full-span-tails-20261128/`), built
+  from `a780a3ee`: `panel/frame.parquet`, 273,536,976 bytes, sha256
+  `126d3cc59e5eda3aeea1c71b9452a93905715e68bcf2ec225242639726ec8f56`. Its tables equal the third panel's in every
+  column.
+- **Acceptance (`build/accept-panel.json`, ACCEPTED).** Quantiles equal the study's capped build on all 440,212
+  keys (largest difference 5.2e-14); no other feature column and no panel column outside the curve differs, the
+  label included; no level inside the interior knots changed; the median changed nowhere; end points only move
+  outward; 364,253 curves (21 cleared before are kept, none newly cleared); the owner's 10% rule holds (lowest
+  PYPL 2017, 90.1%); complete rows 100% (21 inputs), 99.5% to 99.9% (62), 99.4% to 99.9% (63), 95.9% to 96.9%
+  (72), 95.5% to 96.7% (85).
+- **Repeated on it.** The data review (`runs/data-review/v20261128/fourth-panel/`): no duplicate key, no
+  sustained shift in a kept input, no carried value, slice-calibration flags 32 to 7 (all stock-specific); the
+  fill report through the shipped kinds equals the script on every count; both stores verify.
+- **A mistake of mine, found before any run.** The acceptance computed the per-input fill gate on input lists
+  already pruned of the four inputs that failed it on the second panel, so it could not find them again, and
+  the zoo's fit documents, generated from the models' recorded lists, carried them back (64, 65, 75 and 89
+  inputs). The gate now runs on the recorded lists (`runs/zoo-tails/v20261128/candidate-inputs.json`): the same
+  four fail (`chain_log_atm_iv_change_5` 18.4%, `chain_log_skew25_change_5` and
+  `chain_log_curvature25_change_5` 19.0%, `term_slope_next` 16.1%) and stay out; the documents are 21, 62, 63,
+  72 and 85 inputs, each equal to a set the fill report checked.
+- **Pre-flight of the zoo (`runs/zoo-tails/v20261128/preflight.py`; nothing fitted).** On the exact rows each of
+  the 27 fits and the 11 methods with panel features would see: no row dated 2024 or later; training and
+  calibration settle before validation opens in every fold; no missing or infinite input in any band. It found
+  one more fill: ten REGN rows (2022-03-31, 04-01, 04-04, 07-01, 09-02) have no `own_iv`, eight methods on `r1`'s
+  rows use it, and a method fills a missing feature with its training mean. `r1`'s complete-row columns now
+  include the two features its methods use and `wide-mlp64`'s the five its method uses; `r1` loses those ten
+  rows. The Lasso stage must refuse the same way before it runs.
+- **REGN, 2022.** The vendor's export has only monthly expiries for REGN from January to mid-September 2022
+  (three expiries within 60 days each month, against 10 to 12 before and after; 28 Fridays without one). Our
+  tables hold exactly what the vendor has (`checks_l.py`, `fourth-panel/checks-l-regn.json`); whether the
+  exchange listed no weeklies or the vendor lacks them cannot be told from here. REGN has 9,889 rows against
+  about 10,700 for the others; nothing is filled.
+- **The gate is not met.** No zoo unit has started and `gate.json` does not exist: the independent audit found
+  the curve problems below.
+
+## 28 November: independent audits of the fourth panel, and the quote-quality study
+
+Two auditors (Opus, fresh, read-only, no fit, every read bounded before 2024 at the read call). Scripts and
+outputs: the session scratchpad, `audit-labels/` and `audit-inputs/` (not durable; the findings are here).
+
+- **Labels, timing, procedure: clean.** The label was recomputed for all 375,004 rows from the source bars with
+  zero difference; settlement dates, sessions to expiry, lags, realized volatilities, the reference scale and the
+  four stock-volume inputs recompute exactly; folds rebuilt with dskit's own plan purge correctly and no series
+  is on both sides of a fold; nothing dated 2024 or later is in any table. To disclose: (a) REGN above; (b) no
+  label may settle after 2023, so quotes stop on 2023-12-21 and the last quarter of 2023 leans short (December:
+  1,050 rows at 15 days on average, against about 4,500 at 29); (c) the panel's two dividend flags say
+  "dividends known to be zero" on every row because the document names no dividend column, while 19 of the 35
+  stocks pay one and about 20% of rows have an ex-date inside the label window: no model input or label uses
+  the flags (the label is a price return, as the curve is of the price), but any strategy stage that reads them
+  must not until the document names the bars' `dividend_amount`; (d) price levels carry splits made after 2023
+  (NVDA, CMG, AVGO, PANW in 2024), and no input uses a level.
+- **Inputs: the curve has two defects** (verified here from the quotes and by the study below; decision log,
+  ADR-0330 Amendment 5, proposed): wide quotes enter at their midpoint, and the tail's cap is measured inside the
+  last strike gap. The auditor's third point, that the end points depend on the single end quote, is true of any
+  completion and is reported with each candidate.
+- **Inputs: a correction to Amendment 3's acceptance.** "No kept input that jumps at a stock split" was too
+  strong. `chain_log_rel_spread` (wider models only) rises at the splits of GOOG and GOOGL by 0.22 and 0.16 in
+  its 20-session median, the 99th and 98th percentile of all such changes (NVDA 93rd, ISRG and PANW 88th). It is
+  a real change: option prices fall by the split ratio and the price tick does not, so the relative spread
+  widens. My test counted moves above one standard deviation over all inputs together and could not see one
+  input at two dates. Proposed: keep the input and correct the sentence; the owner may drop it instead.
+- **Inputs: Alphabet twice.** GOOG and GOOGL share 10,766 forecast keys with outcomes correlated 0.997. An owner
+  decision (Amendment 5, Decision 5).
+- **Inputs, harmless.** `own_iv` is 100 times the at-the-money volatility of the expiry nearest 30 days. On a
+  split day the archive lists the old contracts with open interest and no quotes; no kept input is affected.
+- **The study** (`/home/russell/data/index_options/runs/quote-quality-study/v20261128/`, catalog
+  `index_options:runs:quote-quality-study:v20261128`; builds under
+  `/mnt/d/full-span-tails-20261128/quote-study/`). `settings.json` records the criteria before the results and
+  each later pass; `quote_study.py` holds the study builder and the two study estimators; `build.py`,
+  `evaluate_builds.py` (`builds-development.json`, `builds-validation-s100n3-median.json`), `sample_tests.py`
+  (`sample-tests.json`, and the first pass kept beside it), `coverage.py`, `extremes.py`, `view_chain.py`. The
+  first pass (`evaluate_rules.py`, `evaluate-development.json`) showed that the limit alone, with five strikes
+  per wing and today's cap, removes a third to a half of the artifacts and 15 stocks; the later passes found the
+  cap and the strike count. The rebuilt current curve equals the panel on 3,000 of 3,000 sampled forecasts. The
+  numbers are in Amendment 5.
+- **Open with the owner.** Amendment 5 (Decisions 1 to 3); the stock list it implies (HUM and VRTX leave under the
+  10% rule, or a limit of 1.5 keeps all 35 with weaker curves); GOOG and GOOGL; the relative-spread input.
+  Nothing is rebuilt and no code is written until then.
+
