@@ -1,4 +1,4 @@
-# Generated from declaration 'tiny' (sha256 baea616bc78d6a1f275d572d64a76bf268ed9d6bfb855fe1119ba2be10d91b70). Do not edit.
+# Generated from declaration 'tiny' (sha256 79a7e314c0f9c841646e857f236734e0ef215fe8faee1d25cd7ff22332191514). Do not edit.
 const STEPS = (
     StepSpec(:observe, "1", "1", EveryCutoff(), External(), (), (:observations,)),
     StepSpec(:preprocess, "2", "2", EveryCutoff(), External(), (), ()),
@@ -14,10 +14,10 @@ const STEPS = (
     StepSpec(:solve, "11", "11", AtSolve(), Local(), (), ()),
 )
 
-step!(::Val{:settle}, view, tick, env) = settle_rows!(view, tick, env)
-step!(::Val{:count}, view, tick, env) = count_rows!(view, tick, env)
-step!(::Val{:map}, view, tick, env) = map_values!(view, tick, env)
-step!(::Val{:admit}, view, tick, env) = admit_rows!(view, tick, env)
+step!(::Val{:settle}, view, tick, env) = DskitChain.settle!(view, tick, env)
+step!(::Val{:count}, view, tick, env) = DskitChain.count!(view, tick, env)
+step!(::Val{:map}, view, tick, env) = DskitChain.remap!(view, tick, env)
+step!(::Val{:admit}, view, tick, env) = DskitChain.admit!(view, tick, env)
 step!(::Val{:centre}, view, tick, env) = centre_cells!(view, tick, env)
 step!(::Val{:copula}, view, tick, env) = copula_fit!(view, tick, env)
 step!(::Val{:scenarios}, view, tick, env) = draw_scenarios!(view, tick, env)

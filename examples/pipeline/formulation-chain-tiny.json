@@ -939,25 +939,25 @@
     {
       "id": "settle_rows",
       "language": "julia",
-      "ref": "settle_rows!",
+      "ref": "DskitChain.settle!",
       "definition": "Settle the forecasts that became usable and append their joint record rows."
     },
     {
       "id": "count_rows",
       "language": "julia",
-      "ref": "count_rows!",
+      "ref": "DskitChain.count!",
       "definition": "Add the settled rows to the counters."
     },
     {
       "id": "map_values",
       "language": "julia",
-      "ref": "map_values!",
+      "ref": "DskitChain.remap!",
       "definition": "Recompute the correction map from the counters."
     },
     {
       "id": "admit_rows",
       "language": "julia",
-      "ref": "admit_rows!",
+      "ref": "DskitChain.admit!",
       "definition": "Admit the forecast rows of the origin to the pending store."
     },
     {
@@ -1070,7 +1070,8 @@
       "id": "observations",
       "writer": "python",
       "keys": [
-        "session"
+        "origin",
+        "cell"
       ],
       "date_fields": [
         "session",
@@ -1083,6 +1084,16 @@
         "known_date"
       ],
       "fields": [
+        {
+          "id": "origin",
+          "type": "int64",
+          "definition": "The origin session index of the forecast this outcome settles."
+        },
+        {
+          "id": "cell",
+          "type": "int64",
+          "definition": "The cell of that forecast."
+        },
         {
           "id": "session",
           "type": "date",

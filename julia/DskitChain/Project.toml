@@ -1,0 +1,28 @@
+name = "DskitChain"
+uuid = "5b7e0f6e-1d6a-4a52-9d5b-0c1f3a8e2c41"
+version = "0.1.0"
+
+[deps]
+Arrow = "69666777-d1a9-59fb-9406-91d4454c9d45"
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+DskitJuMP = "e73123b3-bded-4c06-82dd-4d3ff2c7a6b3"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+JuMP = "4076af6c-e467-56ae-b986-b466b2749572"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
+SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
+
+[sources]
+DskitJuMP = {path = "../DskitJuMP"}
+
+[compat]
+Arrow = "~2.8.1"
+JSON = "~1.13.4"
+JuMP = "~1.32.1"
+SpecialFunctions = "2"
+julia = "1.13"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]

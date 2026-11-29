@@ -991,7 +991,8 @@ class JuliaEmitter(Emitter):
         labels = ", ".join(Naming.string(s["label"]) for s in d.updates)
         ids = ", ".join(f":{s['id']}" for s in d.updates)
         kernel_names = ", ".join(
-            f"({Naming.string(s['id'])}, {Naming.string(self.kernel_ref(s))})" for s in d.updates if s["owner"] != "python")
+            f"({Naming.string(s['id'])}, {self.kernel_home(s)}, {Naming.string(self.kernel_ref(s).rsplit('.', 1)[-1])})"
+            for s in d.updates if s["owner"] != "python")
         programs = "\n".join(
             f"            @test DskitJuMP.param_names({'Declared' + Naming.camel(d.name) + Naming.camel(o['id'])}()) isa Tuple"
             for o in d.objectives)
@@ -1001,18 +1002,14 @@ class JuliaEmitter(Emitter):
             f"        end"
             for s in d.updates for a in s["assign"] if a.get("check") == "elementwise")
         return (
-            "fires(::EveryCutoff, tick) = true\n"
-            "fires(::AtSettlement, tick) = tick.settles\n"
-            "fires(t::AtPeriodStart, tick) = t.period in tick.period_starts\n"
-            "fires(::AtSolve, tick) = tick.solve\n\n"
-            + "\n".join(references) + "\n"
+            "\n".join(references) + "\n"
             "function declared_conformance(run)\n"
             f"    @testset \"declared chain {d.name}\" begin\n"
             f"        @test [s.label for s in STEPS] == [{labels}]\n"
             f"        @test [s.id for s in STEPS] == [{ids}]\n"
-            "        @test [(t, s.id) for (t, tick) in enumerate(run.ticks) for s in STEPS if fires(s.trigger, tick)] == run.log\n"
-            f"        for (step, ref) in ({kernel_names},)\n"
-            "            @test isdefined(run.kernels, Symbol(last(split(ref, \".\"))))\n"
+            "        @test [(t, s.id) for (t, tick) in enumerate(run.ticks) for s in STEPS if s.owner isa Local && DskitChain.fires(s.trigger, tick)] == run.log\n"
+            f"        for (step, home, name) in ({kernel_names},)\n"
+            "            @test isdefined(home, Symbol(name))\n"
             "        end\n"
             f"{cases}\n"
             "        @testset \"programs\" begin\n"
@@ -1020,6 +1017,11 @@ class JuliaEmitter(Emitter):
             "        end\n"
             "    end\n"
             "end\n")
+
+    def kernel_home(self, step):
+        """Return the Julia module expression a step's kernel lives in (`run.kernels` when unqualified)."""
+        ref = self.kernel_ref(step)
+        return ref.rsplit(".", 1)[0] if "." in ref else "run.kernels"
 
     def kernel_ref(self, step):
         """Return the Julia name of the kernel one step runs."""

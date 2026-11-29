@@ -1,4 +1,4 @@
-% Generated from declaration 'tiny' (sha256 baea616bc78d6a1f275d572d64a76bf268ed9d6bfb855fe1119ba2be10d91b70). Do not edit.
+% Generated from declaration 'tiny' (sha256 79a7e314c0f9c841646e857f236734e0ef215fe8faee1d25cd7ff22332191514). Do not edit.
 \paragraph{File \texttt{forecasts}.} One row per origin and cell, written by Python. Keys: \texttt{origin\_date}, \texttt{cell}. Dates that must lie before a run's read bound: \texttt{origin\_date}.
 \begin{description}
 \item[\texttt{origin\_date}] (date) The session at which the forecast was issued.
@@ -14,8 +14,10 @@
 \item[\texttt{level}] (float64) The level of the forecast.
 \item[\texttt{scale}] (float64) The scale of the forecast.
 \end{description}
-\paragraph{File \texttt{observations}.} Sessions, settlements and the earliest usable cutoff d*, written by Python. Keys: \texttt{session}. Dates that must lie before a run's read bound: \texttt{session}, \texttt{settle\_session}, \texttt{known\_date}.
+\paragraph{File \texttt{observations}.} Sessions, settlements and the earliest usable cutoff d*, written by Python. Keys: \texttt{origin}, \texttt{cell}. Dates that must lie before a run's read bound: \texttt{session}, \texttt{settle\_session}, \texttt{known\_date}.
 \begin{description}
+\item[\texttt{origin}] (int64) The origin session index of the forecast this outcome settles.
+\item[\texttt{cell}] (int64) The cell of that forecast.
 \item[\texttt{session}] (date) The session.
 \item[\texttt{settle\_session}] (date) The settlement session.
 \item[\texttt{known\_date}] (date) The earliest cutoff d* at which the outcome is usable.

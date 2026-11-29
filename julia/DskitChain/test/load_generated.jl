@@ -80,33 +80,3 @@ end
     @test DskitJuMP.check_outcome(P.DeclaredTinyEnvelope(), (; min_wealth=100.0), full) === nothing
     @test DskitJuMP.check_outcome(P.DeclaredTinyMean(), (; min_wealth=-5.0), full) === nothing
 end
-
-module Conformance
-using Dates
-using Test
-using DskitJuMP
-using JuMP
-include(joinpath(@__DIR__, "..", "src", "declared.jl"))
-include(joinpath(@__DIR__, "generated", "state.jl"))
-include(joinpath(@__DIR__, "generated", "steps.jl"))
-include(joinpath(@__DIR__, "generated", "boundary.jl"))
-include(joinpath(@__DIR__, "generated", "program.jl"))
-include(joinpath(@__DIR__, "generated", "conformance.jl"))
-
-module Kernels
-for name in (:settle_rows!, :count_rows!, :map_values!, :admit_rows!, :centre_cells!, :copula_fit!,
-             :draw_scenarios!, :size_book!)
-    @eval $name(view, tick, env) = nothing
-end
-end
-
-quarter = (settles=false, period_starts=Set([:quarter]), solve=false)
-solving = (settles=true, period_starts=Set{Symbol}(), solve=true)
-log = vcat([(1, s) for s in (:observe, :preprocess, :refit, :forecast, :map, :admit)],
-           [(2, s) for s in (:observe, :preprocess, :forecast, :settle, :count, :map, :admit,
-                             :centre, :copula, :scenarios, :solve)])
-env = (M_cut=[1, 2], settled_cell=[1, 1, 2], size_J=3, M_next=[4, 0], A_next=[0.0 3.0 0.0; 0.0 0.0 0.0],
-       zeta=2.0, theta=[0.25, 0.5, 0.75])
-cases = Dict(:M => [(env=env, at=(1,), actual=3)], :Gamma => [(env=env, at=(1, 2), actual=4 / 6)])
-declared_conformance((ticks=[quarter, solving], log=log, kernels=Kernels, cases=cases))
-end
