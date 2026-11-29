@@ -2563,3 +2563,34 @@ outputs: the session scratchpad, `audit-labels/` and `audit-inputs/` (not durabl
   the confirmed idle, usage-capped Claude process2997456 after saving its pane and checking no children.
   No dataset/files deleted or active data collectors interrupted. Windows available RAM rose from8.3 to14.7GiB
   after settling; evidence cache-release-20261128.json in the run-control asset. Policy reserves unchanged.
+
+### 28 November evening: original Claude review and fresh pooled2019 zoo
+
+- Owner explicitly requested that Codex send the changes to the old Claude session for review and launch a new
+  zoo if it found no additional data-quality concern. The original session5e367e01-0170-408b-a25f-127a3658e4fc
+  was resumed with a read-only review request. Its verdict: no data blocker; code matches its studied rule.
+  A follow-up corrected its mistaken statement that the two2019 folds had not existed: executed historical
+  HPO pooled both halves. It then confirmed no technical blocker to that bounded screen, provided forecasts
+  remain tied to their own fold's fit and causal method fallback counts are reported.
+- The latest explicit through2019 limit remains in force. The new run uses the exact historical two-fold table
+  and pooled all2019 row-weighted comparison, with per-half scores and fitted/fallback counts. It does not
+  reopen2020–2023, reproduce historical multi-year family selection, or claim A0005/A0007 validation.
+  This supersedes the stopped H2-only comparison; its seven completed units remain preserved separately.
+- New control asset: /home/russell/data/index_options/runs/zoo-selection-2019/v20261128.
+  New outputs: /home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128.
+  Both cataloged;31GiB planned new peak plus0.751GiB preserved partial outputs is below the owner's32GiB
+  D-output budget. The aggregate admission probe and mounted-volume check pass; every writer is guarded.
+- All27 fresh fit preflight reports exactly equal the prior independently audited input-band reports;
+  all11 method checks pass. No panel rebuild or new raw-data audit was needed. Candidate recipes/epochs/
+  features remain unchanged; generated fit differences are output/fold paths and explanatory notes only.
+- Final adapter candidate1:26 frozen files, manifestSHA256
+  fc839549c8e9cebe4da65e839a725d25be12fa3c68f9fd3c82542ec218edad5b.
+  Sixty-nine focused tests pass; independent correctness and integration reviews both report zero findings.
+  run_all.py serializes its launch with a lock, verifies pins/gates at every phase, and covers122 main units,
+  six Lasso/extra units, guarded evaluation and guarded final verification of all99 candidates. It records a
+  failure rather than completion if a command, receipt, identity or final check fails.
+- Launched2026-11-29 00:17 UTC (28November19:17EST), launcherPID653146. Both initial fits fl21/f21 observed
+  running concurrently. Runtime status: new control asset/run-status.json; detailed log:run-all.log.
+  No final model result is claimed yet.
+- Owner also requested Remote Control. The original Claude session is active in tmux
+  claude-mio-copula-20261126, remoteURL https://claude.ai/code/session_01YFrQusZtds3yxD9ogeg1cM.
