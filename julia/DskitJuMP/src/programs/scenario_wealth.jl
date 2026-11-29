@@ -13,18 +13,31 @@
 #   tail    w0 - wealth[w] - eta - excess[w] <= 0                              for every w
 #   cvar    eta + (1 / ((1 - alpha) N)) sum_w excess[w] <= beta w0
 #
-# The two programs differ only in `add_objective!`; nothing branches on kind.
+# The two programs differ only in hooks (the data and params they read, `add_objective!`,
+# `param_names`, `check_outcome`); nothing branches on kind.
 #
 #   scenario_mean_wealth      maximise (1/N) sum_w wealth[w] - w0
-#   scenario_envelope_wealth  maximise (1/N) sum_w u[w] with u[w] free and the tangent rows
-#                             u[w] - slope[r] wealth[w] <= intercept[r]  for every w, r
+#   scenario_envelope_wealth  maximise (1/N) sum_w u[w], u[w] free, subject to
+#     envelope  u[w] - slope[r] wealth[w] <= intercept[r]                     for every w, r
+#     floor     wealth[w] >= wealth_floor                                     for every w
+#     cap       u[w] <= utility_cap                                           for every w
 #
-# The tangents arrive as data in wealth units (Python builds them from ln(W / w0) with
-# the toolkit's tangent envelope), so this program never evaluates a logarithm and a
-# point outside the tangents' range is the caller's to refuse. The solution is the units
-# per contract only: eta and excess are not unique at an optimum (any eta between the
-# tail quantiles is tight), and HiGHS gives no duals on a MILP, so neither is reported;
-# the record's `cvar` row carries the cap's slack. No update! hook: a change rebuilds.
+# The tangents arrive as data in wealth units and the floor and cap as params;
+# `log_envelope` builds all four from tangent points y[r] and w0 (slope 1/(y w0),
+# intercept ln y - 1, wealth_floor y_min w0, utility_cap ln y_max). The envelope equals
+# ln(W / w0) only at the knots. Below y_min it stays finite where ln falls to minus
+# infinity, so the floor keeps every scenario inside the knots' range from below (ruin is
+# infeasible in the model, not refused afterwards). Above y_max it grows linearly where ln
+# flattens, so the cap holds it at ln y_max: the program under-values upside beyond the
+# knots and never over-values it. Between knots it stays an upper bound of ln.
+#
+# The program never evaluates a logarithm. The solution is the units per contract only:
+# eta and excess are not unique at an optimum (any eta between the tail quantiles is
+# tight), and HiGHS gives no duals on a MILP, so neither is reported; the record's `cvar`
+# row carries the cap's slack. `scenario_outcome` recomputes the outcome from the data and
+# the units, never from solver values, with the Python owners' rules (`weighted_cvar`,
+# `tangent_utility`), pinned by the committed fixture test/fixtures/scenario_parity.json.
+# No update! hook: a change rebuilds.
 
 """The two scenario wealth programs (see the file header); concrete subtypes add an objective."""
 abstract type ScenarioWealth <: Program end
@@ -32,7 +45,8 @@ abstract type ScenarioWealth <: Program end
 """`scenario_mean_wealth`: expected wealth gain under the CVaR cap (ADR-0333 objective E)."""
 struct ScenarioMeanWealth <: ScenarioWealth end
 
-"""`scenario_envelope_wealth`: the mean of a tangent envelope of log wealth (objective K)."""
+"""`scenario_envelope_wealth`: the mean of a capped tangent envelope of log wealth above a
+wealth floor, under the CVaR cap (ADR-0333 objective K)."""
 struct ScenarioEnvelopeWealth <: ScenarioWealth end
 
 """The fields every scenario wealth program reads."""
@@ -50,8 +64,14 @@ const ENVELOPE_FIELDS = [FieldSpec("tangent_intercept", "float64", ["knot"]),
 
 const SCENARIO_GROUPS = [GroupSpec("units", ["contract"], "integer")]
 
-"""The params every scenario wealth program takes, exactly."""
-const SCENARIO_PARAMS = ("alpha", "beta")
+"""The params every scenario wealth program reads: the CVaR tail level and allowed loss."""
+const CVAR_PARAMS = ("alpha", "beta")
+
+"""The envelope program's own params: the range its tangents are trusted on."""
+const RANGE_PARAMS = ("wealth_floor", "utility_cap")
+
+param_names(::ScenarioMeanWealth) = CVAR_PARAMS
+param_names(::ScenarioEnvelopeWealth) = (CVAR_PARAMS..., RANGE_PARAMS...)
 
 """
     ScenarioData{T}(contracts, profit, base_wealth, upper, w0, objective)
@@ -79,20 +99,34 @@ struct Tangents
 end
 
 """
-    ScenarioParams(alpha, beta)
+    EnvelopeRange(wealth_floor, utility_cap)
 
-The typed params: the CVaR tail level and the allowed tail loss as a fraction of w0.
+The envelope program's own params: the least wealth any scenario may end with (> 0, in
+wealth units) and the most utility any scenario may count (in units of ln(W / w0)).
 """
-struct ScenarioParams
+struct EnvelopeRange
+    wealth_floor::Float64
+    utility_cap::Float64
+end
+
+"""
+    ScenarioParams{T}(alpha, beta, objective)
+
+The typed params: the CVaR tail level, the allowed tail loss as a fraction of w0, and
+the concrete program's own params (`nothing` for the mean program, an `EnvelopeRange`
+for the envelope program).
+"""
+struct ScenarioParams{T}
     alpha::Float64
     beta::Float64
+    objective::T
 end
 
 """
     ScenarioState(units, wealth, eta, excess, tail, cvar, objective_rows)
 
-The live model's references; `objective_rows` holds the envelope's tangent rows (empty
-for the mean program).
+The live model's references; `objective_rows` holds the concrete program's own named row
+groups, in record order (none for the mean program).
 """
 struct ScenarioState
     units::Vector{VariableRef}
@@ -101,7 +135,7 @@ struct ScenarioState
     excess::Vector{VariableRef}
     tail::Vector{LessRef}
     cvar::Vector{LessRef}
-    objective_rows::Vector{LessRef}
+    objective_rows::Vector{Pair{String,Vector{LessRef}}}
 end
 
 program_name(::ScenarioMeanWealth) = "scenario_mean_wealth"
@@ -134,11 +168,26 @@ function objective_data(::ScenarioEnvelopeWealth, cols::Columns)
     return Tangents(intercept, slope)
 end
 
+"""The concrete program's own typed params from `raw` (`nothing` when it reads none)."""
+function objective_params end
+
+objective_params(::ScenarioMeanWealth, ::Dict{String,Any}) = nothing
+
+function objective_params(::ScenarioEnvelopeWealth, raw::Dict{String,Any})
+    lowest, highest = wire_number(raw["wealth_floor"]), wire_number(raw["utility_cap"])
+    (lowest !== nothing && isfinite(lowest) && lowest > 0) ||
+        refuse("bad_request", "wealth_floor must be a finite number > 0 (wealth units), " *
+                              "got $(repr(raw["wealth_floor"]))")
+    (highest !== nothing && isfinite(highest)) ||
+        refuse("bad_request", "utility_cap must be a finite number, got $(repr(raw["utility_cap"]))")
+    return EnvelopeRange(lowest, highest)
+end
+
 """
     add_objective!(model, p, setup, wealth)
 
-Set program `p`'s objective over the scenario `wealth` variables; return its extra rows
-(`LessRef[]` when it adds none).
+Set program `p`'s objective over the scenario `wealth` variables; return its own named
+row groups in record order (none when it adds no row).
 """
 function add_objective! end
 
@@ -149,30 +198,30 @@ function add_objective!(model::Model, ::ScenarioMeanWealth, setup::Setup, wealth
         add_to_expression!(mean, 1.0 / length(wealth), v)
     end
     @objective(model, Max, mean)
-    return LessRef[]
+    return Pair{String,Vector{LessRef}}[]
 end
 
 function add_objective!(model::Model, ::ScenarioEnvelopeWealth, setup::Setup, wealth::Vector{VariableRef})
-    t = setup.data.objective
+    t, bounds = setup.data.objective, setup.params.objective
     n = length(wealth)
     u = @variable(model, [1:n])
-    rows = Vector{LessRef}(undef, n * length(t.slope))
+    envelope = Vector{LessRef}(undef, n * length(t.slope))
     k = 0
     for w in 1:n, r in eachindex(t.slope)
-        rows[k += 1] = @constraint(model, u[w] - t.slope[r] * wealth[w] <= t.intercept[r])
+        envelope[k += 1] = @constraint(model, u[w] - t.slope[r] * wealth[w] <= t.intercept[r])
     end
+    # Affine rows, not variable bounds: each is a record row with its own slack.
+    floor_rows = LessRef[@constraint(model, AffExpr(0.0, wealth[w] => -1.0) <= -bounds.wealth_floor)
+                         for w in 1:n]
+    cap_rows = LessRef[@constraint(model, AffExpr(0.0, u[w] => 1.0) <= bounds.utility_cap)
+                       for w in 1:n]
     objective = AffExpr(0.0)
     for v in u
         add_to_expression!(objective, 1.0 / n, v)
     end
     @objective(model, Max, objective)
-    return rows
+    return Pair{String,Vector{LessRef}}["envelope" => envelope, "floor" => floor_rows, "cap" => cap_rows]
 end
-
-"""The concrete program's own record rows, after the shared `cvar` row."""
-objective_groups(::ScenarioMeanWealth, ::ScenarioState) = Pair{String,Vector{LessRef}}[]
-objective_groups(::ScenarioEnvelopeWealth, state::ScenarioState) =
-    Pair{String,Vector{LessRef}}["envelope" => state.objective_rows]
 
 # --- the shared lifecycle -------------------------------------------------------------
 
@@ -180,30 +229,38 @@ function typed_data(p::ScenarioWealth, cols::Columns)
     profit = row_major_matrix(column(cols, "profit", Float64))
     base = column(cols, "base_wealth", Float64).values
     upper = column(cols, "upper", Int64).values
-    isempty(base) && refuse("bad_data", "at least one scenario is required")
     all(q -> q >= 0, upper) || refuse("bad_data", "every upper (displayed size) must be >= 0")
+    return ScenarioData(column(cols, "contracts", String).values, profit, base, upper,
+                        mean_base_wealth(base), objective_data(p, cols))
+end
+
+"""The mean base wealth w0 of `base`; `bad_data` unless it is finite and > 0."""
+function mean_base_wealth(base::AbstractVector{Float64})
+    isempty(base) && refuse("bad_data", "at least one scenario is required")
     w0 = sum(base) / length(base)
     (isfinite(w0) && w0 > 0) ||
         refuse("bad_data", "the mean base wealth w0 must be finite and > 0, got $w0")
-    return ScenarioData(column(cols, "contracts", String).values, profit, base, upper, w0,
-                        objective_data(p, cols))
+    return w0
 end
 
-"""A wire number as a `Float64`, or `nothing` when it is not one (a bool is not a number)."""
-param_number(v) = v isa Float64 ? v : (v isa Int ? Float64(v) : nothing)
+"""The tail level `v` as a `Float64` in (0, 1); `bad_request` naming the value if not."""
+function checked_alpha(v)
+    alpha = wire_number(v)
+    (alpha !== nothing && 0 < alpha < 1) ||
+        refuse("bad_request", "alpha must be a number in (0, 1), got $(repr(v))")
+    return alpha
+end
 
 function typed_params(p::ScenarioWealth, raw::Dict{String,Any}, ::Vector{String})
-    sort!(collect(keys(raw))) == sort!(collect(SCENARIO_PARAMS)) ||
-        refuse("bad_request", "$(program_name(p)) params are exactly {alpha, beta}")
-    alpha, beta = param_number(raw["alpha"]), param_number(raw["beta"])
-    (alpha !== nothing && 0 < alpha < 1) ||
-        refuse("bad_request", "alpha must be a number in (0, 1), got $(repr(raw["alpha"]))")
+    exact_params(p, raw)
+    alpha = checked_alpha(raw["alpha"])
+    beta = wire_number(raw["beta"])
     (beta !== nothing && isfinite(beta) && beta >= 0) ||
         refuse("bad_request", "beta must be a finite number >= 0, got $(repr(raw["beta"]))")
-    return ScenarioParams(alpha, beta)
+    return ScenarioParams(alpha, beta, objective_params(p, raw))
 end
 
-function build!(model::Model, p::ScenarioWealth, setup::Setup{<:ScenarioData,ScenarioParams})
+function build!(model::Model, p::ScenarioWealth, setup::Setup{<:ScenarioData,<:ScenarioParams})
     d, q = setup.data, setup.params
     na, n = size(d.profit)
     units = @variable(model, [a = 1:na], Int, lower_bound = 0, upper_bound = d.upper[a])
@@ -232,11 +289,117 @@ end
 
 variables(::ScenarioWealth, state::ScenarioState) = Any[state.units]
 
-function constraint_groups(p::ScenarioWealth, state::ScenarioState, ::Setup)
-    return Pair{String,Vector{LessRef}}["cvar" => state.cvar, objective_groups(p, state)...]
+function constraint_groups(::ScenarioWealth, state::ScenarioState, ::Setup)
+    return Pair{String,Vector{LessRef}}["cvar" => state.cvar, state.objective_rows...]
 end
 
 function solution(::ScenarioWealth, state::ScenarioState, ::Setup, at)
     at === nothing && return Dict{String,Any}("units" => nothing)
     return Dict{String,Any}("units" => Int[Int(at(x)) for x in state.units])
+end
+
+# --- the envelope's data, the exact recompute and the guard ---------------------------
+
+"""
+    log_envelope(points, w0) -> (; intercept, slope, wealth_floor, utility_cap)
+
+The envelope program's data and range params for ln(W / w0) with tangents at the wealth
+ratios `points` (W = y w0, every y finite and > 0): `slope[r] = 1 / (y[r] w0)` and
+`intercept[r] = ln y[r] - 1` in wealth units (the tangent u <= ln y - 1 + W / (y w0),
+equal to `tangent_utility` at gamma 1 in the pyomo pack), `wealth_floor = y_min w0` and
+`utility_cap = ln y_max`. `bad_data` when a point or w0 cannot carry a tangent.
+
+# Examples
+
+    e = log_envelope([0.5, 1.0, 2.0], 1000.0)
+    e.slope         # [0.002, 0.001, 0.0005]
+    e.wealth_floor  # 500.0
+"""
+function log_envelope(points::AbstractVector{<:Real}, w0::Real)
+    isempty(points) && refuse("bad_data", "the envelope needs at least one tangent point")
+    all(y -> isfinite(y) && y > 0, points) ||
+        refuse("bad_data", "every tangent point y = W / w0 must be finite and > 0")
+    (isfinite(w0) && w0 > 0) || refuse("bad_data", "w0 must be finite and > 0, got $w0")
+    ys = Float64.(points)
+    return (; intercept=[log(y) - 1 for y in ys], slope=[1 / (y * w0) for y in ys],
+            wealth_floor=minimum(ys) * w0, utility_cap=log(maximum(ys)))
+end
+
+"""
+    weighted_cvar(losses, weights, alpha) -> (cvar, eta)
+
+The exact CVaR of a discrete weighted loss distribution by the pyomo pack's
+`weighted_cvar` rule, step for step: eta is the first loss, in sorted order, whose
+cumulative weight reaches alpha, and cvar = eta + sum(weights * max(loss - eta, 0)) /
+(1 - alpha).
+"""
+function weighted_cvar(losses::Vector{Float64}, weights::Vector{Float64}, alpha::Float64)
+    order = sortperm(losses)
+    cum = cumsum(weights[order])
+    eta = losses[order[min(searchsortedfirst(cum, alpha), length(losses))]]
+    return eta + sum(weights .* max.(losses .- eta, 0.0)) / (1 - alpha), eta
+end
+
+"""
+    scenario_outcome(profit, base_wealth, units, alpha; points = nothing)
+
+The exact outcome of `units` (one per contract, integers >= 0) on equally weighted
+scenarios, recomputed from the data, never from solver values. `profit` is contracts x
+scenarios. Returns a named tuple:
+
+- `w0`: the mean base wealth; `min_wealth`: the least scenario wealth W[w];
+- `expected_gain`: mean W - w0;
+- `cvar`, `eta`: the exact CVaR at `alpha` of the losses w0 - W and its quantile (the
+  pyomo pack's `weighted_cvar` rule);
+- `mean_log`: mean ln(W / w0), `-Inf` when a scenario's wealth is <= 0;
+- with tangent `points` (see `log_envelope`), `beyond_knots`: the scenarios with
+  W / w0 above y_max, and `envelope_gap`: the largest amount by which the program's
+  utility (the tangent envelope, capped at ln y_max) exceeds ln(W / w0) over the
+  scenarios (`Inf` at a wealth <= 0; at most zero when every W / w0 is a knot or above
+  y_max). Both `nothing` without points.
+
+`bad_data` or `bad_request` when the shapes disagree or a value cannot be computed with.
+"""
+function scenario_outcome(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVector{<:Real},
+                          units::AbstractVector{<:Integer}, alpha::Real; points=nothing)
+    na, n = size(profit)
+    length(base_wealth) == n ||
+        refuse("bad_data", "base_wealth has $(length(base_wealth)) scenarios, profit has $n")
+    length(units) == na || refuse("bad_data", "units has $(length(units)) contracts, profit has $na")
+    all(x -> x >= 0, units) || refuse("bad_data", "every unit count must be >= 0")
+    a = checked_alpha(Float64(alpha))
+    base = Float64.(base_wealth)
+    w0 = mean_base_wealth(base)
+    wealth = base .+ vec(permutedims(Float64.(units)) * profit)
+    all(isfinite, wealth) || refuse("bad_data", "every scenario wealth must be finite")
+    cvar, eta = weighted_cvar(w0 .- wealth, fill(1.0 / n, n), a)
+    logs = [W > 0 ? log(W / w0) : -Inf for W in wealth]
+    beyond, gap = nothing, nothing
+    if points !== nothing
+        e = log_envelope(points, w0)
+        model_u = [min(minimum(e.intercept .+ e.slope .* W), e.utility_cap) for W in wealth]
+        beyond = count(W -> W / w0 > maximum(points), wealth)
+        gap = maximum(model_u .- logs)
+    end
+    return (; expected_gain=sum(wealth) / n - w0, cvar, eta, mean_log=sum(logs) / n,
+            min_wealth=minimum(wealth), w0, beyond_knots=beyond, envelope_gap=gap)
+end
+
+"""
+    check_outcome(::ScenarioEnvelopeWealth, outcome, params)
+
+Refuse (`solve_failed`) an exact outcome whose least scenario wealth is below the wealth
+floor by more than the record's binding tolerance (relative to the floor when it is
+above one). The floor row already forbids it; this catches a point the solver met only
+to its own tolerance (an integer rounded to the next unit, say). `params` are the typed
+params (`typed_params`); the method takes any type so that other params fail loudly here
+instead of reaching the accepting default. The mean program has no floor and takes the
+default.
+"""
+function check_outcome(::ScenarioEnvelopeWealth, outcome, params)
+    wealth_floor = (params::ScenarioParams{EnvelopeRange}).objective.wealth_floor
+    outcome.min_wealth >= wealth_floor - BINDING_TOL * max(1.0, abs(wealth_floor)) ||
+        refuse("solve_failed", "the exact recompute leaves a scenario at wealth " *
+                               "$(outcome.min_wealth), below the wealth floor $wealth_floor")
+    return nothing
 end

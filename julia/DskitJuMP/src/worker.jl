@@ -306,8 +306,7 @@ function op_solve(req::Dict{String,Any})
     s = schema(p)
     known = Dict{String,Any}(k => v for (k, v) in data if field_spec(s, k) !== nothing)
     cols = check_full(s, parse_columns(s, known; partial=false))
-    setup = make_setup(p, cols, params, String[])
-    solution_obj, record = one_shot_solve(p, setup, solver, options)
+    solution_obj, record = solve_columns(p, cols, params, solver, options, nothing)
     return Dict{String,Any}("solution" => solution_obj, "record" => record)
 end
 

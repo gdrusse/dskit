@@ -296,6 +296,12 @@ package for fitting, prospectively scoring and sampling an elliptical copula
 from settled PITs. Its ordered draw matrix composes with caller-owned marginal
 inverses in Julia.
 
+**DskitJuMP** (ADR-0333) also ships the scenario wealth programs
+`scenario_mean_wealth` and `scenario_envelope_wealth` (expected wealth, or a capped
+log-wealth envelope above a wealth floor, under a CVaR cap), their exact recompute
+`scenario_outcome` and tangents `log_envelope`, and `solve_program`, the wire's
+one-shot `solve` called in process with native Julia data.
+
 ADR-0314 adds opt-in `libs.option_ledger.DailyStockHedge`: prior-close option delta
 sets next-session long-stock inventory on non-decision days. Explicit settled
 cash, T+N sale proceeds, dividends, fees, capital charges and dollar caps feed

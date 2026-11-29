@@ -38145,3 +38145,62 @@ The price alone fits the quotes best and cannot be used: with no cap a 1% point 
 **Numerical and prospective boundaries.** After conversion to Float64 require 0 < epsilon < 1/2 and 1-epsilon < 1. Numerical configuration, transforms, density contributions and aggregates must be finite wherever their formula requires a real value. Every declared finite df must lie in the published Float64 implementation domain [1,200], with the Gaussian limit handled separately. If a candidate produces a nonfinite inverse t or score, refuse the fit and identify the candidate. On drawing, refuse an unrepresentable radial value or any invalid numerical result. Returned uniforms must be strictly interior so downstream inverse prices are defined. Report these errors explicitly. Check pathological df, a zero radial variate and the upper floating-point endpoint in focused tests. For prospective scoring freeze the fit at d. Use only later forecast origins in [d,d') with labels usable by the scoring cutoff d', matching the original pair set, coordinate order and clipping convention. Exclude origins preceding the fit even if they settle later. Compare fitted, Gaussian and independent scores on identical terms. Validate one common normalization and report the per-edge term counts, including zero, refusing an entirely empty prospective panel.
 
 **Implementation and acceptance.** Julia owns fit, batched drawing and score calculation. Use `Project.toml` and its resolved `Manifest.toml` for the standalone project, `src/DskitCopulas.jl` for the public native Julia API, `test/runtests.jl` for focused invariants and a small `benchmark/` driver for synthetic measurements. Reuse mature Julia distribution functions, matrix products and Cholesky. A distinct package keeps solver registration and startup out of pure statistical code. A state holds O(p²) dispersion/factors and diagnostics. Fit uses O(np+p²) work memory, O(np²+p³) for the pair moments and regularization, plus O(g(np+nE)) for g df candidates and E specified edges, caching transforms once per candidate. Sampling m scenarios costs O(mp²) after the factorization. Work can be batched to limit temporary memory. Focused tests must cover strict time boundaries and delayed labels, ragged pairs, unsupported/duplicate keys, order binding, endpoints/median ties, an indefinite pair matrix, eigenvalue repair, an exact bivariate analytic density check, Gaussian and independent reference values, seeded sampling, joint tails on both sides, and the marginal inverse order. Demonstrate a synthetic small case and a wider timed batch, recording dimensions, fit/draw time and allocations after Julia compilation. No target-market results are implied by synthetic checks. File scope comprises the Julia module, its package/dependency/test wiring, focused synthetic tests/benchmark, the discoverability entry, this record and the requested formulation document. Two independent review lenses close the immutable candidate with zero unresolved Critical/Major findings.
+
+## ADR-0333 — Scenario wealth programs: expected and log wealth under a CVaR cap, Julia only (owner approved 2026-11-29; revised the same day for the Python/Julia split)
+
+**Authority.** Owner decisions of 29 Nov 2026: build objective E (expected wealth) with a CVaR cap, then objective K (expected log wealth by tangent rows, MILP on HiGHS) on the same program; beta replaces the Kelly fraction. Owner answers (a) to the four questions. The split decision of the same day drops this ADR's Python nodes (jump_scenario.py, scenario_book.py) and bin/sample.jl: scenario payload assembly moves to the Julia chain (ADR-0334). Builds on ADR-0328 with amendments 1 and 2, ADR-0329, ADR-0331. Synthetic engineering checks only.
+
+**Decision.** Two generic JuMP programs under one abstract `ScenarioWealth <: Program` in julia/DskitJuMP: `scenario_mean_wealth` (E) and `scenario_envelope_wealth` (K). They differ only in hooks (`add_objective!`, `param_names`, `check_outcome`, and the data and params each reads); nothing branches on kind. The programs see an opaque contracts x scenarios profit matrix.
+
+**Formulation (one solve).** Sets: contracts a in A, scenarios w in W (N = |W|), tangent points r in R (K only). Given: profit[a,w] of one unit held to expiry; base wealth b[w]; w0 = (1/N) sum[w] b[w]; alpha in (0,1); beta >= 0; displayed size upper[a]; K only: tangent points y[r] > 0 with y_min = min y, y_max = max y. Decisions: x[a] in {0..upper[a]} (a domain: one cannot fill more than displayed); W[w] free; eta free; z[w] >= 0; K only: u[w] free.
+- wealth: W[w] = b[w] + sum[a] profit[a,w] x[a], every w.
+- tail: z[w] >= w0 - W[w] - eta, every w.
+- cvar: eta + (1/((1-alpha) N)) sum[w] z[w] <= beta w0.
+- E: maximize (1/N) sum[w] W[w] - w0.
+- K: maximize (1/N) sum[w] u[w] with
+  - tangent: u[w] <= ln y[r] - 1 + W[w]/(y[r] w0), every w and r;
+  - floor: W[w] >= y_min w0, every w;
+  - cap: u[w] <= ln y_max, every w.
+No exclusivity row: buying and selling one quote loses in every scenario.
+
+**Why the floor and the cap.** The tangent envelope equals ln only at the knots. Below y_min it is finite where ln falls to minus infinity; above y_max it grows linearly where ln flattens (at W/w0 = 5 with knots 0.1..1.9 it gives 2.27 against ln 5 = 1.61), so the solver would buy upside tails. With the floor, no chosen portfolio leaves the range downward and ruin is infeasible in the model, not refused afterwards. With the cap, the envelope above y_max is ln y_max, which is below ln there: the program under-values upside beyond the knots and never over-values it. Wealth above y_max w0 is allowed; only its utility is capped. Between knots the envelope stays an upper bound with a gap set by the knot spacing.
+
+**Program hooks added to DskitJuMP (for every program, hand-written or generated).**
+- `param_names(p)`: the exact param names of a program. No fallback method. The helper `exact_params(p, raw)` refuses (`bad_request`) a missing or an extra name, naming both lists; a program opts in by calling it from `typed_params`.
+- `check_outcome(p, outcome, params)`: a guard run on the exact recompute after a solve. Default for any `Program`: accept (returns nothing). A program with a guard adds a method.
+Both are declared in program.jl beside `update!`. The existing programs (assignment, budgeted_select) are untouched and take the default.
+
+**Interfaces.**
+- Wire and in-process data: contracts [contract], profit [contract, scenario], base_wealth [scenario], upper [contract]; K adds tangent_intercept [knot], tangent_slope [knot] in wealth units. Params: E exactly alpha, beta; K exactly alpha, beta, wealth_floor, utility_cap.
+- Solution: units per contract only. eta is not unique at an optimum and HiGHS gives no duals on a MILP, so neither is returned; the record's `cvar` row carries the cap's slack; K's record adds rows `envelope`, `floor`, `cap` (affine rows, so each carries its own slack).
+- New public in-process entry `DskitJuMP.solve_program(name, data, params; solver, options, limits)`; the wire op `solve` calls the same function (`solve_columns`).
+- `log_envelope(points, w0)` builds K's data in Julia: slope 1/(y w0), intercept ln y - 1, wealth_floor = y_min w0, utility_cap = ln y_max.
+- `scenario_outcome(profit, base_wealth, units, alpha; points)` recomputes from the data and the units, never from solver values: the expected gain, the exact CVaR and eta, the mean ln(W/w0), the minimum wealth, and with points the count of scenarios with W/w0 above y_max (`beyond_knots`) and the largest envelope-minus-ln gap. K's `check_outcome` refuses when the minimum wealth is below the floor (a solver-tolerance guard; the floor row already forbids it); E takes the default.
+
+**Changes from the approved text (owner delegated, 29 Nov 2026; recommended option taken).** The Python nodes, the fake-worker extension and bin/sample.jl are not built. Tangents and the exact recompute are Julia functions; they agree with the Python owners (`tangent_utility`, `weighted_cvar` in the pyomo pack) through one committed fixture pinned from both sides. The floor and cap rows are new. Owner answer 2a (K refuses a wealth at or below zero) is kept by the floor row and the guard.
+
+**Build choices (U1, 29 Nov 2026; owner delegated, recommended option taken).**
+- K's guard refuses with the existing kind `solve_failed` (the solver's point fails the exact recompute) when the minimum wealth is below the floor by more than the record's binding tolerance, relative to the floor (`BINDING_TOL * max(1, floor)`), so a floor met exactly is never refused for rounding. No new wire error kind; the worker does not call the guard (ADR-0334's solve step does).
+- `native_columns` lives in schema.jl beside `parse_columns` (the plan put it in solve.jl): both share `check_field_names`. Native data is an array per field (a matrix's first dimension outermost) and is checked with the wire's refusal kind `bad_data`, plus a finiteness check JSON gives for free; an undeclared field is refused, where the wire's v1 one-shot `solve` drops it.
+- `solve_program` takes `limits` as the wire's limits object (parsed by `parse_limits`), so the in-process entry cannot accept a limit the wire refuses.
+- The scenario program's number parser was a copy of solve.jl's `limit_number`; both are now one function, `wire_number`.
+- The test "K below the knots' range" became "the floor keeps K inside the knots' range": knots 0.5..3, profit [100, 100, 100, -50], upper 15, beta 1 gives x = 10 with the floor row tight (objective 0.5 ln 2); the same instance with the floor rows deleted fills to 15.
+
+**Acceptance (w0 = b[w] = 1000, alpha = 0.75, four scenarios, knots 0.1, 0.2, .., 1.9).**
+1. One contract, profit [20, 20, 20, -40], beta 0.08, upper 10: E gives x = 2, cap tight, objective 10. beta 1: x = 10, objective 50.
+2. profit [100, 100, 100, -100], upper 9, beta 1: E gives x = 9, objective 450; K gives x = 5, objective 0.130812 (0.124648 at 4, 0.123430 at 6).
+3. Case 2 with beta 0.3: K gives x = 3.
+4. A contract that gains in every scenario fills to upper under E.
+5. Both sides of one quote: at most one is taken.
+6. Upside tail: profit [4000, -100, -100, -100], upper 9, beta 1. Exact mean log is 0.323339 at x = 1, 0.381948 at 2, 0.373731 at 3. K gives x = 1 with objective 0.25 ln 1.9 + 0.75 ln 0.9 = 0.081443. Without the cap the envelope would give 3.05 at x = 9. The outcome reports beyond_knots = 1.
+7. Floor: profit [-1000] in every scenario, upper 5: K gives x = 0 and status optimal, no refusal.
+8. `scenario_outcome` matches the Python `weighted_cvar` and `log_envelope` matches `tangent_utility` (gamma 1) to 1e-9 on the fixture.
+9. Refusals: alpha outside (0,1), beta < 0, a tangent slope <= 0, wealth_floor <= 0, mismatched shapes, a missing or extra param.
+10. `solve_program` returns the same solution and record as the wire `solve` for cases 1 and 2.
+11. `check_outcome` on a program with no method of its own returns nothing; `param_names` on such a program is a MethodError, and `exact_params` is never called for it.
+
+**Pending.** alpha, beta, N and y[r] are set under ADR-0332; a null value refuses.
+
+**Deferred.** update!, reserve, margin, slope and budget rows, CRRA above 1, the exponential cone, data runs.
+
+**Sweep (2026-11-29).** tools/sweep/sweep names pass, plus git grep on origin/main and every branch for the mentions (the sweep's mentions pass times out): solve_program, scenario_outcome, log_envelope, param_names, exact_params, check_outcome, native_columns, solve_columns, EnvelopeRange, wire_number, checked_alpha, objective_params, scenario_parity: none (param_names and check_outcome only as unrelated substrings in a crypto test and kinds_stats.py). weighted_cvar: private `_weighted_cvar` in libs/pyomo.py (made public here, the private name kept as its alias).

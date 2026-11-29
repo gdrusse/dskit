@@ -7402,3 +7402,97 @@ def test_the_scorer_keeps_only_its_checked_copy_and_never_mutates_the_program():
     for q in ([[0], [0]], [[7], [3]], [[20], [0]], [[0], [20]]):
         assert repr(scorer.evaluate(q)) == repr(oracle.evaluate(q))
     assert scorer.check_feasible([[400], [50]]) == oracle.check_feasible([[400], [50]])
+
+
+# ---------------------------------------------------------------------------
+# ADR-0333: weighted_cvar is public, and the one committed fixture that pins the
+# Julia recompute (DskitJuMP scenario_outcome, log_envelope) to its Python owners
+# ---------------------------------------------------------------------------
+
+#: The fixture the Julia suite reads; this test is the only thing that writes its values.
+SCENARIO_PARITY = (pathlib.Path(__file__).parents[2] / "julia" / "DskitJuMP" / "test" / "fixtures"
+                   / "scenario_parity.json")
+
+#: The recompute cases: equally weighted scenarios, as DskitJuMP's scenario_outcome weighs
+#: them. Case 1 of ADR-0333 at x = 2, an unequal book over two contracts, and a tail level
+#: that lands exactly on a cumulative weight (the quantile rule's tie).
+_PARITY_CVAR = (
+    {"profit": [[20.0, 20.0, 20.0, -40.0]], "base_wealth": [1000.0] * 4, "units": [2], "alpha": 0.75},
+    {"profit": [[30.0, -10.0, 5.0, -50.0, 12.0], [-5.0, 8.0, -2.0, 20.0, 1.0]],
+     "base_wealth": [1000.0, 1010.0, 990.0, 1005.0, 995.0], "units": [3, 2], "alpha": 0.6},
+    {"profit": [[7.0, -3.0, 1.0]], "base_wealth": [500.0, 520.0, 480.0], "units": [4], "alpha": 2 / 3},
+)
+
+#: The tangent cases: ADR-0333's knots 0.1, ..., 1.9 and acceptance 8's three points.
+_PARITY_ENVELOPE = (
+    {"points": [k / 10 for k in range(1, 20)], "w0": 1000.0},
+    {"points": [0.5, 1.0, 2.0], "w0": 1000.0},
+    {"points": [0.25, 0.8, 1.6], "w0": 1234.5},
+)
+
+
+def _scenario_parity():
+    """The fixture's values from the Python owners: ``weighted_cvar`` and ``tangent_utility``.
+
+    To regenerate the committed file (only when an owner's rule changes)::
+
+        python -c "import json; from tests.pipeline_libs.test_pyomo import _scenario_parity, \\
+            SCENARIO_PARITY; SCENARIO_PARITY.write_text(json.dumps(_scenario_parity(), indent=1) + '\\n')"
+    """
+    import numpy as np
+    from dskit.pipeline.libs.pyomo import tangent_utility, weighted_cvar
+
+    cvar_cases = []
+    for case in _PARITY_CVAR:
+        profit, base = np.asarray(case["profit"]), np.asarray(case["base_wealth"])
+        n = len(base)
+        wealth = base + np.asarray(case["units"], dtype=float) @ profit
+        losses = float(np.mean(base)) - wealth
+        weights = np.full(n, 1.0 / n)
+        cvar, eta = weighted_cvar(losses, weights, case["alpha"])
+        cvar_cases.append({**case, "losses": [float(v) for v in losses],
+                           "weights": [float(v) for v in weights], "cvar": cvar, "eta": eta})
+    envelope_cases = []
+    for case in _PARITY_ENVELOPE:
+        knots = np.asarray(case["points"]) * case["w0"]
+        u, du = tangent_utility(knots, case["w0"], 1.0)
+        envelope_cases.append({**case, "intercept": [float(v) for v in u - du * knots],
+                               "slope": [float(v) for v in du]})
+    return {"notes": "ADR-0333 parity: written from tests/pipeline_libs/test_pyomo.py "
+                     "(_scenario_parity); read by julia/DskitJuMP/test/runtests.jl.",
+            "cvar": cvar_cases, "envelope": envelope_cases}
+
+
+def _differences(committed, regenerated, path="fixture"):
+    """Every place two JSON values differ (floats beyond 1e-12), as ``(path, committed, regenerated)``."""
+    if isinstance(regenerated, dict):
+        if not isinstance(committed, dict) or committed.keys() != regenerated.keys():
+            return [(path, committed, regenerated)]
+        return [d for key in regenerated for d in _differences(committed[key], regenerated[key], f"{path}.{key}")]
+    if isinstance(regenerated, list):
+        if not isinstance(committed, list) or len(committed) != len(regenerated):
+            return [(path, committed, regenerated)]
+        return [d for i, (a, b) in enumerate(zip(committed, regenerated))
+                for d in _differences(a, b, f"{path}[{i}]")]
+    if isinstance(regenerated, float):
+        ok = type(committed) in (int, float) and abs(committed - regenerated) <= 1e-12
+    else:
+        ok = type(committed) is type(regenerated) and committed == regenerated
+    return [] if ok else [(path, committed, regenerated)]
+
+
+def test_weighted_cvar_is_public_and_the_private_name_is_its_alias():
+    from dskit.pipeline.libs import pyomo
+
+    assert pyomo._weighted_cvar is pyomo.weighted_cvar
+    assert "weighted_cvar" in pyomo.__all__
+
+
+def test_the_scenario_parity_fixture_is_what_the_python_owners_give():
+    """The Julia suite asserts its recompute against this file; here the file is pinned to Python."""
+    regenerated = _scenario_parity()
+    differences = _differences(json.loads(SCENARIO_PARITY.read_text(encoding="utf-8")), regenerated)
+    assert not differences, f"(path, committed, regenerated): {differences!r}"
+    first = regenerated["cvar"][0]
+    assert first["losses"] == [-40.0, -40.0, -40.0, 80.0] and first["cvar"] == pytest.approx(80.0)
+    assert regenerated["envelope"][1]["slope"] == pytest.approx([0.002, 0.001, 0.0005])

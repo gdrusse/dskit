@@ -230,7 +230,7 @@ end
 function parse_search_limits(obj)
     ok = obj isa Dict{String,Any} && all(k -> k in SEARCH_LIMIT_KEYS, keys(obj))
     ok || refuse("bad_request", "limits must be an object over $(collect(SEARCH_LIMIT_KEYS))")
-    t = limit_number(get(obj, "time_limit", 1.0))
+    t = wire_number(get(obj, "time_limit", 1.0))
     r = get(obj, "rounds", 1)
     (t !== nothing && t > 0 && r isa Int && r >= 1) ||
         refuse("bad_request", "limits must be an object over $(collect(SEARCH_LIMIT_KEYS))")

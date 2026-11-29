@@ -31,7 +31,9 @@ Required hooks, for a concrete `P <: Program`:
 
 Optional hooks: `components(p)` (default none), `signature(p, columns)` (default: the
 spec's shape digest), `has_update(p)` with `update!(model, p, state, old, new)`
-(default: no in-place update, so a change rebuilds), `direct_mode(p)` (default true).
+(default: no in-place update, so a change rebuilds), `direct_mode(p)` (default true),
+`check_outcome(p, outcome, params)` (default: accept), and `param_names(p)` (no default;
+only `exact_params` calls it, for a program whose `typed_params` opts in).
 
 # Examples
 
@@ -114,6 +116,43 @@ Change the live `model` from `old` to `new` in place (numbers and components onl
 shape never changes here). Only called when `has_update(p)`.
 """
 function update! end
+
+"""
+    param_names(p)
+
+The exact param names of program `p`, a tuple of strings (ADR-0333). Optional, and with
+no fallback method on purpose: a fallback would hide a program that forgot its names.
+Only `exact_params` calls it, so a program needs a method only when its `typed_params`
+opts in by calling `exact_params`.
+"""
+function param_names end
+
+"""
+    exact_params(p, raw)
+
+`raw` itself when its keys are exactly `param_names(p)`; otherwise the refusal
+`bad_request` naming the missing and the extra names. A program opts in by calling it
+from `typed_params` before it reads any value.
+"""
+function exact_params(p::Program, raw::Dict{String,Any})
+    names = param_names(p)
+    absent = sort!(String[n for n in names if !haskey(raw, n)])
+    extra = sort!(String[k for k in keys(raw) if !(k in names)])
+    isempty(absent) && isempty(extra) && return raw
+    refuse("bad_request", "$(program_name(p)) params are exactly $(collect(names)): " *
+                          "missing $(absent), extra $(extra)")
+end
+
+"""
+    check_outcome(p, outcome, params)
+
+A guard on the exact recompute of a solve's outcome (ADR-0333): the caller recomputes
+the outcome from the data and the solution, never from solver values, and hands it here
+with the program's typed params. Default for every program: accept (return `nothing`).
+A program with a guard adds a method that refuses (`Refusal`) an outcome it must not
+accept, such as one past a row the solver met only to its tolerance.
+"""
+check_outcome(::Program, outcome, params) = nothing
 
 """
     direct_mode(p)

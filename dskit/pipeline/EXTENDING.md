@@ -632,7 +632,10 @@ from the absence of a feasible point (`null`). Register the program once at
 startup and leave stdout for protocol replies. Restart the worker to change
 its registrations. The
 [program contract](../../julia/DskitJuMP/src/program.jl) defines group shapes,
-optional components and `direct_mode` for models that need solver bridges.
+optional components and `direct_mode` for models that need solver bridges. A program
+whose params are an exact set declares `param_names` and calls `exact_params` from
+`typed_params`; one with a guard on the exact recompute of its outcome adds a
+`check_outcome` method (the default accepts).
 
 ### 3. Connect the Python node and JSON document
 

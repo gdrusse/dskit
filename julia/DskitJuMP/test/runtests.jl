@@ -72,6 +72,10 @@ MOI.supports(::NoLimits, ::MOI.NodeLimit) = false
 MOI.optimize!(::NoLimits) = error("the NoLimits optimizer always raises")
 D.SOLVERS["NoLimits"] = NoLimits
 
+# --- a test-only program with no hook of its own: the optional hooks' defaults ------------
+
+struct Bare <: D.Program end
+
 # --- driving the worker in process --------------------------------------------------------
 
 """A worker and its next request id."""
@@ -418,13 +422,79 @@ tangents(ys; w0=W0) = Dict{String,Any}("tangent_intercept" => [log(y) - 1 for y 
 const MEAN = "scenario_mean_wealth"
 const ENVELOPE = "scenario_envelope_wealth"
 
-"""A one-shot solve of a scenario program at alpha 0.75 unless given."""
-scenario_solve(s, program, data; alpha=0.75, beta) =
-    rpc(s, "solve"; program, data, params=Dict("alpha" => alpha, "beta" => beta), solver="HiGHS",
-        solver_options=OPTS)
+"""The mean base wealth w0 of wire `data`."""
+mean_base(data) = sum(data["base_wealth"]) / length(data["base_wealth"])
+
+"""
+The params of a scenario program: alpha and beta, and for the envelope the range its
+tangent points give, restated by hand (wealth_floor = y_min w0, utility_cap = ln y_max).
+"""
+function scenario_params(program; alpha=0.75, beta, knots=CASE2_KNOTS, w0=W0)
+    params = Dict{String,Any}("alpha" => alpha, "beta" => beta)
+    program == ENVELOPE && merge!(params, Dict{String,Any}("wealth_floor" => minimum(knots) * w0,
+                                                           "utility_cap" => log(maximum(knots))))
+    return params
+end
+
+"""A one-shot solve of a scenario program at alpha 0.75 unless given; w0 is the data's."""
+scenario_solve(s, program, data; alpha=0.75, beta, knots=CASE2_KNOTS) =
+    rpc(s, "solve"; program, data, params=scenario_params(program; alpha, beta, knots, w0=mean_base(data)),
+        solver="HiGHS", solver_options=OPTS)
 
 """The units of a reply's solution."""
 units_of(r) = r["solution"]["units"]
+
+"""Wire `data` as native Julia values: the profit a contracts x scenarios matrix."""
+function native_data(data)
+    out = Dict{String,Any}("contracts" => String.(data["contracts"]),
+                           "profit" => permutedims(reduce(hcat, [Float64.(r) for r in data["profit"]])),
+                           "base_wealth" => Float64.(data["base_wealth"]), "upper" => Int.(data["upper"]))
+    for k in ("tangent_intercept", "tangent_slope")
+        haskey(data, k) && (out[k] = Float64.(data[k]))
+    end
+    return out
+end
+
+"""The refusal `f()` throws (anything else propagates); `nothing` when it returns."""
+function refusal(f)
+    try
+        f()
+    catch err
+        err isa D.Refusal && return err
+        rethrow()
+    end
+    return nothing
+end
+
+"""
+    solve_without(program, data, params, drop)
+
+Solve a private copy of `program` on wire `data` with the record's row groups named in
+`drop` deleted before the solve; return `(units, objective)`. It shows which rows hold
+an answer: the same instance without them goes elsewhere.
+"""
+function solve_without(program, data, params, drop)
+    p = D.lookup_program(program)
+    s = D.schema(p)
+    cols = D.check_full(s, D.parse_columns(s, D.parse_json(D.canonical_json(data)); partial=false))
+    setup = D.make_setup(p, cols, params, String[])
+    model = D.new_model(p, "HiGHS", Dict{String,Any}(OPTS))
+    set_time_limit_sec(model, TEST_TIME_LIMIT)
+    state = D.build!(model, p, setup)
+    groups = Dict(D.constraint_groups(p, state, setup))
+    for name in drop
+        delete(model, groups[name])
+    end
+    optimize!(model)
+    @assert termination_status(model) == MOI.OPTIMAL
+    return [round(Int, value(x)) for x in state.units], objective_value(model)
+end
+
+"""The committed parity fixture, written from the Python owners (tests/pipeline_libs/test_pyomo.py)."""
+const PARITY = joinpath(@__DIR__, "fixtures", "scenario_parity.json")
+
+"""A fixture profit (one list per contract) as a contracts x scenarios matrix."""
+profit_matrix(rows) = permutedims(reduce(hcat, [Float64.(r) for r in rows]))
 
 """The exact Rockafellar-Uryasev CVaR of equally weighted losses: the least RU value over
 the breakpoints, where the convex piecewise-linear RU function attains its minimum."""
@@ -439,10 +509,13 @@ scenario_losses(profit, x; base=fill(W0, length(first(profit)))) =
      for w in eachindex(base)]
 
 """The record's `cvar` binding row."""
-cvar_row(r) = only(row for row in r["record"]["binding"] if row["name"] == "cvar")
+cvar_row(r) = binding_named(r, "cvar")
 
-"""Case 2's tangent points y = 0.1, 0.2, ..., 1.9."""
+"""The acceptance cases' tangent points y = 0.1, 0.2, ..., 1.9 (floor 100, cap ln 1.9)."""
 const CASE2_KNOTS = [k / 10 for k in 1:19]
+
+"""The record's binding row named `name`."""
+binding_named(r, name) = only(row for row in r["record"]["binding"] if row["name"] == name)
 
 
 @testset "DskitJuMP" begin
@@ -1719,7 +1792,7 @@ end
     @test r["record"]["termination"] == "OPTIMAL" && units_of(r) == [5]
     @test r["record"]["objective"] ≈ kelly(5) atol = 1e-9  # both wealths sit on knots: exact
     # The neighbours, fixed on a live model: each objective is the exact mean log there too.
-    h = rpc(s, "open"; program=ENVELOPE, data, params=Dict("alpha" => 0.75, "beta" => 1.0),
+    h = rpc(s, "open"; program=ENVELOPE, data, params=scenario_params(ENVELOPE; beta=1.0),
             solver="HiGHS", solver_options=OPTS, components=Dict())["handle"]
     for x in (4, 6)
         @test rpc(s, "fix"; handle=h, values=Dict("units" => Dict("keys" => [["c1"]], "values" => [x])))["fixed"] == 1
@@ -1773,17 +1846,67 @@ end
     end
 end
 
-@testset "scenario wealth: K below the knots' range under-penalizes near ruin (refused in Python)" begin
+@testset "scenario wealth: the floor keeps K inside the knots' range from below" begin
     s = Session()
-    # Tangents only at 0.5, 1, 1.5: past both outer knots the envelope rises by 0.02 per unit,
-    # so K fills to 15 where W / w0 = 0.1 < 0.5; the exact mean log is highest at 10.
-    profit = [[100.0, 100.0, 100.0, -60.0]]
-    r = scenario_solve(s, ENVELOPE, scenario_data(profit; upper=[15], knots=[0.5, 1.0, 1.5]); beta=1.0)
-    @test units_of(r) == [15]
-    envelope(y) = minimum(log(k) - 1 + y / k for k in (0.5, 1.0, 1.5))
-    @test r["record"]["objective"] ≈ (3 * envelope(2.5) + envelope(0.1)) / 4 atol = 1e-9
-    exact(x) = (3 * log(1 + x / 10) + log(1 - 0.06x)) / 4
-    @test exact(10) > exact(15) && 1 - 0.06 * 15 < 0.5
+    # Knots 0.5 .. 3, so the floor is 500. Below 0.5 the envelope falls by only 1 / (0.5 w0)
+    # per unit of wealth where ln falls ever faster, so without the floor K fills to 15
+    # (W / w0 = 0.25 in scenario 4); the exact mean log is highest at 12.5.
+    knots = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+    profit = [[100.0, 100.0, 100.0, -50.0]]
+    data = scenario_data(profit; upper=[15], knots)
+    r = scenario_solve(s, ENVELOPE, data; beta=1.0, knots)
+    @test r["record"]["termination"] == "OPTIMAL" && units_of(r) == [10]
+    @test r["record"]["objective"] ≈ 0.5 * log(2) atol = 1e-9  # both wealths on knots: exact
+    floor_row = binding_named(r, "floor")
+    @test floor_row["rows"] == 4 && floor_row["binding"] == 1 && abs(floor_row["min_slack"]) <= 1e-9
+    @test D.scenario_outcome(profit_matrix(profit), fill(W0, 4), [10], 0.75).min_wealth == 500.0
+    exact(x) = (3 * log(1 + x / 10) + log(1 - 0.05x)) / 4
+    @test exact(12) > exact(10) && exact(13) > exact(10)
+    units, _ = solve_without(ENVELOPE, data, scenario_params(ENVELOPE; beta=1.0, knots), ["floor"])
+    @test units == [15] && 1 - 0.05 * 15 < minimum(knots)
+end
+
+@testset "scenario wealth case 6: the cap stops K buying an upside tail" begin
+    s = Session()
+    profit = [[4000.0, -100.0, -100.0, -100.0]]
+    data = scenario_data(profit; upper=[9], knots=CASE2_KNOTS)
+    r = scenario_solve(s, ENVELOPE, data; beta=1.0)
+    @test r["record"]["termination"] == "OPTIMAL" && units_of(r) == [1]
+    @test r["record"]["objective"] ≈ 0.25 * log(1.9) + 0.75 * log(0.9) atol = 1e-9
+    @test r["record"]["objective"] ≈ 0.081443 atol = 1e-6
+    @test binding_named(r, "cap")["binding"] == 1
+    exact(x) = (log(1 + 4x) + 3 * log(1 - x / 10)) / 4
+    @test exact(1) ≈ 0.323339 atol = 1e-6
+    @test exact(2) ≈ 0.381948 atol = 1e-6
+    @test exact(3) ≈ 0.373731 atol = 1e-6
+    o = D.scenario_outcome(profit_matrix(profit), fill(W0, 4), [1], 0.75; points=CASE2_KNOTS)
+    @test o.mean_log ≈ 0.25 * log(5) + 0.75 * log(0.9) atol = 1e-12
+    @test o.beyond_knots == 1
+    @test abs(o.envelope_gap) <= 1e-12  # 0.9 is a knot; scenario 1 sits below ln 5 by ln 5 - ln 1.9
+    @test log(5) - log(1.9) ≈ 0.9676 atol = 1e-4
+    # The cap row is what holds it: the same instance without the cap rows fills to 9.
+    units, objective = solve_without(ENVELOPE, data, scenario_params(ENVELOPE; beta=1.0), ["cap"])
+    @test units == [9]
+    @test objective ≈ (log(1.9) - 1 + 37 / 1.9 + 3 * log(0.1)) / 4 atol = 1e-9
+    @test objective ≈ 3.0519 atol = 1e-4
+end
+
+@testset "scenario wealth case 7: ruin is infeasible in the model, not refused afterwards" begin
+    s = Session()
+    profit = [[-1000.0, -1000.0, -1000.0, -1000.0]]
+    r = scenario_solve(s, ENVELOPE, scenario_data(profit; upper=[5], knots=CASE2_KNOTS); beta=1.0)
+    @test r["record"]["termination"] == "OPTIMAL" && r["record"]["status"] == "FEASIBLE_POINT"
+    @test units_of(r) == [0]
+    K = D.ScenarioEnvelopeWealth()
+    q = D.typed_params(K, scenario_params(ENVELOPE; beta=1.0), String[])
+    @test q.objective.wealth_floor == 100.0
+    err = refusal(() -> D.check_outcome(K, (; min_wealth=50.0), q))
+    @test err isa D.Refusal && err.kind == "solve_failed" && occursin("floor", err.message)
+    @test D.check_outcome(K, (; min_wealth=100.0), q) === nothing
+    @test D.check_outcome(K, (; min_wealth=100.0 - 1e-8), q) === nothing  # within the binding tolerance
+    @test refusal(() -> D.check_outcome(K, (; min_wealth=100.0 - 1e-6), q)) isa D.Refusal
+    # Params that are not K's typed params fail loudly; they never reach the accepting default.
+    @test_throws TypeError D.check_outcome(K, (; min_wealth=50.0), nothing)
 end
 
 @testset "scenario wealth: the record counts and names" begin
@@ -1794,9 +1917,48 @@ end
     @test r["record"]["variables"] == na + 2n + 1 && r["record"]["constraints"] == 2n + 1
     @test [row["name"] for row in r["record"]["binding"]] == ["cvar"]
     r = scenario_solve(s, ENVELOPE, scenario_data(profit; knots=CASE2_KNOTS); beta=0.08)
-    @test r["record"]["variables"] == na + 3n + 1 && r["record"]["constraints"] == 2n + 1 + n * nr
-    @test [(row["name"], row["rows"]) for row in r["record"]["binding"]] == [("cvar", 1), ("envelope", n * nr)]
-    @test r["record"]["binding"][2]["binding"] >= n && abs(r["record"]["binding"][2]["min_slack"]) <= 1e-9
+    @test r["record"]["variables"] == na + 3n + 1 && r["record"]["constraints"] == 2n + 1 + n * nr + 2n
+    @test [(row["name"], row["rows"]) for row in r["record"]["binding"]] ==
+          [("cvar", 1), ("envelope", n * nr), ("floor", n), ("cap", n)]
+    @test binding_named(r, "envelope")["binding"] >= n && abs(binding_named(r, "envelope")["min_slack"]) <= 1e-9
+end
+
+@testset "scenario wealth acceptance 8: the exact recompute and the tangents, pinned to Python" begin
+    profit = [[20.0, 20.0, 20.0, -40.0]]
+    o = D.scenario_outcome(profit_matrix(profit), fill(W0, 4), [2], 0.75)
+    @test o.w0 == W0 && o.min_wealth == 920.0
+    @test o.expected_gain ≈ 10.0 atol = 1e-12
+    @test o.cvar ≈ 80.0 atol = 1e-12
+    @test o.cvar ≈ exact_cvar(scenario_losses(profit, [2]), 0.75) atol = 1e-12  # the breakpoint oracle
+    @test o.mean_log ≈ 0.75 * log(1.04) + 0.25 * log(0.92) atol = 1e-12
+    @test o.beyond_knots === nothing && o.envelope_gap === nothing
+    fixture = D.parse_json(read(PARITY, String))
+    @test o.eta == fixture["cvar"][1]["eta"]  # the Python quantile rule picks -40, not 80
+    @test length(fixture["cvar"]) == 3 && length(fixture["envelope"]) == 3
+    for case in fixture["cvar"]
+        got = D.scenario_outcome(profit_matrix(case["profit"]), Float64.(case["base_wealth"]),
+                                 Int.(case["units"]), case["alpha"])
+        @test abs(got.cvar - case["cvar"]) <= 1e-9
+        @test abs(got.eta - case["eta"]) <= 1e-9
+        @test abs(got.w0 - got.min_wealth - maximum(case["losses"])) <= 1e-9
+    end
+    e = D.log_envelope([0.5, 1.0, 2.0], 1000.0)
+    @test e.slope ≈ [0.002, 0.001, 0.0005] atol = 1e-15
+    @test e.intercept ≈ [-1.693147, -1.0, -0.306853] atol = 1e-6
+    @test e.wealth_floor == 500.0
+    @test e.utility_cap ≈ 0.693147 atol = 1e-6
+    for case in fixture["envelope"]
+        got = D.log_envelope(Float64.(case["points"]), case["w0"])
+        @test maximum(abs.(got.intercept .- case["intercept"])) <= 1e-9
+        @test maximum(abs.(got.slope .- case["slope"])) <= 1e-9
+    end
+    # The data and params the program reads are the ones log_envelope gives.
+    e = D.log_envelope(CASE2_KNOTS, W0)
+    t = tangents(CASE2_KNOTS)
+    @test e.intercept ≈ t["tangent_intercept"] atol = 1e-12
+    @test e.slope ≈ t["tangent_slope"] atol = 1e-15
+    @test e.wealth_floor ≈ scenario_params(ENVELOPE; beta=1.0)["wealth_floor"] atol = 1e-12
+    @test e.utility_cap == scenario_params(ENVELOPE; beta=1.0)["utility_cap"]
 end
 
 @testset "scenario wealth: a live model rebuilds on a change (no update! hook)" begin
@@ -1815,17 +1977,18 @@ end
                    values=Dict("units" => Dict("keys" => [["c1"]], "values" => [1.5])))) == "bad_value"
 end
 
-@testset "scenario wealth case 7: refusals" begin
+@testset "scenario wealth acceptance 9: refusals" begin
     s = Session()
     good = scenario_data([[20.0, 20.0, 20.0, -40.0]]; knots=CASE2_KNOTS)
-    params(alpha, beta) = Dict{String,Any}("alpha" => alpha, "beta" => beta)
+    params(program, alpha, beta) = scenario_params(program; alpha, beta)
     sol(program, data, p) = rpc(s, "solve"; program, data, params=p, solver="HiGHS", solver_options=OPTS)
     for program in (MEAN, ENVELOPE)
         data = program == MEAN ? scenario_data([[20.0, 20.0, 20.0, -40.0]]) : good
-        @test sol(program, data, params(0.75, 0.08))["record"]["termination"] == "OPTIMAL"
-        for p in (params(0.0, 0.08), params(1.0, 0.08), params(1.5, 0.08), params(true, 0.08),
-                  params(0.75, -0.1), params(0.75, true), Dict{String,Any}("alpha" => 0.75),
-                  merge(params(0.75, 0.08), Dict{String,Any}("w0" => 1000.0)))
+        @test sol(program, data, params(program, 0.75, 0.08))["record"]["termination"] == "OPTIMAL"
+        for p in (params(program, 0.0, 0.08), params(program, 1.0, 0.08), params(program, 1.5, 0.08),
+                  params(program, true, 0.08), params(program, 0.75, -0.1), params(program, 0.75, true),
+                  Dict{String,Any}("alpha" => 0.75),
+                  merge(params(program, 0.75, 0.08), Dict{String,Any}("w0" => 1000.0)))
             @test kind(sol(program, data, p)) == "bad_request"
         end
         for bad in (merge(data, Dict("contracts" => ["a", "b"])),                       # contract dims disagree
@@ -1833,15 +1996,104 @@ end
                     merge(data, Dict("upper" => [-1])),                                 # a negative size
                     merge(data, Dict("base_wealth" => [0.0, 0.0, 0.0, 0.0])),           # w0 = 0
                     merge(data, Dict("profit" => [Float64[]], "base_wealth" => Float64[])))  # no scenario
-            @test kind(sol(program, bad, params(0.75, 0.08))) == "bad_data"
+            @test kind(sol(program, bad, params(program, 0.75, 0.08))) == "bad_data"
         end
     end
     for bad in (merge(good, Dict("tangent_slope" => [0.0; good["tangent_slope"][2:end]])),  # y <= 0 has no tangent
                 merge(good, Dict("tangent_slope" => -good["tangent_slope"])),
                 merge(good, Dict("tangent_intercept" => good["tangent_intercept"][1:end-1])),
                 merge(good, Dict("tangent_intercept" => Float64[], "tangent_slope" => Float64[])))
-        @test kind(sol(ENVELOPE, bad, params(0.75, 0.08))) == "bad_data"
+        @test kind(sol(ENVELOPE, bad, params(ENVELOPE, 0.75, 0.08))) == "bad_data"
     end
+    # The envelope's range params: a floor > 0 and a finite cap, both numbers.
+    k = params(ENVELOPE, 0.75, 0.08)
+    for (name, v) in (("wealth_floor", 0.0), ("wealth_floor", -100.0), ("wealth_floor", true),
+                      ("wealth_floor", "100"), ("utility_cap", nothing), ("utility_cap", false))
+        @test kind(sol(ENVELOPE, good, merge(k, Dict{String,Any}(name => v)))) == "bad_request"
+    end
+    # A missing or an extra name: the message names it.
+    r = sol(ENVELOPE, good, delete!(copy(k), "utility_cap"))
+    @test kind(r) == "bad_request" && occursin("missing [\"utility_cap\"]", r["error"]["message"])
+    r = sol(MEAN, scenario_data([[20.0, 20.0, 20.0, -40.0]]),
+            merge(params(MEAN, 0.75, 0.08), Dict{String,Any}("utility_cap" => 0.6)))
+    @test kind(r) == "bad_request" && occursin("extra [\"utility_cap\"]", r["error"]["message"])
+    # The Julia functions refuse what they cannot compute.
+    pm = profit_matrix([[20.0, 20.0, 20.0, -40.0]])
+    for (f, want) in ((() -> D.scenario_outcome(pm, fill(W0, 3), [2], 0.75), "bad_data"),
+                      (() -> D.scenario_outcome(pm, fill(W0, 4), [2, 1], 0.75), "bad_data"),
+                      (() -> D.scenario_outcome(pm, fill(W0, 4), [-1], 0.75), "bad_data"),
+                      (() -> D.scenario_outcome(pm, fill(W0, 4), [2], 1.0), "bad_request"),
+                      (() -> D.scenario_outcome(pm, fill(0.0, 4), [2], 0.75), "bad_data"),
+                      (() -> D.scenario_outcome(pm, fill(W0, 4), [2], 0.75; points=[0.0, 1.0]), "bad_data"),
+                      (() -> D.log_envelope(Float64[], W0), "bad_data"),
+                      (() -> D.log_envelope([0.5, -1.0], W0), "bad_data"),
+                      (() -> D.log_envelope([0.5, Inf], W0), "bad_data"),
+                      (() -> D.log_envelope([0.5, 1.0], 0.0), "bad_data"))
+        err = refusal(f)
+        @test err isa D.Refusal && err.kind == want
+    end
+end
+
+@testset "scenario wealth acceptance 10: solve_program in process is the wire solve" begin
+    s = Session()
+    cases = ((MEAN, [[20.0, 20.0, 20.0, -40.0]], [10], 0.08),
+             (MEAN, [[20.0, 20.0, 20.0, -40.0]], [10], 1.0),
+             (MEAN, [[100.0, 100.0, 100.0, -100.0]], [9], 1.0),
+             (ENVELOPE, [[100.0, 100.0, 100.0, -100.0]], [9], 1.0))
+    for (program, profit, upper, beta) in cases
+        data = scenario_data(profit; upper, knots=program == ENVELOPE ? CASE2_KNOTS : nothing)
+        wire = scenario_solve(s, program, data; beta)
+        @test wire["ok"]
+        out = D.solve_program(program, native_data(data), scenario_params(program; beta);
+                              options=Dict{String,Any}(OPTS), limits=LIMITS)
+        @test out.solution == wire["solution"]
+        record = D.parse_json(D.canonical_json(out.record))
+        @test delete!(record, "seconds") == delete!(copy(wire["record"]), "seconds")
+    end
+    data = native_data(scenario_data([[20.0, 20.0, 20.0, -40.0]]))
+    params = scenario_params(MEAN; beta=0.08)
+    @test D.solve_program(MEAN, data, params).solution["units"] == [2]  # default solver, no limits
+    # The native data is checked as the wire's is, with the same refusal kinds.
+    bad_kind(d; program=MEAN, p=params, kw...) = (e = refusal(() -> D.solve_program(program, d, p; kw...));
+                                                  e === nothing ? nothing : e.kind)
+    @test bad_kind(merge(data, Dict{String,Any}("profit" => [20.0 20.0 20.0 -40.0; 1.0 1.0 1.0 1.0]))) == "bad_data"
+    @test bad_kind(merge(data, Dict{String,Any}("profit" => [20.0 20.0 20.0]))) == "bad_data"
+    @test bad_kind(merge(data, Dict{String,Any}("profit" => [[20.0, 20.0, 20.0, -40.0]]))) == "bad_data"
+    @test bad_kind(merge(data, Dict{String,Any}("base_wealth" => [1000.0, NaN, 1000.0, 1000.0]))) == "bad_data"
+    @test bad_kind(merge(data, Dict{String,Any}("upper" => [10.0]))) == "bad_data"
+    @test bad_kind(merge(data, Dict{String,Any}("contracts" => [:c1]))) == "bad_data"
+    @test bad_kind(merge(data, Dict{String,Any}("w0" => 1000.0))) == "bad_data"
+    @test bad_kind(delete!(copy(data), "upper")) == "bad_data"
+    @test bad_kind(merge(data, Dict{String,Any}("profit" => [20 20 20 -40]))) === nothing  # an int64 is a float64
+    @test bad_kind(data; program="no_such_program") == "unknown_program"
+    @test bad_kind(data; solver="no_such_solver") == "unknown_solver"
+    @test bad_kind(data; limits=Dict{String,Any}("rounds" => 1)) == "bad_request"
+    @test bad_kind(data; options=Dict{String,Any}("threads" => [1])) == "bad_request"
+    @test bad_kind(data; p=Dict{String,Any}("alpha" => 0.75)) == "bad_request"
+end
+
+@testset "scenario wealth acceptance 11: the optional hooks param_names and check_outcome" begin
+    E, K = D.ScenarioMeanWealth(), D.ScenarioEnvelopeWealth()
+    @test D.param_names(E) == ("alpha", "beta")
+    @test D.param_names(K) == ("alpha", "beta", "wealth_floor", "utility_cap")
+    # A program with no method of its own: check_outcome accepts, param_names has no fallback.
+    @test D.check_outcome(Bare(), (; min_wealth=-1.0), nothing) === nothing
+    @test_throws MethodError D.param_names(Bare())
+    @test_throws MethodError D.exact_params(Bare(), Dict{String,Any}())
+    # The mean program takes the default guard; the existing programs never opt in.
+    q = D.typed_params(E, scenario_params(MEAN; beta=0.1), String[])
+    @test q.objective === nothing
+    @test D.check_outcome(E, (; min_wealth=-1.0), q) === nothing
+    for p in (D.BudgetedSelect(), D.Assignment())
+        @test !hasmethod(D.param_names, Tuple{typeof(p)})
+        @test D.check_outcome(p, nothing, nothing) === nothing
+    end
+    # exact_params returns the raw object itself, or names what is missing and extra.
+    raw = Dict{String,Any}("alpha" => 0.75, "beta" => 0.1)
+    @test D.exact_params(E, raw) === raw
+    err = refusal(() -> D.exact_params(E, Dict{String,Any}("alpha" => 0.75, "w0" => 1.0)))
+    @test err.kind == "bad_request"
+    @test occursin("missing [\"beta\"]", err.message) && occursin("extra [\"w0\"]", err.message)
 end
 
 end # testset DskitJuMP

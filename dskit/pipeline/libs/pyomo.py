@@ -136,6 +136,7 @@ __all__ = [
     "TransportPortfolioSolve",
     "register",
     "tangent_utility",
+    "weighted_cvar",
 ]
 
 #: The default solver name — HiGHS through pyomo's appsi interface
@@ -219,7 +220,7 @@ def tangent_utility(wealth, w0, gamma):
     return (ratio ** (1.0 - g) - 1.0) / (1.0 - g), ratio ** (-g) / w0f
 
 
-def _weighted_cvar(losses, weights, alpha):
+def weighted_cvar(losses, weights, alpha):
     """Give the exact ``(cvar, eta)`` of a discrete weighted loss distribution.
 
     ``eta`` is the weighted ``alpha``-quantile of ``losses`` under
@@ -227,6 +228,31 @@ def _weighted_cvar(losses, weights, alpha):
     finite scenario set — and ``cvar = eta + mean(max(loss - eta, 0)) /
     (1 - alpha)``. Used only for the POST-SOLVE exact recompute; the
     solver's own ``eta``/``z`` variables never feed a reported number.
+    The quantile is the first sorted loss whose cumulative weight reaches
+    ``alpha``. This is the one owner of the rule: DskitJuMP's
+    ``scenario_outcome`` (ADR-0333) is pinned to it by the committed
+    fixture ``julia/DskitJuMP/test/fixtures/scenario_parity.json``.
+
+    Parameters
+    ----------
+    losses : numpy.ndarray
+        One loss per scenario (the wealth mark minus the scenario's wealth).
+    weights : numpy.ndarray
+        One probability per scenario, summing to 1.
+    alpha : float
+        The tail level, in (0, 1).
+
+    Returns
+    -------
+    tuple of float
+        ``(cvar, eta)``.
+
+    Examples
+    --------
+    Four equal scenarios, a loss of 80 in the worst quarter::
+
+        weighted_cvar(np.array([-40., -40., -40., 80.]), np.full(4, .25), .75)
+        # -> (80.0, -40.0)
     """
     import numpy as np
 
@@ -238,6 +264,10 @@ def _weighted_cvar(losses, weights, alpha):
     tail = np.maximum(losses - eta, 0.0)
     cvar = eta + float(np.sum(weights * tail)) / (1.0 - alpha)
     return cvar, eta
+
+
+#: The private name every caller used before ADR-0333 made the function public.
+_weighted_cvar = weighted_cvar
 
 
 #: A constraint row BINDS when its slack is within this of zero — the
@@ -3091,7 +3121,7 @@ class ScenarioUtilitySolve(PyomoSolve):
         expect the same independence from both. Cardinality, ``min_ticket``
         and CVaR are recomputed by a GENUINELY DIFFERENT method than the
         model encodes (counting the target dict; a closed-form weighted
-        quantile via :func:`_weighted_cvar` rather than reading the
+        quantile via :func:`weighted_cvar` rather than reading the
         solver's own ``eta``/``z``), so each can catch a conceptual error
         in its own constraint rows. Cash, buying power, gross exposure and
         scenario wealth are DEFINITIONAL identities — self-financing cash
@@ -3264,7 +3294,7 @@ class ScenarioUtilitySolve(PyomoSolve):
         u, _du = tangent_utility(wealth, meta["w0_mark"], meta["gamma"])
         expected_utility = float(np.sum(weights * u))
         losses = meta["w0_mark"] - wealth
-        cvar, cvar_eta = _weighted_cvar(losses, weights, meta["cvar_alpha"])
+        cvar, cvar_eta = weighted_cvar(losses, weights, meta["cvar_alpha"])
         if meta["cvar_limit"] is not None and cvar > float(meta["cvar_limit"]) + 1e-6:
             raise AssertionError(
                 f"{self.key}: CVaR violated on exact recompute: {cvar!r} exceeds "
