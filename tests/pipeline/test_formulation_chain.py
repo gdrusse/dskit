@@ -194,3 +194,23 @@ def load_declaration_from(obj):
     from dskit.pipeline.formulation import Declaration
     validate_formulation(obj)
     return Declaration(obj)
+
+
+MALFORMED = [
+    (("constraints",), None), (("constraints",), "text"), (("decisions", 0), "text"), (("given", 12), None),
+    (("sets", 5, "indices"), 7), (("objectives", 1, "components"), 7), (("objectives", 1, "guards"), 7),
+    (("updates", 3, "writes", 0), {}), (("updates", 6, "reads", 0, "at"), {}), (("updates", 7, "forall"), None),
+    (("updates", 5, "assign", 0, "target", "at"), None), (("boundary", 0, "date_fields"), None),
+    (("boundary", 1, "bounded_date_fields", 0), []), (("derived", 0), {}),
+    (("objectives", 1, "guards", 0, "check", "args"), None),
+]
+
+
+@pytest.mark.parametrize("path,value", MALFORMED)
+def test_a_malformed_declaration_is_reported_never_raised(tiny, path, value):
+    parent = tiny
+    for key in path[:-1]:
+        parent = parent[key]
+    parent[path[-1]] = value
+    with pytest.raises(ConfigError):
+        validate_formulation(tiny)

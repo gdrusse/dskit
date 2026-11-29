@@ -571,25 +571,33 @@ class _ChainValidator(_Validator):
             self.errors.append("$.schema_version: expected integer 2")
         self._identifier(obj.get("name", _MISSING), "$.name")
         self._text(obj.get("purpose", _MISSING), "$.purpose")
-        declarations = self._register(obj)
-        self._givens(declarations["given"])
-        self._sets(declarations["sets"])
-        self._components(obj.get("components", _MISSING))
-        self._kernels(obj.get("kernels", _MISSING))
-        states = self._states(obj.get("state", _MISSING))
-        boundary = self._boundary(obj.get("boundary", _MISSING))
-        self._periods = self._clock(obj.get("clock", _MISSING))
-        bounds = self._decisions(declarations["decisions"])
-        definitions = self._derived(declarations["derived"])
-        self._constraints(declarations["constraints"])
-        objectives = self._objectives(obj.get("objectives", _MISSING))
-        self._counts(obj.get("counts", _MISSING))
-        self._updates(obj.get("updates", _MISSING), states, boundary)
-        decision_dependent = self._derived_dependencies(definitions)
+        declarations = self._guarded("$", self._register, obj, default={k: [] for k in self._SECTIONS})
+        self._guarded("$.given", self._givens, declarations["given"])
+        self._guarded("$.sets", self._sets, declarations["sets"])
+        self._guarded("$.components", self._components, obj.get("components", _MISSING))
+        self._guarded("$.kernels", self._kernels, obj.get("kernels", _MISSING))
+        states = self._guarded("$.state", self._states, obj.get("state", _MISSING), default={})
+        boundary = self._guarded("$.boundary", self._boundary, obj.get("boundary", _MISSING), default={})
+        self._periods = self._guarded("$.clock", self._clock, obj.get("clock", _MISSING), default=set())
+        bounds = self._guarded("$.decisions", self._decisions, declarations["decisions"], default=[])
+        definitions = self._guarded("$.derived", self._derived, declarations["derived"], default={})
+        self._guarded("$.constraints", self._constraints, declarations["constraints"])
+        objectives = self._guarded("$.objectives", self._objectives, obj.get("objectives", _MISSING), default={})
+        self._guarded("$.counts", self._counts, obj.get("counts", _MISSING))
+        self._guarded("$.updates", self._updates, obj.get("updates", _MISSING), states, boundary)
+        decision_dependent = self._guarded("$.derived", self._derived_dependencies, definitions, default=set())
         for name, location in bounds:
-            if self.symbols[name] == "decisions" or name in decision_dependent:
+            if self.symbols.get(name) == "decisions" or name in decision_dependent:
                 self.errors.append(f"{location}: bound depends on a decision through {name!r}")
-        self._guards(obj, objectives)
+        self._guarded("$.objectives", self._guards, obj, objectives)
+
+    def _guarded(self, path, check, *args, default=None):
+        """Run one section check; a structure too malformed to walk becomes one located error."""
+        try:
+            return check(*args)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            self.errors.append(f"{path}: malformed structure ({type(exc).__name__}: {exc})")
+            return default
 
     def _sets(self, entries):
         for entry, location, name in entries:
