@@ -8,7 +8,7 @@ Updated 2026-11-29 by Claude Fable 5.2 (data corrections, model selection, tunin
 - **Model.** 2019 zoo of 99 candidates: `fl21` (21-input pooled network) ranked first, +0.73% over the raw market curve (95% interval -1.28 to +2.75). Owner accepted it 29 November. Evidence: `/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/`.
 - **Tuned recipe** (2019; 135 trials, edge test, capacity grid, confirmation on fresh seeds, 0.34% better than untuned): fixed_loc, learning rate 2e-4, dropout 0.10, weight decay 0.05, hidden 64, encoder output 64, 5 epochs, seeds 11/29/47/53/71 pooled. Evidence: `/home/russell/data/index_options/runs/hpo-2019-fl21/v20261129/` (read `HANDOFF.md`).
 - **Quarterly retrains, 2019Q4 to 2023Q4** (17 quarters, all structural checks clean): run folder `/home/russell/data/index_options/runs/quarterly-fl21-tuned/v20261129/`, forecasts and scores `/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/`. Tail-weighted CRPS gain, 2020 to 2023 pooled (188,018 forecasts): +0.77% over the raw market curve (-0.54 to +2.08), +2.20% over the historical baseline (+1.21 to +3.19). By year against the market curve: 2020 +2.63, 2021 +1.72, **2022 -2.99 (-5.13 to -0.86)**, 2023 +1.58. 2019Q4 is the tuned year, not evidence.
-- **Code.** `quarterly_forecasts.structure` expects a forecast only for rows with every `complete_columns` input (commit da1581e5; two review lenses, see the session memo). Amendment 5's curve code (1d52b7ba) is merged with it.
+- **Code.** `quarterly_forecasts.structure` expects a forecast only for rows with every `complete_columns` input and still names a stock whose every row lacks one (commits da1581e5 and 79857e5f; review record in the session memo). Amendment 5's curve code (1d52b7ba) is merged with it. `tests/test_configs.py::test_exact_manifest_and_agent_parity` fails on this branch and on its base alike.
 - **Document.** `docs/explanations/mio-forecast-to-scenarios.{tex,pdf}`: stages 1 to 11 in one notation, the tuned recipe in stage 3, the results table in the status section. Build pieces: `/mnt/d/Storage/exports/index_options/mio-forecast-to-scenarios/v20261129/`.
 - **Copula.** Julia package `julia/DskitCopulas` on branch `codex/t-copula-20261127` (ADR-0331), reviewed, not merged here. Open finding: the sign rule assumes corrected PITs centred on 1/2 and nothing checks it.
 
@@ -24,7 +24,7 @@ Updated 2026-11-29 by Claude Fable 5.2 (data corrections, model selection, tunin
 
 - The run used two owner overrides of 29 November: the 32-name part of the locked ticker list (wrapper `qf_subset.py`) and C: under its 10 GiB reserve (outputs on D:). Neither changes a Path row or `configs/locked-ticker-list.json`.
 - All recorders are off by the owner's word (two systemd user services stopped but enabled; six cron lines marked `#STOPPED-20261129`; original in `/home/russell/crontab.before-recorder-stop-20261129.txt`).
-- Minor review backlog on da1581e5: report the rows dropped as incomplete; reuse `CDFExperiment._complete_columns`; a negative test case.
+- Minor review backlog on the row check: report the rows dropped as incomplete; `fit_document` is read twice per call.
 - The sealed quarters (2024 onward) were planned by the module but never run or read.
 
 ## Read first
