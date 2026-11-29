@@ -816,6 +816,29 @@ def test_structure_reports_the_missing_name_and_only_its_name(built):
     assert report["names_missing"] == ["BBB"] and report["names_covered"] is False and report["rows_match_panel"] is False
 
 
+def test_structure_expects_only_the_rows_with_every_required_input(built, monkeypatch):
+    """A panel row lacking an input the fit document requires has no forecast, and none is expected of it."""
+    _, _, pipe = built
+    q = qf.Quarter.parse("2024Q1")
+    frame = pd.read_parquet(_forecast(built, "2024Q1") / "forecasts.parquet").sort_values(qf.KEYS).reset_index(drop=True)
+    kept, dropped = frame.iloc[1:].reset_index(drop=True), tuple(frame.iloc[0][qf.KEYS])
+    assert pipe.structure(q, kept)["rows_match_panel"] is False
+    document = pipe.fit_document(q)
+    next(iter(document["arms"].values()))["complete_columns"] = ["needed"]
+    monkeypatch.setattr(pipe, "fit_document", lambda quarter: document)
+    bounded = pipe._bounded
+
+    def with_a_gap(quarter, columns, panel=None):
+        out = bounded(quarter, [name for name in columns if name != "needed"], panel)
+        if "needed" in columns:
+            out["needed"] = [float("nan") if tuple(row) == dropped else 1.0 for row in out[qf.KEYS].itertuples(index=False)]
+        return out
+
+    monkeypatch.setattr(pipe, "_bounded", with_a_gap)
+    report = pipe.structure(q, kept)
+    assert report["rows_match_panel"] is True and report["names_covered"] is True
+
+
 @pytest.mark.parametrize("bad", [{"ZZZ": "ruling"}, {"AAA": ""}])
 def test_an_exception_must_name_a_locked_name_and_a_ruling(tmp_path, bad):
     path = _world(tmp_path)
