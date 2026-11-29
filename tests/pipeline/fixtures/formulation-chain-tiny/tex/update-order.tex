@@ -1,0 +1,22 @@
+% Generated from declaration 'tiny' (sha256 baea616bc78d6a1f275d572d64a76bf268ed9d6bfb855fe1119ba2be10d91b70). Do not edit.
+\paragraph{Order of one update.} One update runs per session cutoff d, from the previous cutoff to the next d'. The cutoff is $d$ and the next is $d'$.
+\begin{description}
+\item[Python] \hfill\begin{itemize}
+\item[1.] Read the day's sessions and settlements. (at every cutoff.) Reads nothing; writes \texttt{observations}.
+\item[2.] Clean and align the series. (at every cutoff.) Reads nothing; writes nothing.
+\item[6.] Refit the models. (at the start of each quarter.) Reads nothing; writes nothing.
+\item[7.] Issue the raw forecasts. (at every cutoff.) Reads nothing; writes \texttt{forecasts}.
+\end{itemize}
+\item[Julia] \hfill\begin{itemize}
+\item[3.] Settle the forecasts that became usable. (at a cutoff where a forecast settles.) Reads $P_{o,g}$, $\Gamma_{g,q}^{(d)}$ (its version for the row's O); writes $H$ (appends a row $(a, g, u, w)$), $h_{g}^{(d')}$.
+\item[4.] Count the settled rows. (at a cutoff where a forecast settles.) Reads $M_{g}^{(d)}$, $A_{g,q}^{(d)}$, $H$; writes $M_{g}^{(d')}$, $A_{g,q}^{(d')}$.
+\item[5.] Recompute the correction map. (at every cutoff.) Reads $M_{g}^{(d')}$, $A_{g,q}^{(d')}$; writes $\Gamma_{g,q}^{(d')}$.
+\item[5a.] Admit the new forecasts. (at every cutoff.) Reads $\Gamma_{g,q}^{(d')}$ (its version for the row's O); writes $P_{o,g}$ (puts a row $(reason, weights, centres, widths, level, scale)$).
+\item[8a.] Centre the joint record. (at a cutoff where the book is solved.) Reads $H$; writes nothing.
+\item[8.] Refit the copula. (at a cutoff where the book is solved.) Reads $H$; writes nothing.
+\item[9.] Draw the scenarios. (at a cutoff where the book is solved.) Reads $\Gamma_{g,q}^{(d')}$ (its version for the row's O); writes nothing.
+\end{itemize}
+\item[JuMP] \hfill\begin{itemize}
+\item[11.] Size the book. (at a cutoff where the book is solved.) Reads nothing; writes nothing.
+\end{itemize}
+\end{description}

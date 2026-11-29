@@ -191,7 +191,7 @@ def test_accepts_aliases_dense_sparse_and_unordered_derived(minimal):
     assert validate_formulation(dict(reversed(list(minimal.items())))) is None
 
 
-@pytest.mark.parametrize("version", [0, 2, 1.0, False, "1", None, []])
+@pytest.mark.parametrize("version", [0, 3, 1.0, False, "1", None, []])
 def test_version_requires_integer_one(minimal, version):
     minimal["schema_version"] = version
     check_invalid(minimal, "schema_version")

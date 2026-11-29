@@ -1,0 +1,25 @@
+% Generated from declaration 'tiny' (sha256 baea616bc78d6a1f275d572d64a76bf268ed9d6bfb855fe1119ba2be10d91b70). Do not edit.
+\paragraph{Program \texttt{mean}.} The expected wealth gain. It will maximize
+\begin{equation}
+\frac{1}{\lvert \mathcal{S} \rvert}\,\left(\sum_{s \in \mathcal{S}} W_{s}\right) - w_0
+\end{equation}
+Params: $\alpha$, $\beta$.
+\begin{description}
+\item[\texttt{wealth\_balance}] for $s$: $W_{s} = b_{s} + \sum_{c \in \mathcal{C}} \pi_{c,s}\,x_{c}$. Wealth is base wealth plus the profit of the held units.
+\item[\texttt{tail}] for $s$: $z_{s} \ge w_0 - W_{s} - \eta$. The excess covers the loss beyond eta.
+\item[\texttt{cvar}] $\eta + \frac{1}{\left(1 - \alpha\right)\,\lvert \mathcal{S} \rvert}\,\left(\sum_{s \in \mathcal{S}} z_{s}\right) \le \beta\,w_0$. The CVaR of the loss stays within beta w0.
+\end{description}
+\paragraph{Program \texttt{envelope}.} The mean envelope utility of log wealth. It will maximize
+\begin{equation}
+\frac{1}{\lvert \mathcal{S} \rvert}\,\left(\sum_{s \in \mathcal{S}} v_{s}\right)
+\end{equation}
+Params: $\alpha$, $\beta$, $\underline{W}$, $\bar{u}$.
+\begin{description}
+\item[\texttt{wealth\_balance}] for $s$: $W_{s} = b_{s} + \sum_{c \in \mathcal{C}} \pi_{c,s}\,x_{c}$. Wealth is base wealth plus the profit of the held units.
+\item[\texttt{tail}] for $s$: $z_{s} \ge w_0 - W_{s} - \eta$. The excess covers the loss beyond eta.
+\item[\texttt{cvar}] $\eta + \frac{1}{\left(1 - \alpha\right)\,\lvert \mathcal{S} \rvert}\,\left(\sum_{s \in \mathcal{S}} z_{s}\right) \le \beta\,w_0$. The CVaR of the loss stays within beta w0.
+\item[\texttt{envelope}] for $s, r$: $v_{s} \le a_{r} + m_{r}\,W_{s}$. Each tangent bounds the utility from above.
+\item[\texttt{floor}] for $s$: $W_{s} \ge \underline{W}$. No scenario ends below the floor.
+\item[\texttt{cap}] for $s$: $v_{s} \le \bar{u}$. No scenario counts more utility than the cap.
+\end{description}
+The exact outcome is checked after the solve (guard \texttt{floor\_held}): $\mathrm{min\_wealth} \ge \underline{W}$. The exact least scenario wealth is not below the floor.

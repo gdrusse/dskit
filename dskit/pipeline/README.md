@@ -1223,6 +1223,7 @@ dskit/pipeline/
 ├── document.py        PipelineDocument / NodeSpec / ROLES + MODES / splits + walkforward
 │                      + foreach specs / refs / the foreach expansion
 ├── formulation.py     static optimization declarations and validator (ADR-0329)
+├── formulation_build.py  writes the LaTeX and Julia of a version 2 declaration (ADR-0334)
 ├── node.py            Node + TrainableNode ABCs, NodeContext, NodeKindRegistry, register_node_kind
 ├── planner.py         document -> Plan: topo order, role rules, wire checks
 ├── driver.py          LOAD -> IMPORT -> PLAN -> RESOLVE -> EXECUTE -> RECORD; run dirs;

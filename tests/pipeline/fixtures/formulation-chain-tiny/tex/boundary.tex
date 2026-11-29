@@ -1,0 +1,23 @@
+% Generated from declaration 'tiny' (sha256 baea616bc78d6a1f275d572d64a76bf268ed9d6bfb855fe1119ba2be10d91b70). Do not edit.
+\paragraph{File \texttt{forecasts}.} One row per origin and cell, written by Python. Keys: \texttt{origin\_date}, \texttt{cell}. Dates that must lie before a run's read bound: \texttt{origin\_date}.
+\begin{description}
+\item[\texttt{origin\_date}] (date) The session at which the forecast was issued.
+\item[\texttt{cell}] (int64) The cell.
+\item[\texttt{settle\_date}] (date) The planned settlement date.
+\item[\texttt{reason}] (string) Why the row has or lacks parameters.
+\begin{itemize}\item \texttt{issued} (issued): The row carries a usable forecast.\end{itemize}
+\begin{itemize}\item \texttt{no\_inputs} (held): The forecast could not be issued: an input was missing.\end{itemize}
+\begin{itemize}\item \texttt{settles\_past\_seal} (dropped): The settlement would fall at or past the seal.\end{itemize}
+\item[\texttt{weights}] (list\_float64) The mixture weights.
+\item[\texttt{centres}] (list\_float64) The mixture centres.
+\item[\texttt{widths}] (list\_float64) The mixture widths.
+\item[\texttt{level}] (float64) The level of the forecast.
+\item[\texttt{scale}] (float64) The scale of the forecast.
+\end{description}
+\paragraph{File \texttt{observations}.} Sessions, settlements and the earliest usable cutoff d*, written by Python. Keys: \texttt{session}. Dates that must lie before a run's read bound: \texttt{session}, \texttt{settle\_session}, \texttt{known\_date}.
+\begin{description}
+\item[\texttt{session}] (date) The session.
+\item[\texttt{settle\_session}] (date) The settlement session.
+\item[\texttt{known\_date}] (date) The earliest cutoff d* at which the outcome is usable.
+\item[\texttt{outcome}] (float64) The observed outcome.
+\end{description}

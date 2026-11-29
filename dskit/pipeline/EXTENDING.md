@@ -520,6 +520,22 @@ for the exact keys and vocabularies. The validator checks those declarations,
 references and scopes. Formula text stays opaque. A mathematical review
 checks the formulas, units, feasibility and attainment.
 
+### Version 2: a declared update chain
+
+`schema_version: 2` adds a clock, carried state, kernels, boundary files, ordered
+updates and an algebra tree (`{num}`, `{ref, at, when}`, `{op, args}`, `{sum, over}`,
+and so on). One file then generates both the LaTeX fragments and the Julia:
+
+```bash
+python -m dskit.pipeline.formulation_build write examples/pipeline/formulation-chain-tiny.json --tex DIR --julia DIR
+python -m dskit.pipeline.formulation_build check examples/pipeline/formulation-chain-tiny.json --tex DIR --julia DIR
+```
+
+`check` names every file that differs by a byte. The neutral
+[example](../../examples/pipeline/formulation-chain-tiny.json) shows every section.
+Read ADR-0329 amendment 1 and ADR-0334 for the rules. A version 1 file validates
+as before.
+
 ## Julia programs in child projects
 
 A child can put its optimization model in JuMP and expose it as an ordinary

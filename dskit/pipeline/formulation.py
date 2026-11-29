@@ -7,15 +7,17 @@ formulation without becoming an executable language.
 
 import argparse
 from collections import deque
+from copy import deepcopy
 from decimal import Decimal
+from fractions import Fraction
 import math
 import re
 import sys
 
-from .base import ConfigError
+from .base import ConfigError, value_hash
 from .document import _load_strict_json
 
-__all__ = ["validate_formulation"]
+__all__ = ["Algebra", "Declaration", "load_declaration", "validate_formulation"]
 
 _VERSION = 1
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -46,11 +48,14 @@ def _finite_number(value):
 class _Validator:
     """Collect shape and reference problems for one declaration."""
 
+    _SECTIONS = _DECLARATION_FIELDS
+    _OPTIONAL = {}
+
     def __init__(self):
         self.errors = []
         self.symbols = {}
 
-    def _object(self, obj, path, fields):
+    def _object(self, obj, path, fields, optional=()):
         """Report bad object type and missing or unknown fields."""
         if obj is _MISSING:
             return False
@@ -61,7 +66,7 @@ class _Validator:
             if field not in obj:
                 self.errors.append(f"{path}.{field}: is required")
         for field in obj:
-            if field not in fields:
+            if field not in fields and field not in optional:
                 self.errors.append(f"{path}.{field}: unknown field")
         return True
 
@@ -122,13 +127,13 @@ class _Validator:
     def _register(self, obj):
         """Read declaration shapes and index all IDs before checking references."""
         declarations = {}
-        for section, fields in _DECLARATION_FIELDS.items():
+        for section, fields in self._SECTIONS.items():
             path = f"$.{section}"
             declarations[section] = records = []
             entries = self._array(obj.get(section, _MISSING), path, nonempty=section == "decisions")
             for index, entry in enumerate(entries):
                 location = f"{path}[{index}]"
-                if not self._object(entry, location, fields):
+                if not self._object(entry, location, fields, self._OPTIONAL.get(section, ())):
                     continue
                 id_path = f"{location}.id"
                 name = self._identifier(entry.get("id", _MISSING), id_path)
@@ -272,6 +277,840 @@ class _Validator:
                 self.errors.append(f"{location}: bound depends on a decision through {name!r}")
 
 
+
+class Algebra:
+    """The closed expression tree of version 2, and the one place that knows its nodes.
+
+    A node is an object whose first key names its kind: ``num``, ``ref`` (``at``,
+    ``when``), ``op`` (``args``), ``sum`` and ``count`` (``over``, ``where``), ``size``,
+    ``cmp`` (``args``), ``and``, ``cases`` (``else``), ``call`` (``args``), ``union``,
+    ``rows`` (``over``, ``where``) and ``outcome``. Nothing here evaluates a node.
+    """
+
+    SHAPES = {
+        "num": ((), ()),
+        "ref": ((), ("at", "when")),
+        "op": (("args",), ()),
+        "sum": (("over",), ("where",)),
+        "count": (("over",), ("where",)),
+        "size": ((), ()),
+        "cmp": (("args",), ()),
+        "and": ((), ()),
+        "cases": (("else",), ()),
+        "call": (("args",), ()),
+        "union": ((), ()),
+        "rows": (("over",), ("where",)),
+        "outcome": ((), ()),
+    }
+    OPS = ("+", "-", "*", "/", "neg")
+    COMPARISONS = ("<", "<=", "=", ">=", ">", "!=")
+    FIXED_CALLS = ("ln", "exp", "sqrt", "max", "min", "sin", "Phi")
+
+    @classmethod
+    def kind(cls, node):
+        """Return the node's kind, or None when it is not a node of this grammar."""
+        if not isinstance(node, dict):
+            return None
+        for kind in cls.SHAPES:
+            if kind in node:
+                return kind
+        return None
+
+    @classmethod
+    def children(cls, node):
+        """Return the child nodes of one node, in reading order."""
+        kind = cls.kind(node)
+        if kind in ("op", "cmp", "call"):
+            return list(node["args"])
+        if kind in ("sum", "count", "rows"):
+            return [node[kind]] + ([node["where"]] if "where" in node else [])
+        if kind in ("and", "union"):
+            return list(node[kind])
+        if kind == "cases":
+            return [branch[key] for branch in node["cases"] for key in ("when", "value")] + [node["else"]]
+        return []
+
+    @classmethod
+    def walk(cls, node):
+        """Yield the node and every node below it, depth first."""
+        yield node
+        for child in cls.children(node):
+            yield from cls.walk(child)
+
+    @classmethod
+    def refs(cls, expression):
+        """Distinct ids an expression refers to, in first-use order (either grammar)."""
+        found = []
+        if isinstance(expression, dict) and "algebra" in expression:
+            for node in cls.walk(expression["algebra"]):
+                if cls.kind(node) == "ref" and node["ref"] not in found:
+                    found.append(node["ref"])
+        elif isinstance(expression, dict):
+            found.extend(expression.get("refs", []))
+        return found
+
+
+_GIVEN_TYPES = ("float64", "int64", "string", "bool")
+_FIELD_TYPES = ("int64", "float64", "string", "bool", "date", "list_float64")
+_ROLES = ("data", "param")
+_STATE_DOMAINS = ("real", "integer", "binary", "record")
+_RETENTION = {
+    "carried": (),
+    "append_only": ("fields",),
+    "versioned": ("version_by", "retire_when"),
+    "keyed": ("key", "fields", "retire_when"),
+}
+_DISPOSITIONS = ("issued", "held", "dropped")
+_OWNERS = ("python", "julia", "jump")
+_TRIGGERS = ("every_cutoff", "at_settlement", "at_period_start", "at_solve")
+_READ_AT = ("cut", "next")
+_RANGE_FIELDS = ("min", "max", "min_open", "max_open")
+
+
+class _ChainValidator(_Validator):
+    """Check a version 2 declaration: version 1 plus the chain sections."""
+
+    _SECTIONS = {
+        "sets": ("id", "indices", "definition"),
+        "given": ("id", "axes", "domain", "units", "definition"),
+        "decisions": ("id", "axes", "domain", "units", "lower", "upper", "definition"),
+        "derived": ("id", "axes", "units", "expression"),
+        "constraints": ("id", "forall", "lhs", "relation", "rhs", "definition"),
+    }
+    _SPELLING = ("tex", "ascii")
+    _OPTIONAL = {
+        "sets": ("size", "labels", *_SPELLING),
+        "given": ("type", "role", "range", *_SPELLING),
+        "decisions": ("component", "report", *_SPELLING),
+        "derived": ("definition", *_SPELLING),
+        "constraints": ("component", "record", *_SPELLING),
+    }
+    _ROOT = ("schema_version", "name", "purpose", *_SECTIONS, "objectives", "components",
+             "counts", "clock", "state", "kernels", "boundary", "updates")
+
+    def __init__(self):
+        super().__init__()
+        self.axes = {}
+        self.sets = {}
+        self.components = set()
+        self.kernels = {}
+        self.state = {}
+        self.boundary = {}
+        self.params = {}
+
+    # --- shared small checks ------------------------------------------------------
+
+    def _strict(self, obj, path, fields, optional=()):
+        """Like `_object`, but false when a required field is missing, so callers can index it."""
+        before = len(self.errors)
+        ok = self._object(obj, path, fields, optional)
+        return ok and not any(" is required" in e for e in self.errors[before:])
+
+    def _flag(self, value, path):
+        if value is not _MISSING and type(value) is not bool:
+            self.errors.append(f"{path}: expected true or false")
+
+    def _declared(self, value, path, kinds, label):
+        """Require a declared ID of one of `kinds`; return it or None."""
+        name = self._identifier(value, path)
+        if name is not None and self.symbols.get(name) not in kinds:
+            self.errors.append(f"{path}: unknown {label} {name!r}")
+            return None
+        return name
+
+    def _id_list(self, value, path, kinds, label):
+        """Distinct declared IDs of `kinds`, in order."""
+        found = []
+        for name, location in self._names(value, path):
+            if self.symbols.get(name) in kinds:
+                found.append(name)
+            else:
+                self.errors.append(f"{location}: unknown {label} {name!r}")
+        return found
+
+    def _unique(self, entries, path, namespace=None):
+        """Declare the ids of an object array once; return (entry, location, id) triples."""
+        seen = {}
+        triples = []
+        for index, entry in enumerate(self._array(entries, path)):
+            location = f"{path}[{index}]"
+            name = self._identifier(entry.get("id", _MISSING), f"{location}.id") if isinstance(entry, dict) else None
+            if name is not None:
+                if name in seen:
+                    self.errors.append(f"{location}.id: duplicate identifier {name!r}")
+                    name = None
+                else:
+                    seen[name] = location
+                    if namespace is not None:
+                        self._declare(name, f"{location}.id", namespace)
+            triples.append((entry, location, name))
+        return triples
+
+    # --- expressions --------------------------------------------------------------
+
+    def _expression(self, obj, path, outer=(), context="program"):
+        """Check an opaque `{text, refs, over}` or an `{algebra}` expression."""
+        if isinstance(obj, dict) and "algebra" in obj:
+            if self._strict(obj, path, ("algebra",)):
+                return self._node(obj["algebra"], f"{path}.algebra", set(outer), context)
+            return []
+        return super()._expression(obj, path, outer)
+
+    def _bounds(self, entry, path, axes):
+        lower, upper = entry.get("lower", _MISSING), entry.get("upper", _MISSING)
+        dependencies = []
+        for value, side in ((lower, "lower"), (upper, "upper")):
+            location = f"{path}.{side}"
+            if isinstance(value, dict):
+                dependencies.extend(self._expression(value, location, axes))
+            elif value is not _MISSING and value is not None and not _finite_number(value):
+                self.errors.append(f"{location}: expected a finite number, null, or an expression")
+        if _finite_number(lower) and _finite_number(upper) and lower > upper:
+            self.errors.append(f"{path}.lower: must be no greater than {path}.upper")
+        return dependencies
+
+    def _node(self, node, path, scope, context):
+        """Walk one algebra node; return the (id, location) references it makes."""
+        kind = Algebra.kind(node)
+        if kind is None:
+            self.errors.append(f"{path}: expected an algebra node")
+            return []
+        required, optional = Algebra.SHAPES[kind]
+        if not self._strict(node, path, (kind, *required), optional):
+            return []
+        deps = []
+        local = set(scope)
+        if kind in ("sum", "count", "rows"):
+            for name in self._id_list(node.get("over"), f"{path}.over", ("indices",), "index ID"):
+                if name in scope:
+                    self.errors.append(f"{path}.over: local index {name!r} shadows an outer index")
+                local.add(name)
+        if kind == "num":
+            if not _finite_number(node["num"]):
+                self.errors.append(f"{path}.num: expected a finite number")
+        elif kind == "ref":
+            deps.extend(self._reference(node, path, scope, context))
+        elif kind == "size":
+            self._declared(node["size"], f"{path}.size", ("sets",), "set")
+        elif kind == "op":
+            self._enum(node["op"], f"{path}.op", Algebra.OPS)
+            self._arity(node, path, 1 if node["op"] == "neg" else 2)
+        elif kind == "cmp":
+            self._enum(node["cmp"], f"{path}.cmp", Algebra.COMPARISONS)
+            self._arity(node, path, 2)
+        elif kind == "call":
+            name = node["call"]
+            if name not in Algebra.FIXED_CALLS and self.symbols.get(name) != "kernels":
+                self.errors.append(f"{path}.call: unknown call {name!r}")
+            if not isinstance(node["args"], list):
+                self.errors.append(f"{path}.args: expected an array")
+        elif kind == "outcome":
+            if context != "guard":
+                self.errors.append(f"{path}: outcome is allowed only in a guard")
+            self._identifier(node["outcome"], f"{path}.outcome")
+        elif kind == "cases":
+            for index, branch in enumerate(node["cases"] if isinstance(node["cases"], list) else []):
+                if self._strict(branch, f"{path}.cases[{index}]", ("when", "value")):
+                    deps.extend(self._node(branch["when"], f"{path}.cases[{index}].when", scope, context))
+                    deps.extend(self._node(branch["value"], f"{path}.cases[{index}].value", scope, context))
+            deps.extend(self._node(node["else"], f"{path}.else", scope, context))
+        if kind in ("op", "cmp", "call"):
+            for index, child in enumerate(node["args"] if isinstance(node["args"], list) else []):
+                deps.extend(self._node(child, f"{path}.args[{index}]", scope, context))
+        elif kind in ("sum", "count", "rows"):
+            deps.extend(self._node(node[kind], f"{path}.{kind}", local, context))
+            if "where" in node:
+                deps.extend(self._node(node["where"], f"{path}.where", local, context))
+        elif kind in ("and", "union"):
+            for index, child in enumerate(node[kind] if isinstance(node[kind], list) else []):
+                deps.extend(self._node(child, f"{path}.{kind}[{index}]", scope, context))
+        return deps
+
+    def _arity(self, node, path, count):
+        args = node["args"]
+        if isinstance(args, list) and len(args) != count:
+            self.errors.append(f"{path}.args: expected {count} argument{'s' if count != 1 else ''}")
+
+    def _reference(self, node, path, scope, context):
+        """Check one `ref` node: its kind, its `at` against the axes and its `when`."""
+        name = node["ref"]
+        kind = self.symbols.get(name)
+        if kind == "indices":
+            if name not in scope or len(node) > 1:
+                self.errors.append(f"{path}.ref: index {name!r} is not in scope")
+            return []
+        allowed = {"update": ("given", "derived", "state"), "guard": ("given",)}.get(
+            context, ("given", "decisions", "derived"))
+        if kind not in allowed:
+            self.errors.append(f"{path}.ref: reference to {name!r} is not allowed here")
+            return []
+        at = node.get("at", [])
+        axes = self.axes.get(name, [])
+        if not isinstance(at, list):
+            self.errors.append(f"{path}.at: expected an array")
+        else:
+            if len(at) != len(axes):
+                self.errors.append(f"{path}.at: expected {len(axes)} indices for {name!r}, got {len(at)}")
+            for index, item in enumerate(at):
+                if item not in scope:
+                    self.errors.append(f"{path}.at[{index}]: index {item!r} is not in scope")
+        when = node.get("when")
+        if kind == "state" and when not in _READ_AT:
+            self.errors.append(f"{path}.when: a state reference needs when = cut or next")
+        elif kind != "state" and "when" in node:
+            self.errors.append(f"{path}.when: only a state reference has when")
+        return [(name, path)]
+
+    # --- the sections ---------------------------------------------------------------
+
+    def _validate(self, obj):
+        if not self._strict(obj, "$", self._ROOT):
+            return
+        version = obj.get("schema_version", _MISSING)
+        if version is not _MISSING and (type(version) is not int or version != 2):
+            self.errors.append("$.schema_version: expected integer 2")
+        self._identifier(obj.get("name", _MISSING), "$.name")
+        self._text(obj.get("purpose", _MISSING), "$.purpose")
+        declarations = self._register(obj)
+        self._givens(declarations["given"])
+        self._sets(declarations["sets"])
+        self._components(obj.get("components", _MISSING))
+        self._kernels(obj.get("kernels", _MISSING))
+        states = self._states(obj.get("state", _MISSING))
+        boundary = self._boundary(obj.get("boundary", _MISSING))
+        self._periods = self._clock(obj.get("clock", _MISSING))
+        bounds = self._decisions(declarations["decisions"])
+        definitions = self._derived(declarations["derived"])
+        self._constraints(declarations["constraints"])
+        objectives = self._objectives(obj.get("objectives", _MISSING))
+        self._counts(obj.get("counts", _MISSING))
+        self._updates(obj.get("updates", _MISSING), states, boundary)
+        decision_dependent = self._derived_dependencies(definitions)
+        for name, location in bounds:
+            if self.symbols[name] == "decisions" or name in decision_dependent:
+                self.errors.append(f"{location}: bound depends on a decision through {name!r}")
+        self._guards(obj, objectives)
+
+    def _sets(self, entries):
+        for entry, location, name in entries:
+            self.sets[name] = entry
+            size = entry.get("size", None)
+            if "size" in entry:
+                valid = (type(size) is int and size >= 0) or size is None or (
+                    isinstance(size, dict) and list(size) == ["at_most"]
+                    and type(size["at_most"]) is int and size["at_most"] >= 0)
+                if not valid:
+                    self.errors.append(f"{location}.size: expected an integer >= 0, an at_most object or null")
+            self._spelling(entry, location)
+        for entry, location, name in entries:
+            indices = entry.get("indices", [])
+            label = entry.get("labels", _MISSING)
+            if label is not _MISSING:
+                given = self._declared(label, f"{location}.labels", ("given",), "given")
+                spec = next((g for g, _, n in self._given_entries if n == given), None)
+                if spec is not None and (spec.get("type") != "string" or spec.get("axes") != indices[:1]
+                                         or len(indices) != 1):
+                    self.errors.append(f"{location}.labels: {given!r} must be a string given over this set's index")
+
+    def _spelling(self, entry, location):
+        for key in self._SPELLING:
+            if key in entry:
+                self._text(entry[key], f"{location}.{key}")
+
+    def _givens(self, entries):
+        self._given_entries = entries
+        for entry, location, name in entries:
+            self.axes[name] = list(entry.get("axes", [])) if isinstance(entry.get("axes"), list) else []
+            self._spelling(entry, location)
+            if "type" in entry:
+                self._enum(entry["type"], f"{location}.type", _GIVEN_TYPES)
+            if "role" in entry:
+                self._enum(entry["role"], f"{location}.role", _ROLES)
+            if entry.get("role") == "param" and (entry.get("axes") != [] or entry.get("type") not in ("float64", "int64")):
+                self.errors.append(f"{location}.role: a param is a scalar float64 or int64 given")
+            if "range" in entry:
+                spec = entry["range"]
+                if self._strict(spec, f"{location}.range", (), _RANGE_FIELDS):
+                    for key in ("min", "max"):
+                        if key in spec and not _finite_number(spec[key]):
+                            self.errors.append(f"{location}.range.{key}: expected a finite number")
+                    for key in ("min_open", "max_open"):
+                        self._flag(spec.get(key, _MISSING), f"{location}.range.{key}")
+
+    def _components(self, value):
+        for entry, location, name in self._unique(value, "$.components"):
+            if self._strict(entry, location, ("id", "definition")):
+                self._text(entry.get("definition", _MISSING), f"{location}.definition")
+                if name:
+                    self.components.add(name)
+
+    def _kernels(self, value):
+        for entry, location, name in self._unique(value, "$.kernels", "kernels"):
+            if self._strict(entry, location, ("id", "language", "ref", "definition")):
+                self._enum(entry["language"], f"{location}.language", ("python", "julia"))
+                self._text(entry["ref"], f"{location}.ref")
+                self._text(entry["definition"], f"{location}.definition")
+                if name:
+                    self.kernels[name] = entry
+
+    def _decisions(self, entries):
+        bounds = []
+        for entry, location, name in entries:
+            axes = self._indices(entry.get("axes", _MISSING), f"{location}.axes")
+            self.axes[name] = list(entry["axes"]) if isinstance(entry.get("axes"), list) else []
+            self._enum(entry.get("domain", _MISSING), f"{location}.domain", _DOMAINS)
+            self._text(entry.get("units", _MISSING), f"{location}.units")
+            self._spelling(entry, location)
+            if "component" in entry:
+                self._component_ref(entry["component"], f"{location}.component")
+            self._flag(entry.get("report", _MISSING), f"{location}.report")
+            bounds.extend(self._bounds(entry, location, axes))
+        return bounds
+
+    def _component_ref(self, value, path):
+        if value not in self.components:
+            self.errors.append(f"{path}: unknown component {value!r}")
+
+    def _derived(self, entries):
+        definitions = {}
+        for entry, location, name in entries:
+            axes = self._indices(entry.get("axes", _MISSING), f"{location}.axes")
+            self.axes[name] = list(entry["axes"]) if isinstance(entry.get("axes"), list) else []
+            self._text(entry.get("units", _MISSING), f"{location}.units")
+            self._spelling(entry, location)
+            path = f"{location}.expression"
+            dependencies = self._expression(entry.get("expression", _MISSING), path, axes)
+            if name is not None:
+                definitions[name] = path, dependencies
+        return definitions
+
+    def _constraints(self, entries):
+        for entry, location, _ in entries:
+            for field in ("definition",):
+                self._text(entry.get(field, _MISSING), f"{location}.{field}")
+            scope = self._indices(entry.get("forall", _MISSING), f"{location}.forall")
+            self._enum(entry.get("relation", _MISSING), f"{location}.relation", _RELATIONS)
+            self._spelling(entry, location)
+            if "component" in entry:
+                self._component_ref(entry["component"], f"{location}.component")
+            self._flag(entry.get("record", _MISSING), f"{location}.record")
+            for side in ("lhs", "rhs"):
+                self._expression(entry.get(side, _MISSING), f"{location}.{side}", scope)
+
+    def _objectives(self, value):
+        found = {}
+        for entry, location, name in self._unique(value, "$.objectives"):
+            if not self._strict(entry, location, ("id", "sense", "units", "expression", "definition", "components"),
+                                ("guards",)):
+                continue
+            self._enum(entry["sense"], f"{location}.sense", ("min", "max"))
+            self._text(entry["units"], f"{location}.units")
+            self._text(entry["definition"], f"{location}.definition")
+            self._expression(entry["expression"], f"{location}.expression")
+            for index, item in enumerate(self._array(entry["components"], f"{location}.components")):
+                self._component_ref(item, f"{location}.components[{index}]")
+            if name:
+                found[name] = entry
+        if not found and isinstance(value, list) and not value:
+            self.errors.append("$.objectives: expected at least one objective")
+        return found
+
+    def _counts(self, value):
+        for entry, location, _ in self._unique(value, "$.counts"):
+            if self._strict(entry, location, ("id", "value", "bound", "definition")):
+                self._enum(entry["bound"], f"{location}.bound", ("exact", "at_most"))
+                self._text(entry["definition"], f"{location}.definition")
+                self._node(entry["value"], f"{location}.value", set(), "program")
+                for node in Algebra.walk(entry["value"]) if Algebra.kind(entry["value"]) else []:
+                    kind = Algebra.kind(node)
+                    if kind not in (None, "num", "size", "op") or (kind == "op" and node.get("op") == "/"):
+                        self.errors.append(f"{location}.value: a count uses only num, size and op (+ - * neg)")
+                        break
+
+    def _clock(self, value):
+        periods = set()
+        if self._strict(value, "$.clock", ("cutoff", "next", "periods", "solve", "definition")):
+            for key in ("cutoff", "next", "definition"):
+                self._text(value[key], f"$.clock.{key}")
+            if self._strict(value["solve"], "$.clock.solve", ("definition",)):
+                self._text(value["solve"]["definition"], "$.clock.solve.definition")
+            for entry, location, name in self._unique(value["periods"], "$.clock.periods"):
+                if self._strict(entry, location, ("id", "definition")) and name:
+                    periods.add(name)
+        return periods
+
+    def _fields(self, value, path, *, values_allowed=False):
+        """Check a `[{id, type}]` field list; return the ids and types."""
+        found = {}
+        for entry, location, name in self._unique(value, path):
+            optional = ("definition", "values") if values_allowed else ()
+            if self._strict(entry, location, ("id", "type"), optional):
+                self._enum(entry["type"], f"{location}.type", _FIELD_TYPES)
+                if name:
+                    found[name] = entry
+        return found
+
+    def _states(self, value):
+        states = {}
+        for entry, location, name in self._unique(value, "$.state", "state"):
+            if not isinstance(entry, dict):
+                continue
+            retention = entry.get("retention", _MISSING)
+            extra = _RETENTION.get(retention, ()) if isinstance(retention, str) else ()
+            base = ("id", "axes", "domain", "units", "init", "retention", "definition")
+            if not self._strict(entry, location, (*base, *extra), self._SPELLING):
+                continue
+            self._enum(retention, f"{location}.retention", tuple(_RETENTION))
+            self._enum(entry["domain"], f"{location}.domain", _STATE_DOMAINS)
+            self._text(entry["units"], f"{location}.units")
+            self._text(entry["definition"], f"{location}.definition")
+            self._spelling(entry, location)
+            axes = self._id_list(entry["axes"], f"{location}.axes", ("indices",), "index ID")
+            if name:
+                self.axes[name] = axes
+                states[name] = entry
+            if "fields" in extra:
+                self._fields(entry["fields"], f"{location}.fields")
+            if "retire_when" in extra:
+                self._text(entry["retire_when"], f"{location}.retire_when")
+            if "version_by" in extra:
+                self._declared(entry["version_by"], f"{location}.version_by", ("sets",), "set")
+            if "key" in extra:
+                keys = self._id_list(entry["key"], f"{location}.key", ("indices",), "index ID")
+                if keys and not set(keys) <= set(axes):
+                    self.errors.append(f"{location}.key: every key index must be one of the state's axes")
+        return states
+
+    def _boundary(self, value):
+        found = {}
+        for entry, location, name in self._unique(value, "$.boundary", "boundary"):
+            fields = ("id", "writer", "keys", "date_fields", "bounded_date_fields", "fields", "definition")
+            if not self._strict(entry, location, fields):
+                continue
+            self._enum(entry["writer"], f"{location}.writer", ("python",))
+            self._text(entry["definition"], f"{location}.definition")
+            ids = self._fields(entry["fields"], f"{location}.fields", values_allowed=True)
+            for key in ("keys", "date_fields", "bounded_date_fields"):
+                for index, item in enumerate(self._array(entry[key], f"{location}.{key}")):
+                    if item not in ids:
+                        self.errors.append(f"{location}.{key}[{index}]: {item!r} is not a field of this file")
+            for key in ("date_fields",):
+                for index, item in enumerate(entry[key] if isinstance(entry[key], list) else []):
+                    if item in ids and ids[item]["type"] != "date":
+                        self.errors.append(f"{location}.{key}[{index}]: {item!r} is not a date field")
+            for index, item in enumerate(entry["bounded_date_fields"] if isinstance(entry["bounded_date_fields"], list) else []):
+                if item in ids and item not in entry["date_fields"]:
+                    self.errors.append(f"{location}.bounded_date_fields[{index}]: {item!r} is not a date field")
+            for field_index, field in enumerate(entry["fields"] if isinstance(entry["fields"], list) else []):
+                if isinstance(field, dict) and "values" in field:
+                    self._values(field, f"{location}.fields[{field_index}]")
+                elif isinstance(field, dict) and "definition" not in field:
+                    self.errors.append(f"{location}.fields[{field_index}].definition: is required")
+            if name:
+                found[name] = entry
+        return found
+
+    def _values(self, field, path):
+        issued = 0
+        if field.get("type") != "string":
+            self.errors.append(f"{path}.values: only a string field declares values")
+        if "definition" not in field:
+            self.errors.append(f"{path}.definition: is required")
+        for entry, location, _ in self._unique(field["values"], f"{path}.values"):
+            if self._strict(entry, location, ("id", "disposition", "definition")):
+                self._enum(entry["disposition"], f"{location}.disposition", _DISPOSITIONS)
+                issued += entry["disposition"] == "issued"
+        if issued != 1:
+            self.errors.append(f"{path}.values: expected exactly one issued value, found {issued}")
+
+    def _updates(self, value, states, boundary):
+        steps = self._unique(value, "$.updates")
+        writers = {}
+        order = {}
+        names = set(states) | set(boundary)
+        for position, (entry, location, name) in enumerate(steps):
+            if not isinstance(entry, dict):
+                continue
+            fields = ("id", "label", "stage", "owner", "trigger", "forall", "reads", "writes", "assign",
+                      "implementation", "definition", "tex")
+            if not self._strict(entry, location, fields):
+                continue
+            order[name] = position
+            self._text(entry["label"], f"{location}.label")
+            self._text(entry["stage"], f"{location}.stage")
+            self._text(entry["definition"], f"{location}.definition")
+            self._enum(entry["owner"], f"{location}.owner", _OWNERS)
+            self._trigger(entry["trigger"], f"{location}.trigger")
+            self._indices(entry["forall"], f"{location}.forall")
+            if self._strict(entry["tex"], f"{location}.tex", ("lead", "after")):
+                self._text(entry["tex"]["lead"], f"{location}.tex.lead")
+                if not isinstance(entry["tex"]["after"], str):
+                    self.errors.append(f"{location}.tex.after: expected text")
+            self._implementation(entry, location)
+            for index, item in enumerate(self._array(entry["writes"], f"{location}.writes")):
+                if item not in names:
+                    self.errors.append(f"{location}.writes[{index}]: unknown state or boundary {item!r}")
+                elif item in states:
+                    writers.setdefault(item, []).append(position)
+            for index, read in enumerate(self._array(entry["reads"], f"{location}.reads")):
+                if self._strict(read, f"{location}.reads[{index}]", ("id", "at")):
+                    if read["id"] not in names:
+                        self.errors.append(f"{location}.reads[{index}].id: unknown state or boundary {read['id']!r}")
+                    self._enum(read["at"], f"{location}.reads[{index}].at", _READ_AT)
+        for name, positions in writers.items():
+            if len(positions) > 1:
+                self.errors.append(f"$.updates: state {name!r} has two writers")
+        self._order_rules(steps, states, boundary, writers)
+        for entry, location, name in steps:
+            if isinstance(entry, dict) and name in order:
+                self._assigns(entry, location, states)
+
+    def _trigger(self, value, path):
+        if not self._strict(value, path, ("on",), ("period",)):
+            return
+        self._enum(value["on"], f"{path}.on", _TRIGGERS)
+        if value["on"] == "at_period_start":
+            if value.get("period") not in self._periods:
+                self.errors.append(f"{path}.period: expected a declared clock period")
+        elif "period" in value:
+            self.errors.append(f"{path}.period: only at_period_start has a period")
+
+    def _implementation(self, entry, location):
+        if self._strict(entry["implementation"], f"{location}.implementation", ("ref",)):
+            ref = entry["implementation"]["ref"]
+            kernel = self.kernels.get(ref)
+            if kernel is None:
+                self.errors.append(f"{location}.implementation.ref: unknown kernel {ref!r}")
+            elif (kernel["language"] == "python") != (entry["owner"] == "python"):
+                self.errors.append(f"{location}.implementation.ref: kernel {ref!r} is {kernel['language']}, "
+                                   f"the step is owned by {entry['owner']}")
+
+    def _order_rules(self, steps, states, boundary, writers):
+        julia_written = {s for s, positions in writers.items()
+                         if any(steps[p][0].get("owner") != "python" for p in positions)}
+        seen_other = False
+        for position, (entry, location, _) in enumerate(steps):
+            if not isinstance(entry, dict) or not isinstance(entry.get("owner"), str):
+                continue
+            if entry["owner"] == "python":
+                if seen_other:
+                    self.errors.append(f"{location}.owner: Python steps come first")
+                for index, item in enumerate(entry.get("writes", []) if isinstance(entry.get("writes"), list) else []):
+                    if item not in boundary:
+                        self.errors.append(f"{location}.writes[{index}]: a python step writes only boundary files")
+                for index, read in enumerate(entry.get("reads", []) if isinstance(entry.get("reads"), list) else []):
+                    if isinstance(read, dict) and read.get("id") in julia_written:
+                        self.errors.append(f"{location}.reads[{index}]: a python step reads no state written by Julia")
+            else:
+                seen_other = True
+                for index, item in enumerate(entry.get("writes", []) if isinstance(entry.get("writes"), list) else []):
+                    if item in boundary:
+                        self.errors.append(f"{location}.writes[{index}]: a {entry['owner']} step never writes a boundary file")
+            for index, read in enumerate(entry.get("reads", []) if isinstance(entry.get("reads"), list) else []):
+                if not isinstance(read, dict) or read.get("id") not in writers or len(writers[read["id"]]) != 1:
+                    continue
+                writer = writers[read["id"]][0]
+                if read.get("at") == "next" and position <= writer:
+                    self.errors.append(f"{location}.reads[{index}]: {read['id']!r} is read at next but its writer comes later")
+                if read.get("at") == "cut" and position > writer:
+                    self.errors.append(f"{location}.reads[{index}]: {read['id']!r} is read at cut but its writer comes earlier")
+
+    def _assigns(self, entry, location, states):
+        scope = {i for i in entry["forall"] if isinstance(i, str)}
+        reads = {(r.get("id"), r.get("at")) for r in entry["reads"] if isinstance(r, dict)}
+        for index, assign in enumerate(self._array(entry["assign"], f"{location}.assign")):
+            path = f"{location}.assign[{index}]"
+            if not self._strict(assign, path, ("target", "value"), ("check",)):
+                continue
+            target = assign["target"]
+            if self._strict(target, f"{path}.target", ("ref",), ("at",)):
+                name = target["ref"]
+                if name not in entry["writes"]:
+                    self.errors.append(f"{path}.target: assign target {name!r} is not in writes")
+                if name not in states:
+                    self.errors.append(f"{path}.target.ref: {name!r} is not a state symbol")
+                elif len(target.get("at", [])) != len(self.axes[name]):
+                    self.errors.append(f"{path}.target.at: expected {len(self.axes[name])} indices for {name!r}")
+                for item in target.get("at", []):
+                    if item not in scope:
+                        self.errors.append(f"{path}.target.at: index {item!r} is not in the step's forall")
+            self._node(assign["value"], f"{path}.value", scope, "update")
+            for node in Algebra.walk(assign["value"]) if Algebra.kind(assign["value"]) else []:
+                if Algebra.kind(node) == "ref" and node["ref"] in states and (node["ref"], node.get("when")) not in reads:
+                    self.errors.append(f"{path}.value: the step reads {node['ref']!r} at {node.get('when')} "
+                                       f"but its reads do not say so")
+            if "check" in assign:
+                self._enum(assign["check"], f"{path}.check", ("elementwise",))
+                if assign["check"] == "elementwise":
+                    self._elementwise(assign["value"], f"{path}.value")
+
+    def _elementwise(self, value, path):
+        for node in Algebra.walk(value) if Algebra.kind(value) else []:
+            kind = Algebra.kind(node)
+            if kind in ("cases", "union", "rows", "outcome") or (
+                    kind == "call" and node.get("call") not in Algebra.FIXED_CALLS):
+                label = node.get("call", kind)
+                self.errors.append(f"{path}: check elementwise cannot use {label!r}")
+
+    # --- guards and params --------------------------------------------------------------
+
+    def _guards(self, obj, objectives):
+        sections = {}
+        for objective_id, entry in objectives.items():
+            params = _program_params(obj, entry)
+            for index, guard in enumerate(entry.get("guards", [])):
+                path = f"$.objectives[{self._objective_position(obj, objective_id)}].guards[{index}]"
+                if not self._strict(guard, path, ("id", "check", "definition")):
+                    continue
+                self._text(guard["definition"], f"{path}.definition")
+                check = guard["check"]
+                if Algebra.kind(check) != "cmp":
+                    self.errors.append(f"{path}.check: expected a cmp node")
+                self._node(check, f"{path}.check", set(), "guard")
+                for node in Algebra.walk(check) if Algebra.kind(check) else []:
+                    if Algebra.kind(node) == "ref" and node["ref"] not in params:
+                        self.errors.append(f"{path}.check: reference {node['ref']!r} is not a param of "
+                                           f"objective {objective_id!r}")
+            sections[objective_id] = params
+        self.params = sections
+
+    @staticmethod
+    def _objective_position(obj, objective_id):
+        return [o.get("id") for o in obj["objectives"]].index(objective_id)
+
+
+def _program_params(obj, objective):
+    """Return the givens with role param that one objective's rows reference, in declaration order."""
+    members = {None, *objective.get("components", [])}
+    reached = []
+
+    def take(expression):
+        for ref in Algebra.refs(expression):
+            if ref not in reached:
+                reached.append(ref)
+
+    take(objective["expression"])
+    for decision in obj["decisions"]:
+        if decision.get("component") in members:
+            take(decision.get("lower")) if isinstance(decision.get("lower"), dict) else None
+            take(decision.get("upper")) if isinstance(decision.get("upper"), dict) else None
+    for row in obj["constraints"]:
+        if row.get("component") in members:
+            take(row["lhs"])
+            take(row["rhs"])
+    derived = {d["id"]: d for d in obj["derived"]}
+    for ref in list(reached):
+        if ref in derived:
+            take(derived[ref]["expression"])
+        # derived reached through derived are appended to `reached`, which the loop sees
+    index = 0
+    while index < len(reached):
+        if reached[index] in derived:
+            take(derived[reached[index]]["expression"])
+        index += 1
+    return tuple(g["id"] for g in obj["given"] if g.get("role") == "param" and g["id"] in reached)
+
+
+_VALIDATORS = {1: _Validator, 2: _ChainValidator}
+
+
+class Declaration:
+    """A validated version 2 declaration: read-only lookups over its sections."""
+
+    def __init__(self, obj):
+        self._obj = deepcopy(obj)
+        self.hash = value_hash(self._obj)
+
+    @property
+    def name(self):
+        """The declaration's name."""
+        return self._obj["name"]
+
+    def _section(self, key):
+        return deepcopy(self._obj[key])
+
+    sets = property(lambda self: self._section("sets"))
+    given = property(lambda self: self._section("given"))
+    decisions = property(lambda self: self._section("decisions"))
+    derived = property(lambda self: self._section("derived"))
+    objectives = property(lambda self: self._section("objectives"))
+    constraints = property(lambda self: self._section("constraints"))
+    components = property(lambda self: self._section("components"))
+    counts = property(lambda self: self._section("counts"))
+    clock = property(lambda self: self._section("clock"))
+    state = property(lambda self: self._section("state"))
+    kernels = property(lambda self: self._section("kernels"))
+    boundary = property(lambda self: self._section("boundary"))
+    updates = property(lambda self: self._section("updates"))
+
+    @property
+    def purpose(self):
+        """The declaration's purpose text."""
+        return self._obj["purpose"]
+
+    def symbol(self, name):
+        """Return the declaration entry of one symbol (set, given, decision, derived or state)."""
+        for key in ("sets", "given", "decisions", "derived", "state", "constraints"):
+            for entry in self._obj[key]:
+                if entry["id"] == name:
+                    return deepcopy(entry)
+        raise KeyError(name)
+
+    def sizes(self):
+        """Return declared size per set: an integer, ``{"at_most": n}`` or None."""
+        return {entry["id"]: deepcopy(entry.get("size")) for entry in self._obj["sets"]}
+
+    def count(self, name, sizes=None):
+        """Evaluate one declared count: ``(value, at_most)``; sizes override the declared ones."""
+        chosen = {**self.sizes(), **(sizes or {})}
+        entry = next(c for c in self._obj["counts"] if c["id"] == name)
+        flags = []
+
+        def size(set_id):
+            value = chosen[set_id]
+            if value is None:
+                raise ValueError(f"count {name!r}: set {set_id!r} has no size")
+            if isinstance(value, dict):
+                flags.append(True)
+                return value["at_most"]
+            return value
+
+        def walk(node):
+            kind = Algebra.kind(node)
+            if kind == "num":
+                return Fraction(node["num"])
+            if kind == "size":
+                return Fraction(size(node["size"]))
+            args = [walk(a) for a in node["args"]]
+            if node["op"] == "neg":
+                return -args[0]
+            return {"+": lambda a, b: a + b, "-": lambda a, b: a - b, "*": lambda a, b: a * b}[node["op"]](*args)
+
+        value = walk(entry["value"])
+        return int(value), bool(flags) or entry["bound"] == "at_most"
+
+    def program_params(self, objective_id):
+        """Return the params of one objective's program: the role-param givens its rows reference."""
+        entry = next(o for o in self._obj["objectives"] if o["id"] == objective_id)
+        return _program_params(self._obj, entry)
+
+
+def load_declaration(path):
+    """Read a version 2 declaration from strict JSON, validate it and return it read-only.
+
+    Raises
+    ------
+    ConfigError
+        The declaration violates the grammar. ``OSError`` or ``ValueError`` for an
+        unreadable file.
+    """
+    obj = _load_strict_json(path, parse_int=_parse_integer)
+    validate_formulation(obj)
+    if obj.get("schema_version") != 2:
+        raise ConfigError(["$.schema_version: a Declaration needs version 2"])
+    return Declaration(obj)
+
+
 def validate_formulation(obj):
     """Validate one decoded optimization formulation declaration.
 
@@ -291,7 +1130,8 @@ def validate_formulation(obj):
         The declaration violates the grammar, scope or dependency rules.
         The exception contains the accumulated field-located problems.
     """
-    validator = _Validator()
+    version = obj.get("schema_version") if isinstance(obj, dict) else None
+    validator = _VALIDATORS[version if type(version) is int and version in _VALIDATORS else 1]()
     validator._validate(obj)
     if validator.errors:
         raise ConfigError(validator.errors)
