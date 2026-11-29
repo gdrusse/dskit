@@ -33,7 +33,7 @@
       "definition": "The mixture components of one issued forecast."
     },
     {
-      "id": "O",
+      "id": "origin",
       "indices": [
         "o"
       ],
@@ -44,11 +44,12 @@
     {
       "id": "J",
       "indices": [
-        "j"
+        "j",
+        "i"
       ],
       "size": null,
       "tex": "\\mathcal{J}",
-      "definition": "The forecasts that become usable at the cutoff (d < d* <= d')."
+      "definition": "The issued forecasts that settle at the cutoff (d < d* <= d'): the rows the joint record gains."
     },
     {
       "id": "contract",
@@ -239,7 +240,11 @@
       "type": "int64",
       "tex": "g_{@1}",
       "definition": "The cell of settled forecast j.",
-      "role": "data"
+      "role": "data",
+      "column": {
+        "state": "H",
+        "field": "g"
+      }
     },
     {
       "id": "settled_u",
@@ -250,7 +255,67 @@
       "units": "1",
       "type": "float64",
       "tex": "u_{@1}",
-      "definition": "The raw probability integral transform of settled forecast j, from the issued map.",
+      "definition": "The raw probability integral transform of settled forecast j: its own origin's forecast at its outcome.",
+      "role": "data",
+      "column": {
+        "state": "H",
+        "field": "u"
+      }
+    },
+    {
+      "id": "settled_origin",
+      "axes": [
+        "j"
+      ],
+      "domain": "int64",
+      "units": "session",
+      "type": "int64",
+      "column": {
+        "state": "H",
+        "field": "a"
+      },
+      "tex": "a_{@1}",
+      "definition": "The origin session of settled forecast j.",
+      "role": "data"
+    },
+    {
+      "id": "settled_w",
+      "axes": [
+        "j"
+      ],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "column": {
+        "state": "H",
+        "field": "w"
+      },
+      "tex": "w_{@1}",
+      "definition": "The corrected probability integral transform of settled forecast j.",
+      "role": "data"
+    },
+    {
+      "id": "settled_outcome",
+      "axes": [
+        "j"
+      ],
+      "domain": "real",
+      "units": "outcome",
+      "type": "float64",
+      "tex": "y_{@1}",
+      "definition": "The observed outcome of settled forecast j (the settlements table).",
+      "role": "data"
+    },
+    {
+      "id": "settled_known",
+      "axes": [
+        "j"
+      ],
+      "domain": "int64",
+      "units": "session",
+      "type": "int64",
+      "tex": "d^{*}_{@1}",
+      "definition": "The session d* from which the outcome of settled forecast j is usable (the settlements table).",
       "role": "data"
     }
   ],
@@ -357,6 +422,10 @@
             }
           ]
         }
+      },
+      "range": {
+        "min": 0,
+        "min_open": true
       }
     }
   ],
@@ -456,7 +525,8 @@
               }
             ]
           },
-          "definition": "The exact least scenario wealth is not below the floor."
+          "definition": "The exact least scenario wealth is not below the floor.",
+          "slack": 1e-09
         }
       ]
     }
@@ -812,21 +882,6 @@
       "definition": "Count of settled forecasts of cell g with u at most the level of threshold q."
     },
     {
-      "id": "Gamma",
-      "axes": [
-        "g",
-        "q"
-      ],
-      "domain": "real",
-      "units": "1",
-      "init": null,
-      "retention": "versioned",
-      "version_by": "O",
-      "retire_when": "every forecast of the origin has settled",
-      "tex": "\\Gamma_{@1,@2}^{(@t)}",
-      "definition": "The correction map, stamped by the origin it was taken at."
-    },
-    {
       "id": "pending",
       "axes": [
         "o",
@@ -866,9 +921,30 @@
           "type": "float64"
         }
       ],
-      "retire_when": "the forecast has settled",
+      "retire_when": {
+        "rule": "settled"
+      },
       "tex": "P_{@1,@2}",
       "definition": "The forecasts waiting to settle, one row per origin and cell."
+    },
+    {
+      "id": "Gamma",
+      "axes": [
+        "g",
+        "q"
+      ],
+      "domain": "real",
+      "units": "1",
+      "init": null,
+      "retention": "versioned",
+      "version_by": "origin",
+      "retire_when": {
+        "rule": "no_pending_key",
+        "state": "pending",
+        "axis": "o"
+      },
+      "tex": "\\Gamma_{@1,@2}^{(@t)}",
+      "definition": "The correction map, stamped by the origin it was taken at."
     },
     {
       "id": "H",
@@ -908,7 +984,7 @@
       "init": 0,
       "retention": "carried",
       "tex": "h_{@1}^{(@t)}",
-      "definition": "The longest horizon admitted for cell g."
+      "definition": "The longest settled horizon of cell g."
     }
   ],
   "kernels": [
@@ -941,6 +1017,18 @@
       "language": "julia",
       "ref": "DskitChain.settle!",
       "definition": "Settle the forecasts that became usable and append their joint record rows."
+    },
+    {
+      "id": "pit_of_origin",
+      "language": "julia",
+      "ref": "DskitChain.forecast_cdf",
+      "definition": "The CDF at outcome y of the pending forecast of origin a and cell g: its mixture, level and scale."
+    },
+    {
+      "id": "map_of_origin",
+      "language": "julia",
+      "ref": "DskitChain.map_apply",
+      "definition": "The value at u of cell g's row of the correction map version stamped at origin a."
     },
     {
       "id": "count_rows",
@@ -990,7 +1078,7 @@
       "id": "forecasts",
       "writer": "python",
       "keys": [
-        "origin_date",
+        "origin",
         "cell"
       ],
       "date_fields": [
@@ -1002,19 +1090,24 @@
       ],
       "fields": [
         {
+          "id": "origin",
+          "type": "int64",
+          "definition": "The origin session index."
+        },
+        {
           "id": "origin_date",
           "type": "date",
-          "definition": "The session at which the forecast was issued."
+          "definition": "The date of the origin session."
         },
         {
           "id": "cell",
           "type": "int64",
-          "definition": "The cell."
+          "definition": "The cell: its 1-based position in the run's roster."
         },
         {
           "id": "settle_date",
           "type": "date",
-          "definition": "The planned settlement date."
+          "definition": "The planned settlement date (a calendar fact, not bounded)."
         },
         {
           "id": "reason",
@@ -1067,20 +1160,18 @@
       "definition": "One row per origin and cell, written by Python."
     },
     {
-      "id": "observations",
+      "id": "settlements",
       "writer": "python",
       "keys": [
         "origin",
         "cell"
       ],
       "date_fields": [
-        "session",
-        "settle_session",
+        "settle_date",
         "known_date"
       ],
       "bounded_date_fields": [
-        "session",
-        "settle_session",
+        "settle_date",
         "known_date"
       ],
       "fields": [
@@ -1095,27 +1186,105 @@
           "definition": "The cell of that forecast."
         },
         {
-          "id": "session",
-          "type": "date",
-          "definition": "The session."
+          "id": "outcome",
+          "type": "float64",
+          "definition": "The observed outcome."
         },
         {
           "id": "settle_session",
+          "type": "int64",
+          "definition": "The settlement session index."
+        },
+        {
+          "id": "settle_date",
           "type": "date",
-          "definition": "The settlement session."
+          "definition": "The settlement date."
+        },
+        {
+          "id": "known_session",
+          "type": "int64",
+          "definition": "The session d* from which the outcome is usable: the settlement session plus the availability lag."
         },
         {
           "id": "known_date",
           "type": "date",
-          "definition": "The earliest cutoff d* at which the outcome is usable."
-        },
-        {
-          "id": "outcome",
-          "type": "float64",
-          "definition": "The observed outcome."
+          "definition": "The date of session d* in the bounded calendar."
         }
       ],
-      "definition": "Sessions, settlements and the earliest usable cutoff d*, written by Python."
+      "definition": "One row per observed outcome, filed in the quarter of its d* date, written by Python."
+    },
+    {
+      "id": "sessions",
+      "writer": "python",
+      "keys": [
+        "session"
+      ],
+      "date_fields": [
+        "session_date"
+      ],
+      "bounded_date_fields": [
+        "session_date"
+      ],
+      "fields": [
+        {
+          "id": "session",
+          "type": "int64",
+          "definition": "The session index."
+        },
+        {
+          "id": "session_date",
+          "type": "date",
+          "definition": "The session date."
+        },
+        {
+          "id": "quarter",
+          "type": "bool",
+          "definition": "True at the first session of a quarter (the clock period)."
+        }
+      ],
+      "definition": "The bounded calendar: one row per session, written by Python."
+    },
+    {
+      "id": "offers",
+      "writer": "python",
+      "keys": [
+        "session",
+        "cell"
+      ],
+      "date_fields": [
+        "session_date"
+      ],
+      "bounded_date_fields": [
+        "session_date"
+      ],
+      "fields": [
+        {
+          "id": "session",
+          "type": "int64",
+          "definition": "The session index."
+        },
+        {
+          "id": "session_date",
+          "type": "date",
+          "definition": "The session date."
+        },
+        {
+          "id": "cell",
+          "type": "int64",
+          "definition": "The cell an offer is on."
+        },
+        {
+          "id": "cost",
+          "type": "float64",
+          "definition": "The cost of one unit."
+        },
+        {
+          "id": "size",
+          "type": "int64",
+          "definition": "The units offered."
+        }
+      ],
+      "definition": "A neutral book table: the offers at each solve session, handed to the scenario book."
     }
   ],
   "updates": [
@@ -1130,13 +1299,15 @@
       "forall": [],
       "reads": [],
       "writes": [
-        "observations"
+        "sessions",
+        "settlements",
+        "offers"
       ],
       "assign": [],
       "implementation": {
         "ref": "observe_sessions"
       },
-      "definition": "Python reads the sessions of the day and the settlements that have become observable, and writes them to the observations file.",
+      "definition": "Python reads the day's sessions, the settlements that have become observable and the offers, and writes the sessions, settlements and offers tables.",
       "tex": {
         "lead": "Read the day's sessions and settlements.",
         "after": ""
@@ -1217,7 +1388,8 @@
         "on": "at_settlement"
       },
       "forall": [
-        "j"
+        "j",
+        "g"
       ],
       "reads": [
         {
@@ -1227,17 +1399,140 @@
         {
           "id": "Gamma",
           "at": "cut"
+        },
+        {
+          "id": "hmax",
+          "at": "cut"
         }
       ],
       "writes": [
         "H",
         "hmax"
       ],
-      "assign": [],
+      "assign": [
+        {
+          "target": {
+            "ref": "settled_u",
+            "at": [
+              "j"
+            ]
+          },
+          "value": {
+            "call": "pit_of_origin",
+            "args": [
+              {
+                "ref": "settled_origin",
+                "at": [
+                  "j"
+                ]
+              },
+              {
+                "ref": "settled_cell",
+                "at": [
+                  "j"
+                ]
+              },
+              {
+                "ref": "settled_outcome",
+                "at": [
+                  "j"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "target": {
+            "ref": "settled_w",
+            "at": [
+              "j"
+            ]
+          },
+          "value": {
+            "call": "map_of_origin",
+            "args": [
+              {
+                "ref": "settled_origin",
+                "at": [
+                  "j"
+                ]
+              },
+              {
+                "ref": "settled_cell",
+                "at": [
+                  "j"
+                ]
+              },
+              {
+                "ref": "settled_u",
+                "at": [
+                  "j"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "target": {
+            "ref": "hmax",
+            "at": [
+              "g"
+            ]
+          },
+          "value": {
+            "call": "max",
+            "args": [
+              {
+                "ref": "hmax",
+                "at": [
+                  "g"
+                ],
+                "when": "cut"
+              },
+              {
+                "rows": {
+                  "op": "-",
+                  "args": [
+                    {
+                      "ref": "settled_known",
+                      "at": [
+                        "i"
+                      ]
+                    },
+                    {
+                      "ref": "settled_origin",
+                      "at": [
+                        "i"
+                      ]
+                    }
+                  ]
+                },
+                "over": [
+                  "i"
+                ],
+                "where": {
+                  "cmp": "=",
+                  "args": [
+                    {
+                      "ref": "settled_cell",
+                      "at": [
+                        "i"
+                      ]
+                    },
+                    {
+                      "ref": "g"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ],
       "implementation": {
         "ref": "settle_rows"
       },
-      "definition": "Each settled forecast is read from the pending store with the map of its own origin, and its joint record row is appended.",
+      "definition": "Each settlement is matched to the pending row of its own origin and cell. An issued row is settled with the forecast of that origin and the map version stamped at that origin, and its joint record row is appended. A held row is counted by its reason and skipped: it changes no counter and appends nothing. A settlement with no pending row refuses.",
       "tex": {
         "lead": "Settle the forecasts that became usable.",
         "after": ""
@@ -1263,10 +1558,6 @@
         {
           "id": "A",
           "at": "cut"
-        },
-        {
-          "id": "H",
-          "at": "next"
         }
       ],
       "writes": [
@@ -1489,12 +1780,7 @@
         "on": "every_cutoff"
       },
       "forall": [],
-      "reads": [
-        {
-          "id": "Gamma",
-          "at": "next"
-        }
-      ],
+      "reads": [],
       "writes": [
         "pending"
       ],
@@ -1502,7 +1788,7 @@
       "implementation": {
         "ref": "admit_rows"
       },
-      "definition": "The forecast rows issued at d' are admitted to the pending store.",
+      "definition": "The forecast rows issued at d' are admitted by the disposition of their reason: an issued row is kept with its mixture, level and scale; a held row is kept without parameters until its settlement arrives; a dropped row is counted by its reason and never kept.",
       "tex": {
         "lead": "Admit the new forecasts.",
         "after": ""

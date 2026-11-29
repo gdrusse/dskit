@@ -72,16 +72,39 @@ end
 
 append!(a::AppendOnly{Row}, row::Row) where {Row} = (push!(a.rows, row); a)
 
-"""
-    StateSpec(id, retention, axes, eltype)
+# --- retire rules: when a held row or version is dropped (ADR-0329 amendment 1 revision 1) ------
 
-One state symbol: its id, its retention type, its axis ids and its element type.
+"""When the run loop retires part of a state symbol after a cutoff's last step."""
+abstract type RetireRule end
+
+"""Never retired: a carried or append-only state."""
+struct Never <: RetireRule end
+
+"""A keyed row is retired after the cutoff in which a step marked its key settled."""
+struct WhenSettled <: RetireRule end
+
+"""
+    WhenNoKey(state, position)
+
+A version `v` is retired after the cutoff when the keyed state `state` holds no row whose key
+at `position` equals `v`.
+"""
+struct WhenNoKey <: RetireRule
+    state::Symbol
+    position::Int
+end
+
+"""
+    StateSpec(id, retention, axes, eltype, retire)
+
+One state symbol: its id, its retention type, its axis ids, its element type and its retire rule.
 """
 struct StateSpec
     id::Symbol
     retention::Type{<:Retention}
     axes::Tuple{Vararg{Symbol}}
     eltype::DataType
+    retire::RetireRule
 end
 
 # --- triggers, owners, dispositions -----------------------------------------------------
@@ -139,10 +162,10 @@ struct BoundarySpec
 end
 
 """
-    ChainSpec(name, hash, state, steps, boundary, sizes)
+    ChainSpec(name, hash, state, steps, boundary, sizes, limits)
 
 A whole declared chain: the declaration's name and hash, its state, step and boundary
-tables and its fixed set sizes.
+tables, its fixed set sizes and the limits of the sets declared `{at_most: n}`.
 """
 struct ChainSpec
     name::String
@@ -151,6 +174,7 @@ struct ChainSpec
     steps::Tuple
     boundary::Tuple
     sizes::Dict{Symbol,Int}
+    limits::Dict{Symbol,Int}
 end
 
 """`step!(::Val{id}, view, tick, env)`: the method each Local step of the declaration defines."""

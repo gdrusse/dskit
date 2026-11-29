@@ -1,13 +1,13 @@
-# Generated from declaration 'tiny' (sha256 79a7e314c0f9c841646e857f236734e0ef215fe8faee1d25cd7ff22332191514). Do not edit.
+# Generated from declaration 'tiny' (sha256 277096f0105864596de5d894792e9cb6304109e58a2e7d3ebb4d3b2fe24ca7a0). Do not edit.
 const STEPS = (
-    StepSpec(:observe, "1", "1", EveryCutoff(), External(), (), (:observations,)),
+    StepSpec(:observe, "1", "1", EveryCutoff(), External(), (), (:sessions, :settlements, :offers)),
     StepSpec(:preprocess, "2", "2", EveryCutoff(), External(), (), ()),
     StepSpec(:refit, "6", "6", AtPeriodStart(:quarter), External(), (), ()),
     StepSpec(:forecast, "7", "7", EveryCutoff(), External(), (), (:forecasts,)),
-    StepSpec(:settle, "3", "3", AtSettlement(), Local(), ((:pending, :cut), (:Gamma, :cut)), (:H, :hmax)),
-    StepSpec(:count, "4", "4", AtSettlement(), Local(), ((:M, :cut), (:A, :cut), (:H, :next)), (:M, :A)),
+    StepSpec(:settle, "3", "3", AtSettlement(), Local(), ((:pending, :cut), (:Gamma, :cut), (:hmax, :cut)), (:H, :hmax)),
+    StepSpec(:count, "4", "4", AtSettlement(), Local(), ((:M, :cut), (:A, :cut)), (:M, :A)),
     StepSpec(:map, "5", "5", EveryCutoff(), Local(), ((:M, :next), (:A, :next)), (:Gamma,)),
-    StepSpec(:admit, "5a", "5a", EveryCutoff(), Local(), ((:Gamma, :next),), (:pending,)),
+    StepSpec(:admit, "5a", "5a", EveryCutoff(), Local(), (), (:pending,)),
     StepSpec(:centre, "8a", "8a", AtSolve(), Local(), ((:H, :next),), ()),
     StepSpec(:copula, "8", "8", AtSolve(), Local(), ((:H, :next),), ()),
     StepSpec(:scenarios, "9", "9", AtSolve(), Local(), ((:Gamma, :next),), ()),

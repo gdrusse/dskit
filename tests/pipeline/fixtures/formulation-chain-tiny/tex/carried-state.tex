@@ -1,9 +1,9 @@
-% Generated from declaration 'tiny' (sha256 79a7e314c0f9c841646e857f236734e0ef215fe8faee1d25cd7ff22332191514). Do not edit.
+% Generated from declaration 'tiny' (sha256 277096f0105864596de5d894792e9cb6304109e58a2e7d3ebb4d3b2fe24ca7a0). Do not edit.
 \begin{description}
 \item[$M_{g}^{(d)}$] Count of settled forecasts of cell g. Retention: carried. Initially 0.
 \item[$A_{g,q}^{(d)}$] Count of settled forecasts of cell g with u at most the level of threshold q. Retention: carried. Initially 0.
-\item[$\Gamma_{g,q}^{(d)}$] The correction map, stamped by the origin it was taken at. Retention: versioned. One version per O; retired when every forecast of the origin has settled.
-\item[$P_{o,g}$] The forecasts waiting to settle, one row per origin and cell. Retention: keyed. It is keyed by $(o, g)$. A row is retired when the forecast has settled. Fields: \texttt{reason}, \texttt{weights}, \texttt{centres}, \texttt{widths}, \texttt{level}, \texttt{scale}.
+\item[$P_{o,g}$] The forecasts waiting to settle, one row per origin and cell. Retention: keyed. It is keyed by $(o, g)$. A row is retired after the cutoff at which it settles. Fields: \texttt{reason}, \texttt{weights}, \texttt{centres}, \texttt{widths}, \texttt{level}, \texttt{scale}.
+\item[$\Gamma_{g,q}^{(d)}$] The correction map, stamped by the origin it was taken at. Retention: versioned. One version per origin; retired when the pending store holds no row of that origin.
 \item[$H$] The joint record: origin, cell, raw and corrected probability integral transform. Retention: append only. Fields: \texttt{a}, \texttt{g}, \texttt{u}, \texttt{w}.
-\item[$h_{g}^{(d)}$] The longest horizon admitted for cell g. Retention: carried. Initially 0.
+\item[$h_{g}^{(d)}$] The longest settled horizon of cell g. Retention: carried. Initially 0.
 \end{description}

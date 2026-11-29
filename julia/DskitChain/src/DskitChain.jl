@@ -20,6 +20,7 @@ include("cmap.jl")
 include("view.jl")
 include("steps_update.jl")
 include("run.jl")
+include("conformance.jl")
 
 export MixtureForecast, mixture_cdf, mixture_quantile, forecast_cdf, forecast_quantile
 export ThresholdMap, map_apply, map_invert
@@ -29,5 +30,7 @@ export step!, Carried, Versioned, Keyed, AppendOnly, StateSpec, StepSpec, Bounda
 export EveryCutoff, AtSettlement, AtSolve, AtPeriodStart, External, Local, Issued, Held, Dropped
 export CarriedRetention, AppendOnlyRetention, VersionedRetention, KeyedRetention
 export version, retire!, Disposition, Trigger, Owner, Retention
+export RetireRule, Never, WhenSettled, WhenNoKey, mark_settled!
+export ConformanceTrace, trace_start!, trace_steps!, callbacks, check_references, appended_rows
 
 end # module

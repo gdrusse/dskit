@@ -34,6 +34,14 @@ end
     @test forecasts.dispositions[:reason]["issued"] isa B.Issued
     @test forecasts.dispositions[:reason]["settles_past_seal"] isa B.Dropped
     @test B.CHAIN.name == "tiny" && B.CHAIN.sizes[:G] == 2 && B.CHAIN.sizes[:Q] == 3 && !haskey(B.CHAIN.sizes, :K)
+    @test B.CHAIN.limits[:K] == 4 && length(B.CHAIN.limits) == 1
+    @test length(B.BOUNDARY) == 4 && [b.id for b in B.BOUNDARY] == [:forecasts, :settlements, :sessions, :offers]
+    @test Dict(forecasts.fields)[:origin] == Int64 && forecasts.keys == (:origin, :cell)
+    settlements = B.BOUNDARY[2]
+    @test Dict(settlements.fields)[:known_session] == Int64 && Dict(settlements.fields)[:known_date] == Date
+    @test settlements.bounded_date_fields == (:settle_date, :known_date)
+    @test Dict(B.BOUNDARY[3].fields)[:quarter] == Bool
+    @test [s.retire for s in B.STATE] == [B.Never(), B.Never(), B.WhenSettled(), B.WhenNoKey(:pending, 1), B.Never(), B.Never()]
     put!(state.pending, (3, 1), (reason="issued", weights=[1.0], centres=[0.0], widths=[1.0], level=0.0, scale=1.0))
     @test get(state.pending, (3, 1), nothing).reason == "issued"
     append!(state.H, (a=3, g=1, u=0.5, w=0.4))

@@ -28,6 +28,15 @@ _DOMAIN_GROUP = {"real": "continuous", "integer": "integer", "binary": "binary"}
 _JULIA_TYPES = {"float64": "Float64", "int64": "Int64", "string": "String", "bool": "Bool",
                 "date": "Dates.Date", "list_float64": "Vector{Float64}"}
 _STATE_TYPES = {"real": "Float64", "integer": "Int64", "binary": "Bool"}
+#: The one sentence of each retire rule (ADR-0329 amendment 1 revision 1); the declaration holds no text.
+_RETIRE_TEXT = {
+    "settled": "A row is retired after the cutoff at which it settles.",
+    "no_pending_key": "One version per {version}; retired when the {state} store holds no row of that {version}.",
+}
+#: The Julia constructor of each retire rule, and of a state with none (ADR-0334 amendment 1, D4).
+_RETIRE_JULIA = {None: "Never()", "settled": "WhenSettled()", "no_pending_key": "WhenNoKey(:{state}, {position})"}
+#: How a guard's relative slack widens each comparison it may carry.
+_SLACK_SIDE = {">=": "-", "<=": "+"}
 
 
 class GenerationError(ValueError):
@@ -97,7 +106,7 @@ class _Algebra(ABC):
 
     def render(self, node):
         """Render one node by its kind's hook."""
-        return getattr(self, "on_" + Algebra.kind(node))(node)
+        return Algebra.dispatch(node, self)
 
     @abstractmethod
     def on_num(self, node): ...
@@ -142,6 +151,116 @@ class _Algebra(ABC):
 _PRECEDENCE = {"+": 1, "-": 1, "*": 2, "neg": 2}
 
 
+class _Precedence:
+    """How tightly a rendered node binds: one placed below the level its position needs is bracketed."""
+
+    def on_op(self, node):
+        return _PRECEDENCE.get(node["op"], 4)
+
+    def on_sum(self, node):
+        return 1
+
+    def on_cmp(self, node):
+        return 0
+
+    def on_num(self, node):
+        return 4
+
+    on_and = on_cmp
+    on_ref = on_count = on_size = on_cases = on_call = on_union = on_rows = on_outcome = on_num
+
+
+class _Collect:
+    """A walk over every node of a tree: `visit` dispatches each node, a kind's hook takes what it holds."""
+
+    def visit(self, node):
+        """Dispatch `node`, then every node below it, depth first; return self."""
+        Algebra.dispatch(node, self)
+        for child in Algebra.children(node):
+            self.visit(child)
+        return self
+
+    def on_num(self, node):
+        """Take nothing: a kind without a hook of its own holds nothing to take."""
+
+    on_ref = on_op = on_sum = on_count = on_size = on_cmp = on_and = on_num
+    on_cases = on_call = on_union = on_rows = on_outcome = on_num
+
+
+class _SetsUsed(_Collect):
+    """The sets a tree's binders and sizes name, in first-use order."""
+
+    def __init__(self, lookup):
+        self.lookup, self.found = lookup, []
+
+    def take(self, set_id):
+        if set_id not in self.found:
+            self.found.append(set_id)
+
+    def on_sum(self, node):
+        for index in node["over"]:
+            self.take(self.lookup.set_of[index])
+
+    on_count = on_rows = on_sum
+
+    def on_size(self, node):
+        self.take(node["size"])
+
+
+class _Degree:
+    """The degree of a program tree in the decisions: 0 or 1; anything else is not affine."""
+
+    def __init__(self, program, where):
+        self.program, self.where = program, where
+
+    def of(self, node):
+        return Algebra.dispatch(node, self)
+
+    def below(self, node):
+        return [self.of(child) for child in Algebra.children(node)]
+
+    def on_ref(self, node):
+        lookup = self.program.lookup
+        section = lookup.kinds.get(node["ref"])
+        if section == "decisions":
+            return 1
+        if section == "derived":
+            return self.of(self.program.tree(lookup.entries[node["ref"]]["expression"], self.where))
+        return 0
+
+    def on_op(self, node):
+        degrees = self.below(node)
+        total = _OP_DEGREE.get(node["op"], max)(degrees)
+        if total > 1:
+            raise GenerationError(f"{self.where}: not affine in the decisions")
+        return total
+
+    def on_sum(self, node):
+        body, *condition = self.below(node)
+        if any(condition):
+            raise GenerationError(f"{self.where}: a sum condition depends on a decision")
+        return body
+
+    def on_cases(self, node):
+        return max(self.below(node))
+
+    def on_count(self, node):
+        if any(self.below(node)):
+            raise GenerationError(f"{self.where}: {Algebra.kind(node)} of a decision is not affine")
+        return 0
+
+    on_cmp = on_and = on_call = on_union = on_rows = on_count
+
+    def on_num(self, node):
+        return 0
+
+    on_size = on_outcome = on_num
+
+
+#: The degree of a product, a quotient and (by default, `max`) a sum, difference or negation.
+_OP_DEGREE = {"*": sum, "/": lambda degrees: degrees[0] if degrees[1] == 0 else 2}
+
+
 class _TexAlgebra(_Algebra):
     """Render a tree as LaTeX math."""
 
@@ -168,10 +287,7 @@ class _TexAlgebra(_Algebra):
         return self.lookup.sets[set_id].get("tex", r"\mathrm{" + Naming.escape(set_id) + "}")
 
     def prec(self, node):
-        kind = Algebra.kind(node)
-        if kind == "op":
-            return _PRECEDENCE.get(node["op"], 4)
-        return {"sum": 1, "count": 4, "cmp": 0, "and": 0}.get(kind, 4)
+        return Algebra.dispatch(node, _Precedence())
 
     def wrap(self, node, minimum):
         text = self.render(node)
@@ -291,7 +407,7 @@ class _JuliaAlgebra(_Algebra):
         return f"sum({self.generator(node, self.render(node['sum']))})"
 
     def on_count(self, node):
-        return f"sum({self.generator(node, '(' + self.render(node['count']) + ' ? 1 : 0)')})"
+        return f"count({self.generator(node, self.render(node['count']))})"
 
     def on_size(self, node):
         return self.style["size"] + node["size"]
@@ -299,6 +415,13 @@ class _JuliaAlgebra(_Algebra):
     def on_cmp(self, node):
         left, right = (self.render(a) for a in node["args"])
         return f"({left} {self._CMP[node['cmp']]} {right})"
+
+    def slack_test(self, guard):
+        """Return a guard's comparison widened by its relative slack: ``a >= b - s max(1, |b|)`` or the mirror."""
+        check = guard["check"]
+        left, right = (self.render(a) for a in check["args"])
+        return (f"({left} {self._CMP[check['cmp']]} {right} {_SLACK_SIDE[check['cmp']]} "
+                f"{Naming.number(guard['slack'])} * max(1.0, abs({right})))")
 
     def on_and(self, node):
         return "(" + " && ".join(self.render(a) for a in node["and"]) + ")"
@@ -443,9 +566,24 @@ class TexEmitter(Emitter):
                 target = assign["target"]
                 left = self.math.spell(target["ref"], target.get("at", []), "next")
                 out.append("\\begin{equation}\n" + left + " = " + self.math.render(assign["value"]) + "\n\\end{equation}")
+            out.extend(filter(None, (self.appended_row(name) for name in step["writes"])))
             if step["tex"]["after"]:
                 out.append(step["tex"]["after"])
         return "\n".join(out) + "\n"
+
+    def appended_row(self, name):
+        """Return the sentence for the row a step appends to record `name`.
+
+        The row is read from the givens that are columns of `name`; None when there is none.
+        """
+        columns = {g["column"]["field"]: g for g in self.declaration.given if g.get("column", {}).get("state") == name}
+        if not columns:
+            return None
+        index = next(iter(columns.values()))["axes"][0]
+        cells = [self.math.spell(columns[f["id"]]["id"], columns[f["id"]]["axes"]) if f["id"] in columns
+                 else r"\texttt{" + Naming.escape(f["id"]) + "}" for f in self.lookup.entries[name]["fields"]]
+        return (f"It appends to ${self.math.spell(name)}$ the row $({', '.join(cells)})$ for every "
+                f"${index} \\in {self.math.set_tex(self.lookup.set_of[index])}$.")
 
     # --- state, boundary and program -------------------------------------------------
 
@@ -458,10 +596,10 @@ class TexEmitter(Emitter):
             parts = [Naming.escape(entry["definition"]), f"Retention: {entry['retention'].replace('_', ' ')}."]
             if entry["retention"] == "keyed":
                 parts.append("It is keyed by $(" + ", ".join(entry["key"]) + ")$.")
-            if entry["retention"] == "versioned":
-                parts.append(f"One version per {entry['version_by']}; retired when {Naming.escape(entry['retire_when'])}.")
-            if "retire_when" in entry and entry["retention"] == "keyed":
-                parts.append(f"A row is retired when {Naming.escape(entry['retire_when'])}.")
+            if "retire_when" in entry:
+                rule = entry["retire_when"]
+                parts.append(_RETIRE_TEXT[rule["rule"]].format(state=Naming.escape(rule.get("state", "")),
+                                                               version=Naming.escape(entry.get("version_by", ""))))
             if "fields" in entry:
                 fields = ", ".join(r"\texttt{" + Naming.escape(f["id"]) + "}" for f in entry["fields"])
                 parts.append(f"Fields: {fields}.")
@@ -514,8 +652,10 @@ class TexEmitter(Emitter):
                                + self.expression(row["rhs"]) + "$. " + Naming.escape(row["definition"]))
             out.append(r"\end{description}")
             for guard in objective.get("guards", []):
+                slack = (f", within a relative slack of {Naming.number(guard['slack'])} times the larger of 1 and "
+                         r"the right side's magnitude" if "slack" in guard else "")
                 out.append(f"The exact outcome is checked after the solve (guard \\texttt{{{Naming.escape(guard['id'])}}}): "
-                           f"${self.math.render(guard['check'])}$. {Naming.escape(guard['definition'])}")
+                           f"${self.math.render(guard['check'])}${slack}. {Naming.escape(guard['definition'])}")
         return "\n".join(out) + "\n"
 
     def expression(self, expression):
@@ -549,38 +689,7 @@ class _Program:
 
     def degree(self, node, where):
         """Degree in the decisions: 0 or 1; anything else is not affine."""
-        kind = Algebra.kind(node)
-        kids = [self.degree(c, where) for c in Algebra.children(node)]
-        if kind == "ref":
-            if self.lookup.kinds.get(node["ref"]) == "decisions":
-                return 1
-            if self.lookup.kinds.get(node["ref"]) == "derived":
-                return self.degree(self.tree(self.lookup.entries[node["ref"]]["expression"], where), where)
-            return 0
-        if kind == "op":
-            if node["op"] == "*":
-                total = sum(kids)
-            elif node["op"] == "/":
-                total = kids[0] if kids[1] == 0 else 2
-            else:
-                total = max(kids)
-            if total > 1:
-                raise GenerationError(f"{where}: not affine in the decisions")
-            return total
-        if kind in ("sum",):
-            return kids[0] if len(kids) == 1 else self.conditioned(kids, where)
-        if kind in ("cases",):
-            return max(kids)
-        if kind in ("count", "cmp", "and", "call", "union", "rows"):
-            if any(kids):
-                raise GenerationError(f"{where}: {kind} of a decision is not affine")
-            return 0
-        return 0
-
-    def conditioned(self, kids, where):
-        if kids[1]:
-            raise GenerationError(f"{where}: a sum condition depends on a decision")
-        return kids[0]
+        return _Degree(self, where).of(node)
 
     def check_affine(self):
         for row in self.rows:
@@ -614,27 +723,16 @@ class _Program:
 
     def indices(self):
         """Every set the program indexes: decision axes, row scopes, binders and sizes."""
-        sets = []
-
-        def take(set_id):
-            if set_id not in sets:
-                sets.append(set_id)
-
+        sets = _SetsUsed(self.lookup)
         for decision in self.decisions:
             for index in decision["axes"]:
-                take(self.lookup.set_of[index])
+                sets.take(self.lookup.set_of[index])
         for row in self.rows:
             for index in row["forall"]:
-                take(self.lookup.set_of[index])
+                sets.take(self.lookup.set_of[index])
         for expression in self.trees():
-            for node in Algebra.walk(self.tree(expression, "program")):
-                kind = Algebra.kind(node)
-                if kind in ("sum", "count", "rows"):
-                    for index in node["over"]:
-                        take(self.lookup.set_of[index])
-                if kind == "size":
-                    take(node["size"])
-        return sets
+            sets.visit(self.tree(expression, "program"))
+        return sets.found
 
     # --- pieces -----------------------------------------------------------------------
 
@@ -732,6 +830,8 @@ class _Program:
             if derived["axes"]:
                 raise GenerationError(f"derived {derived['id']!r}: an indexed derived quantity is not generated")
             lines.append(f"    {derived['id']} = {local.render(self.tree(derived['expression'], 'derived ' + repr(derived['id'])))}")
+            if derived.get("range"):
+                lines.append("    " + self.range_check(derived["id"], derived["range"]))
             names.append(derived["id"])
         lines.append(f"    return (; {', '.join(names)})")
         lines.append("end\n")
@@ -849,7 +949,7 @@ class _Program:
         math = self.julia("guard")
         lines = [f"function DskitJuMP.check_outcome(::{self.struct}, outcome, params)"]
         for guard in guards:
-            test = math.render(guard["check"])
+            test = math.slack_test(guard) if "slack" in guard else math.render(guard["check"])
             message = f"guard {guard['id']} failed: {guard['definition']}"
             lines.append(f"    {test} ||")
             lines.append(f"        DskitJuMP.refuse(\"solve_failed\", {Naming.string(message)})")
@@ -911,13 +1011,21 @@ class JuliaEmitter(Emitter):
             return f"Keyed(Dict{{{key},{element}}}())"
         return f"AppendOnly({element}[])"
 
+    def retire(self, entry):
+        """Return the Julia constructor of one state's retire rule; `Never()` when it has none."""
+        rule = entry.get("retire_when", {})
+        slots = dict(rule)
+        if "axis" in rule:
+            slots["position"] = self.lookup.entries[rule["state"]]["key"].index(rule["axis"]) + 1
+        return _RETIRE_JULIA[rule.get("rule")].format(**slots)
+
     def state(self):
         """Return state.jl: the state struct, its spec table and the initial state."""
         d = self.declaration
         fields = "\n".join(f"    {e['id']}::{self.state_type(e)}" for e in d.state)
         specs = ",\n    ".join(
             f"StateSpec(:{e['id']}, {Naming.camel(e['retention'])}Retention, "
-            f"{self.tuple([':' + a for a in e['axes']])}, {self.element(e)})" for e in d.state)
+            f"{self.tuple([':' + a for a in e['axes']])}, {self.element(e)}, {self.retire(e)})" for e in d.state)
         inits = ",\n        ".join(self.initial(e) for e in d.state)
         return (f"struct ChainState\n{fields}\nend\n\n"
                 f"const STATE = (\n    {specs},\n)\n\n"
@@ -963,9 +1071,10 @@ class JuliaEmitter(Emitter):
                          f"{self.tuple([':' + k for k in entry['bounded_date_fields']])}, "
                          f"({fields},), Dict{{Symbol,Dict{{String,Disposition}}}}({', '.join(tables)}))")
         sizes = ", ".join(f":{k} => {v}" for k, v in d.sizes().items() if type(v) is int)
+        limits = ", ".join(f":{k} => {v}" for k, v in d.limits().items())
         return ("const BOUNDARY = (\n    " + ",\n    ".join(specs) + ",\n)\n\n"
                 f"const CHAIN = ChainSpec({Naming.string(d.name)}, {Naming.string(d.hash)}, STATE, STEPS, BOUNDARY, "
-                f"Dict{{Symbol,Int}}({sizes}))\n")
+                f"Dict{{Symbol,Int}}({sizes}), Dict{{Symbol,Int}}({limits}))\n")
 
     # --- programs -------------------------------------------------------------------------------
 
@@ -981,42 +1090,65 @@ class JuliaEmitter(Emitter):
     # --- conformance -----------------------------------------------------------------------------
 
     def conformance(self):
-        """Return conformance.jl: the checks every run of the chain must pass."""
+        """Return conformance.jl: the references, their inputs from a trace, and the declared checks.
+
+        Every input a reference names gets its source from `_TraceInputs` here, at write time; a
+        name with no source refuses generation, so no test supplies a value of its own.
+        """
         d = self.declaration
-        references = []
+        math = _ReferenceAlgebra(self.lookup)
+        references, checks = [], []
         for step in d.updates:
             for assign in step["assign"]:
                 if assign.get("check") == "elementwise":
-                    references.append(self.reference(step, assign))
+                    target = self.conformance_target(assign["target"]["ref"])
+                    references.append(self.reference(math, assign))
+                    checks.append(f"(:{step['id']}, :{target}, reference_{target})")
+        sources = _TraceInputs(self.lookup)
+        fields = [f"{name} = {sources.source(*spec)}" for name, spec in math.inputs.items()]
+        rows = "".join(f"    rows_{s} = DskitChain.appended_rows(entry, :{s})\n" for s in sources.records)
         labels = ", ".join(Naming.string(s["label"]) for s in d.updates)
         ids = ", ".join(f":{s['id']}" for s in d.updates)
+        rules = ", ".join(self.retire(s) for s in d.state)
         kernel_names = ", ".join(
             f"({Naming.string(s['id'])}, {self.kernel_home(s)}, {Naming.string(self.kernel_ref(s).rsplit('.', 1)[-1])})"
             for s in d.updates if s["owner"] != "python")
         programs = "\n".join(
             f"            @test DskitJuMP.param_names({'Declared' + Naming.camel(d.name) + Naming.camel(o['id'])}()) isa Tuple"
             for o in d.objectives)
-        cases = "\n".join(
-            f"        for case in get(run.cases, :{a['target']['ref']}, ())\n"
-            f"            @test isapprox(reference_{a['target']['ref']}(case.env, case.at...), case.actual)\n"
-            f"        end"
-            for s in d.updates for a in s["assign"] if a.get("check") == "elementwise")
         return (
             "\n".join(references) + "\n"
+            '"""The inputs of every reference at one traced cutoff: its two copies, the rows a record gained, the settings."""\n'
+            "function conformance_env(entry, settings)\n"
+            f"{rows}"
+            f"    return (; {', '.join(fields)})\n"
+            "end\n\n"
+            '"""Each elementwise assign: the step that makes it, the state it writes and its reference."""\n'
+            f"const CONFORMANCE_CHECKS = {self.tuple(checks)}\n\n"
+            '"""Every reference against the kernel\'s value at every cutoff of `run.trace`: `(; failures, comparisons)`."""\n'
+            "conformance_failures(run) =\n"
+            "    DskitChain.check_references(run.trace, STEPS, CONFORMANCE_CHECKS, entry -> conformance_env(entry, run.settings))\n\n"
             "function declared_conformance(run)\n"
             f"    @testset \"declared chain {d.name}\" begin\n"
             f"        @test [s.label for s in STEPS] == [{labels}]\n"
             f"        @test [s.id for s in STEPS] == [{ids}]\n"
-            "        @test [(t, s.id) for (t, tick) in enumerate(run.ticks) for s in STEPS if s.owner isa Local && DskitChain.fires(s.trigger, tick)] == run.log\n"
+            "        @test [(tick.next, s.id) for tick in run.ticks for s in STEPS if s.owner isa Local && DskitChain.fires(s.trigger, tick)] == run.log\n"
             f"        for (step, home, name) in ({kernel_names},)\n"
             "            @test isdefined(home, Symbol(name))\n"
             "        end\n"
-            f"{cases}\n"
+            f"        @test [s.retire for s in STATE] == [{rules}]\n"
+            "        @test conformance_failures(run).failures == String[]\n"
             "        @testset \"programs\" begin\n"
             f"{programs}\n"
             "        end\n"
             "    end\n"
             "end\n")
+
+    def conformance_target(self, name):
+        """Return the state an elementwise assign writes; only a carried or versioned one can be compared."""
+        if self.lookup.entries.get(name, {}).get("retention") not in ("carried", "versioned"):
+            raise GenerationError(f"conformance: assign target {name!r} is not a carried or versioned state")
+        return name
 
     def kernel_home(self, step):
         """Return the Julia module expression a step's kernel lives in (`run.kernels` when unqualified)."""
@@ -1027,14 +1159,92 @@ class JuliaEmitter(Emitter):
         """Return the Julia name of the kernel one step runs."""
         return next(k["ref"] for k in self.declaration.kernels if k["id"] == step["implementation"]["ref"])
 
-    def reference(self, step, assign):
-        """Return the Julia reference function of one elementwise assign."""
+    @staticmethod
+    def reference(math, assign):
+        """Return the Julia reference function of one elementwise assign, rendered by `math`."""
         target = assign["target"]
-        math = _JuliaAlgebra(self.lookup, {"given": "env.", "param": "env.", "derived": "env.", "size": "env.size_",
-                                           "decisions": "", "state": "env."})
-        args = ", ".join(target.get("at", []))
-        return (f"reference_{target['ref']}(env, {args}) = {math.render(assign['value'])}\n"
-                if args else f"reference_{target['ref']}(env) = {math.render(assign['value'])}\n")
+        args = "".join(", " + index for index in target.get("at", []))
+        return f"reference_{target['ref']}(env{args}) = {math.render(assign['value'])}\n"
+
+
+class _ReferenceAlgebra(_JuliaAlgebra):
+    """Render a conformance reference over `env` and record each input it names, in first-use order.
+
+    `inputs` maps the name in `env` to ``(kind, id, when)``: kind is a section, or ``size``.
+    """
+
+    def __init__(self, lookup):
+        super().__init__(lookup, {"given": "env.", "param": "env.", "derived": "env.", "size": "env.size_",
+                                  "decisions": "", "state": "env."})
+        self.inputs = {}
+
+    def reference(self, name, index_text, when):
+        kind = self.lookup.kinds[name]
+        self.inputs.setdefault(f"{name}_{when}" if kind == "state" else name, (kind, name, when))
+        return super().reference(name, index_text, when)
+
+    def sized(self, set_id):
+        self.inputs.setdefault("size_" + set_id, ("size", set_id, None))
+
+    def on_size(self, node):
+        self.sized(node["size"])
+        return super().on_size(node)
+
+    def generator(self, node, body):
+        for index in node["over"]:
+            self.sized(self.lookup.set_of[index])
+        return super().generator(node, body)
+
+
+class _TraceInputs:
+    """Where each input of a conformance reference comes from at one traced cutoff.
+
+    A carried state at cut or next comes from that copy. A given that is a column of a record comes
+    from the rows the record gained at the cutoff, and the set those rows index is sized by their
+    count. Any other given comes from the run settings by its id; a set of fixed size is that size.
+    Anything else has no source in a trace and refuses generation.
+    """
+
+    def __init__(self, lookup):
+        self.lookup = lookup
+        self.records = []
+        self.row_sets = {lookup.set_of[g["axes"][0]]: g["column"]["state"]
+                         for g in lookup.declaration.given if "column" in g}
+
+    def source(self, kind, name, when):
+        """Return the Julia expression of one input, by its kind."""
+        return getattr(self, "from_" + kind)(name, when)
+
+    def rows(self, state):
+        if state not in self.records:
+            self.records.append(state)
+        return f"rows_{state}"
+
+    def from_state(self, name, when):
+        if self.lookup.entries[name]["retention"] != "carried":
+            raise GenerationError(f"conformance: state {name!r} read at {when} has no source in a trace; "
+                                  "a reference reads carried state only")
+        return f"entry.{when}.{name}.values"
+
+    def from_given(self, name, when):
+        entry = self.lookup.entries[name]
+        if "column" in entry:
+            return f"[r.{entry['column']['field']} for r in {self.rows(entry['column']['state'])}]"
+        if any(self.lookup.set_of[index] in self.row_sets for index in entry["axes"]):
+            raise GenerationError(f"conformance: given {name!r} is over the rows of a record but is no column "
+                                  "of it, so a trace has no source for it")
+        return f"settings.{name}"
+
+    def from_derived(self, name, when):
+        raise GenerationError(f"conformance: derived {name!r} has no source in a trace")
+
+    def from_size(self, set_id, when):
+        size = self.lookup.sets[set_id].get("size")
+        if type(size) is int:
+            return str(size)
+        if set_id in self.row_sets:
+            return f"length({self.rows(self.row_sets[set_id])})"
+        raise GenerationError(f"conformance: set {set_id!r} has no size in a trace")
 
 
 class FormulationBuild:

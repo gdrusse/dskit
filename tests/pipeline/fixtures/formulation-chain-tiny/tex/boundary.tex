@@ -1,9 +1,10 @@
-% Generated from declaration 'tiny' (sha256 79a7e314c0f9c841646e857f236734e0ef215fe8faee1d25cd7ff22332191514). Do not edit.
-\paragraph{File \texttt{forecasts}.} One row per origin and cell, written by Python. Keys: \texttt{origin\_date}, \texttt{cell}. Dates that must lie before a run's read bound: \texttt{origin\_date}.
+% Generated from declaration 'tiny' (sha256 277096f0105864596de5d894792e9cb6304109e58a2e7d3ebb4d3b2fe24ca7a0). Do not edit.
+\paragraph{File \texttt{forecasts}.} One row per origin and cell, written by Python. Keys: \texttt{origin}, \texttt{cell}. Dates that must lie before a run's read bound: \texttt{origin\_date}.
 \begin{description}
-\item[\texttt{origin\_date}] (date) The session at which the forecast was issued.
-\item[\texttt{cell}] (int64) The cell.
-\item[\texttt{settle\_date}] (date) The planned settlement date.
+\item[\texttt{origin}] (int64) The origin session index.
+\item[\texttt{origin\_date}] (date) The date of the origin session.
+\item[\texttt{cell}] (int64) The cell: its 1-based position in the run's roster.
+\item[\texttt{settle\_date}] (date) The planned settlement date (a calendar fact, not bounded).
 \item[\texttt{reason}] (string) Why the row has or lacks parameters.
 \begin{itemize}\item \texttt{issued} (issued): The row carries a usable forecast.\end{itemize}
 \begin{itemize}\item \texttt{no\_inputs} (held): The forecast could not be issued: an input was missing.\end{itemize}
@@ -14,12 +15,27 @@
 \item[\texttt{level}] (float64) The level of the forecast.
 \item[\texttt{scale}] (float64) The scale of the forecast.
 \end{description}
-\paragraph{File \texttt{observations}.} Sessions, settlements and the earliest usable cutoff d*, written by Python. Keys: \texttt{origin}, \texttt{cell}. Dates that must lie before a run's read bound: \texttt{session}, \texttt{settle\_session}, \texttt{known\_date}.
+\paragraph{File \texttt{settlements}.} One row per observed outcome, filed in the quarter of its d* date, written by Python. Keys: \texttt{origin}, \texttt{cell}. Dates that must lie before a run's read bound: \texttt{settle\_date}, \texttt{known\_date}.
 \begin{description}
 \item[\texttt{origin}] (int64) The origin session index of the forecast this outcome settles.
 \item[\texttt{cell}] (int64) The cell of that forecast.
-\item[\texttt{session}] (date) The session.
-\item[\texttt{settle\_session}] (date) The settlement session.
-\item[\texttt{known\_date}] (date) The earliest cutoff d* at which the outcome is usable.
 \item[\texttt{outcome}] (float64) The observed outcome.
+\item[\texttt{settle\_session}] (int64) The settlement session index.
+\item[\texttt{settle\_date}] (date) The settlement date.
+\item[\texttt{known\_session}] (int64) The session d* from which the outcome is usable: the settlement session plus the availability lag.
+\item[\texttt{known\_date}] (date) The date of session d* in the bounded calendar.
+\end{description}
+\paragraph{File \texttt{sessions}.} The bounded calendar: one row per session, written by Python. Keys: \texttt{session}. Dates that must lie before a run's read bound: \texttt{session\_date}.
+\begin{description}
+\item[\texttt{session}] (int64) The session index.
+\item[\texttt{session\_date}] (date) The session date.
+\item[\texttt{quarter}] (bool) True at the first session of a quarter (the clock period).
+\end{description}
+\paragraph{File \texttt{offers}.} A neutral book table: the offers at each solve session, handed to the scenario book. Keys: \texttt{session}, \texttt{cell}. Dates that must lie before a run's read bound: \texttt{session\_date}.
+\begin{description}
+\item[\texttt{session}] (int64) The session index.
+\item[\texttt{session\_date}] (date) The session date.
+\item[\texttt{cell}] (int64) The cell an offer is on.
+\item[\texttt{cost}] (float64) The cost of one unit.
+\item[\texttt{size}] (int64) The units offered.
 \end{description}

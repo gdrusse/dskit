@@ -20,6 +20,8 @@ const DC = DskitChain
     @test forecast_quantile(two, 100.0, 0.1, 0.5) ≈ 100.0 atol = 1e-9
     @test_throws DskitJuMP.Refusal MixtureForecast([0.2, 0.2], [0.0, 0.0], [1.0, 1.0])
     @test sum(MixtureForecast([0.5, 0.5 + 5e-8], [0.0, 1.0], [1.0, 1.0]).weights) ≈ 1.0 atol = 1e-15
+    @test DskitChain.WEIGHT_SUM_TOLERANCE == 1e-7
+    @test_throws DskitJuMP.Refusal MixtureForecast([0.5, 0.5 + 2e-7], [0.0, 1.0], [1.0, 1.0])
     @test_throws DskitJuMP.Refusal MixtureForecast([1.0], [0.0], [0.0])
     @test_throws DskitJuMP.Refusal mixture_quantile(one, 0.0)
     fixture = DskitJuMP.JSON.parsefile(joinpath(@__DIR__, "fixtures", "mixture_parity.json"))
@@ -65,6 +67,7 @@ end
     @test sort!(collect(keys(state.Gamma.versions))) == [5]
     @test (state.A.values[1, :] .+ 2.0 .* [0.25, 0.5, 0.75]) ./ (state.M.values[1] + 2.0) ≈ [0.25, 4 / 6, 11 / 12]
     @test snapshots[4].pending == 3 && snapshots[4].versions == [2, 3, 4]
+    @test [snapshots[t].pending for t in 4:7] == [3, 3, 2, 1]
     @test snapshots[7].pending == 1 && receipt.pending_at_end == 1
     @test [snapshots[t].records for t in 1:8] == [0, 0, 0, 1, 2, 3, 4, 4]
     @test receipt.tallies.settled == 4 && isempty(receipt.tallies.skipped_unissued)
@@ -121,19 +124,121 @@ using DskitChain
 using DskitJuMP
 using JuMP
 using Test
-import Main.Tiny: STEPS
+import Main.Tiny: STEPS, STATE
 include(joinpath(@__DIR__, "generated", "program.jl"))
 include(joinpath(@__DIR__, "generated", "conformance.jl"))
 end
 
+"""The generated conformance of one traced run: its failure lines and comparison counts."""
+conformance_of(traced) = Conformance.conformance_failures((trace=traced.trace, settings=CONFORMANCE_SETTINGS))
+
+"""The run the generated `declared_conformance` checks: its ticks, log, kernel home, trace, settings."""
+declared_run(traced) = (ticks=traced.ticks, log=traced.receipt.log, kernels=Tiny, trace=traced.trace,
+                        settings=CONFORMANCE_SETTINGS)
+
+# --- conformance testset (begin)
 @testset "generated conformance on the tiny example" begin
-    ticks = ticks_of(CASE7_FORECASTS, case7_settlements(), 8; solves=(5,))
-    receipt, _, state = run_tiny(ticks)
-    env = (M_cut=[3, 0], A_cut=[1 2 3; 0 0 0], settled_cell=[1], settled_u=[0.7], size_J=1,
-           M_next=[4, 0], A_next=[0.0 3.0 0.0; 0.0 0.0 0.0], zeta=2.0, theta=[0.25, 0.5, 0.75])
-    cases = Dict(:M => [(env=env, at=(1,), actual=4)], :A => [(env=env, at=(1, 3), actual=4)],
-                 :Gamma => [(env=env, at=(1, 2), actual=4 / 6)])
-    Conformance.declared_conformance((ticks=ticks, log=receipt.log, kernels=Tiny, cases=cases))
+    traced = run_case7()
+    @test length(traced.trace.entries) == 8
+    entry = traced.trace.entries[4]
+    @test entry.tick.next == 4 && entry.cut.M.values == [0, 0] && entry.next.M.values == [1, 0]
+    @test entry.next.A.values[1, :] == [1, 1, 1]
+    @test DskitChain.version(entry.next.Gamma, 4)[1, :] ≈ [0.5, 0.666667, 0.833333] atol = 1e-6
+    result = conformance_of(traced)
+    @test result.failures == String[]
+    @test result.comparisons == Dict(:M => 8, :A => 24, :Gamma => 48)
+    Conformance.declared_conformance(declared_run(traced))
+end
+# --- conformance testset (end)
+
+@testset "the conformance testset passes no value of its own" begin
+    source = read(@__FILE__, String)
+    first_line = findfirst("# --- conformance testset (begin)", source).start
+    last_line = findfirst("# --- conformance testset (end)", source).stop
+    block = source[first_line:last_line]
+    @test occursin("conformance_of(traced)", block)
+    @test !occursin("actual=", block) && !occursin("actual =", block)
+    @test !occursin("env=", block) && !occursin("env =", block)
+end
+
+@testset "mutation: a changed kernel fails the generated conformance" begin
+    n0 = length(methods(DskitChain.step!))
+    d0 = state_digest(run_case7().state, TINY_NAMES)
+    twice = run_case7(stepper=CountTwice.kernel)
+    @test twice.state.M.values[1] == 8
+    lines = conformance_of(twice).failures
+    @test !isempty(lines)
+    @test all(occursin(part, lines[1]) for part in ("M at cutoff 4", "index (1,)", "expected 1", "got 2"))
+    shifted = conformance_of(run_case7(stepper=ShiftedMap.kernel)).failures
+    @test !isempty(shifted) && startswith(shifted[1], "Gamma at cutoff 1,")
+    nohits = conformance_of(run_case7(stepper=CountWithoutHits.kernel)).failures
+    @test !isempty(nohits) && all(startswith(line, "A at cutoff") for line in nohits)
+    # the seam's default is the step function itself
+    @test state_digest(run_case7(stepper=DskitChain.step!).state, TINY_NAMES) == d0
+    # isolation: no mutant added a method to the step function; a normal run afterwards is unchanged
+    @test length(methods(DskitChain.step!)) == n0
+    after = run_case7()
+    @test state_digest(after.state, TINY_NAMES) == d0
+    @test after.state.M.values[1] == 4 && after.state.A.values[1, :] == [1, 3, 4]
+    @test conformance_of(after).failures == String[]
+    source = read(joinpath(@__DIR__, "support.jl"), String)
+    mutants = source[findfirst("# --- mutants (begin)", source).start:findfirst("# --- mutants (end)", source).stop]
+    @test all(occursin("module $name", mutants) for name in ("CountTwice", "ShiftedMap", "CountWithoutHits"))
+    @test !occursin("step!(::Val", mutants)
+end
+
+@testset "conformance compares each tick's own cutoff (cutoffs 11 to 18)" begin
+    shift(r::DskitChain.ForecastRow) = DskitChain.ForecastRow(r.origin + 10, r.cell, r.reason, r.weights,
+                                                              r.centres, r.widths, r.level, r.scale)
+    shift(r::DskitChain.SettlementRow) = DskitChain.SettlementRow(r.origin + 10, r.cell, r.outcome, r.dstar + 10)
+    late = run_case7(forecasts=shift.(CASE7_FORECASTS), settlements=shift.(case7_settlements()), start=11)
+    @test first(late.ticks).cut == 10 && last(late.ticks).next == 18 && first(late.receipt.log)[1] == 11
+    @test conformance_of(late).failures == String[]
+    Conformance.declared_conformance(declared_run(late))
+    by_position = [(t, s.id) for (t, tick) in enumerate(late.ticks) for s in Tiny.STEPS
+                   if s.owner isa Local && fires(s.trigger, tick)]
+    @test by_position != late.receipt.log
+end
+
+@testset "one forecast row and one settlement per key and cutoff" begin
+    refusal(f) = try f(); nothing catch e; e end
+    err = refusal(() -> DskitChain.Tick(3, 4, [], [SettlementRow(1, 1, 91.9282, 4), SettlementRow(1, 1, 91.9282, 4)]))
+    @test err isa DskitJuMP.Refusal && err.kind == "bad_data" && occursin("(1, 1)", err.message)
+    two = [normal_row(2, 1, 100, 0.1, 0, 1), normal_row(2, 1, 110, 0.1, 0, 1)]
+    err = refusal(() -> DskitChain.Tick(1, 2, two, SettlementRow[]))
+    @test err isa DskitJuMP.Refusal && err.kind == "bad_data" && occursin("(2, 1)", err.message)
+    scratch = DC.Scratch()
+    mark_settled!(scratch, (1, 1))
+    err = refusal(() -> mark_settled!(scratch, (1, 1)))
+    @test err isa DskitJuMP.Refusal && err.kind == "bad_data" && occursin("(1, 1)", err.message)
+    plain = run_case7()
+    @test plain.state.M.values[1] == 4 && plain.state.A.values[1, :] == [1, 3, 4]
+    @test length(plain.state.H.rows) == 4 && plain.receipt.tallies.settled == 4
+end
+
+"""A copy of the tiny chain whose state `id` retires by `rule`."""
+function chain_with_rule(id, rule)
+    c = Tiny.CHAIN
+    state = Tuple(s.id === id ? StateSpec(s.id, s.retention, s.axes, s.eltype, rule) : s for s in c.state)
+    return ChainSpec(c.name, c.hash, state, c.steps, c.boundary, c.sizes, c.limits)
+end
+
+@testset "retirement comes from the state specs" begin
+    function snapshots_of(chain)
+        snaps = Dict{Int,NamedTuple}()
+        state = Tiny.initial_state(Dict(:G => 2, :Q => 3))
+        run_chain(chain, state, ticks_of(CASE7_FORECASTS, case7_settlements(), 8); settings=TINY_SETTINGS,
+                  dispositions=TINY_DISPOSITIONS, on_cutoff=(tick, st, _) -> snaps[tick.next] = (
+                      pending=length(st.pending.rows), versions=sort!(collect(keys(st.Gamma.versions)))))
+        return snaps
+    end
+    snaps = snapshots_of(Tiny.CHAIN)
+    @test snaps[4].pending == 3 && snaps[4].versions == [2, 3, 4]
+    @test snaps[8].pending == 0 && isempty(snaps[8].versions)
+    @test snapshots_of(chain_with_rule(:Gamma, Never()))[8].versions == collect(1:8)
+    kept = snapshots_of(chain_with_rule(:pending, Never()))[8]
+    @test kept.pending == 4 && kept.versions == [1, 2, 3, 4]
+    @test [s.retire for s in Tiny.STATE] == [Never(), Never(), WhenSettled(), WhenNoKey(:pending, 1), Never(), Never()]
 end
 
 @testset "a kernel that touches an undeclared symbol is refused" begin
@@ -186,4 +291,21 @@ end
         @test refused(() -> DskitJuMP.check_outcome(gp, outcome, typed)) ==
               refused(() -> DskitJuMP.check_outcome(wp, outcome, written_typed))
     end
+    # the declared slack 1e-9 of floor_held gives the hand-written guard's two answers at floor 100
+    refusal(f) = try f(); nothing catch err; err end
+    floor100 = Dict{String,Any}("alpha" => 0.75, "beta" => 1.0, "wealth_floor" => 100.0, "utility_cap" => 0.5)
+    gfloor = DskitJuMP.typed_params(gp, floor100, String[])
+    wfloor = DskitJuMP.typed_params(wp, floor100, String[])
+    for (min_wealth, accepted) in ((100.0 - 5e-8, true), (99.9999, false))
+        g = refusal(() -> DskitJuMP.check_outcome(gp, (; min_wealth), gfloor))
+        w = refusal(() -> DskitJuMP.check_outcome(wp, (; min_wealth), wfloor))
+        @test (g === nothing) == accepted && (w === nothing) == accepted
+        accepted || @test g isa DskitJuMP.Refusal && occursin("floor_held", g.message)
+    end
+    # the declared range of w0 refuses a mean base wealth of zero, as the hand-written program does
+    broke = merge(data, Dict{String,Any}("base_wealth" => zeros(4)))
+    g = refusal(() -> DskitJuMP.solve_program("tiny_mean", broke, params; options))
+    w = refusal(() -> DskitJuMP.solve_program("scenario_mean_wealth", broke, params; options))
+    @test g isa DskitJuMP.Refusal && g.kind == "bad_data" && occursin("w0", g.message)
+    @test w isa DskitJuMP.Refusal && w.kind == "bad_data"
 end

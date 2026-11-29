@@ -56,7 +56,7 @@ def test_tiny_validates_and_prints(tiny):
 
 
 ORDER_CASES = {
-    "next read before the writer": lambda d: move(d, "admit", before="map"),
+    "next read before the writer": lambda d: move(d, "map", before="count"),
     "cut read after the writer": lambda d: move(d, "settle", after="admit"),
 }
 
@@ -93,14 +93,150 @@ def test_one_writer_per_state(tiny):
 
 
 def test_retention_rules(tiny):
-    state = {s["id"]: s for s in tiny["state"]}
-    del state["Gamma"]["retire_when"]
-    refused(tiny, "$.state[2].retire_when: is required")
+    del state(tiny, "Gamma")["retire_when"]
+    refused(tiny, "$.state[3].retire_when: is required")
+    tiny["state"][0]["retire_when"] = {"rule": "settled"}
+    refused(tiny, "$.state[0].retire_when: unknown field")
 
 
 def test_keyed_needs_key(tiny):
-    del next(s for s in tiny["state"] if s["id"] == "pending")["key"]
-    refused(tiny, "$.state[3].key: is required")
+    del state(tiny, "pending")["key"]
+    refused(tiny, "$.state[2].key: is required")
+
+
+def state(doc, name):
+    return next(s for s in doc["state"] if s["id"] == name)
+
+
+def guard(doc):
+    return next(o for o in doc["objectives"] if o["id"] == "envelope")["guards"][0]
+
+
+def gamma_first(doc):
+    gamma = state(doc, "Gamma")
+    doc["state"].remove(gamma)
+    doc["state"].insert(2, gamma)
+
+
+#: Revision 1 refusals: each edit of the example and the located fragments it must report.
+REVISION_ONE_REFUSALS = {
+    "retire_when as text": (
+        lambda d: state(d, "Gamma").update(retire_when="every forecast of the origin has settled"),
+        "$.state[3].retire_when: expected an object"),
+    "no_pending_key on a carried state": (
+        lambda d: state(d, "Gamma")["retire_when"].update(state="M"),
+        "$.state[3].retire_when.state: 'M' is not a keyed state declared earlier"),
+    "axis outside version_by": (
+        lambda d: state(d, "Gamma")["retire_when"].update(axis="g"),
+        "$.state[3].retire_when.axis: the set of 'g' is 'G', not 'origin'"),
+    "versioned before its keyed state": (
+        gamma_first, "$.state[2].retire_when.state: 'pending' is not a keyed state declared earlier"),
+    "keyed state with no_pending_key": (
+        lambda d: state(d, "pending").update(
+            retire_when={"rule": "no_pending_key", "state": "pending", "axis": "o"}),
+        "$.state[2].retire_when.rule: a keyed state retires by 'settled'"),
+    "unknown rule": (
+        lambda d: state(d, "pending").update(retire_when={"rule": "later"}),
+        "$.state[2].retire_when.rule: expected one of settled, no_pending_key"),
+    "negative slack": (
+        lambda d: guard(d).update(slack=-1), "$.objectives[1].guards[0].slack: expected a finite number >= 0"),
+    "slack on an equality": (
+        lambda d: guard(d)["check"].update(cmp="="),
+        "$.objectives[1].guards[0].slack: a guard with slack compares with >= or <="),
+    "derived range min above max": (
+        lambda d: d["derived"][0].update(range={"min": 2, "max": 1}),
+        "$.derived[0].range.min: must be no greater than $.derived[0].range.max"),
+    "given range min above max": (
+        lambda d: d["given"][3].update(range={"min": 2, "max": 1}),
+        "$.given[3].range.min: must be no greater than $.given[3].range.max"),
+}
+
+
+@pytest.mark.parametrize("name", REVISION_ONE_REFUSALS)
+def test_revision_one_refusals_are_located(tiny, name):
+    edit, *fragments = REVISION_ONE_REFUSALS[name]
+    assert validate_formulation(tiny) is None
+    edit(tiny)
+    refused(tiny, *fragments)
+
+
+def given(doc, name):
+    return next(g for g in doc["given"] if g["id"] == name)
+
+
+#: A column ties a data given over the settled set to one field of the rows a record gains.
+COLUMN_REFUSALS = {
+    "column of a keyed state": (
+        lambda d: given(d, "settled_cell").update(column={"state": "pending", "field": "reason"}),
+        "$.given[12].column.state: 'pending' is not an append_only state"),
+    "column field not in the record": (
+        lambda d: given(d, "settled_cell")["column"].update(field="zz"),
+        "$.given[12].column.field: 'zz' is not a field of 'H'"),
+    "column of another type": (
+        lambda d: given(d, "settled_cell")["column"].update(field="u"),
+        "$.given[12].column.field: 'u' is float64, the given is int64"),
+    "column on a param": (
+        lambda d: given(d, "zeta").update(column={"state": "H", "field": "u"}),
+        "$.given[10].column: a column is a data given over one index"),
+    "assign to a given that is no column": (
+        lambda d: step(d, "settle")["assign"][0]["target"].update(ref="theta"),
+        "$.updates[4].assign[0].target.ref: 'theta' is not a state symbol or a column of a written record"),
+    "assign to a column of a record the step does not write": (
+        lambda d: step(d, "count")["assign"].append(
+            {"target": {"ref": "settled_w", "at": ["j"]}, "value": {"num": 0}}),
+        "$.updates[5].assign[2].target: assign target 'settled_w' is not in writes"),
+}
+
+
+COLUMN_REFUSALS["a column used before its record's writer"] = (
+    lambda d: move(d, "count", before="settle"),
+    "$.updates[4].assign[0].value: column 'settled_cell' of 'H' is used before the step that writes 'H'")
+
+
+@pytest.mark.parametrize("name", COLUMN_REFUSALS)
+def test_column_refusals_are_located(tiny, name):
+    edit, *fragments = COLUMN_REFUSALS[name]
+    edit(tiny)
+    refused(tiny, *fragments)
+
+
+def test_retire_rules_slack_and_ranges_validate_in_the_example(tiny):
+    assert state(tiny, "pending")["retire_when"] == {"rule": "settled"}
+    assert state(tiny, "Gamma")["retire_when"] == {"rule": "no_pending_key", "state": "pending", "axis": "o"}
+    assert guard(tiny)["slack"] == 1e-9
+    assert tiny["derived"][0]["range"] == {"min": 0, "min_open": True}
+    guard(tiny)["check"]["cmp"] = "<="
+    assert validate_formulation(tiny) is None
+
+
+def test_the_chain_validator_overrides_hooks_never_the_template():
+    from dskit.pipeline.formulation import _ChainValidator, _Validator
+    assert "_validate" not in _ChainValidator.__dict__
+    for hook in ("_check_given", "_check_decisions", "_check_derived", "_check_objective",
+                 "_check_constraints", "_check_bound_dependencies"):
+        assert hook in _Validator.__dict__ and hook in _ChainValidator.__dict__, hook
+    assert (_Validator._VERSION, _ChainValidator._VERSION) == (1, 2)
+    assert "objective" in _Validator._ROOT and "objectives" in _ChainValidator._ROOT
+
+
+def test_limits_are_the_at_most_sizes():
+    assert load_declaration(TINY).limits() == {"K": 4}
+
+
+def test_dispatch_calls_the_handler_of_the_node_kind():
+    from dskit.pipeline.formulation import Algebra
+
+    class Handler:
+        def on_num(self, node):
+            return ("num", node["num"])
+
+        def on_size(self, node):
+            return ("size", node["size"])
+
+    assert Algebra.dispatch({"num": 3}, Handler()) == ("num", 3)
+    assert Algebra.dispatch({"size": "G"}, Handler()) == ("size", "G")
+    with pytest.raises(ValueError, match="not an algebra node"):
+        Algebra.dispatch({"neither": 1}, Handler())
 
 
 def test_objective_names_declared_component(tiny):
@@ -124,19 +260,23 @@ def test_at_list_must_match_axes(tiny):
     refused(tiny, "expected 2 indices")
 
 
+def reason_values(doc):
+    return next(f for f in doc["boundary"][0]["fields"] if f["id"] == "reason")["values"]
+
+
 def test_bounded_dates_are_date_fields(tiny):
     tiny["boundary"][0]["bounded_date_fields"].append("cell")
     refused(tiny, "bounded_date_fields", "'cell'")
 
 
 def test_reason_values_need_a_disposition(tiny):
-    del tiny["boundary"][0]["fields"][3]["values"][1]["disposition"]
+    del reason_values(tiny)[1]["disposition"]
     refused(tiny, "disposition: is required")
 
 
 @pytest.mark.parametrize("change", ["two", "none"])
 def test_exactly_one_issued_value(tiny, change):
-    values = tiny["boundary"][0]["fields"][3]["values"]
+    values = reason_values(tiny)
     values[1 if change == "two" else 0]["disposition"] = "issued" if change == "two" else "held"
     refused(tiny, "exactly one issued")
 

@@ -1,6 +1,6 @@
 # What a step may touch. A kernel never sees the state struct: it asks its `StateView` for a
-# symbol it declared, and anything else is refused. `retire!` applies the retention rules
-# after the last step of a cutoff.
+# symbol it declared, and anything else is refused. `retire!` applies each state's declared
+# retire rule after the last step of a cutoff.
 
 """The rows of one tick: a forecast issued at an origin, and an outcome that settles one."""
 struct ForecastRow
@@ -27,7 +27,9 @@ end
 
 One cutoff: the previous cutoff `cut`, this one `next`, the forecast rows of origin `next`
 (every reason), the settlement rows with `cut < d* <= next`, the periods that start here and
-whether the book is solved. `settles` is true when a row settles.
+whether the book is solved. `settles` is true when a row settles. A settlement outside
+`(cut, next]`, and a second row of one (origin, cell) among the forecasts or among the
+settlements, refuse (`bad_data`) before any step runs.
 """
 struct Tick
     cut::Int
@@ -44,8 +46,21 @@ function Tick(cut::Int, next::Int, forecasts, settlements; period_starts=Set{Sym
         cut < row.dstar <= next ||
             refuse("bad_data", "settlement ($(row.origin), $(row.cell)) has d* $(row.dstar), not in ($cut, $next]")
     end
-    return Tick(cut, next, collect(ForecastRow, forecasts), collect(SettlementRow, settlements),
-                Set{Symbol}(period_starts), solve, !isempty(settlements))
+    rows, settled = collect(ForecastRow, forecasts), collect(SettlementRow, settlements)
+    refuse_repeated_keys(rows, "forecast", next)
+    refuse_repeated_keys(settled, "settlement", next)
+    return Tick(cut, next, rows, settled, Set{Symbol}(period_starts), solve, !isempty(settled))
+end
+
+"""Refuse (`bad_data`, naming the key) a second row of one (origin, cell) among the `what` rows of a cutoff."""
+function refuse_repeated_keys(rows, what::String, cutoff::Int)
+    seen = Set{Tuple{Int,Int}}()
+    for row in rows
+        key = (row.origin, row.cell)
+        key in seen && refuse("bad_data", "a second $what row for (origin, cell) = $key at cutoff $cutoff")
+        push!(seen, key)
+    end
+    return nothing
 end
 
 """Whether `trigger` fires at `tick`."""
@@ -55,12 +70,24 @@ fires(::AtSettlement, tick) = tick.settles
 fires(t::AtPeriodStart, tick) = t.period in tick.period_starts
 fires(::AtSolve, tick) = tick.solve
 
-"""What one cutoff's steps hand each other and what its end retires."""
+"""What one cutoff's steps hand each other, and the keys settled at it, which its end retires."""
 mutable struct Scratch
     settled::Vector{NamedTuple{(:cell, :u),Tuple{Int,Float64}}}
-    done::Vector{Tuple{Int,Int}}
+    done::Set{Tuple{Int,Int}}
 end
-Scratch() = Scratch(NamedTuple{(:cell, :u),Tuple{Int,Float64}}[], Tuple{Int,Int}[])
+Scratch() = Scratch(NamedTuple{(:cell, :u),Tuple{Int,Float64}}[], Set{Tuple{Int,Int}}())
+
+"""
+    mark_settled!(scratch, key)
+
+Mark the (origin, cell) `key` settled at this cutoff; a key marked twice in one cutoff refuses
+(`bad_data`, naming the key).
+"""
+function mark_settled!(scratch::Scratch, key::Tuple{Int,Int})
+    key in scratch.done && refuse("bad_data", "(origin, cell) = $key is settled twice in one cutoff")
+    push!(scratch.done, key)
+    return scratch
+end
 
 """The tallies of a run: settled rows, held rows skipped at settlement and dropped rows, by reason."""
 mutable struct Tallies
@@ -109,19 +136,34 @@ function writable(view::StateView, id::Symbol)
 end
 
 """
-    retire!(state, scratch, names)
+    retire!(state, specs, scratch)
 
-Apply the retention rules after a cutoff's last step: a pending row that settled is dropped,
-and a map version with no pending row of its origin is retired.
+Apply each state's declared retire rule, in declared order, after a cutoff's last step. The
+order matters: a `WhenNoKey` rule reads its keyed state after that state's own retirement.
 """
-function retire!(state, scratch::Scratch, names::NamedTuple)
-    pending, maps = getfield(state, names.pending), getfield(state, names.map)
-    for key in scratch.done
-        retire!(pending, key)
-    end
-    live = Set(first(key) for key in keys(pending.rows))
-    for origin in collect(keys(maps.versions))
-        origin in live || retire!(maps, origin)
+function retire!(state, specs::Tuple, scratch::Scratch)
+    for spec in specs
+        apply_retire!(spec.retire, getfield(state, spec.id), state, scratch)
     end
     return state
+end
+
+"""`apply_retire!(rule, container, state, scratch)`: retire what `rule` says is done, one method per rule."""
+function apply_retire! end
+
+apply_retire!(::Never, container, state, scratch::Scratch) = container
+
+function apply_retire!(::WhenSettled, container::Keyed, state, scratch::Scratch)
+    for key in scratch.done
+        retire!(container, key)
+    end
+    return container
+end
+
+function apply_retire!(rule::WhenNoKey, container::Versioned, state, scratch::Scratch)
+    live = Set(key[rule.position] for key in keys(getfield(state, rule.state).rows))
+    for v in collect(keys(container.versions))
+        v in live || retire!(container, v)
+    end
+    return container
 end

@@ -11,6 +11,7 @@ from copy import deepcopy
 from decimal import Decimal
 from fractions import Fraction
 import math
+import operator
 import re
 import sys
 
@@ -46,10 +47,18 @@ def _finite_number(value):
 
 
 class _Validator:
-    """Collect shape and reference problems for one declaration."""
+    """Collect shape and reference problems for one declaration.
+
+    `_validate` is a template: the root, the registration of every id, then one hook
+    per section in a fixed order. A later grammar version overrides hooks, never the
+    template; `_ROOT` and `_VERSION` name its root keys and its version.
+    """
 
     _SECTIONS = _DECLARATION_FIELDS
     _OPTIONAL = {}
+    _ROOT = _ROOT_FIELDS
+    _VERSION = _VERSION
+    _DEFINED = ("sets", "given", "decisions", "constraints")
 
     def __init__(self):
         self.errors = []
@@ -225,52 +234,90 @@ class _Validator:
         return dependent
 
     def _validate(self, obj):
-        """Inspect the declaration in structural, scope and dependency passes."""
-        if not self._object(obj, "$", _ROOT_FIELDS):
+        """Inspect the declaration in structural, scope and dependency passes (the template)."""
+        if not self._check_root(obj):
             return
-        version = obj.get("schema_version", _MISSING)
-        if version is not _MISSING and (type(version) is not int or version != _VERSION):
-            self.errors.append(f"$.schema_version: expected integer {_VERSION}")
-        self._text(obj.get("purpose", _MISSING), "$.purpose")
-
         declarations = self._register(obj)
-        for section in ("sets", "given", "decisions", "constraints"):
+        self._check_definitions(declarations)
+        self._check_given(declarations["given"])
+        self._check_sections(obj, declarations)
+        bounds = self._check_decisions(declarations["decisions"])
+        definitions = self._check_derived(declarations["derived"])
+        self._check_objective(obj)
+        self._check_constraints(declarations["constraints"])
+        self._check_bound_dependencies(definitions, bounds)
+
+    def _check_root(self, obj):
+        """Check the root keys, the version and the purpose; False when there is nothing to walk."""
+        if not self._object(obj, "$", self._ROOT):
+            return False
+        version = obj.get("schema_version", _MISSING)
+        if version is not _MISSING and (type(version) is not int or version != self._VERSION):
+            self.errors.append(f"$.schema_version: expected integer {self._VERSION}")
+        self._text(obj.get("purpose", _MISSING), "$.purpose")
+        return True
+
+    def _check_definitions(self, declarations):
+        """Require definition text on every entry of the sections that carry one."""
+        for section in self._DEFINED:
             for entry, location, _ in declarations[section]:
                 self._text(entry.get("definition", _MISSING), f"{location}.definition")
-        for entry, location, _ in declarations["given"]:
+
+    def _check_given(self, entries):
+        """Check the axes, domain and units of every given."""
+        for entry, location, _ in entries:
             self._indices(entry.get("axes", _MISSING), f"{location}.axes")
             for field in ("domain", "units"):
                 self._text(entry.get(field, _MISSING), f"{location}.{field}")
 
+    def _check_sections(self, obj, declarations):
+        """Check the sections a later version adds; version 1 has none."""
+
+    def _check_decisions(self, entries):
+        """Check every decision and return the (id, location) dependencies of its bounds."""
         bounds = []
-        for entry, location, _ in declarations["decisions"]:
+        for entry, location, _ in entries:
             axes = self._indices(entry.get("axes", _MISSING), f"{location}.axes")
             self._enum(entry.get("domain", _MISSING), f"{location}.domain", _DOMAINS)
             self._text(entry.get("units", _MISSING), f"{location}.units")
             bounds.extend(self._bounds(entry, location, axes))
+        return bounds
 
+    def _check_derived(self, entries):
+        """Check every derived entry and return ``{id: (path, dependencies)}``."""
         definitions = {}
-        for entry, location, name in declarations["derived"]:
+        for entry, location, name in entries:
             axes = self._indices(entry.get("axes", _MISSING), f"{location}.axes")
             self._text(entry.get("units", _MISSING), f"{location}.units")
             path = f"{location}.expression"
             dependencies = self._expression(entry.get("expression", _MISSING), path, axes)
             if name is not None:
                 definitions[name] = path, dependencies
+        return definitions
 
+    def _check_objective(self, obj):
+        """Check the one objective of version 1."""
         objective = obj.get("objective", _MISSING)
         if self._object(objective, "$.objective", ("sense", "units", "expression", "definition")):
-            self._enum(objective.get("sense", _MISSING), "$.objective.sense", ("min", "max"))
-            self._text(objective.get("units", _MISSING), "$.objective.units")
-            self._text(objective.get("definition", _MISSING), "$.objective.definition")
-            self._expression(objective.get("expression", _MISSING), "$.objective.expression")
+            self._objective_fields(objective, "$.objective")
 
-        for entry, location, _ in declarations["constraints"]:
+    def _objective_fields(self, entry, path):
+        """Check the sense, units, definition and expression of one objective."""
+        self._enum(entry.get("sense", _MISSING), f"{path}.sense", ("min", "max"))
+        self._text(entry.get("units", _MISSING), f"{path}.units")
+        self._text(entry.get("definition", _MISSING), f"{path}.definition")
+        self._expression(entry.get("expression", _MISSING), f"{path}.expression")
+
+    def _check_constraints(self, entries):
+        """Check the scope, relation and both sides of every constraint."""
+        for entry, location, _ in entries:
             scope = self._indices(entry.get("forall", _MISSING), f"{location}.forall")
             self._enum(entry.get("relation", _MISSING), f"{location}.relation", _RELATIONS)
             for side in ("lhs", "rhs"):
                 self._expression(entry.get(side, _MISSING), f"{location}.{side}", scope)
 
+    def _check_bound_dependencies(self, definitions, bounds):
+        """Refuse a bound that reaches a decision directly or through derived entries."""
         decision_dependent = self._derived_dependencies(definitions)
         for name, location in bounds:
             if self.symbols[name] == "decisions" or name in decision_dependent:
@@ -331,6 +378,20 @@ class Algebra:
         return []
 
     @classmethod
+    def dispatch(cls, node, handler):
+        """Return ``handler.on_<kind>(node)`` for the node's kind: the one way a walk acts per kind.
+
+        Raises
+        ------
+        ValueError
+            The value is not a node of this grammar.
+        """
+        kind = cls.kind(node)
+        if kind is None:
+            raise ValueError(f"not an algebra node: {node!r}")
+        return getattr(handler, "on_" + kind)(node)
+
+    @classmethod
     def walk(cls, node):
         """Yield the node and every node below it, depth first."""
         yield node
@@ -365,38 +426,39 @@ _OWNERS = ("python", "julia", "jump")
 _TRIGGERS = ("every_cutoff", "at_settlement", "at_period_start", "at_solve")
 _READ_AT = ("cut", "next")
 _RANGE_FIELDS = ("min", "max", "min_open", "max_open")
+#: The retire rules of revision 1 and the fields each one needs besides `rule`.
+_RETIRE_RULES = {"settled": (), "no_pending_key": ("state", "axis")}
+#: The one rule each retiring retention takes; carried and append-only states never retire.
+_RETIRE_ON = {"keyed": "settled", "versioned": "no_pending_key"}
+_SLACK_COMPARISONS = (">=", "<=")
 
 
 class _ChainValidator(_Validator):
-    """Check a version 2 declaration: version 1 plus the chain sections."""
+    """Check a version 2 declaration: version 1's hooks extended, plus the chain sections."""
 
-    _SECTIONS = {
-        "sets": ("id", "indices", "definition"),
-        "given": ("id", "axes", "domain", "units", "definition"),
-        "decisions": ("id", "axes", "domain", "units", "lower", "upper", "definition"),
-        "derived": ("id", "axes", "units", "expression"),
-        "constraints": ("id", "forall", "lhs", "relation", "rhs", "definition"),
-    }
     _SPELLING = ("tex", "ascii")
     _OPTIONAL = {
         "sets": ("size", "labels", *_SPELLING),
-        "given": ("type", "role", "range", *_SPELLING),
+        "given": ("type", "role", "range", "column", *_SPELLING),
         "decisions": ("component", "report", *_SPELLING),
-        "derived": ("definition", *_SPELLING),
+        "derived": ("definition", "range", *_SPELLING),
         "constraints": ("component", "record", *_SPELLING),
     }
-    _ROOT = ("schema_version", "name", "purpose", *_SECTIONS, "objectives", "components",
+    _ROOT = ("schema_version", "name", "purpose", *_DECLARATION_FIELDS, "objectives", "components",
              "counts", "clock", "state", "kernels", "boundary", "updates")
+    _VERSION = 2
 
     def __init__(self):
         super().__init__()
         self.axes = {}
         self.sets = {}
+        self.set_of = {}
         self.components = set()
         self.kernels = {}
-        self.state = {}
-        self.boundary = {}
+        self.columns = {}
         self.params = {}
+        self._given_entries = []
+        self._periods = set()
 
     # --- shared small checks ------------------------------------------------------
 
@@ -404,7 +466,23 @@ class _ChainValidator(_Validator):
         """Like `_object`, but false when a required field is missing, so callers can index it."""
         before = len(self.errors)
         ok = self._object(obj, path, fields, optional)
-        return ok and not any(" is required" in e for e in self.errors[before:])
+        return ok and not self._required_missing(before)
+
+    def _required_missing(self, before):
+        """Whether a missing required field was reported since error number `before`."""
+        return any(" is required" in e for e in self.errors[before:])
+
+    def _range(self, spec, path):
+        """Check a ``{min, max, min_open, max_open}`` range of a given or a derived entry."""
+        if not self._strict(spec, path, (), _RANGE_FIELDS):
+            return
+        for key in ("min", "max"):
+            if key in spec and not _finite_number(spec[key]):
+                self.errors.append(f"{path}.{key}: expected a finite number")
+        for key in ("min_open", "max_open"):
+            self._flag(spec.get(key, _MISSING), f"{path}.{key}")
+        if _finite_number(spec.get("min")) and _finite_number(spec.get("max")) and spec["min"] > spec["max"]:
+            self.errors.append(f"{path}.min: must be no greater than {path}.max")
 
     def _flag(self, value, path):
         if value is not _MISSING and type(value) is not bool:
@@ -455,19 +533,6 @@ class _ChainValidator(_Validator):
                 return self._node(obj["algebra"], f"{path}.algebra", set(outer), context)
             return []
         return super()._expression(obj, path, outer)
-
-    def _bounds(self, entry, path, axes):
-        lower, upper = entry.get("lower", _MISSING), entry.get("upper", _MISSING)
-        dependencies = []
-        for value, side in ((lower, "lower"), (upper, "upper")):
-            location = f"{path}.{side}"
-            if isinstance(value, dict):
-                dependencies.extend(self._expression(value, location, axes))
-            elif value is not _MISSING and value is not None and not _finite_number(value):
-                self.errors.append(f"{location}: expected a finite number, null, or an expression")
-        if _finite_number(lower) and _finite_number(upper) and lower > upper:
-            self.errors.append(f"{path}.lower: must be no greater than {path}.upper")
-        return dependencies
 
     def _node(self, node, path, scope, context):
         """Walk one algebra node; return the (id, location) references it makes."""
@@ -561,35 +626,57 @@ class _ChainValidator(_Validator):
             self.errors.append(f"{path}.when: only a state reference has when")
         return [(name, path)]
 
-    # --- the sections ---------------------------------------------------------------
+    # --- the hooks of the version 1 template ---------------------------------------
+    # Each runs its version 1 part through `super()` and adds the version 2 checks. Every
+    # section is `_guarded`: a structure too malformed to walk adds one error, never removes one.
 
-    def _validate(self, obj):
-        if not self._strict(obj, "$", self._ROOT):
-            return
-        version = obj.get("schema_version", _MISSING)
-        if version is not _MISSING and (type(version) is not int or version != 2):
-            self.errors.append("$.schema_version: expected integer 2")
+    def _check_root(self, obj):
+        """Version 1's root checks and the name; a missing root key stops the walk."""
+        before = len(self.errors)
+        if not super()._check_root(obj):
+            return False
         self._identifier(obj.get("name", _MISSING), "$.name")
-        self._text(obj.get("purpose", _MISSING), "$.purpose")
-        declarations = self._guarded("$", self._register, obj, default={k: [] for k in self._SECTIONS})
-        self._guarded("$.given", self._givens, declarations["given"])
+        return not self._required_missing(before)
+
+    def _register(self, obj):
+        """Version 1's registration, and the axes of every given, decision and derived id."""
+        declarations = self._guarded("$", super()._register, obj, default={k: [] for k in self._SECTIONS})
+        for section in ("given", "decisions", "derived"):
+            for entry, _, name in declarations[section]:
+                if name is not None:
+                    self.axes[name] = list(entry["axes"]) if isinstance(entry.get("axes"), list) else []
+        return declarations
+
+    def _check_given(self, entries):
+        self._guarded("$.given", self._givens, entries)
+
+    def _check_sections(self, obj, declarations):
+        """Check the chain sections in dependency order: what a later section refers to comes first."""
         self._guarded("$.sets", self._sets, declarations["sets"])
         self._guarded("$.components", self._components, obj.get("components", _MISSING))
         self._guarded("$.kernels", self._kernels, obj.get("kernels", _MISSING))
         states = self._guarded("$.state", self._states, obj.get("state", _MISSING), default={})
+        self._guarded("$.given", self._columns, states)
         boundary = self._guarded("$.boundary", self._boundary, obj.get("boundary", _MISSING), default={})
         self._periods = self._guarded("$.clock", self._clock, obj.get("clock", _MISSING), default=set())
-        bounds = self._guarded("$.decisions", self._decisions, declarations["decisions"], default=[])
-        definitions = self._guarded("$.derived", self._derived, declarations["derived"], default={})
-        self._guarded("$.constraints", self._constraints, declarations["constraints"])
-        objectives = self._guarded("$.objectives", self._objectives, obj.get("objectives", _MISSING), default={})
         self._guarded("$.counts", self._counts, obj.get("counts", _MISSING))
         self._guarded("$.updates", self._updates, obj.get("updates", _MISSING), states, boundary)
-        decision_dependent = self._guarded("$.derived", self._derived_dependencies, definitions, default=set())
-        for name, location in bounds:
-            if self.symbols.get(name) == "decisions" or name in decision_dependent:
-                self.errors.append(f"{location}: bound depends on a decision through {name!r}")
+
+    def _check_decisions(self, entries):
+        return self._guarded("$.decisions", self._decisions, entries, default=[])
+
+    def _check_derived(self, entries):
+        return self._guarded("$.derived", self._derived, entries, default={})
+
+    def _check_objective(self, obj):
+        objectives = self._guarded("$.objectives", self._objectives, obj.get("objectives", _MISSING), default={})
         self._guarded("$.objectives", self._guards, obj, objectives)
+
+    def _check_constraints(self, entries):
+        self._guarded("$.constraints", self._constraints, entries)
+
+    def _check_bound_dependencies(self, definitions, bounds):
+        self._guarded("$.derived", super()._check_bound_dependencies, definitions, bounds)
 
     def _guarded(self, path, check, *args, default=None):
         """Run one section check; a structure too malformed to walk becomes one located error."""
@@ -599,9 +686,13 @@ class _ChainValidator(_Validator):
             self.errors.append(f"{path}: malformed structure ({type(exc).__name__}: {exc})")
             return default
 
+    # --- the sections ---------------------------------------------------------------
+
     def _sets(self, entries):
         for entry, location, name in entries:
             self.sets[name] = entry
+            for index in entry.get("indices", []) if isinstance(entry.get("indices"), list) else []:
+                self.set_of[index] = name
             size = entry.get("size", None)
             if "size" in entry:
                 valid = (type(size) is int and size >= 0) or size is None or (
@@ -627,8 +718,8 @@ class _ChainValidator(_Validator):
 
     def _givens(self, entries):
         self._given_entries = entries
+        super()._check_given(entries)
         for entry, location, name in entries:
-            self.axes[name] = list(entry.get("axes", [])) if isinstance(entry.get("axes"), list) else []
             self._spelling(entry, location)
             if "type" in entry:
                 self._enum(entry["type"], f"{location}.type", _GIVEN_TYPES)
@@ -637,13 +728,40 @@ class _ChainValidator(_Validator):
             if entry.get("role") == "param" and (entry.get("axes") != [] or entry.get("type") not in ("float64", "int64")):
                 self.errors.append(f"{location}.role: a param is a scalar float64 or int64 given")
             if "range" in entry:
-                spec = entry["range"]
-                if self._strict(spec, f"{location}.range", (), _RANGE_FIELDS):
-                    for key in ("min", "max"):
-                        if key in spec and not _finite_number(spec[key]):
-                            self.errors.append(f"{location}.range.{key}: expected a finite number")
-                    for key in ("min_open", "max_open"):
-                        self._flag(spec.get(key, _MISSING), f"{location}.range.{key}")
+                self._range(entry["range"], f"{location}.range")
+
+    def _columns(self, states):
+        """Check every given's `column` against the declared states.
+
+        A column is a data given over one index that names one field of the rows an append-only
+        state gains at the cutoff. One set indexes the rows of one state.
+        """
+        owners = {}
+        for entry, location, name in self._given_entries:
+            if "column" not in entry:
+                continue
+            path, spec = f"{location}.column", entry["column"]
+            axes = entry.get("axes")
+            if entry.get("role", "data") != "data" or not isinstance(axes, list) or len(axes) != 1:
+                self.errors.append(f"{path}: a column is a data given over one index")
+                continue
+            if not self._strict(spec, path, ("state", "field")):
+                continue
+            record = states.get(spec["state"])
+            if record is None or record.get("retention") != "append_only":
+                self.errors.append(f"{path}.state: {spec['state']!r} is not an append_only state")
+                continue
+            field = next((f for f in record["fields"] if isinstance(f, dict) and f.get("id") == spec["field"]), None)
+            if field is None:
+                self.errors.append(f"{path}.field: {spec['field']!r} is not a field of {spec['state']!r}")
+                continue
+            if "type" in entry and field.get("type") != entry["type"]:
+                self.errors.append(f"{path}.field: {spec['field']!r} is {field.get('type')}, the given is {entry['type']}")
+            set_id = self.set_of.get(axes[0])
+            if owners.setdefault(set_id, spec["state"]) != spec["state"]:
+                self.errors.append(f"{path}.state: set {set_id!r} already indexes the rows of {owners[set_id]!r}")
+            if name:
+                self.columns[name] = spec["state"]
 
     def _components(self, value):
         for entry, location, name in self._unique(value, "$.components"):
@@ -662,17 +780,12 @@ class _ChainValidator(_Validator):
                     self.kernels[name] = entry
 
     def _decisions(self, entries):
-        bounds = []
-        for entry, location, name in entries:
-            axes = self._indices(entry.get("axes", _MISSING), f"{location}.axes")
-            self.axes[name] = list(entry["axes"]) if isinstance(entry.get("axes"), list) else []
-            self._enum(entry.get("domain", _MISSING), f"{location}.domain", _DOMAINS)
-            self._text(entry.get("units", _MISSING), f"{location}.units")
+        bounds = super()._check_decisions(entries)
+        for entry, location, _ in entries:
             self._spelling(entry, location)
             if "component" in entry:
                 self._component_ref(entry["component"], f"{location}.component")
             self._flag(entry.get("report", _MISSING), f"{location}.report")
-            bounds.extend(self._bounds(entry, location, axes))
         return bounds
 
     def _component_ref(self, value, path):
@@ -680,30 +793,21 @@ class _ChainValidator(_Validator):
             self.errors.append(f"{path}: unknown component {value!r}")
 
     def _derived(self, entries):
-        definitions = {}
-        for entry, location, name in entries:
-            axes = self._indices(entry.get("axes", _MISSING), f"{location}.axes")
-            self.axes[name] = list(entry["axes"]) if isinstance(entry.get("axes"), list) else []
-            self._text(entry.get("units", _MISSING), f"{location}.units")
+        definitions = super()._check_derived(entries)
+        for entry, location, _ in entries:
             self._spelling(entry, location)
-            path = f"{location}.expression"
-            dependencies = self._expression(entry.get("expression", _MISSING), path, axes)
-            if name is not None:
-                definitions[name] = path, dependencies
+            self._text(entry.get("definition", _MISSING), f"{location}.definition")
+            if "range" in entry:
+                self._range(entry["range"], f"{location}.range")
         return definitions
 
     def _constraints(self, entries):
+        super()._check_constraints(entries)
         for entry, location, _ in entries:
-            for field in ("definition",):
-                self._text(entry.get(field, _MISSING), f"{location}.{field}")
-            scope = self._indices(entry.get("forall", _MISSING), f"{location}.forall")
-            self._enum(entry.get("relation", _MISSING), f"{location}.relation", _RELATIONS)
             self._spelling(entry, location)
             if "component" in entry:
                 self._component_ref(entry["component"], f"{location}.component")
             self._flag(entry.get("record", _MISSING), f"{location}.record")
-            for side in ("lhs", "rhs"):
-                self._expression(entry.get(side, _MISSING), f"{location}.{side}", scope)
 
     def _objectives(self, value):
         found = {}
@@ -711,10 +815,7 @@ class _ChainValidator(_Validator):
             if not self._strict(entry, location, ("id", "sense", "units", "expression", "definition", "components"),
                                 ("guards",)):
                 continue
-            self._enum(entry["sense"], f"{location}.sense", ("min", "max"))
-            self._text(entry["units"], f"{location}.units")
-            self._text(entry["definition"], f"{location}.definition")
-            self._expression(entry["expression"], f"{location}.expression")
+            self._objective_fields(entry, location)
             for index, item in enumerate(self._array(entry["components"], f"{location}.components")):
                 self._component_ref(item, f"{location}.components[{index}]")
             if name:
@@ -760,6 +861,7 @@ class _ChainValidator(_Validator):
 
     def _states(self, value):
         states = {}
+        keyed = {}
         for entry, location, name in self._unique(value, "$.state", "state"):
             if not isinstance(entry, dict):
                 continue
@@ -779,15 +881,52 @@ class _ChainValidator(_Validator):
                 states[name] = entry
             if "fields" in extra:
                 self._fields(entry["fields"], f"{location}.fields")
-            if "retire_when" in extra:
-                self._text(entry["retire_when"], f"{location}.retire_when")
             if "version_by" in extra:
                 self._declared(entry["version_by"], f"{location}.version_by", ("sets",), "set")
+            if "retire_when" in extra:
+                self._retire(entry, f"{location}.retire_when", keyed)
             if "key" in extra:
                 keys = self._id_list(entry["key"], f"{location}.key", ("indices",), "index ID")
                 if keys and not set(keys) <= set(axes):
                     self.errors.append(f"{location}.key: every key index must be one of the state's axes")
+                if name:
+                    keyed[name] = keys
         return states
+
+    def _retire(self, entry, path, keyed):
+        """Check a retire rule: an object of the closed vocabulary, the one rule its retention takes.
+
+        `keyed` holds the keyed states declared earlier, with their key indices.
+        """
+        spec = entry["retire_when"]
+        if not isinstance(spec, dict):
+            self.errors.append(f"{path}: expected an object with a rule ({', '.join(_RETIRE_RULES)})")
+            return
+        rule = spec.get("rule", _MISSING)
+        if rule is _MISSING:
+            self.errors.append(f"{path}.rule: is required")
+        self._enum(rule, f"{path}.rule", tuple(_RETIRE_RULES))
+        if not isinstance(rule, str) or rule not in _RETIRE_RULES:
+            return
+        expected = _RETIRE_ON[entry["retention"]]
+        if rule != expected:
+            self.errors.append(f"{path}.rule: a {entry['retention']} state retires by {expected!r}")
+        elif self._strict(spec, path, ("rule", *_RETIRE_RULES[rule])):
+            getattr(self, f"_retire_{rule}")(spec, path, entry, keyed)
+
+    def _retire_settled(self, spec, path, entry, keyed):
+        """Accept the rule: a row retired after the cutoff that settled its key needs nothing more."""
+
+    def _retire_no_pending_key(self, spec, path, entry, keyed):
+        """Check that the keyed state comes earlier and the axis is one of its keys, over the versioned set."""
+        state, axis = spec["state"], spec["axis"]
+        if state not in keyed:
+            self.errors.append(f"{path}.state: {state!r} is not a keyed state declared earlier in state")
+        elif axis not in keyed[state]:
+            self.errors.append(f"{path}.axis: {axis!r} is not a key index of {state!r}")
+        elif self.set_of.get(axis) != entry["version_by"]:
+            self.errors.append(f"{path}.axis: the set of {axis!r} is {self.set_of.get(axis)!r}, "
+                               f"not {entry['version_by']!r}, this state's version_by")
 
     def _boundary(self, value):
         found = {}
@@ -872,6 +1011,18 @@ class _ChainValidator(_Validator):
         for entry, location, name in steps:
             if isinstance(entry, dict) and name in order:
                 self._assigns(entry, location, states)
+                self._column_order(entry, location, order[name], writers)
+
+    def _column_order(self, entry, location, position, writers):
+        """Refuse a column of a record used by a step that comes before the record's writer."""
+        for index, assign in enumerate(entry["assign"] if isinstance(entry["assign"], list) else []):
+            value = assign.get("value") if isinstance(assign, dict) else None
+            for node in Algebra.walk(value) if Algebra.kind(value) else []:
+                record = self.columns.get(node["ref"]) if Algebra.kind(node) == "ref" else None
+                if record in writers and position < writers[record][0]:
+                    self.errors.append(f"{location}.assign[{index}].value: column {node['ref']!r} of {record!r} "
+                                       f"is used before the step that writes {record!r}")
+                    break
 
     def _trigger(self, value, path):
         if not self._strict(value, path, ("on",), ("period",)):
@@ -933,10 +1084,12 @@ class _ChainValidator(_Validator):
             target = assign["target"]
             if self._strict(target, f"{path}.target", ("ref",), ("at",)):
                 name = target["ref"]
-                if name not in entry["writes"]:
+                # A column is written through the record whose rows it fills.
+                if self.columns.get(name, name) not in entry["writes"]:
                     self.errors.append(f"{path}.target: assign target {name!r} is not in writes")
-                if name not in states:
-                    self.errors.append(f"{path}.target.ref: {name!r} is not a state symbol")
+                if name not in states and name not in self.columns:
+                    self.errors.append(f"{path}.target.ref: {name!r} is not a state symbol or a column "
+                                       f"of a written record")
                 elif len(target.get("at", [])) != len(self.axes[name]):
                     self.errors.append(f"{path}.target.at: expected {len(self.axes[name])} indices for {name!r}")
                 for item in target.get("at", []):
@@ -968,12 +1121,14 @@ class _ChainValidator(_Validator):
             params = _program_params(obj, entry)
             for index, guard in enumerate(entry.get("guards", [])):
                 path = f"$.objectives[{self._objective_position(obj, objective_id)}].guards[{index}]"
-                if not self._strict(guard, path, ("id", "check", "definition")):
+                if not self._strict(guard, path, ("id", "check", "definition"), ("slack",)):
                     continue
                 self._text(guard["definition"], f"{path}.definition")
                 check = guard["check"]
                 if Algebra.kind(check) != "cmp":
                     self.errors.append(f"{path}.check: expected a cmp node")
+                if "slack" in guard:
+                    self._slack(guard["slack"], check, f"{path}.slack")
                 self._node(check, f"{path}.check", set(), "guard")
                 for node in Algebra.walk(check) if Algebra.kind(check) else []:
                     if Algebra.kind(node) == "ref" and node["ref"] not in params:
@@ -981,6 +1136,13 @@ class _ChainValidator(_Validator):
                                            f"objective {objective_id!r}")
             sections[objective_id] = params
         self.params = sections
+
+    def _slack(self, slack, check, path):
+        """Check a guard's relative slack: a finite number >= 0 on a >= or <= comparison."""
+        if not (_finite_number(slack) and slack >= 0):
+            self.errors.append(f"{path}: expected a finite number >= 0")
+        if not isinstance(check, dict) or check.get("cmp") not in _SLACK_COMPARISONS:
+            self.errors.append(f"{path}: a guard with slack compares with {' or '.join(_SLACK_COMPARISONS)}")
 
     @staticmethod
     def _objective_position(obj, objective_id):
@@ -1020,6 +1182,33 @@ def _program_params(obj, objective):
 
 
 _VALIDATORS = {1: _Validator, 2: _ChainValidator}
+
+_COUNT_OPS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "neg": operator.neg}
+
+
+class _CountValue:
+    """Evaluate a validated count tree (num, size and op only) exactly, through `Algebra.dispatch`.
+
+    `bounded` turns true when a set of size ``{"at_most": n}`` was read at its bound.
+    """
+
+    def __init__(self, name, sizes):
+        self.name, self.sizes, self.bounded = name, sizes, False
+
+    def on_num(self, node):
+        return Fraction(node["num"])
+
+    def on_size(self, node):
+        value = self.sizes[node["size"]]
+        if value is None:
+            raise ValueError(f"count {self.name!r}: set {node['size']!r} has no size")
+        if isinstance(value, dict):
+            self.bounded = True
+            return Fraction(value["at_most"])
+        return Fraction(value)
+
+    def on_op(self, node):
+        return _COUNT_OPS[node["op"]](*(Algebra.dispatch(arg, self) for arg in node["args"]))
 
 
 class Declaration:
@@ -1068,34 +1257,16 @@ class Declaration:
         """Return declared size per set: an integer, ``{"at_most": n}`` or None."""
         return {entry["id"]: deepcopy(entry.get("size")) for entry in self._obj["sets"]}
 
+    def limits(self):
+        """Return ``{set id: n}`` for every set whose size is ``{"at_most": n}``."""
+        return {set_id: size["at_most"] for set_id, size in self.sizes().items() if isinstance(size, dict)}
+
     def count(self, name, sizes=None):
         """Evaluate one declared count: ``(value, at_most)``; sizes override the declared ones."""
-        chosen = {**self.sizes(), **(sizes or {})}
         entry = next(c for c in self._obj["counts"] if c["id"] == name)
-        flags = []
-
-        def size(set_id):
-            value = chosen[set_id]
-            if value is None:
-                raise ValueError(f"count {name!r}: set {set_id!r} has no size")
-            if isinstance(value, dict):
-                flags.append(True)
-                return value["at_most"]
-            return value
-
-        def walk(node):
-            kind = Algebra.kind(node)
-            if kind == "num":
-                return Fraction(node["num"])
-            if kind == "size":
-                return Fraction(size(node["size"]))
-            args = [walk(a) for a in node["args"]]
-            if node["op"] == "neg":
-                return -args[0]
-            return {"+": lambda a, b: a + b, "-": lambda a, b: a - b, "*": lambda a, b: a * b}[node["op"]](*args)
-
-        value = walk(entry["value"])
-        return int(value), bool(flags) or entry["bound"] == "at_most"
+        value = _CountValue(name, {**self.sizes(), **(sizes or {})})
+        total = Algebra.dispatch(entry["value"], value)
+        return int(total), value.bounded or entry["bound"] == "at_most"
 
     def program_params(self, objective_id):
         """Return the params of one objective's program: the role-param givens its rows reference."""

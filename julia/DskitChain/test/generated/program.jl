@@ -1,4 +1,4 @@
-# Generated from declaration 'tiny' (sha256 79a7e314c0f9c841646e857f236734e0ef215fe8faee1d25cd7ff22332191514). Do not edit.
+# Generated from declaration 'tiny' (sha256 277096f0105864596de5d894792e9cb6304109e58a2e7d3ebb4d3b2fe24ca7a0). Do not edit.
 _flat(x::JuMP.ConstraintRef) = [x]
 _flat(x) = vec(collect(x))
 
@@ -23,6 +23,7 @@ function DskitJuMP.typed_data(::DeclaredTinyMean, cols::DskitJuMP.Columns)
     n_contract = length(contracts)
     n_scenario = size(profit, 2)
     w0 = ((1 / n_scenario) * sum(base_wealth[s] for s in 1:n_scenario))
+    all(x -> x > 0, w0) || DskitJuMP.refuse("bad_data", "every w0 must be in (0, inf]")
     return (; contracts, profit, base_wealth, upper, n_contract, n_scenario, w0)
 end
 
@@ -88,6 +89,7 @@ function DskitJuMP.typed_data(::DeclaredTinyEnvelope, cols::DskitJuMP.Columns)
     n_scenario = size(profit, 2)
     n_knot = length(tangent_intercept)
     w0 = ((1 / n_scenario) * sum(base_wealth[s] for s in 1:n_scenario))
+    all(x -> x > 0, w0) || DskitJuMP.refuse("bad_data", "every w0 must be in (0, inf]")
     return (; contracts, profit, base_wealth, upper, tangent_intercept, tangent_slope, n_contract, n_scenario, n_knot, w0)
 end
 
@@ -141,7 +143,7 @@ end
 DskitJuMP.constraint_groups(::DeclaredTinyEnvelope, state, ::DskitJuMP.Setup) = Pair{String,Vector}["cvar" => _flat(state.cvar), "envelope" => _flat(state.envelope), "floor" => _flat(state.floor), "cap" => _flat(state.cap)]
 
 function DskitJuMP.check_outcome(::DeclaredTinyEnvelope, outcome, params)
-    (outcome.min_wealth >= params.wealth_floor) ||
+    (outcome.min_wealth >= params.wealth_floor - 1e-09 * max(1.0, abs(params.wealth_floor))) ||
         DskitJuMP.refuse("solve_failed", "guard floor_held failed: The exact least scenario wealth is not below the floor.")
     return nothing
 end

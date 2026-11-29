@@ -80,8 +80,8 @@ function settle!(view::StateView, tick::Tick, env::ChainEnv)
         prow = get(pending, key, nothing)
         prow === nothing &&
             refuse("no_pending_row", "settlement (origin, cell) = $key has no forecast row")
+        mark_settled!(env.scratch, key)
         settle_row!(disposition(env, prow.reason), view, tick, env, srow, prow)
-        push!(env.scratch.done, key)
     end
     return nothing
 end

@@ -1,6 +1,6 @@
 # The run loop. It is final: at each cutoff the Local steps whose trigger fires run in declared
 # order, each through a `StateView`; the kernels are the seam. After the last step of a cutoff
-# the retention rules retire what is done.
+# each state's declared retire rule retires what is done.
 
 """What a run reports: the (cutoff, step) log, the tallies and the forecasts still pending."""
 struct Receipt
@@ -10,27 +10,34 @@ struct Receipt
 end
 
 """
-    run_chain(chain, state, ticks; settings, dispositions, on_cutoff = nothing)
+    run_chain(chain, state, ticks; settings, dispositions, on_start, before_retire, on_cutoff, stepper = step!)
 
 Run `ticks` over `state` (built by the declaration's `initial_state`). `settings` is a named
 tuple with `zeta`, `thresholds` and `names` (the state ids the kernels use: counters, hits, map,
 pending, record, horizon); `dispositions` is the table of the forecast `reason` field.
-`on_cutoff(tick, state, tallies)` runs after each cutoff's retirement. Returns a `Receipt`.
+`on_start(tick, state)` runs before a cutoff's first step, `before_retire(tick, state, tallies)`
+after its last step and before retirement, `on_cutoff(tick, state, tallies)` after retirement.
+`stepper(Val(id), view, tick, env)` runs each step that fires; it is `step!` unless a test passes
+a function of its own (the kernel seam: a changed kernel runs without adding a method to
+`step!`). No config key reaches `stepper`. Returns a `Receipt`.
 """
 function run_chain(chain::ChainSpec, state, ticks; settings::NamedTuple,
-                   dispositions::Dict{String,<:Disposition}, on_cutoff=nothing)
+                   dispositions::Dict{String,<:Disposition}, on_start=nothing, before_retire=nothing,
+                   on_cutoff=nothing, stepper=step!)
     tallies = Tallies()
     log = Tuple{Int,Symbol}[]
     table = Dict{String,Disposition}(dispositions)
     for tick in ticks
         scratch = Scratch()
         env = ChainEnv(settings, table, tallies, scratch)
+        on_start === nothing || on_start(tick, state)
         for step in chain.steps
             (step.owner isa Local && fires(step.trigger, tick)) || continue
             push!(log, (tick.next, step.id))
-            step!(Val(step.id), StateView(state, step), tick, env)
+            stepper(Val(step.id), StateView(state, step), tick, env)
         end
-        retire!(state, scratch, settings.names)
+        before_retire === nothing || before_retire(tick, state, tallies)
+        retire!(state, chain.state, scratch)
         on_cutoff === nothing || on_cutoff(tick, state, tallies)
     end
     pending = getfield(state, settings.names.pending)

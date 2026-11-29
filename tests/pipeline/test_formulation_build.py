@@ -79,6 +79,118 @@ def test_program_tex_has_one_guard_line():
     text = tex("program.tex")
     assert text.count("checked after the solve") == 1
     assert "floor\\_held" in text and r"\underline{W}" in text
+    guard_line = next(line for line in text.splitlines() if "floor\\_held" in line)
+    assert "within a relative slack of 1e-09" in guard_line
+
+
+def julia(name):
+    return build().files()["julia"][name]
+
+
+def test_state_specs_carry_the_retire_rule():
+    text = julia("state.jl")
+    assert "StateSpec(:M, CarriedRetention, (:g,), Int64, Never())" in text
+    pending = next(line for line in text.splitlines() if line.strip().startswith("StateSpec(:pending,"))
+    gamma = next(line for line in text.splitlines() if line.strip().startswith("StateSpec(:Gamma,"))
+    assert pending.rstrip().endswith("WhenSettled()),") and gamma.rstrip().endswith("WhenNoKey(:pending, 1)),")
+    assert text.index("StateSpec(:pending,") < text.index("StateSpec(:Gamma,")
+
+
+def test_retire_sentences_come_from_the_rule_table():
+    text = tex("carried-state.tex")
+    gamma = next(line for line in text.splitlines() if line.startswith(r"\item[$\Gamma"))
+    pending = next(line for line in text.splitlines() if line.startswith(r"\item[$P"))
+    assert "retired when the pending store holds no row of that origin" in gamma
+    assert "retired after the cutoff at which it settles" in pending
+    for line in text.splitlines():
+        if line.startswith((r"\item[$M", r"\item[$A", r"\item[$H", r"\item[$h")):
+            assert "retired" not in line, line
+
+
+def equations(text):
+    return re.findall(r"\\begin\{equation\}\n(.*?)\n\\end\{equation\}", text)
+
+
+def test_settle_update_displays_u_w_and_hmax():
+    text = tex("update-3.tex")
+    lefts = [line.split(" = ", 1)[0] for line in equations(text)]
+    assert lefts == ["u_{j}", "w_{j}", "h_{g}^{(d')}"]
+    u, w, h = equations(text)
+    assert "a_{j}" in u and "y_{j}" in u and "a_{j}" in w and "u_{j}" in w
+    assert r"\max" in h and r"d^{*}_{i} - a_{i}" in h and r"h_{g}^{(d)}" in h
+    assert "(a_{j}, g_{j}, u_{j}, w_{j})" in text
+    held = [s for s in re.split(r"(?<=\.) ", text) if "held" in s]
+    assert len(held) == 1 and "counted" in held[0] and "skipped" in held[0]
+    admit = tex("update-5a.tex")
+    assert all(word in admit for word in ("issued", "held", "dropped"))
+
+
+def test_boundary_tables_and_limits():
+    text = julia("boundary.jl")
+    assert text.count("BoundarySpec(") == 4
+    for table in (":forecasts", ":settlements", ":sessions", ":offers"):
+        assert f"BoundarySpec({table}," in text
+    assert ":origin => Int64" in text and ":known_session => Int64" in text and ":quarter => Bool" in text
+    assert text.rstrip().endswith("Dict{Symbol,Int}(:K => 4))")
+
+
+def test_conformance_golden_reads_the_trace():
+    text = julia("conformance.jl")
+    assert "function conformance_env(entry, settings)" in text
+    assert "conformance_failures(run) =" in text and "DskitChain.check_references(run.trace," in text
+    assert "run.cases" not in text and "case.actual" not in text
+    assert "enumerate(run.ticks)" not in text
+    for name in ("M_cut", "A_cut", "M_next", "A_next", "settled_cell", "settled_u", "size_J", "zeta", "theta"):
+        assert f"{name} = " in text, name
+    assert "settings.theta" in text and "settings.zeta" in text
+    assert "WhenNoKey(:pending, 1)" in text
+
+
+def count_assign(obj, position):
+    return next(u for u in obj["updates"] if u["id"] == "count")["assign"][position]
+
+
+def count_over_origins(obj):
+    """Make M's reference count over the origins, a set nothing in a trace can size."""
+    count_assign(obj, 0)["value"]["args"][1] = {"count": {"cmp": "=", "args": [{"ref": "o"}, {"ref": "g"}]},
+                                                "over": ["o"]}
+
+
+def count_outcomes(obj):
+    """Make A's reference read the outcomes: a given over the settled rows that is no column of them."""
+    condition = count_assign(obj, 1)["value"]["args"][1]["count"]["and"][1]
+    condition["args"][0] = {"ref": "settled_outcome", "at": ["j"]}
+
+
+def read_map_at_cut(obj):
+    """Make M's reference read a versioned state, which a trace holds no single value of."""
+    step = next(u for u in obj["updates"] if u["id"] == "count")
+    step["reads"].append({"id": "Gamma", "at": "cut"})
+    count_assign(obj, 0)["value"]["args"][0] = {"ref": "Gamma", "at": ["g", "q"], "when": "cut"}
+
+
+@pytest.mark.parametrize("edit,fragment", [
+    (count_outcomes, "'settled_outcome'"),
+    (count_over_origins, "'origin'"),
+    (read_map_at_cut, "'Gamma'"),
+])
+def test_a_conformance_input_without_a_source_refuses_generation(edit, fragment):
+    with pytest.raises(GenerationError, match=fragment):
+        build(declaration_with(edit)).files()
+
+
+def test_the_builder_widens_every_comparison_a_slack_may_carry():
+    from dskit.pipeline import formulation, formulation_build
+    assert set(formulation_build._SLACK_SIDE) == set(formulation._SLACK_COMPARISONS)
+    assert set(formulation_build._RETIRE_TEXT) == set(formulation._RETIRE_RULES)
+    assert set(formulation_build._RETIRE_JULIA) == {None, *formulation._RETIRE_RULES}
+
+
+def test_program_julia_carries_the_slack_and_the_derived_range():
+    text = julia("program.jl")
+    assert "(outcome.min_wealth >= params.wealth_floor - 1e-09 * max(1.0, abs(params.wealth_floor)))" in text
+    mean = text.split("struct DeclaredTinyEnvelope")[0]
+    assert 'DskitJuMP.refuse("bad_data", "every w0 must be in (0, inf]")' in mean
 
 
 def test_goldens_match_and_check_names_a_changed_file(tmp_path):
