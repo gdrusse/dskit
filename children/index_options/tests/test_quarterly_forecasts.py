@@ -839,6 +839,50 @@ def test_structure_expects_only_the_rows_with_every_required_input(built, monkey
     assert report["rows_match_panel"] is True and report["names_covered"] is True
 
 
+def _with_inputs(pipe, monkeypatch, quarter, arm_keys, absent):
+    """Give the quarter's fit document ``arm_keys`` and its panel one input column, null on the ``absent`` rows."""
+    document = pipe.fit_document(quarter)
+    next(iter(document["arms"].values())).update(arm_keys)
+    monkeypatch.setattr(pipe, "fit_document", lambda quarter: document)
+    bounded = pipe._bounded
+
+    def with_gaps(quarter, columns, panel=None):
+        out = bounded(quarter, [name for name in columns if name != "needed"], panel)
+        if "needed" in columns:
+            out["needed"] = [float("nan") if absent(*row) else 1.0 for row in out[qf.KEYS].itertuples(index=False)]
+        return out
+
+    monkeypatch.setattr(pipe, "_bounded", with_gaps)
+
+
+def _forecast_rows(built, quarter):
+    return pd.read_parquet(_forecast(built, quarter) / "forecasts.parquet").sort_values(qf.KEYS).reset_index(drop=True)
+
+
+@pytest.mark.parametrize("arm_keys", [{"complete_columns": ["needed"]}, {"observed_columns": ["needed"]}])
+def test_structure_expects_no_forecast_of_a_row_the_fit_drops(built, monkeypatch, arm_keys):
+    """The experiment drops a row with no observed input or lacking a complete one; structure expects the same rows."""
+    _, _, pipe = built
+    q = qf.Quarter.parse("2024Q1")
+    frame = _forecast_rows(built, "2024Q1")
+    dropped = tuple(frame.iloc[0][qf.KEYS])
+    _with_inputs(pipe, monkeypatch, q, arm_keys, lambda *row: row == dropped)
+    assert pipe.structure(q, frame.iloc[1:].reset_index(drop=True))["rows_match_panel"] is True
+    assert pipe.structure(q, frame)["rows_match_panel"] is False            # a forecast of a dropped row is not expected
+    assert pipe.structure(q, frame.iloc[2:].reset_index(drop=True))["rows_match_panel"] is False   # a kept row lacks its forecast
+
+
+def test_structure_still_names_a_stock_whose_every_row_lacks_an_input(built, monkeypatch):
+    """A locked name with no forecastable row is still missing: only an owner exception may excuse a name."""
+    _, _, pipe = built
+    q = qf.Quarter.parse("2024Q1")
+    frame = _forecast_rows(built, "2024Q1")
+    _with_inputs(pipe, monkeypatch, q, {"complete_columns": ["needed"]}, lambda symbol, *rest: symbol == "BBB")
+    report = pipe.structure(q, frame[frame.symbol == "AAA"].reset_index(drop=True))
+    assert report["rows_match_panel"] is True
+    assert report["names_missing"] == ["BBB"] and report["names_covered"] is False
+
+
 @pytest.mark.parametrize("bad", [{"ZZZ": "ruling"}, {"AAA": ""}])
 def test_an_exception_must_name_a_locked_name_and_a_ruling(tmp_path, bad):
     path = _world(tmp_path)

@@ -2594,3 +2594,24 @@ outputs: the session scratchpad, `audit-labels/` and `audit-inputs/` (not durabl
   No final model result is claimed yet.
 - Owner also requested Remote Control. The original Claude session is active in tmux
   claude-mio-copula-20261126, remoteURL https://claude.ai/code/session_01YFrQusZtds3yxD9ogeg1cM.
+
+## 29 November: model selection, tuning, quarterly retrains and the row check
+
+All on the fifth panel (`/home/russell/data/index_options/derived/panel-quote-quality/v20261128`, 32 names). Nothing dated 2024 or later was read.
+
+- **Selection.** The pooled 2019 zoo of 99 candidates finished and passed its checker (`check_results_fixed.py`; the pinned checker has a column-name bug). `fl21` ranked first: twCRPS 0.496767 on 40,255 common rows, +0.73% over the raw market curve (95% interval -1.28 to +2.75). The owner accepted it. Evidence: `/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/`.
+- **Tuning on 2019.** 135 trials of five seeds (0 failed); untuned 0.49645, best trial 0.49500. The 5 November follow-up grid was dropped at the owner's word because its patterns did not hold. Edge test and capacity grid on new seeds, then a confirmation on a third seed set: 0.49569 against 0.49736 untuned (0.34% better). Recipe: fixed_loc, learning rate 2e-4, dropout 0.10, weight decay 0.05, hidden 64, encoder output 64, 5 epochs, seeds 11/29/47/53/71, linear pool. Evidence: `/home/russell/data/index_options/runs/hpo-2019-fl21/v20261129/`.
+- **Quarterly retrains.** `index_options.quarterly_forecasts`, 17 quarters 2019Q4 to 2023Q4, 34 jobs done, every structural check true. Run folder `/home/russell/data/index_options/runs/quarterly-fl21-tuned/v20261129/`; table `/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/score-table-bb4896a02f21-cf8a33c41b7b.csv`. Two owner overrides: the 32-name part of the locked ticker list and C: under its reserve.
+
+| Period | Forecasts | twCRPS gain over market curve, % (95% interval) | Over baseline, % |
+|---|---|---|---|
+| 2019Q4 (tuned year) | 12,412 | +5.76 (+3.29 to +8.22) | +1.14 (-3.43 to +5.72) |
+| 2020 | 46,282 | +2.63 (-0.55 to +5.81) | +3.64 (+1.42 to +5.86) |
+| 2021 | 48,295 | +1.72 (-0.39 to +3.82) | +1.19 (-0.93 to +3.31) |
+| 2022 | 48,072 | -2.99 (-5.13 to -0.86) | +3.14 (+1.47 to +4.80) |
+| 2023 | 45,369 | +1.58 (-0.21 to +3.36) | +0.60 (-0.67 to +1.87) |
+| 2020 to 2023 | 188,018 | +0.77 (-0.54 to +2.08) | +2.20 (+1.21 to +3.19) |
+
+- **Limit.** The network is not distinguishable from the raw market curve over 2020 to 2023 and is clearly worse in 2022. The recipe is not locked; A0008 and A0009 are the owner's to rewrite.
+- **Row check (commit da1581e5).** `quarterly_forecasts.structure` demanded a forecast for every panel row, which the no-fill rule makes impossible; it now expects the rows with every `complete_columns` input. Test first; 120 tests pass. Base 348ab739. Lens 1 (correctness and authority, Claude Sonnet 5.5): clean, three Minor and one Nit (rows dropped as incomplete are not reported; `_complete_columns` repeats the experiment's helper; no negative test case; `fit_document` read twice). Lens 2 (test quality and integration, Claude Sonnet 5.5): not clean, two Major. (1) The expected rows ignored `observed_columns`, which the experiment also filters on; fails closed. (2) A locked name with no forecastable row left `names_missing`, so a name could vanish without an owner exception; fails open. Both are corrected in the following commit, tests first (123 pass): the expected rows repeat both of the experiment's filters through its own helper, and names are checked on the whole panel. Neither changed this run: every quarter had all 32 names and matching rows, and the finished run was checked again on the corrected code. The correction itself has had no further independent review. Open Minor backlog: report the rows dropped as incomplete; `fit_document` is read twice.
+- **Host.** C: fell to about 3 GiB free; the Kalshi order-book recorder was failing on a corrupt `events.jsonl` line and growing the WSL image. The owner had every recorder stopped. Compaction script for the owner: `D:\compact-wsl-20261129.ps1`.
