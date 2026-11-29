@@ -2767,7 +2767,11 @@ class ExactExpiryPanelRead(Node):
         ``chain_features raw_chain market_symbols fred_market_symbols
         surface_features ohlc_windows matched_dte_vrp reference_window change_lags
         directional_windows periods_per_year calendar calendar_pad_days dividend_field``
-        (the study conventions; see :func:`index_options.cdf_study.panel_convention_problems`)
+        (the study conventions; see :func:`index_options.cdf_study.panel_convention_problems`),
+        ``min_dte`` (a days-to-expiry floor, int from 1 to ``max_dte``: a row is kept when its
+        ``calendar_dte`` is at least it; ADR-0330 amendment 1), ``curve_limits`` (support limits
+        on the market curve; see :func:`index_options.cdf_study.panel_curve_limit_problems`;
+        ADR-0330 amendment 2)
         and, ADR-0230, ``exact_dte`` (keep one horizon), ``reader`` (``price_calendar``
         builds the panel from a price file alone), ``keyed_tables`` and
         ``corporate_actions`` (see :func:`index_options.cdf_study.panel_reader_problems`), and
@@ -2795,10 +2799,10 @@ class ExactExpiryPanelRead(Node):
     #: ``surface`` and ``lifecycle`` are required only while no ``reader`` is selected (ADR-0230).
     _SURFACE_REQUIRED = ("lifecycle", "surface")
     _OPTIONAL = ("as_of_acquisition_ms", "calendar", "calendar_pad_days", "chain_features",
-                 "change_lags", "cohort_columns", "corporate_actions", "directional_windows",
+                 "change_lags", "cohort_columns", "corporate_actions", "curve_limits", "directional_windows",
                  "dividend_field", "exact_dte",
                  "fred_market_symbols", "keyed_tables", "market_symbols", "matched_dte_vrp",
-                 "ohlc_windows", "periods_per_year", "raw_chain", "reader", "reference_window",
+                 "min_dte", "ohlc_windows", "periods_per_year", "raw_chain", "reader", "reference_window",
                  "surface_features")
     _PARAMS = _SURFACE_REQUIRED + _REQUIRED + _OPTIONAL
 
@@ -2841,9 +2845,11 @@ class ExactExpiryPanelRead(Node):
         for name in ("surface", "lifecycle", "chain_features"):
             if params.get(name) is not None:
                 problems += entry_problems(name, params[name])
-        # the one owners of the integer-knob, convention and reader-selection rules
-        from .cdf_study import panel_convention_problems, panel_int_problems, panel_reader_problems
+        # the one owners of the integer-knob, curve-limit, convention and reader-selection rules
+        from .cdf_study import (panel_convention_problems, panel_curve_limit_problems, panel_int_problems,
+                                panel_reader_problems)
         problems += panel_int_problems(params)
+        problems += panel_curve_limit_problems(params)
         problems += panel_convention_problems(params)
         problems += panel_reader_problems(params)
         return problems

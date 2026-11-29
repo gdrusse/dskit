@@ -83,6 +83,28 @@ computed over the rows of one (symbol, quote_date, expiry), the unit the reader'
   not nulled, because ``ExactExpiryCDFPanel`` turns a null into negative session ages and life
   fractions above 1 without refusing (checked); a model should treat a censored age as a lower bound.
 
+**Optional surface rules** (ADR-0330 Amendment 2 Decision 2, Amendment 3 Decision 7). Each is off at
+its default, and then the tables, the manifest and every hash are those of the rules above; when on,
+every column derived from the changed one (``chain_risk_reversal25``, ``own_iv``) follows it, and the
+manifest's ``definitions`` carry the replaced rule (:data:`OPTION_DEFINITIONS`).
+
+- ``wing_fallback: "interpolate"``: when a side's 25-delta band mean is missing, take that side's
+  rows with a valid IV and a finite delta; with ``d_lo`` the largest ``|delta|`` below ``wing_delta``
+  and ``d_hi`` the smallest above, and ``v_lo``, ``v_hi`` the mean IVs at exactly those deltas, the
+  value is ``v_lo + (v_hi - v_lo) * (wing_delta - d_lo) / (d_hi - d_lo)``; NaN when either is absent.
+- ``atm_fallback: "interpolate"``: when the ATM band mean is missing, the same interpolation in
+  strike at ``u``, the chain's median underlying (``chain_underlying_price``), between the highest
+  strike below ``u`` and the lowest above it (calls and puts alike, valid IV and finite strike);
+  NaN when either is absent or ``u`` is not finite.
+- ``put_call_ratio: "smoothed"``: ``chain_put_call_oi = (P + 1) / (C + 1)`` with the open-interest
+  sums above (missing counts as 0), NaN unless the chain lists at least one put and one call row
+  AND its date is not all-empty: a date is all-empty when none of the rows the surface aggregates
+  that day (every kept expiry-day of the symbol in the horizon) carries an open-interest value.
+  ``chain_put_call_volume`` keeps its rule.
+- ``implied_vol_max``: a vendor IV above it (the vendor writes a placeholder near 214,748 where it
+  has none) is missing everywhere the surface uses IV: ``chain_mean_iv``, the ATM and wing means,
+  both fallbacks, hence the risk reversal and ``own_iv``. The archive keeps the vendor value.
+
 **Archive rows.** Every row of a kept expiry-day is written, in the consumers' vocabulary
 (``right`` -> ``type``, ``implied_vol`` -> ``implied_volatility``), so provenance is whole. ``mark``
 is ``(bid + ask) / 2`` for a valid quote (``bid > 0`` and ``ask >= bid``; the rule of
@@ -130,7 +152,9 @@ __all__ = [
     "ARCHIVE_COLUMNS", "ARCHIVE_EXTRA_COLUMNS", "BAR_FIELDS", "DEFAULT_ATM_BAND",
     "DEFAULT_BAR_PRICE_FIELD", "DEFAULT_BASIS_TOLERANCE", "DEFAULT_FLUSH_ROWS", "DEFAULT_MIN_TWO_SIDED_STRIKES",
     "DEFAULT_OWN_IV_MAX_GAP_DAYS", "DEFAULT_OWN_IV_TARGET_DTE", "DEFAULT_WING_DELTA",
-    "DEFAULT_WING_WIDTH", "DEFINITIONS", "LIFECYCLE_COLUMNS", "LIFECYCLE_EXTRA_COLUMNS", "SOURCE_FIELDS", "SURFACE_COLUMNS",
+    "DEFAULT_FALLBACK", "DEFAULT_IMPLIED_VOL_MAX", "DEFAULT_PUT_CALL_RATIO",
+    "DEFAULT_WING_WIDTH", "DEFINITIONS", "FALLBACKS", "OPTION_DEFINITIONS", "PUT_CALL_RATIOS",
+    "LIFECYCLE_COLUMNS", "LIFECYCLE_EXTRA_COLUMNS", "SOURCE_FIELDS", "SURFACE_COLUMNS",
     "ThetaExactExpiryTables", "quotes_valid"]
 
 #: No node kind is registered: a document names ``index_options.theta_exact_expiry:ThetaExactExpiryTables``.
@@ -141,6 +165,15 @@ DEFAULT_ATM_BAND = 0.025
 #: The |delta| the wing IVs are taken around, and the half-width of the band (legacy: 0.20 to 0.30).
 DEFAULT_WING_DELTA = 0.25
 DEFAULT_WING_WIDTH = 0.05
+#: The wing and ATM fallbacks (ADR-0330 Amendment 2 Decision 2): "none" is the legacy rule (NaN when the
+#: band is empty), "interpolate" fills an empty band linearly between its nearest valid neighbours.
+FALLBACKS = ("none", "interpolate")
+DEFAULT_FALLBACK = FALLBACKS[0]
+#: The chain_put_call_oi rules: "both_positive" (legacy P / C) and "smoothed" ((P + 1) / (C + 1)).
+PUT_CALL_RATIOS = ("both_positive", "smoothed")
+DEFAULT_PUT_CALL_RATIO = PUT_CALL_RATIOS[0]
+#: No volatility cap by default (Amendment 3 Decision 7): any finite positive vendor IV is valid.
+DEFAULT_IMPLIED_VOL_MAX = None
 #: Strikes with a valid quote an expiry-day needs to be emitted.
 DEFAULT_MIN_TWO_SIDED_STRIKES = 2
 #: The tenor, in calendar days, the own_iv series follows, and the farthest it may stray from it.
@@ -209,6 +242,28 @@ DEFINITIONS = {
                     "strike, underlying_price, bid, ask, mark and vega are multiplied by f, gamma by 1/f, strike_raw is not",
     "own_iv.close": "chain_atm_iv x 100 (VIX-style POINTS, 0.18 -> 18.0) of the kept expiry nearest "
                     "own_iv_target_dte calendar days, within own_iv_max_gap_days",
+}
+
+#: The definitions an optional surface rule REPLACES in the manifest, by param and value (the default
+#: values replace none, so a manifest without the options holds exactly :data:`DEFINITIONS`).
+_WING_INTERPOLATED = ("; when none, linear in |delta| at wing_delta between the mean IVs at the nearest "
+                      "valid |delta| below and above it (NaN when either is absent)")
+OPTION_DEFINITIONS = {
+    "wing_fallback": {"interpolate": {
+        "chain_call25_iv": DEFINITIONS["chain_call25_iv"] + _WING_INTERPOLATED,
+        "chain_put25_iv": DEFINITIONS["chain_put25_iv"] + _WING_INTERPOLATED}},
+    "atm_fallback": {"interpolate": {
+        "chain_atm_iv": DEFINITIONS["chain_atm_iv"] + "; when none, linear in strike at the median underlying "
+                        "between the mean IVs (calls and puts) at the nearest valid strikes below and above it "
+                        "(NaN when either is absent)"}},
+    "put_call_ratio": {"smoothed": {
+        "chain_put_call_oi": "(sum put open_interest + 1) / (sum call open_interest + 1), missing = 0; NaN "
+                             "unless the chain lists a put and a call row and its date's aggregated rows "
+                             "carry at least one open_interest value"}},
+    "implied_vol_max": {
+        "chain_mean_iv": "mean implied_vol over rows with finite positive IV <= implied_vol_max",
+        "implied_vol_max": "a vendor implied_vol above implied_vol_max (the placeholder) is missing in every "
+                           "IV column, both fallbacks, the risk reversal and own_iv"},
 }
 
 _SYMBOL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -357,10 +412,28 @@ class _PriceBasis:
 
 
 class _SurfaceAggregator:
-    """The legacy surface aggregates over the rows of each (date, expiration), vectorized."""
+    """The legacy surface aggregates over the rows of each (date, expiration), vectorized.
 
-    def __init__(self, atm_band, wing_low, wing_high):
-        self.atm_band, self.wing_low, self.wing_high = atm_band, wing_low, wing_high
+    The four optional rules of ADR-0330 Amendment 2 Decision 2 and Amendment 3 Decision 7 (the wing and
+    ATM fallbacks, the smoothed put/call ratio, the volatility cap) are off at their defaults.
+    """
+
+    def __init__(self, atm_band, wing_delta, wing_width, wing_fallback=DEFAULT_FALLBACK,
+                 atm_fallback=DEFAULT_FALLBACK, put_call_ratio=DEFAULT_PUT_CALL_RATIO,
+                 implied_vol_max=DEFAULT_IMPLIED_VOL_MAX):
+        self.atm_band, self.wing_delta = atm_band, wing_delta
+        self.wing_low, self.wing_high = wing_delta - wing_width, wing_delta + wing_width
+        self.wing_fallback, self.atm_fallback = wing_fallback, atm_fallback
+        self.put_call_ratio, self.implied_vol_max = put_call_ratio, implied_vol_max
+
+    @classmethod
+    def from_params(cls, params):
+        """Return the aggregator a node's ``params`` declare (defaults for the absent knobs)."""
+        return cls(params.get("atm_band", DEFAULT_ATM_BAND), params.get("wing_delta", DEFAULT_WING_DELTA),
+                   params.get("wing_delta_width", DEFAULT_WING_WIDTH),
+                   params.get("wing_fallback", DEFAULT_FALLBACK), params.get("atm_fallback", DEFAULT_FALLBACK),
+                   params.get("put_call_ratio", DEFAULT_PUT_CALL_RATIO),
+                   params.get("implied_vol_max", DEFAULT_IMPLIED_VOL_MAX))
 
     def aggregate(self, rows):
         """Return one row of surface values per (date, expiration) of ``rows``.
@@ -384,7 +457,10 @@ class _SurfaceAggregator:
             return rows[name].to_numpy(dtype=float)
 
         iv, und = column("implied_vol"), column("underlying_price")
-        iv = np.where(np.isfinite(iv) & (iv > 0), iv, np.nan)
+        valid_iv = np.isfinite(iv) & (iv > 0)
+        if self.implied_vol_max is not None:
+            valid_iv &= iv <= self.implied_vol_max
+        iv = np.where(valid_iv, iv, np.nan)
         und = np.where(np.isfinite(und) & (und > 0), und, np.nan)
         bid, ask, delta = column("bid"), column("ask"), column("delta")
         call = (rows["right"] == "call").to_numpy()
@@ -399,7 +475,8 @@ class _SurfaceAggregator:
             in_band = np.abs(frame["strike"].to_numpy() / und_group - 1) <= self.atm_band
             spread = np.where(usable, (ask - bid) / mid, np.nan)
         wing = np.isfinite(delta) & (np.abs(delta) >= self.wing_low) & (np.abs(delta) <= self.wing_high)
-        oi = np.nan_to_num(column("open_interest"), nan=0.0)
+        oi_listed = column("open_interest")
+        oi = np.nan_to_num(oi_listed, nan=0.0)
         volume = np.nan_to_num(column("volume"), nan=0.0)
         depth = np.nan_to_num(column("bid_size"), nan=0.0) + np.nan_to_num(column("ask_size"), nan=0.0)
         frame = frame.assign(
@@ -415,8 +492,22 @@ class _SurfaceAggregator:
             "chain_rel_spread": grouped["spread"].mean(), "chain_quote_depth": grouped["depth"].sum(),
             "chain_underlying_price": grouped["und"].median()})
         sums = grouped[["oi_call", "oi_put", "vol_call", "vol_put"]].sum()
+        if self.wing_fallback == "interpolate" or self.atm_fallback == "interpolate":
+            members = grouped.indices
+            strike = frame["strike"].to_numpy()
+            if self.wing_fallback == "interpolate":
+                for name, side in (("chain_call25_iv", call), ("chain_put25_iv", ~call)):
+                    out[name] = self._fill(out[name], members, np.abs(delta), iv, side,
+                                           lambda key: self.wing_delta)
+            if self.atm_fallback == "interpolate":
+                spot = out["chain_underlying_price"]
+                out["chain_atm_iv"] = self._fill(out["chain_atm_iv"], members, strike, iv,
+                                                 np.ones(len(iv), dtype=bool), lambda key: spot[key])
         out["chain_risk_reversal25"] = out["chain_call25_iv"] - out["chain_put25_iv"]
-        out["chain_put_call_oi"] = self._ratio(sums["oi_put"], sums["oi_call"])
+        if self.put_call_ratio == "smoothed":
+            out["chain_put_call_oi"] = self._smoothed_ratio(frame, call, oi_listed, sums)
+        else:
+            out["chain_put_call_oi"] = self._ratio(sums["oi_put"], sums["oi_call"])
         out["chain_put_call_volume"] = self._ratio(sums["vol_put"], sums["vol_call"])
         out["chain_open_interest"] = sums["oi_call"] + sums["oi_put"]
         out["chain_volume"] = sums["vol_call"] + sums["vol_put"]
@@ -429,6 +520,52 @@ class _SurfaceAggregator:
 
         with np.errstate(invalid="ignore", divide="ignore"):
             return (put / call).where((put > 0) & (call > 0))
+
+    @staticmethod
+    def _smoothed_ratio(frame, call, oi_listed, sums):
+        """``(P + 1) / (C + 1)`` where the chain lists both rights and its date carries any open interest.
+
+        Missing too when either sum is negative: the ratio would be infinite or negative.
+        """
+        import numpy as np
+
+        counted = frame.assign(put_row=~call, call_row=call, oi_seen=np.isfinite(oi_listed))
+        rows = counted.groupby(["date", "expiration"], sort=True)[["put_row", "call_row"]].sum()
+        day_seen = counted.groupby("date")["oi_seen"].any()
+        seen = day_seen.reindex(rows.index.get_level_values("date")).to_numpy(dtype=bool)
+        both = (rows["put_row"] > 0).to_numpy() & (rows["call_row"] > 0).to_numpy()
+        ratio = (sums["oi_put"] + 1) / (sums["oi_call"] + 1)
+        return ratio.where(both & seen & (sums["oi_put"] >= 0).to_numpy() & (sums["oi_call"] >= 0).to_numpy())
+
+    @classmethod
+    def _fill(cls, values, members, x, iv, keep, at):
+        """Return ``values`` with each missing entry linearly interpolated in ``x`` at ``at(key)``.
+
+        Only the rows of the entry's (date, expiration) with ``keep``, a valid IV and a finite ``x`` take part.
+        """
+        import numpy as np
+
+        values = values.copy()
+        usable = keep & np.isfinite(iv) & np.isfinite(x)
+        for key in values.index[values.isna().to_numpy()]:
+            positions = members[key]
+            positions = positions[usable[positions]]
+            values[key] = cls._bracket(x[positions], iv[positions], at(key))
+        return values
+
+    @staticmethod
+    def _bracket(x, iv, at):
+        """IV at ``at`` between the mean IVs at the nearest ``x`` below and above it; NaN when one is absent."""
+        import numpy as np
+
+        if not len(x) or not np.isfinite(at):
+            return np.nan
+        below, above = x < at, x > at
+        if not below.any() or not above.any():
+            return np.nan
+        low, high = x[below].max(), x[above].min()
+        v_low, v_high = iv[x == low].mean(), iv[x == high].mean()
+        return v_low + (v_high - v_low) * (at - low) / (high - low)
 
 
 class _SymbolPass:
@@ -449,9 +586,7 @@ class _SymbolPass:
     def __init__(self, key, params, symbol, work, number, basis):
         self.key, self.p, self.symbol, self.work, self.number = key, params, symbol, work, number
         self.basis = basis
-        low = params.get("wing_delta", DEFAULT_WING_DELTA) - params.get("wing_delta_width", DEFAULT_WING_WIDTH)
-        high = params.get("wing_delta", DEFAULT_WING_DELTA) + params.get("wing_delta_width", DEFAULT_WING_WIDTH)
-        self.aggregator = _SurfaceAggregator(params.get("atm_band", DEFAULT_ATM_BAND), low, high)
+        self.aggregator = _SurfaceAggregator.from_params(params)
         self.min_strikes = params.get("min_two_sided_strikes", DEFAULT_MIN_TWO_SIDED_STRIKES)
         self.flush_rows = params.get("flush_rows", DEFAULT_FLUSH_ROWS)
         self.floor = params.get("lifecycle_start", params["start"])
@@ -809,6 +944,14 @@ class ThetaExactExpiryTables(Node):
         ``basis_tolerance`` (float in (0, 1), default 0.01), ``lifecycle_start`` (ISO date <= ``start``,
         default ``start``: the first date scanned for expiry listings; rows from it up to ``start``
         feed ``first_seen_date`` only, and the reader's ``start`` must equal it).
+        Four optional surface rules (ADR-0330 Amendment 2 Decision 2, Amendment 3 Decision 7), each
+        defaulting to the legacy rule; absent, the tables and the manifest are unchanged:
+        ``wing_fallback`` (one of :data:`FALLBACKS`, default ``"none"``; ``"interpolate"`` fills an
+        empty 25-delta band per side), ``atm_fallback`` (same values; ``"interpolate"`` fills an empty
+        ATM band), ``put_call_ratio`` (one of :data:`PUT_CALL_RATIOS`, default ``"both_positive"``;
+        ``"smoothed"`` is ``(P + 1) / (C + 1)``) and ``implied_vol_max`` (finite number > 0, default
+        none: a vendor IV above it is missing everywhere the surface uses IV). The module docstring
+        defines each.
 
     Examples
     --------
@@ -826,7 +969,7 @@ class ThetaExactExpiryTables(Node):
     _PARAMS = ("output_root", "max_dte", "start", "end_before", "atm_band", "wing_delta",
                "wing_delta_width", "min_two_sided_strikes", "own_iv_target_dte",
                "own_iv_max_gap_days", "flush_rows", "bar_price_field", "basis_tolerance",
-               "lifecycle_start")
+               "lifecycle_start", "wing_fallback", "atm_fallback", "put_call_ratio", "implied_vol_max")
 
     @classmethod
     def validate_params(cls, params):
@@ -855,6 +998,7 @@ class ThetaExactExpiryTables(Node):
         if all(dates.values()) and dates["start"] >= dates["end_before"]:
             problems.append("start must be before end_before")
         cls._float_problems(problems, params)
+        cls._option_problems(problems, params)
         if "lifecycle_start" in params:
             first = _iso(params["lifecycle_start"])
             if first is None:
@@ -875,6 +1019,21 @@ class ThetaExactExpiryTables(Node):
                 and not isinstance(horizon, bool) and target > horizon):
             problems.append(f"own_iv_target_dte {target} exceeds max_dte {horizon}: no expiry could serve it")
         return problems
+
+    @staticmethod
+    def _option_problems(problems, params):
+        """Check the four optional surface rules: a known value each, and a finite positive IV cap."""
+        import math
+
+        for name, allowed in (("wing_fallback", FALLBACKS), ("atm_fallback", FALLBACKS),
+                              ("put_call_ratio", PUT_CALL_RATIOS)):
+            if name in params and (not isinstance(params[name], str) or params[name] not in allowed):
+                problems.append(f"{name} must be one of {list(allowed)}, got {params[name]!r}")
+        if "implied_vol_max" in params:
+            cap = params["implied_vol_max"]
+            if (isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(cap)
+                    or cap <= 0):
+                problems.append(f"implied_vol_max must be a finite number > 0, got {cap!r}")
 
     @staticmethod
     def _float_problems(problems, params):
@@ -1117,6 +1276,17 @@ class ThetaExactExpiryTables(Node):
                     writer.write_table(pq.read_table(pieces / f"{name}-{number:06d}.parquet", schema=schema))
         shutil.rmtree(pieces)
 
+    def _definitions(self):
+        """Return :data:`DEFINITIONS` with the rules of the optional surface options that are on replaced."""
+        defaults = {"wing_fallback": DEFAULT_FALLBACK, "atm_fallback": DEFAULT_FALLBACK,
+                    "put_call_ratio": DEFAULT_PUT_CALL_RATIO}
+        definitions = dict(DEFINITIONS)
+        for name, default in defaults.items():
+            definitions.update(OPTION_DEFINITIONS[name].get(self.params.get(name, default), {}))
+        if self.params.get("implied_vol_max", DEFAULT_IMPLIED_VOL_MAX) is not None:
+            definitions.update(OPTION_DEFINITIONS["implied_vol_max"])
+        return definitions
+
     def _manifest(self, source, bars, ignored, refused, work, info, seconds):
         """Return the manifest: params, definitions, source identity, files with digests, counts."""
         import pyarrow.parquet as pq
@@ -1134,7 +1304,7 @@ class ThetaExactExpiryTables(Node):
             "kind": "ThetaExactExpiryTables", "version": 1,
             "params": {k: v for k, v in self.params.items() if k != "output_root"},
             "own_iv_unit": "vix_points",
-            "definitions": DEFINITIONS,
+            "definitions": self._definitions(),
             "source": {"identity": json.loads(json.dumps(source.identity(), default=str)),
                        "symbols": list(info), "chain_symbols": list(source.symbols())},
             "refused_symbols": refused,

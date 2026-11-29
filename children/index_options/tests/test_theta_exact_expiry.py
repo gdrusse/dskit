@@ -1172,3 +1172,329 @@ def test_the_snap_reaches_large_reverse_split_factors_and_never_divides_by_zero(
     got, was_snapped, residual = _PriceBasis._snap(median)
     assert (got, was_snapped) == (factor, snapped)
     assert residual == 0.0
+
+
+# -- ADR-0330 Amendment 2 Decision 2 / Amendment 3 Decision 7: the four optional surface rules ----
+# Hand-built chains through a FakeSource: one symbol, the underlying 100 on every row and every bar
+# (factor 1), so each expected value below is hand arithmetic over the listed contracts.
+
+D1, D2, D3 = "2017-03-01", "2017-03-02", "2017-03-03"
+E1, E2, E3, E4 = "2017-03-17", "2017-03-24", "2017-03-31", "2017-04-07"
+PLACEHOLDER = 214748.3647                        # the vendor's "no volatility" value
+
+
+def contract(date, expiry, strike, right, iv, delta, oi=100, volume=10):
+    """One hand row of AAA at underlying 100 with a valid quote."""
+    return {"symbol": "AAA", "expiration": day(expiry), "strike": float(strike), "right": right,
+            "date": day(date), "bid": 1.0, "ask": 1.2, "bid_size": 5, "ask_size": 7,
+            "open_interest": oi, "volume": volume, "implied_vol": iv, "delta": delta,
+            "gamma": 0.01, "vega": 0.1, "underlying_price": 100.0}
+
+
+def run_hand(tmp_path, rows, name="o", close=100.0, **params):
+    """Run the node over hand rows; return (surface indexed by (quote_date, expiry), result, out).
+
+    ``close`` is the bars' close, which must agree with the rows' ``underlying_price`` (100 for ``contract``).
+    """
+    table = pa.Table.from_pylist(rows, schema=SCHEMA).select(READER_FIELDS)
+    table = table.set_column(1, "date", pc.cast(table.column("date"), pa.string()))
+    table = table.set_column(2, "expiration", pc.cast(table.column("expiration"), pa.string()))
+    bars = [{"symbol": "AAA", "date": d, "close": close, "split_coefficient": 1.0}
+            for d in sorted({r["date"].isoformat() for r in rows})]
+    out = tmp_path / name
+    result = ThetaExactExpiryTables("tables", node_params(out, **params)).run(
+        CTX, {"records": FakeSource(table), "bars": bars})
+    return surface_of(out).set_index(["quote_date", "expiry"]), result, out
+
+
+def wing_rows():
+    """Four chains of D1 built around the 25-delta band [0.20, 0.30]."""
+    c = lambda e, k, iv, d: contract(D1, e, k, "call", iv, d)          # noqa: E731
+    p = lambda e, k, iv, d: contract(D1, e, k, "put", iv, -d)          # noqa: E731
+    return [
+        # E1: calls skip the band (0.32 above, 0.18 below); puts have a band member at 0.25.
+        c(E1, 90, 0.30, 0.40), c(E1, 95, 0.28, 0.32), c(E1, 105, 0.24, 0.18), c(E1, 110, 0.22, 0.10),
+        p(E1, 90, 0.35, 0.10), p(E1, 95, 0.33, 0.25), p(E1, 105, 0.31, 0.40),
+        # E2: two calls tie at |delta| 0.18 (IV 0.24 and 0.26: mean 0.25).
+        c(E2, 95, 0.28, 0.32), c(E2, 105, 0.24, 0.18), c(E2, 106, 0.26, 0.18), c(E2, 110, 0.22, 0.10),
+        # E3: calls only below the band, puts only above it: no neighbour on one side.
+        c(E3, 105, 0.24, 0.18), c(E3, 110, 0.22, 0.10), p(E3, 90, 0.35, 0.40), p(E3, 95, 0.33, 0.35),
+        # E4: the call has a band member, the puts skip the band (0.32 above, 0.18 below).
+        c(E4, 95, 0.27, 0.25), c(E4, 105, 0.24, 0.10), p(E4, 90, 0.34, 0.32), p(E4, 95, 0.36, 0.18)]
+
+
+def test_wing_interpolation_fills_only_an_empty_band_side_by_side(tmp_path):
+    legacy, _, _ = run_hand(tmp_path, wing_rows(), "legacy")
+    got, _, _ = run_hand(tmp_path, wing_rows(), "interp", wing_fallback="interpolate")
+    e1, e2, e3, e4 = ((D1, e) for e in (E1, E2, E3, E4))
+    assert math.isnan(legacy.loc[e1, "chain_call25_iv"]) and math.isnan(legacy.loc[e4, "chain_put25_iv"])
+    # 0.24 + (0.28 - 0.24) * (0.25 - 0.18) / (0.32 - 0.18) = 0.26
+    assert got.loc[e1, "chain_call25_iv"] == pytest.approx(0.26)
+    assert got.loc[e1, "chain_put25_iv"] == legacy.loc[e1, "chain_put25_iv"] == pytest.approx(0.33)
+    assert got.loc[e1, "chain_risk_reversal25"] == pytest.approx(0.26 - 0.33)
+    # the tie at 0.18 uses the mean 0.25: 0.25 + (0.28 - 0.25) * 0.5 = 0.265
+    assert got.loc[e2, "chain_call25_iv"] == pytest.approx(0.265)
+    assert math.isnan(got.loc[e3, "chain_call25_iv"]) and math.isnan(got.loc[e3, "chain_put25_iv"])
+    assert math.isnan(got.loc[e3, "chain_risk_reversal25"])
+    # puts interpolate on their own: 0.36 + (0.34 - 0.36) * 0.5 = 0.35; the call band mean stays 0.27
+    assert got.loc[e4, "chain_put25_iv"] == pytest.approx(0.35)
+    assert got.loc[e4, "chain_call25_iv"] == legacy.loc[e4, "chain_call25_iv"] == pytest.approx(0.27)
+    assert got.loc[e4, "chain_risk_reversal25"] == pytest.approx(0.27 - 0.35)
+    for column in ("chain_atm_iv", "chain_mean_iv", "chain_put_call_oi"):
+        pd.testing.assert_series_equal(got[column], legacy[column])
+
+
+def test_wing_interpolation_is_centred_on_the_configured_wing_delta(tmp_path):
+    rows = [contract(D1, E1, 95, "call", 0.28, 0.40), contract(D1, E1, 105, "call", 0.24, 0.20)]
+    got, _, _ = run_hand(tmp_path, rows, wing_fallback="interpolate", wing_delta=0.30, wing_delta_width=0.05)
+    # band [0.25, 0.35] is empty; 0.24 + (0.28 - 0.24) * (0.30 - 0.20) / (0.40 - 0.20) = 0.26
+    assert got.loc[(D1, E1), "chain_call25_iv"] == pytest.approx(0.26)
+
+
+def atm_rows():
+    """Three chains of D1 around the ATM band [97.5, 102.5] at underlying 100."""
+    both = lambda e, k, ivc, ivp: [contract(D1, e, k, "call", ivc, 0.5),       # noqa: E731
+                                   contract(D1, e, k, "put", ivp, -0.5)]
+    return [
+        # E1: strikes 90, 95, 105: the band is empty; 95 averages 0.31 and 105 averages 0.27.
+        *both(E1, 90, 0.33, 0.35), *both(E1, 95, 0.30, 0.32), *both(E1, 105, 0.26, 0.28),
+        # E2: as E1 plus a strike in the band at 101 (IV 0.40 both rights).
+        *both(E2, 95, 0.30, 0.32), *both(E2, 101, 0.40, 0.40), *both(E2, 105, 0.26, 0.28),
+        # E3: strikes above the underlying only; E4: below only.
+        *both(E3, 105, 0.26, 0.28), *both(E3, 110, 0.25, 0.27),
+        *both(E4, 90, 0.33, 0.35), *both(E4, 95, 0.30, 0.32)]
+
+
+def test_atm_interpolation_fills_only_an_empty_band(tmp_path):
+    legacy, _, _ = run_hand(tmp_path, atm_rows(), "legacy")
+    got, _, _ = run_hand(tmp_path, atm_rows(), "interp", atm_fallback="interpolate")
+    assert math.isnan(legacy.loc[(D1, E1), "chain_atm_iv"])
+    # 0.31 + (0.27 - 0.31) * (100 - 95) / (105 - 95) = 0.29
+    assert got.loc[(D1, E1), "chain_atm_iv"] == pytest.approx(0.29)
+    assert got.loc[(D1, E2), "chain_atm_iv"] == legacy.loc[(D1, E2), "chain_atm_iv"] == pytest.approx(0.40)
+    assert math.isnan(got.loc[(D1, E3), "chain_atm_iv"]) and math.isnan(got.loc[(D1, E4), "chain_atm_iv"])
+    for column in ("chain_call25_iv", "chain_put25_iv", "chain_mean_iv"):
+        pd.testing.assert_series_equal(got[column], legacy[column])
+
+
+def ratio_rows():
+    """Chains whose open interest probes the smoothed ratio; D2 has no OI at all, D3 one value."""
+    c = lambda d, e, k, oi: contract(d, e, k, "call", 0.3, 0.5, oi=oi)        # noqa: E731
+    p = lambda d, e, k, oi: contract(d, e, k, "put", 0.3, -0.5, oi=oi, volume=20)  # noqa: E731
+    return [
+        c(D1, E1, 95, 0), c(D1, E1, 105, 0), p(D1, E1, 95, 0), p(D1, E1, 105, 0),            # both zero
+        c(D1, E2, 95, 0), c(D1, E2, 105, 0), p(D1, E2, 95, 300), p(D1, E2, 105, 300),        # calls zero
+        c(D1, E3, 95, 100), c(D1, E3, 105, 100),                                             # no put rows
+        p(D1, E4, 95, 300), p(D1, E4, 105, 300),                                             # no call rows
+        c(D2, E1, 95, None), c(D2, E1, 105, None), p(D2, E1, 95, None), p(D2, E1, 105, None),
+        c(D2, E2, 95, None), p(D2, E2, 105, None),
+        c(D3, E1, 95, None), c(D3, E1, 105, None), p(D3, E1, 95, None), p(D3, E1, 105, None),
+        c(D3, E2, 95, 100), c(D3, E2, 105, 100), p(D3, E2, 95, 300), p(D3, E2, 105, 300)]
+
+
+def test_the_smoothed_put_call_ratio(tmp_path):
+    legacy, _, _ = run_hand(tmp_path, ratio_rows(), "legacy")
+    got, _, _ = run_hand(tmp_path, ratio_rows(), "smooth", put_call_ratio="smoothed")
+    ratio = got["chain_put_call_oi"]
+    assert ratio[(D1, E1)] == 1.0 and math.log(ratio[(D1, E1)]) == 0.0          # (0 + 1) / (0 + 1)
+    assert ratio[(D1, E2)] == pytest.approx(601.0)                              # (600 + 1) / (0 + 1)
+    assert math.isnan(ratio[(D1, E3)]) and math.isnan(ratio[(D1, E4)])          # one right is not listed
+    assert math.isnan(ratio[(D2, E1)]) and math.isnan(ratio[(D2, E2)])          # an all-empty stock-day
+    assert ratio[(D3, E1)] == 1.0                                               # D3 carries one OI value
+    assert ratio[(D3, E2)] == pytest.approx(601.0 / 201.0)
+    # today's rule: P / C, missing unless both are positive
+    old = legacy["chain_put_call_oi"]
+    assert old[(D3, E2)] == pytest.approx(3.0)
+    assert all(math.isnan(old[k]) for k in old.index if k != (D3, E2))
+    pd.testing.assert_series_equal(got["chain_put_call_volume"], legacy["chain_put_call_volume"])
+    pd.testing.assert_series_equal(got["chain_open_interest"], legacy["chain_open_interest"])
+
+
+def cap_rows():
+    """Placeholder volatilities in the ATM band, the call wing band and as a lone wing neighbour."""
+    return [
+        # E1: ATM strike 100 call is a placeholder, its put 0.30; wing call band: placeholder and 0.27.
+        contract(D1, E1, 95, "call", 0.27, 0.22), contract(D1, E1, 100, "call", PLACEHOLDER, 0.25),
+        contract(D1, E1, 100, "put", 0.30, -0.50), contract(D1, E1, 105, "call", 0.29, 0.40),
+        # E2: calls skip the band; the only contract below 0.25 (|delta| 0.18) is a placeholder.
+        contract(D1, E2, 95, "call", 0.28, 0.32), contract(D1, E2, 105, "call", PLACEHOLDER, 0.18),
+        # E3: the ATM band is empty; the only strike below the underlying is a placeholder.
+        contract(D1, E3, 95, "call", PLACEHOLDER, 0.6), contract(D1, E3, 105, "call", 0.27, 0.4)]
+
+
+def test_the_volatility_cap_drops_the_placeholder_everywhere(tmp_path):
+    options = {"wing_fallback": "interpolate", "atm_fallback": "interpolate"}
+    raw, _, _ = run_hand(tmp_path, cap_rows(), "raw", **options)
+    capped, _, out = run_hand(tmp_path, cap_rows(), "capped", implied_vol_max=5.0, **options)
+    e1, e2, e3 = (D1, E1), (D1, E2), (D1, E3)
+    assert raw.loc[e1, "chain_atm_iv"] == pytest.approx((PLACEHOLDER + 0.30) / 2)
+    assert capped.loc[e1, "chain_atm_iv"] == pytest.approx(0.30)
+    assert raw.loc[e1, "chain_call25_iv"] == pytest.approx((PLACEHOLDER + 0.27) / 2)
+    assert capped.loc[e1, "chain_call25_iv"] == pytest.approx(0.27)
+    assert capped.loc[e1, "chain_mean_iv"] == pytest.approx((0.27 + 0.30 + 0.29) / 3)
+    assert raw.loc[e1, "chain_mean_iv"] > 1000
+    assert raw.loc[e2, "chain_call25_iv"] > 1000 and math.isnan(capped.loc[e2, "chain_call25_iv"])
+    assert math.isnan(capped.loc[e2, "chain_risk_reversal25"])
+    assert raw.loc[e3, "chain_atm_iv"] > 1000 and math.isnan(capped.loc[e3, "chain_atm_iv"])
+    # own_iv follows the capped ATM IV (E3 at 30 DTE has none, E1 at 16 DTE serves): 0.30 -> 30 points
+    series = pd.read_parquet(out / "own_iv" / "index_daily" / "AAA.parquet")
+    assert series.loc[series.date == D1, "close"].item() == pytest.approx(30.0)
+
+
+def test_the_cap_alone_keeps_the_legacy_band_rules(tmp_path):
+    capped, _, _ = run_hand(tmp_path, cap_rows(), implied_vol_max=5.0)
+    assert math.isnan(capped.loc[(D1, E2), "chain_call25_iv"]) and math.isnan(capped.loc[(D1, E3), "chain_atm_iv"])
+    assert capped.loc[(D1, E1), "chain_atm_iv"] == pytest.approx(0.30)
+
+
+def test_all_four_options_absent_leave_every_output_and_the_manifest_as_today(tree, tmp_path):
+    from index_options.theta_exact_expiry import DEFINITIONS
+    today = build(tree, tmp_path / "today")["manifest"]
+    assert today["definitions"] == DEFINITIONS
+    assert not {"wing_fallback", "atm_fallback", "put_call_ratio", "implied_vol_max"} & set(today["params"])
+    spelled = build(tree, tmp_path / "spelled", wing_fallback="none", atm_fallback="none",
+                    put_call_ratio="both_positive")["manifest"]
+    assert spelled["files"] == today["files"]                                   # byte-identical tables
+    assert spelled["definitions"] == DEFINITIONS
+    assert {k: v for k, v in spelled.items() if k not in ("params", "source", "symbols")} == {
+        k: v for k, v in today.items() if k not in ("params", "source", "symbols")}
+
+
+def test_the_options_are_recorded_in_the_manifest_when_set(tree, tmp_path):
+    from index_options.theta_exact_expiry import DEFINITIONS
+    options = {"wing_fallback": "interpolate", "atm_fallback": "interpolate",
+               "put_call_ratio": "smoothed", "implied_vol_max": 5.0}
+    manifest = build(tree, tmp_path / "on", **options)["manifest"]
+    assert {k: manifest["params"][k] for k in options} == options
+    changed = {k for k in DEFINITIONS if manifest["definitions"].get(k) != DEFINITIONS[k]}
+    assert {"chain_call25_iv", "chain_put25_iv", "chain_atm_iv", "chain_put_call_oi",
+            "chain_mean_iv"} <= changed
+    assert "chain_put_call_volume" not in changed
+    on_disk = json.loads((tmp_path / "on" / "manifest.json").read_text())
+    assert on_disk["params"]["implied_vol_max"] == 5.0
+
+
+@pytest.mark.parametrize("bad, fragment", [
+    ({"wing_fallback": "linear"}, "wing_fallback"),
+    ({"wing_fallback": None}, "wing_fallback"),
+    ({"atm_fallback": "nearest"}, "atm_fallback"),
+    ({"atm_fallback": 1}, "atm_fallback"),
+    ({"put_call_ratio": "plus_one"}, "put_call_ratio"),
+    ({"put_call_ratio": True}, "put_call_ratio"),
+    ({"implied_vol_max": 0}, "implied_vol_max"),
+    ({"implied_vol_max": -1.0}, "implied_vol_max"),
+    ({"implied_vol_max": True}, "implied_vol_max"),
+    ({"implied_vol_max": "5"}, "implied_vol_max"),
+    ({"implied_vol_max": float("nan")}, "implied_vol_max"),
+    ({"implied_vol_max": float("inf")}, "implied_vol_max"),
+])
+def test_the_surface_options_refuse_bad_values(tmp_path, bad, fragment):
+    problems = ThetaExactExpiryTables.validate_params(node_params(tmp_path / "o", **bad))
+    assert problems and any(fragment in p for p in problems), problems
+
+
+def test_the_surface_options_validate_when_well_formed(tmp_path):
+    for options in ({"wing_fallback": "none", "atm_fallback": "none", "put_call_ratio": "both_positive"},
+                    {"wing_fallback": "interpolate", "atm_fallback": "interpolate",
+                     "put_call_ratio": "smoothed", "implied_vol_max": 5}):
+        assert ThetaExactExpiryTables.validate_params(node_params(tmp_path / "o", **options)) == []
+
+
+# -- the surface rules, probed with asymmetric neighbours, a non-100 underlying and the knobs one at a time ----
+
+
+def skew_rows(underlying=100.0, scale=1.0):
+    """One chain (D1, E1) whose 25-delta bands and ATM band are all empty, with lopsided neighbours.
+
+    Calls sit at |delta| 0.15 (IV 0.26) and 0.32 (IV 0.30), puts at 0.15 (IV 0.34) and 0.32 (IV 0.28), so
+    25 delta lies 0.10 above the lower and 0.07 below the upper neighbour (weights 10/17 and 7/17). Strikes
+    94 and 105 (times ``scale``) lie 6 below and 5 above a spot of 100 (times ``scale``), outside the band.
+    """
+    rows = [contract(D1, E1, 94 * scale, "call", 0.30, 0.32), contract(D1, E1, 105 * scale, "call", 0.26, 0.15),
+            contract(D1, E1, 94 * scale, "put", 0.34, -0.15), contract(D1, E1, 105 * scale, "put", 0.28, -0.32)]
+    for row in rows:
+        row["underlying_price"] = underlying
+    return rows
+
+
+def test_interpolation_weights_follow_the_distance_to_each_neighbour(tmp_path):
+    got, _, _ = run_hand(tmp_path, skew_rows(), wing_fallback="interpolate", atm_fallback="interpolate")
+    row = got.loc[(D1, E1)]
+    assert row["chain_call25_iv"] == pytest.approx(0.26 + 0.04 * 0.10 / 0.17, abs=1e-12)       # 0.2835294
+    assert row["chain_put25_iv"] == pytest.approx(0.34 - 0.06 * 0.10 / 0.17, abs=1e-12)        # 0.3047059
+    assert row["chain_atm_iv"] == pytest.approx(0.32 - 0.05 * 6 / 11, abs=1e-12)               # 0.2927273
+    assert row["chain_risk_reversal25"] == pytest.approx(row["chain_call25_iv"] - row["chain_put25_iv"])
+
+
+def test_the_atm_fallback_is_centred_on_the_chains_underlying_not_on_100(tmp_path):
+    got, _, _ = run_hand(tmp_path, skew_rows(250.0, 2.5), close=250.0, atm_fallback="interpolate")
+    # strikes 235 and 262.5 around 250: 0.32 + (0.27 - 0.32) * (250 - 235) / (262.5 - 235)
+    assert got.loc[(D1, E1), "chain_atm_iv"] == pytest.approx(0.32 - 0.05 * 15 / 27.5, abs=1e-12)
+
+
+def test_the_fallbacks_fill_only_what_they_name(tmp_path):
+    legacy, _, _ = run_hand(tmp_path, skew_rows(), "legacy")
+    atm_only, _, _ = run_hand(tmp_path, skew_rows(), "atm", atm_fallback="interpolate")
+    wing_only, _, _ = run_hand(tmp_path, skew_rows(), "wing", wing_fallback="interpolate")
+    key = (D1, E1)
+    assert all(math.isnan(legacy.loc[key, c]) for c in ("chain_atm_iv", "chain_call25_iv", "chain_put25_iv"))
+    assert math.isfinite(atm_only.loc[key, "chain_atm_iv"])
+    assert all(math.isnan(atm_only.loc[key, c]) for c in ("chain_call25_iv", "chain_put25_iv"))
+    assert all(math.isfinite(wing_only.loc[key, c]) for c in ("chain_call25_iv", "chain_put25_iv"))
+    assert math.isnan(wing_only.loc[key, "chain_atm_iv"])
+
+
+def test_the_volatility_cap_applies_to_the_put_wing_and_keeps_a_value_equal_to_it(tmp_path):
+    cap = 5.0
+    over = math.nextafter(cap, math.inf)
+    rows = [
+        # E1: a call and a put in their 25-delta bands exactly at the cap: kept.
+        contract(D1, E1, 95, "call", cap, 0.25), contract(D1, E1, 95, "put", cap, -0.25),
+        contract(D1, E1, 105, "call", 0.30, 0.50), contract(D1, E1, 105, "put", 0.30, -0.50),
+        # E2: the same just above the cap: missing, and out of the chain mean too.
+        contract(D1, E2, 95, "call", over, 0.25), contract(D1, E2, 95, "put", over, -0.25),
+        contract(D1, E2, 105, "call", 0.30, 0.50), contract(D1, E2, 105, "put", 0.30, -0.50),
+        # E3: a put placeholder next to a valid put in the band; the calls are not in it.
+        contract(D1, E3, 95, "put", PLACEHOLDER, -0.25), contract(D1, E3, 96, "put", 0.33, -0.22),
+        contract(D1, E3, 105, "call", 0.30, 0.50), contract(D1, E3, 106, "call", 0.30, 0.50)]
+    raw, _, _ = run_hand(tmp_path, rows, "raw")
+    capped, _, _ = run_hand(tmp_path, rows, "capped", implied_vol_max=cap)
+    e1, e2, e3 = (D1, E1), (D1, E2), (D1, E3)
+    assert capped.loc[e1, "chain_call25_iv"] == cap and capped.loc[e1, "chain_put25_iv"] == cap
+    assert capped.loc[e1, "chain_mean_iv"] == pytest.approx((2 * cap + 0.6) / 4)
+    assert math.isnan(capped.loc[e2, "chain_call25_iv"]) and math.isnan(capped.loc[e2, "chain_put25_iv"])
+    assert capped.loc[e2, "chain_mean_iv"] == pytest.approx(0.30)
+    assert raw.loc[e2, "chain_put25_iv"] == pytest.approx(over)                               # no cap, no change
+    assert raw.loc[e3, "chain_put25_iv"] > 1000 and capped.loc[e3, "chain_put25_iv"] == pytest.approx(0.33)
+
+
+def test_a_date_whose_open_interest_is_all_zero_still_has_a_smoothed_ratio(tmp_path):
+    rows = [contract(D1, e, k, right, 0.3, 0.5 if right == "call" else -0.5, oi=0)
+            for e in (E1, E2) for k in (95, 105) for right in ("call", "put")]
+    got, _, _ = run_hand(tmp_path, rows, put_call_ratio="smoothed")
+    assert got["chain_put_call_oi"].tolist() == [1.0, 1.0]                                 # (0 + 1) / (0 + 1)
+
+
+def test_a_wing_delta_width_reaches_the_aggregator_through_from_params_and_the_node(tmp_path):
+    from index_options.theta_exact_expiry import _SurfaceAggregator
+    aggregator = _SurfaceAggregator.from_params({"wing_delta": 0.30, "wing_delta_width": 0.10})
+    assert (aggregator.wing_delta, aggregator.wing_low, aggregator.wing_high) == pytest.approx((0.30, 0.20, 0.40))
+    default = _SurfaceAggregator.from_params({})
+    assert (default.wing_low, default.wing_high) == pytest.approx(
+        (DEFAULT_WING_DELTA - DEFAULT_WING_WIDTH, DEFAULT_WING_DELTA + DEFAULT_WING_WIDTH))
+    rows = [contract(D1, E1, 95, "call", 0.27, 0.33), contract(D1, E1, 105, "call", 0.30, 0.50)]
+    narrow, _, _ = run_hand(tmp_path, rows, "narrow")
+    wide, _, _ = run_hand(tmp_path, rows, "wide", wing_delta_width=0.10)                    # the band is 0.15 to 0.35
+    assert math.isnan(narrow.loc[(D1, E1), "chain_call25_iv"])
+    assert wide.loc[(D1, E1), "chain_call25_iv"] == pytest.approx(0.27)
+
+
+def test_a_negative_open_interest_sum_leaves_the_smoothed_ratio_missing(tmp_path):
+    rows = [
+        contract(D1, E1, 95, "call", 0.3, 0.5, oi=-1), contract(D1, E1, 105, "put", 0.3, -0.5, oi=5),     # C = -1
+        contract(D1, E2, 95, "put", 0.3, -0.5, oi=-3), contract(D1, E2, 105, "call", 0.3, 0.5, oi=2),     # P = -3
+        contract(D1, E3, 95, "put", 0.3, -0.5, oi=5), contract(D1, E3, 105, "call", 0.3, 0.5, oi=2)]      # control
+    got, _, _ = run_hand(tmp_path, rows, put_call_ratio="smoothed")
+    ratio = got["chain_put_call_oi"]
+    assert math.isnan(ratio[(D1, E1)]) and math.isnan(ratio[(D1, E2)])
+    assert ratio[(D1, E3)] == pytest.approx(2.0)                                            # (5 + 1) / (2 + 1)

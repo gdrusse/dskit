@@ -3364,6 +3364,473 @@ def test_option_price_cdf_refuses_nonnumeric_price_record():
     assert not predictive_cdf.OptionPriceCDF(**_option_curve_params()).estimate(frame, 100)["eligible"]
 
 
+def _block_chain(strikes, only=None, tilt=0.):
+    """Black-Scholes marks on forward 100 at ``strikes``; ``only`` maps a strike to its single side."""
+    from scipy.stats import norm
+    only = only or {}
+    rows = []
+    for strike in strikes:
+        d1 = (np.log(100/strike)+.02)/.2
+        marks = {"call": 100*norm.cdf(d1)-strike*norm.cdf(d1-.2),
+                 "put": strike*norm.cdf(.2-d1)-100*norm.cdf(-d1)}
+        for side in ("call", "put"):
+            if only.get(strike, side) == side:
+                rows.append({"strike": float(strike), "type": side,
+                             "mark": marks[side]*(1+tilt*(strike-100)/100 if side == "put" else 1.)})
+    return pd.DataFrame(rows)
+
+
+def _inner_block(**knobs):
+    return predictive_cdf.InnerBlockOptionPriceCDF(**dict(_option_curve_params(), **knobs))
+
+
+def _without_cut(result):
+    """Return ``result`` minus ``strikes_cut``, which must be a plain int."""
+    result = dict(result)
+    assert type(result.pop("strikes_cut")) is int
+    return result
+
+
+_BLOCK_NEAR = np.arange(70., 131., 5.)
+
+
+def test_inner_block_equals_the_base_when_no_gap_is_wide():
+    rows = _block_chain(_BLOCK_NEAR)
+    base = predictive_cdf.OptionPriceCDF(**_option_curve_params()).estimate(rows, 100)
+    assert base["eligible"]
+    got = _inner_block().estimate(rows, 100)
+    assert got["strikes_cut"] == 0
+    _assert_estimates_equal(_without_cut(got), base)
+
+
+@pytest.mark.parametrize("far", [{60.: "put"}, {150.: "call"}, {60.: "put", 150.: "call"}])
+def test_inner_block_drops_one_sided_strikes_beyond_a_wide_gap(far):
+    near = _block_chain(_BLOCK_NEAR)
+    full = _block_chain(sorted(set(_BLOCK_NEAR) | set(far)), only=far)
+    base = predictive_cdf.OptionPriceCDF(**_option_curve_params())
+    assert base.estimate(near, 100)["eligible"]
+    assert base.estimate(full, 100)["reasons"] == ["inadequate_wing_support"]
+    got = _inner_block().estimate(full, 100)
+    assert got["eligible"] and got["strikes_cut"] == len(far)
+    _assert_estimates_equal(_without_cut(got), base.estimate(near, 100))
+
+
+def test_inner_block_cuts_at_the_wide_gap_nearest_the_forward():
+    far = {60.: "put", 40.: "put", 150.: "call", 220.: "call"}
+    full = _block_chain(sorted(set(_BLOCK_NEAR) | set(far)), only=far)
+    got = _inner_block().estimate(full, 100)
+    assert got["eligible"] and got["strikes_cut"] == 4
+    _assert_estimates_equal(_without_cut(got), predictive_cdf.OptionPriceCDF(
+        **_option_curve_params()).estimate(_block_chain(_BLOCK_NEAR), 100))
+
+
+def test_inner_block_keeps_the_forward_of_every_row():
+    far = [55., 50., 45., 150., 160.]
+    rows = _block_chain(sorted(set(_BLOCK_NEAR) | set(far)), tilt=.02)
+    near = _block_chain(_BLOCK_NEAR, tilt=.02)
+    parity = predictive_cdf.OptionPriceCDF.parity_forwards
+    assert abs(np.median(parity(rows))-np.median(parity(near))) > 1e-7
+    got = _inner_block().estimate(rows, 100)
+    assert got["eligible"] and got["strikes_cut"] == len(far)
+    assert got["forward_ratio"]*100 == pytest.approx(np.median(parity(rows)), rel=1e-12)
+    assert got["forward_pairs"] == len(parity(rows))
+
+
+@pytest.mark.parametrize("strikes", [
+    [70, 75, 80, 85, 90, 110, 115, 120, 125, 130],             # the gap straddles the forward
+    [70, 75, 80, 85, 90, 95, 100, 115, 120, 125, 130],         # nearest strike above is too far
+    [70, 75, 80, 85, 100, 105, 110, 115, 120, 125, 130]])      # nearest strike below is too far
+def test_inner_block_still_rejects_a_wide_gap_next_to_the_forward(strikes):
+    rows = _block_chain(strikes)
+    assert _inner_block().estimate(rows, 100)["reasons"] == ["inadequate_wing_support"]
+
+
+def test_inner_block_cut_below_the_strike_minimum_rejects_for_the_base_reason():
+    rows = _block_chain([60, 65, 70, 95, 100, 105, 110, 115])
+    assert predictive_cdf.OptionPriceCDF(**_option_curve_params()).estimate(
+        rows, 100)["reasons"] == ["inadequate_wing_support"]
+    got = _inner_block().estimate(rows, 100)
+    assert got["reasons"] == ["insufficient_strikes"] and not got["eligible"]
+    assert "strikes_cut" not in got                     # the extras go into the final result only
+
+
+def test_inner_block_cut_that_thins_a_wing_rejects_for_the_base_reason():
+    rows = _block_chain([60, 65, 70, 90, 95, 100, 105, 110, 115, 120])
+    got = _inner_block().estimate(rows, 100)
+    assert got["reasons"] == ["inadequate_wing_support"] and not got["eligible"]
+    assert "strikes_cut" not in got
+
+
+def test_inner_block_leaves_a_gap_between_the_inner_and_the_outer_limit_alone():
+    knobs = _option_curve_params()
+    far = {143.: "call"}                                # log(143/130) sits between the two limits
+    assert knobs["max_inner_gap"] < np.log(143/130) < knobs["max_outer_gap"]
+    rows = _block_chain(sorted(set(_BLOCK_NEAR) | set(far)), only=far)
+    base = predictive_cdf.OptionPriceCDF(**knobs).estimate(rows, 100)
+    assert base["eligible"]
+    got = _inner_block().estimate(rows, 100)
+    assert got["strikes_cut"] == 0
+    _assert_estimates_equal(_without_cut(got), base)
+
+
+def test_inner_block_a_gap_equal_to_the_limit_is_not_wide():
+    strike, price = np.array([70., 80., 90., 100., 110., 150.]), np.array([31., 22., 13., 6., 2., .1])
+    gap = float(np.diff(np.log(strike/100.))[-1])
+    kept = _inner_block(max_outer_gap=gap)._support(strike, price, 100.)
+    assert kept[2] == {"strikes_cut": 0} and len(kept[0]) == len(strike)          # equal: kept, as the base rule
+    cut = _inner_block(max_outer_gap=float(np.nextafter(gap, 0.)))._support(strike, price, 100.)
+    assert cut[2] == {"strikes_cut": 1} and cut[0].tolist() == strike[:-1].tolist()
+
+
+def test_option_price_cdf_support_hook_returns_its_inputs_and_no_diagnostics():
+    strike, price = np.array([90., 100., 110.]), np.array([12., 4., 1.])
+    out = predictive_cdf.OptionPriceCDF(**_option_curve_params())._support(strike, price, 100.)
+    assert out[0] is strike and out[1] is price and out[2] == {}
+
+
+# ---- ADR-0330 Amendment 4: the tail-completion hook and the subclass that overrides it ----------
+
+_BASE_COMPLETION = "finite_support_endpoint_completion"
+_TAIL_COMPLETION = "end_option_capped_exponential_tails"
+_SIDES = ("low", "high")
+
+
+def _tail_completed(**knobs):
+    return predictive_cdf.TailCompletedOptionPriceCDF(**dict(_option_curve_params(), **knobs))
+
+
+def _tail_pair(rows, spot=100, **knobs):
+    """Return the inner-block estimate and the tail-completed estimate of ``rows``."""
+    return _inner_block(**knobs).estimate(rows, spot), _tail_completed(**knobs).estimate(rows, spot)
+
+
+def _side_of(base, low):
+    """Return ``(c, end knot, interior knot, interior scale)`` of one side of the base estimate's own knots."""
+    p, u = np.asarray(base["probabilities"]), np.asarray(base["log_returns"])
+    c = p[1] if low else 1-p[-2]
+    target = min(np.e*c, .5)
+    at, inward = (c, target) if low else (1-c, 1-target)
+    scale = abs(np.interp(inward, p, u)-np.interp(at, p, u))/np.log(target/c)
+    return float(c), float(u[0] if low else u[-1]), float(u[1] if low else u[-2]), float(scale)
+
+
+def _assert_inside_the_cap(base, got, levels):
+    """Assert ``|q - u_K| <= s_int log(c / b) + L`` at every level beyond the interior knot, on both sides."""
+    for name, low in zip(_SIDES, (True, False)):
+        c, knot, inner, scale = _side_of(base, low)
+        if c >= .5:
+            continue                                      # a side with c >= 1/2 is left as the base made it
+        beyond = levels if low else 1-levels
+        far = beyond < c
+        bound = scale*np.log(c/beyond[far])+abs(inner-knot)
+        assert (np.abs(np.asarray(got["quantiles"])[far]-knot) <= bound+1e-12).all(), name
+
+
+def _normal_truth(levels):
+    from scipy.stats import norm
+    return -.02+.2*norm.ppf(levels)           # the log return of ``_block_chain``'s lognormal
+
+
+def _noisy_tail_chains(count, seed):
+    """Yield ``count`` Black-Scholes chains on forward 100 with bid-ask-like noise, rounded to a tick."""
+    from scipy.stats import norm
+    rng = np.random.default_rng(seed)
+    for _ in range(count):
+        vol, tick = rng.uniform(.1, .5), rng.choice([.01, .05])
+        reach = rng.uniform(.12, .5)
+        strikes = np.round(100*np.exp(np.linspace(-reach*rng.uniform(.5, 1.), reach, int(rng.integers(14, 30)))), 2)
+        d1 = (np.log(100/strikes)+vol**2/2)/vol
+        marks = {"call": 100*norm.cdf(d1)-strikes*norm.cdf(d1-vol),
+                 "put": strikes*norm.cdf(vol-d1)-100*norm.cdf(-d1)}
+        rows = []
+        for side, value in marks.items():
+            noisy = value*(1+rng.normal(0, .01, len(strikes)))+rng.normal(0, tick, len(strikes))
+            rows.append(pd.DataFrame({"strike": strikes, "type": side,
+                                      "mark": np.maximum(np.round(noisy/tick)*tick, tick)}))
+        yield pd.concat(rows, ignore_index=True)
+
+
+def test_option_price_cdf_tail_hook_returns_the_interpolated_quantiles_and_no_diagnostics():
+    p, u = np.array([0., .2, .5, .8, 1.]), np.array([-.3, -.2, 0., .2, .3])
+    for cls in (predictive_cdf.OptionPriceCDF, predictive_cdf.InnerBlockOptionPriceCDF):
+        proxy = cls(**_option_curve_params())
+        quantiles, name, extra = proxy._complete_tails(p, u, 100., (70., 1.), (130., 1.))
+        np.testing.assert_array_equal(quantiles, np.interp(proxy.proxy_probabilities, p, u))
+        assert name == _BASE_COMPLETION and extra == {}
+
+
+def test_the_base_estimates_gain_no_tail_key_and_keep_their_key_order():
+    rows = _block_chain(_BLOCK_NEAR)
+    base = predictive_cdf.OptionPriceCDF(**_option_curve_params()).estimate(rows, 100)
+    inner = _inner_block().estimate(rows, 100)
+    reference = _ReferenceOptionPriceCDF(**_option_curve_params()).estimate(rows, 100)
+    assert list(base) == list(reference) and base["tail_completion"] == _BASE_COMPLETION
+    assert list(inner) == list(reference)+["strikes_cut"] and inner["tail_completion"] == _BASE_COMPLETION
+    assert "tails" not in base and "tails" not in inner
+
+
+def test_tail_completed_adds_one_diagnostics_entry_after_the_inner_block_keys():
+    rows = _block_chain(_BLOCK_NEAR)
+    base, got = _tail_pair(rows)
+    assert list(got) == list(base)+["tails"] and got["tail_completion"] == _TAIL_COMPLETION
+    assert set(got["tails"]) == set(_SIDES)
+    for side in got["tails"].values():
+        assert set(side) == {"probability", "scale", "rule"} and side["rule"] in ("price", "interior")
+        assert 0 < side["probability"] < .5 and side["scale"] > 0
+
+
+def test_tail_completed_equals_the_base_on_a_complete_chain():
+    rows = _block_chain(100*np.exp(np.linspace(-1.2, 1., 90)))
+    base, got = _tail_pair(rows)
+    assert base["eligible"] and got["eligible"]
+    assert min(base["probabilities"][1], 1-base["probabilities"][-2]) < min(_option_curve_params()["probabilities"])
+    assert got["quantiles"] == base["quantiles"]
+    assert {key: value for key, value in got.items() if key not in ("tails", "tail_completion")} == {
+        key: value for key, value in base.items() if key != "tail_completion"}
+
+
+def test_tail_completed_moves_only_the_levels_beyond_the_knots_outward_and_nearer_the_truth():
+    rows = _block_chain(_BLOCK_NEAR)
+    base, got = _tail_pair(rows)
+    levels = np.asarray(_option_curve_params()["probabilities"])
+    c_low, c_high = _side_of(base, True)[0], _side_of(base, False)[0]
+    inside = (levels >= c_low) & (levels <= 1-c_high)
+    low, high = levels < c_low, levels > 1-c_high
+    assert inside.sum() >= 3 and low.sum() >= 1 and high.sum() >= 1 and (low | high | inside).all()
+    before, after = np.asarray(base["quantiles"]), np.asarray(got["quantiles"])
+    np.testing.assert_array_equal(after[inside], before[inside])
+    assert (after[low] < before[low]).all() and (after[high] > before[high]).all()
+    assert (np.diff(after) >= 0).all()
+    truth = _normal_truth(levels)
+    far = low | high
+    assert (np.abs(after-truth)[far] < .5*np.abs(before-truth)[far]).all()
+    assert got["quantiles"][0] == pytest.approx(_normal_truth(.01), abs=.01)
+    for key in ("probabilities", "log_returns", "mass", "forward_ratio", "strikes_cut"):
+        assert got[key] == base[key]
+
+
+def _implied_prices(out, levels, spot=100.):
+    """Return the end put's and end call's prices the completed curve implies, by numerical integration.
+
+    The grid carries the integral down to its smallest tail probability; the exponential tail beyond it is the
+    analytic remainder from the diagnostics.
+    """
+    price = spot*np.exp(np.asarray(out["quantiles"]))
+    result = []
+    for low in (True, False):
+        side = out["tails"]["low" if low else "high"]
+        strike = spot*np.exp(out["log_returns"][0 if low else -1])
+        a, s = side["probability"], side["scale"]
+        beyond, value = (levels, price) if low else ((1-levels)[::-1], price[::-1])
+        payoff = np.maximum(strike-value, 0.) if low else np.maximum(value-strike, 0.)
+        keep = beyond <= .5
+        beyond, payoff = beyond[keep], payoff[keep]
+        near = float(np.sum((payoff[1:]+payoff[:-1])/2*np.diff(beyond)))
+        edge = beyond[0]
+        if low:
+            far = strike*edge-strike*a**-s*edge**(1+s)/(1+s)
+        else:
+            assert s < 1
+            far = strike*a**s*edge**(1-s)/(1-s)-strike*edge
+        result.append(near+far)
+    return result
+
+
+def test_tail_completed_reprices_the_end_options_where_the_price_scale_is_the_smaller_one():
+    rows = _block_chain(_BLOCK_NEAR)
+    geometric = np.geomspace(1e-10, .5, 3000)
+    levels = np.unique(np.r_[geometric, 1-geometric])
+    got = _tail_completed(probabilities=levels).estimate(rows, 100)
+    assert got["eligible"] and [got["tails"][side]["rule"] for side in _SIDES] == ["price", "price"]
+    put, call = _implied_prices(got, levels)
+    low, high = 100*np.exp(got["log_returns"][0]), 100*np.exp(got["log_returns"][-1])
+    want_put = rows[(rows.strike == round(low)) & (rows.type == "put")].mark.iloc[0]
+    want_call = rows[(rows.strike == round(high)) & (rows.type == "call")].mark.iloc[0]
+    assert put == pytest.approx(want_put, rel=1e-3) and call == pytest.approx(want_call, rel=1e-3)
+
+
+def test_tail_completed_caps_the_tail_at_the_interior_scale_when_the_end_price_implies_a_fatter_one():
+    rows = _block_chain(_BLOCK_NEAR)
+    plain = _tail_completed().estimate(rows, 100)
+    assert [plain["tails"][side]["rule"] for side in _SIDES] == ["price", "price"]
+    for strike, right in ((70., "put"), (130., "call")):                  # only the two end options change
+        rows.loc[(rows.strike == strike) & (rows.type == right), "mark"] *= 1.2
+    base, got = _tail_pair(rows)
+    assert got["eligible"]
+    for name, low in zip(_SIDES, (True, False)):
+        c, knot, inner, scale = _side_of(base, low)
+        side = got["tails"][name]
+        assert side["rule"] == "interior"
+        assert side["scale"] == pytest.approx(scale, rel=1e-12)
+        assert side["probability"] == pytest.approx(c*scale/(abs(inner-knot)+scale), rel=1e-12)
+    _assert_inside_the_cap(base, got, np.asarray(_option_curve_params()["probabilities"]))
+
+
+def test_tail_completed_with_a_tiny_end_price_is_the_base_curve():
+    rows = _block_chain(_BLOCK_NEAR)
+    rows.loc[(rows.strike == 70.) & (rows.type == "put"), "mark"] = 1e-12
+    rows.loc[(rows.strike == 130.) & (rows.type == "call"), "mark"] = 1e-12
+    base, got = _tail_pair(rows)
+    assert got["eligible"] and [got["tails"][side]["rule"] for side in _SIDES] == ["price", "price"]
+    np.testing.assert_allclose(got["quantiles"], base["quantiles"], rtol=0, atol=1e-6)
+    assert max(got["tails"][side]["probability"] for side in _SIDES) < 1e-5
+
+
+@pytest.mark.parametrize("price", [0., -1., np.nan])
+@pytest.mark.parametrize("broken", [("low",), ("high",), ("low", "high")])
+def test_tail_completed_leaves_a_side_with_no_positive_end_price_exactly_as_the_base(price, broken):
+    rows = _block_chain(_BLOCK_NEAR)
+    base = _inner_block().estimate(rows, 100)
+    p, u = np.asarray(base["probabilities"]), np.asarray(base["log_returns"])
+    ends = {"low": (70., rows[(rows.strike == 70.) & (rows.type == "put")].mark.iloc[0]),
+            "high": (130., rows[(rows.strike == 130.) & (rows.type == "call")].mark.iloc[0])}
+    ends = {side: (strike, price if side in broken else value) for side, (strike, value) in ends.items()}
+    proxy = _tail_completed()
+    quantiles, name, extra = proxy._complete_tails(p, u, 100., ends["low"], ends["high"])
+    plain, levels = np.interp(proxy.proxy_probabilities, p, u), proxy.proxy_probabilities
+    assert name == _TAIL_COMPLETION
+    for side, beyond in (("low", levels), ("high", 1-levels)):
+        reach = beyond < (_side_of(base, side == "low")[0])
+        if side in broken:
+            assert extra["tails"][side] == {"probability": 0., "scale": None, "rule": "none"}
+            np.testing.assert_array_equal(quantiles[reach], plain[reach])
+        else:
+            assert extra["tails"][side]["rule"] != "none" and (quantiles[reach] != plain[reach]).all()
+    np.testing.assert_array_equal(quantiles[(levels >= .1) & (levels <= .9)], plain[(levels >= .1) & (levels <= .9)])
+
+
+_KNOTS = (np.array([0., .2, .5, .8, 1.]), np.array([-.3, -.2, 0., .2, .3]))
+
+
+def test_tail_completed_gives_the_interior_scale_where_the_end_price_breaks_the_no_arbitrage_bound():
+    p, u = _KNOTS
+    quantiles, _, extra = _tail_completed()._complete_tails(p, u, 100., (70., .2*70.), (130., .5))
+    assert extra["tails"]["low"]["rule"] == "interior"                      # V = c K: no tail reprices it
+    assert extra["tails"]["high"]["rule"] == "price"                        # a call has no such bound
+    quantiles, _, extra = _tail_completed()._complete_tails(p, u, 100., (70., 40.), (130., 40.))
+    assert extra["tails"]["low"]["rule"] == extra["tails"]["high"]["rule"] == "interior"
+    assert np.isfinite(quantiles).all()
+    _, _, extra = _tail_completed()._complete_tails(p, u, 100., (70., 5e-324), (130., 5e-324))
+    assert [extra["tails"][side]["rule"] for side in _SIDES] == ["interior", "interior"]     # no root: no tail
+    assert min(extra["tails"][side]["probability"] for side in _SIDES) > 0
+
+
+def test_tail_completed_with_a_tail_probability_of_a_half_is_left_alone_without_a_numerical_warning():
+    p, u = np.array([0., .5, .7, 1.]), np.array([-.3, -.1, .1, .3])
+    proxy = _tail_completed()
+    with np.errstate(all="raise"):
+        quantiles, _, extra = proxy._complete_tails(p, u, 100., (70., .5), (130., .5))
+    assert extra["tails"]["low"] == {"probability": 0., "scale": None, "rule": "none"}
+    assert extra["tails"]["high"]["rule"] != "none"
+    low = proxy.proxy_probabilities < .5
+    np.testing.assert_array_equal(quantiles[low], np.interp(proxy.proxy_probabilities, p, u)[low])
+
+
+@pytest.mark.parametrize("values, side", [
+    (np.array([-.3, -.1, -.1, .2, .3]), "low"),             # the curve is flat inward of the end knot: scale 0
+    (np.array([-.3, -.3, 0., .2, .3]), "low"),              # the end and the interior knot coincide: L = 0
+    (np.array([-.3, -.2, 0., .3, .3]), "high")])
+def test_tail_completed_leaves_a_side_alone_when_its_scale_or_length_is_not_positive(values, side):
+    proxy = _tail_completed()
+    quantiles, _, extra = proxy._complete_tails(_KNOTS[0], values, 100., (70., .5), (130., .5))
+    assert extra["tails"][side] == {"probability": 0., "scale": None, "rule": "none"}
+    other = "high" if side == "low" else "low"
+    assert extra["tails"][other]["rule"] != "none"
+    levels = proxy.proxy_probabilities
+    reach = (levels if side == "low" else 1-levels) < .2
+    np.testing.assert_array_equal(quantiles[reach], np.interp(levels, _KNOTS[0], values)[reach])
+
+
+def test_tail_completed_gives_nan_quantiles_for_a_curve_that_is_not_nondecreasing():
+    p, u = _KNOTS
+    proxy = _tail_completed()
+    quantiles, name, extra = proxy._complete_tails(p, np.array([-.1, -.2, 0., .2, .3]), 100., (70., .5), (130., .5))
+    assert np.isnan(quantiles).all() and name == _TAIL_COMPLETION and extra["tails"]["low"]["rule"] != "none"
+    bent = np.array([-.2, -.2005, 0., .2, .3])                              # the end knot barely above the interior one
+    a = proxy._complete_tails(p, bent, 100., (70., .5), (130., .5))[2]["tails"]["low"]["probability"]
+    inside = np.linspace(a, .2, 5)[1:-1]                                    # levels on the straight piece
+    quantiles = _tail_completed(probabilities=inside)._complete_tails(p, bent, 100., (70., .5), (130., .5))[0]
+    assert np.isnan(quantiles).all()                                        # a decrease of 1e-4 is still a decrease
+
+
+def test_a_nonfinite_completed_curve_is_refused_by_the_estimates_own_rule(monkeypatch):
+    monkeypatch.setattr(predictive_cdf._TailSide, "apply", lambda self, levels, quantiles: quantiles.fill(np.inf))
+    got = _tail_completed().estimate(_block_chain(_BLOCK_NEAR), 100)
+    assert got == {"eligible": False, "reasons": ["nonfinite_curve_diagnostics"]}
+
+
+def test_tail_completed_leaves_a_side_alone_when_its_tail_probability_is_at_least_a_half():
+    rows = _block_chain([97., 100., 103., 106.])
+    base, got = _tail_pair(rows, min_wing_nodes=1, min_forward_pairs=3)
+    assert base["eligible"] and got["eligible"]
+    c_low, c_high = _side_of(base, True)[0], _side_of(base, False)[0]
+    assert c_low >= .5 > c_high
+    levels = np.asarray(_option_curve_params()["probabilities"])
+    before, after = np.asarray(base["quantiles"]), np.asarray(got["quantiles"])
+    np.testing.assert_array_equal(after[levels < c_low], before[levels < c_low])
+    assert got["tails"]["low"] == {"probability": 0., "scale": None, "rule": "none"}
+    assert got["tails"]["high"]["rule"] != "none" and (after[levels > 1-c_high] > before[levels > 1-c_high]).all()
+
+
+def _plateau_chain():
+    """``_block_chain`` to 115, then calls alone at 120, 125 and 130 on a line: the last slopes are equal."""
+    rows = _block_chain(np.arange(70., 116., 5.))
+    last = rows[(rows.strike == 115.) & (rows.type == "call")].mark.iloc[0]
+    tail = pd.DataFrame({"strike": [120., 125., 130.], "type": "call", "mark": [last-.25, last-.5, last-.75]})
+    return pd.concat([rows, tail], ignore_index=True)
+
+
+def test_tail_completed_uses_the_estimators_own_interior_knot_on_a_high_side_plateau():
+    rows = _plateau_chain()
+    base, got = _tail_pair(rows)
+    assert got["eligible"] and len(base["probabilities"]) < len(base["raw_midpoint_log_returns"])+2
+    assert base["log_returns"][-2] != base["raw_midpoint_log_returns"][-1]       # the plateau dropped later knots
+    c, knot, inner, scale = _side_of(base, False)
+    assert inner == base["log_returns"][-2] and got["tails"]["high"]["rule"] != "none"
+    a = got["tails"]["high"]["probability"]
+    levels = np.linspace(1-c, 1-a, 7)[1:-1]
+    for level in levels:
+        want = knot+(inner-knot)*((1-level)-a)/(c-a)
+        assert _tail_completed(probabilities=[level]).estimate(rows, 100)["quantiles"][0] == pytest.approx(
+            want, abs=1e-12)
+    dense = np.linspace(1-c-2e-4, 1-c+2e-4, 401)
+    quantiles = np.asarray(_tail_completed(probabilities=dense).estimate(rows, 100)["quantiles"])
+    assert np.diff(quantiles).max() < 1e-3 and (np.diff(quantiles) >= 0).all()    # no jump at 1 - c
+
+
+def test_tail_completed_is_finite_nondecreasing_and_inside_the_cap_on_noisy_chains():
+    levels = np.asarray(_option_curve_params()["probabilities"])
+    checked = completed = 0
+    for rows in _noisy_tail_chains(80, 20261128):
+        base, got = _tail_pair(rows)
+        assert base["eligible"] == got["eligible"] and base["reasons"] == got["reasons"]
+        if not base["eligible"]:
+            continue
+        checked += 1
+        quantiles = np.asarray(got["quantiles"])
+        assert np.isfinite(quantiles).all() and (np.diff(quantiles) >= 0).all()
+        _assert_inside_the_cap(base, got, levels)
+        completed += sum(got["tails"][side]["rule"] != "none" for side in _SIDES)
+    assert checked >= 40 and completed >= 40
+
+
+def test_tail_completed_equals_the_study_class_on_a_seeded_batch(monkeypatch):
+    folder = Path("/home/russell/data/index_options/runs/tail-completion-study/v20261128")
+    monkeypatch.syspath_prepend(str(folder))
+    study = pytest.importorskip("tail_study")
+    reference = study.TailCappedCDF(**_option_curve_params())
+    live = _tail_completed()
+    compared = 0
+    for rows in _noisy_tail_chains(80, 7):
+        want, got = reference.estimate(rows, 100), live.estimate(rows, 100)
+        assert got["eligible"] == want["eligible"]
+        if "quantiles" in want:
+            np.testing.assert_allclose(got["quantiles"], want["quantiles"], rtol=0, atol=1e-9)
+            assert got["tail_completion"] == want["tail_completion"]
+            compared += 1
+    assert compared >= 40
+
+
 def test_option_panel_refuses_quantile_field_collisions_and_missing_close_clock():
     params = {**_option_curve_params(), "required_multiplier": 100,
               "required_style": "american", "max_quote_age_seconds": 900}

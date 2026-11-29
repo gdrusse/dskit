@@ -1214,6 +1214,402 @@ def test_raw_chain_archive_cache_is_bound_to_spot_metadata(tmp_path):
     assert first_manifest['metadata_sha256'] != second_manifest['metadata_sha256']
 
 
+# ---- ADR-0330: the curve's own quote fields, estimator choice and audit columns ---------------
+
+_INNER_BLOCK = "dskit.pipeline.libs.predictive_cdf:InnerBlockOptionPriceCDF"
+_NO_OPEN_INTEREST = ["bid_size", "ask_size", "implied_volatility"]
+_PROXY_CONTRACT = dict(nodes=5, moneyness_bounds=[-.15, .15], max_node_gap=.08,
+                       proxy_probabilities=[.1, .25, .5, .75, .9], min_wing_nodes=2,
+                       max_inner_gap=.08, max_outer_gap=.2)
+
+
+def _proxy_option_chain(date="2020-01-02", far_put=False):
+    """Five strikes of put/call quotes around a forward of 100; ``far_put`` adds a put alone at 60."""
+    strike = np.repeat([90., 95., 100., 105., 110.], 2)
+    mark = np.array([1., 11., 2., 7., 4., 4., 8., 2., 12., 1.])
+    rows = pd.DataFrame({
+        "symbol": "SPY", "date": date, "expiration": "2020-02-21", "strike": strike,
+        "type": ["put", "call"]*5, "mark": mark, "bid": mark-.1, "ask": mark+.1,
+        "bid_size": 10., "ask_size": 12., "open_interest": 100., "implied_volatility": .25})
+    if far_put:
+        rows.loc[len(rows)] = ["SPY", date, "2020-02-21", 60., "put", .05, .04, .06, 10., 12., 100., .3]
+    return rows
+
+
+def _proxy_option_meta(*dates):
+    return pd.DataFrame({"symbol": "SPY", "quote_date": list(dates or ("2020-01-02",)),
+                         "expiry": "2020-02-21", "chain_underlying_price": 100.})
+
+
+def _proxy_option_builder(**options):
+    return RawChainFeatureBuilder(**_PROXY_CONTRACT, **options)
+
+
+def test_proxy_option_defaults_are_the_pre_adr_0330_behaviour():
+    builder = _proxy_option_builder()
+    assert builder.proxy_quote_fields == RawChainFeatureBuilder.QUOTE_FIELDS
+    assert builder.proxy_estimator == RawChainFeatureBuilder.PROXY_ESTIMATOR
+    assert builder.proxy_diagnostics is False
+    rng = np.random.default_rng(3)
+    n = 300
+    rows = pd.DataFrame({"strike": rng.integers(50, 400, n).astype(float),
+                         "type": rng.choice(["put", "call"], n),
+                         "mark": rng.choice([1., 2., 3., np.nan, 0.], n, p=[.4, .3, .2, .05, .05])})
+    rows["bid"] = rows.mark-rng.choice([.1, -.5, np.nan], n, p=[.9, .05, .05])
+    rows["ask"] = rows.mark+rng.choice([.1, -.5], n, p=[.95, .05])
+    rows.loc[rng.random(n) < .05, "strike"] = np.nan
+    for name in RawChainFeatureBuilder.QUOTE_FIELDS:
+        rows[name] = rng.choice([1., 0., -1., np.nan, np.inf], n, p=[.8, .05, .05, .05, .05])
+    mask = RawChainFeatureBuilder._usable_mask(rows)
+    assert mask.tolist() == RawChainFeatureBuilder._usable_mask(
+        rows, fields=RawChainFeatureBuilder.QUOTE_FIELDS).tolist()
+    assert 0 < mask.sum() < n
+    pd.testing.assert_frame_equal(
+        rows.loc[mask].sort_values(["strike", "type"], kind="mergesort").copy(),
+        _reference_usable_quotes(rows))
+
+
+def test_proxy_option_a_missing_open_interest_no_longer_disqualifies_a_price():
+    chain = _proxy_option_chain()
+    chain.loc[chain.strike == 90., "open_interest"] = np.nan
+    chain.loc[(chain.strike == 110.) & (chain.type == "call"), "open_interest"] = -1.
+    meta = _proxy_option_meta()
+    default = _proxy_option_builder().transform(chain, meta)
+    relaxed = _proxy_option_builder(proxy_quote_fields=_NO_OPEN_INTEREST).transform(chain, meta)
+    assert default.rn_proxy_eligible.iloc[0] == 0
+    assert relaxed.rn_proxy_eligible.iloc[0] == 1
+    assert np.isfinite(relaxed.filter(regex="^rn_q_").to_numpy()).all()
+    plain = [name for name in default if not name.startswith("rn_")]
+    assert plain and list(relaxed.columns) == list(default.columns)
+    pd.testing.assert_frame_equal(default[plain], relaxed[plain])         # nodes keep the full mask
+    assert relaxed.chain_node_00_mask.tolist() == default.chain_node_00_mask.tolist()
+
+
+def test_proxy_option_fields_are_stored_in_vocabulary_order():
+    fields = RawChainFeatureBuilder.QUOTE_FIELDS
+    assert _proxy_option_builder(proxy_quote_fields=tuple(reversed(fields))).proxy_quote_fields == fields
+    assert _proxy_option_builder(
+        proxy_quote_fields=["implied_volatility", "bid_size"]).proxy_quote_fields == (
+            "bid_size", "implied_volatility")
+
+
+@pytest.mark.parametrize("options", [
+    {"proxy_quote_fields": "bid_size"}, {"proxy_quote_fields": {"bid_size"}},
+    {"proxy_quote_fields": []}, {"proxy_quote_fields": ()},
+    {"proxy_quote_fields": ["bid_size", 3]}, {"proxy_quote_fields": ["volume"]},
+    {"proxy_quote_fields": ["bid_size", "bid_size"]}, {"proxy_quote_fields": None},
+    {"proxy_estimator": "not-a-reference"}, {"proxy_estimator": 7},
+    {"proxy_estimator": "no_such_module_xyz:Thing"},
+    {"proxy_estimator": "dskit.pipeline.libs.predictive_cdf:NoSuchClass"},
+    {"proxy_estimator": "dskit.pipeline.libs.predictive_cdf:GridCurve"},
+    {"proxy_estimator": "json:dumps"},
+    {"proxy_diagnostics": 1}, {"proxy_diagnostics": "yes"}, {"proxy_diagnostics": None}])
+def test_proxy_option_refusals_name_the_argument(options):
+    with pytest.raises(ValueError, match=next(iter(options))):
+        _proxy_option_builder(**options)
+
+
+def test_proxy_option_estimator_choice_cuts_a_chain_at_a_wide_gap():
+    chain, meta = _proxy_option_chain(far_put=True), _proxy_option_meta()
+    default = _proxy_option_builder(proxy_diagnostics=True).transform(chain, meta)
+    inner = _proxy_option_builder(proxy_estimator=_INNER_BLOCK, proxy_diagnostics=True
+                                  ).transform(chain, meta)
+    assert default.rn_proxy_eligible.iloc[0] == 0 and inner.rn_proxy_eligible.iloc[0] == 1
+    assert default.rn_proxy_reason.iloc[0] == "inadequate_wing_support"
+    assert np.isnan(default.rn_strikes_cut.iloc[0])
+    assert inner.rn_proxy_reason.iloc[0] == "eligible" and inner.rn_strikes_cut.iloc[0] == 1.0
+    # the same chain without the far strike: the base estimator reports no cut, the subclass none
+    clean = _proxy_option_builder(proxy_diagnostics=True).transform(_proxy_option_chain(), meta)
+    assert clean.rn_proxy_reason.iloc[0] == "eligible" and clean.rn_strikes_cut.iloc[0] == 0.0
+    cut = inner.filter(regex="^rn_q_").to_numpy()
+    np.testing.assert_allclose(
+        cut, _proxy_option_builder().transform(_proxy_option_chain(), meta).filter(regex="^rn_q_").to_numpy())
+
+
+def test_proxy_option_diagnostic_columns_are_two_and_follow_the_quantiles():
+    chain, meta = _proxy_option_chain(), _proxy_option_meta()
+    off = _proxy_option_builder().transform(chain, meta)
+    on = _proxy_option_builder(proxy_diagnostics=True).transform(chain, meta)
+    assert "rn_proxy_reason" not in off and "rn_strikes_cut" not in off
+    last = max(i for i, name in enumerate(off.columns) if name.startswith("rn_q_"))
+    expected = list(off.columns[:last+1])+["rn_proxy_reason", "rn_strikes_cut"]+list(off.columns[last+1:])
+    assert list(on.columns) == expected
+    pd.testing.assert_frame_equal(on.drop(columns=["rn_proxy_reason", "rn_strikes_cut"]), off)
+
+
+def test_proxy_option_reasons_tell_unusable_rows_from_a_dead_spot_from_a_missing_chain():
+    good = _proxy_option_chain("2020-01-02")
+    broken = _proxy_option_chain("2020-01-03").assign(mark=np.nan)          # every row fails the mask
+    dead = _proxy_option_chain("2020-01-06")                                 # valid rows, no usable spot
+    meta = _proxy_option_meta("2020-01-02", "2020-01-03", "2020-01-06", "2020-01-07")   # the last has no rows
+    meta.loc[meta.quote_date == "2020-01-06", "chain_underlying_price"] = np.nan
+    out = _proxy_option_builder(proxy_diagnostics=True).transform(pd.concat([good, broken, dead]), meta)
+    assert out.rn_proxy_reason.tolist() == ["eligible", "no_usable_rows", "inactive_spot", "no_chain_rows"]
+    assert np.isnan(out.rn_strikes_cut.iloc[1:]).all() and out.rn_strikes_cut.iloc[0] == 0.0
+
+
+def test_proxy_option_an_estimator_that_cannot_be_imported_or_built_refuses_naming_the_argument(
+        tmp_path, monkeypatch):
+    (tmp_path/"adr0330_raises_on_import.py").write_text("raise RuntimeError('import fails')\n")
+    (tmp_path/"adr0330_one_argument.py").write_text(
+        "from dskit.pipeline.libs.predictive_cdf import OptionPriceCDF\n\n\n"
+        "class OneArgument(OptionPriceCDF):\n    def __init__(self, only):\n        pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for reference in ("adr0330_raises_on_import:Anything", "adr0330_one_argument:OneArgument"):
+        with pytest.raises(ValueError, match="proxy_estimator"):
+            _proxy_option_builder(proxy_estimator=reference)
+
+
+def test_proxy_option_a_quote_without_a_finite_bid_or_ask_never_enters_the_curve():
+    meta = _proxy_option_meta()
+    relaxed = _proxy_option_builder(proxy_quote_fields=["implied_volatility"], proxy_diagnostics=True)
+    assert relaxed.transform(_proxy_option_chain(), meta).rn_proxy_eligible.iloc[0] == 1
+    for name, value in (("ask", np.inf), ("bid", np.nan)):
+        chain = _proxy_option_chain()
+        chain.loc[(chain.strike == 90.) & (chain.type == "put"), name] = value
+        out = relaxed.transform(chain, meta)
+        assert out.rn_proxy_eligible.iloc[0] == 0 and out.rn_proxy_reason.iloc[0] == "insufficient_strikes"
+
+
+_TAIL_COMPLETED = "dskit.pipeline.libs.predictive_cdf:TailCompletedOptionPriceCDF"
+
+
+def test_proxy_option_tail_completed_estimator_changes_only_the_levels_beyond_the_knots():
+    chain, meta = _proxy_option_chain(), _proxy_option_meta()
+    inner = _proxy_option_builder(proxy_estimator=_INNER_BLOCK, proxy_diagnostics=True).transform(chain, meta)
+    tails = _proxy_option_builder(proxy_estimator=_TAIL_COMPLETED, proxy_diagnostics=True).transform(chain, meta)
+    assert list(tails.columns) == list(inner.columns)
+    assert tails.rn_proxy_eligible.iloc[0] == inner.rn_proxy_eligible.iloc[0] == 1
+    assert tails.rn_interior_mass.iloc[0] == inner.rn_interior_mass.iloc[0]       # still the mass between the knots
+    assert tails.rn_proxy_reason.iloc[0] == "eligible" and tails.rn_strikes_cut.iloc[0] == 0.0
+    plain = [name for name in inner if not name.startswith("rn_q_")]
+    pd.testing.assert_frame_equal(tails[plain], inner[plain])
+    before, after = inner.filter(regex="^rn_q_").to_numpy()[0], tails.filter(regex="^rn_q_").to_numpy()[0]
+    assert _PROXY_CONTRACT["proxy_probabilities"] == [.1, .25, .5, .75, .9] and np.isfinite(after).all()
+    assert (after[1:4] == before[1:4]).all()                                      # inside the knots: bit for bit
+    assert after[0] < before[0] and after[4] > before[4] and (np.diff(after) >= 0).all()   # the outer levels move out
+
+
+def test_proxy_option_tail_completed_estimator_is_its_own_cache_identity(tmp_path):
+    archive, meta = _proxy_option_archive(tmp_path)
+    default, inner = _proxy_option_builder(), _proxy_option_builder(proxy_estimator=_INNER_BLOCK)
+    tails = _proxy_option_builder(proxy_estimator=_TAIL_COMPLETED)
+    assert tails._proxy_options() != default._proxy_options() and tails._proxy_options() != inner._proxy_options()
+    identities = {name: _proxy_option_identity(builder, tmp_path, archive, meta, name)
+                  for name, builder in (("default", default), ("inner", inner), ("tails", tails))}
+    assert len(set(identities.values())) == 3
+
+
+def _proxy_option_archive(tmp_path):
+    archive = tmp_path/"archive"
+    (archive/"spy").mkdir(parents=True)
+    pd.DataFrame([{"symbol": "SPY", "date": "2020-01-02", "expiration": "2020-02-21",
+                   "strike": 100., "type": "call", "mark": 4., "bid": 3.9, "ask": 4.1,
+                   "bid_size": 10, "ask_size": 12, "open_interest": 100,
+                   "implied_volatility": .2}]).to_parquet(archive/"spy"/"options_2020.parquet", index=False)
+    return archive, _proxy_option_meta()
+
+
+def _proxy_option_identity(builder, tmp_path, archive, meta, name):
+    output = tmp_path/name
+    builder.build_archive(meta, archive, output)
+    identity, = [p.name for p in Path(str(output)+".parts").iterdir()]
+    return identity
+
+
+def test_proxy_option_cache_identity_binds_every_option_and_the_estimator_module(tmp_path, monkeypatch):
+    archive, meta = _proxy_option_archive(tmp_path)
+    variants = {"default": {}, "fields": {"proxy_quote_fields": _NO_OPEN_INTEREST},
+                "estimator": {"proxy_estimator": _INNER_BLOCK}, "diagnostics": {"proxy_diagnostics": True}}
+    identities = {name: _proxy_option_identity(_proxy_option_builder(**options), tmp_path, archive, meta, name)
+                  for name, options in variants.items()}
+    assert len(set(identities.values())) == len(variants)
+    explicit = _proxy_option_builder(proxy_quote_fields=list(RawChainFeatureBuilder.QUOTE_FIELDS),
+                                     proxy_estimator=RawChainFeatureBuilder.PROXY_ESTIMATOR,
+                                     proxy_diagnostics=False)
+    assert _proxy_option_identity(explicit, tmp_path, archive, meta, "explicit") == identities["default"]
+    monkeypatch.setattr(RawChainFeatureBuilder, "_estimator_implementation", lambda self: "0"*64)
+    assert _proxy_option_identity(_proxy_option_builder(), tmp_path, archive, meta, "changed") != identities["default"]
+
+
+def test_proxy_option_estimator_implementation_binds_every_file_of_the_class_lineage(tmp_path, monkeypatch):
+    import dskit.pipeline.libs.predictive_cdf as module
+    assert _proxy_option_builder()._estimator_files() == [module.__file__]
+    source = tmp_path/"adr0330_far_estimator.py"
+    source.write_text("from dskit.pipeline.libs.predictive_cdf import InnerBlockOptionPriceCDF\n\n\n"
+                      "class Far(InnerBlockOptionPriceCDF):\n    pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    far = _proxy_option_builder(proxy_estimator="adr0330_far_estimator:Far")
+    assert far._estimator_files() == [str(source), module.__file__]       # its own file, then its bases'
+    before, base_before = far._estimator_implementation(), _proxy_option_builder()._estimator_implementation()
+    assert before != base_before
+    source.write_text(source.read_text()+"# changed\n")
+    changed = far._estimator_implementation()
+    assert changed != before                                              # its own file is bound
+    other = tmp_path/"other_base.py"
+    other.write_text("# stands in for an edited base module\n")
+    monkeypatch.setattr(module, "__file__", str(other))
+    assert far._estimator_files() == [str(source), str(other)]
+    assert far._estimator_implementation() != changed                     # and so is its base's file
+    assert _proxy_option_builder()._estimator_implementation() != base_before
+
+
+def test_proxy_option_sidecar_names_the_options_only_when_one_is_not_default(tmp_path):
+    archive, meta = _proxy_option_archive(tmp_path)
+    sidecars = {}
+    for name, options in (("default", {}), ("explicit", {"proxy_diagnostics": False}),
+                          ("custom", {"proxy_quote_fields": _NO_OPEN_INTEREST,
+                                      "proxy_estimator": _INNER_BLOCK, "proxy_diagnostics": True})):
+        output = tmp_path/f"{name}.parquet"
+        _proxy_option_builder(**options).build_archive(meta, archive, output)
+        sidecars[name] = json.loads(Path(str(output)+".sources.json").read_text())
+    assert set(sidecars["default"]) == {"metadata_columns", "metadata_sha256", "sources"}
+    assert sidecars["explicit"] == sidecars["default"]
+    assert sidecars["custom"].pop("proxy") == {"quote_fields": _NO_OPEN_INTEREST,
+                                               "estimator": _INNER_BLOCK, "diagnostics": True}
+    assert sidecars["custom"] == sidecars["default"]
+
+
+def test_proxy_option_archive_is_byte_identical_for_any_worker_count(tmp_path):
+    archive, meta = _archive_fixture(tmp_path)
+    builder = RawChainFeatureBuilder(**_BUILDERS[0], proxy_quote_fields=_NO_OPEN_INTEREST,
+                                     proxy_estimator=_INNER_BLOCK, proxy_diagnostics=True)
+    outputs = []
+    for workers in (1, 2):
+        outputs.append(tmp_path/f"features{workers}.parquet")
+        builder.build_archive(meta, archive, outputs[-1], workers=workers)
+    assert outputs[0].read_bytes() == outputs[1].read_bytes()
+    assert (Path(str(outputs[0])+".sources.json").read_text()
+            == Path(str(outputs[1])+".sources.json").read_text())
+    frame = pd.read_parquet(outputs[1])
+    assert {"rn_proxy_reason", "rn_strikes_cut"} <= set(frame) and frame.rn_proxy_eligible.sum() > 0
+
+
+def _null_oi_chain(date="2020-01-02", symbol="SPY", empty=()):
+    """The proxy-option chain with flow inputs; ``empty`` lists (strike, type) quotes whose open interest is empty."""
+    chain = _proxy_option_chain(date).assign(symbol=symbol, volume=5., delta=.3, gamma=.01, vega=.1)
+    for strike, kind in empty:
+        chain.loc[(chain.strike == strike) & (chain.type == kind), "open_interest"] = np.nan
+    return chain
+
+
+def _null_oi_meta(keys):
+    return pd.DataFrame({"symbol": [s for s, _ in keys], "quote_date": [d for _, d in keys],
+                         "expiry": "2020-02-21", "chain_underlying_price": 100.})
+
+
+def test_null_open_interest_zero_uses_an_empty_quote_as_zero_when_the_stock_day_has_values():
+    chain, meta = _null_oi_chain(empty=[(100., "call")]), _proxy_option_meta()
+    default = _proxy_option_builder().transform(chain, meta)
+    zero = _proxy_option_builder(null_open_interest="zero").transform(chain, meta)
+    # the at-the-money call node: without the quote the 105 call is nearest, with it the 100 call
+    assert default.chain_node_02_log_moneyness.iloc[0] == pytest.approx(np.log(1.05))
+    assert default.chain_node_02_log_oi.iloc[0] == pytest.approx(np.log1p(100.))
+    assert zero.chain_node_02_log_moneyness.iloc[0] == 0.
+    assert zero.chain_node_02_log_oi.iloc[0] == 0.
+    # flows: nine quotes of volume 5 (25 put, 20 call) against ten (25 and 25)
+    assert default.chain_log_volume.iloc[0] == pytest.approx(np.log1p(45.))
+    assert default.chain_put_call_volume_imbalance.iloc[0] == pytest.approx(5/45)
+    assert zero.chain_log_volume.iloc[0] == pytest.approx(np.log1p(50.))
+    assert zero.chain_put_call_volume_imbalance.iloc[0] == 0.
+    # exposures: the decoded quote adds |greek| x 0 to the nine quotes of 100
+    assert zero.chain_log_gamma_oi.iloc[0] == pytest.approx(np.log1p(.01*900))
+    assert zero.chain_log_delta_oi.iloc[0] == pytest.approx(np.log1p(.3*900))
+
+
+def test_null_open_interest_zero_leaves_a_stock_day_with_no_open_interest_unchanged():
+    every = [(k, t) for k in (90., 95., 100., 105., 110.) for t in ("put", "call")]
+    chain = pd.concat([_null_oi_chain("2020-01-02", empty=every),
+                       _null_oi_chain("2020-01-03", empty=[(100., "call")])], ignore_index=True)
+    meta = _proxy_option_meta("2020-01-02", "2020-01-03")
+    default = _proxy_option_builder().transform(chain, meta)
+    zero = _proxy_option_builder(null_open_interest="zero").transform(chain, meta)
+    assert default.chain_node_02_mask.iloc[0] == 0 and np.isnan(default.chain_log_volume.iloc[0])
+    pd.testing.assert_frame_equal(zero.iloc[[0]], default.iloc[[0]], check_exact=True)
+    assert zero.chain_log_volume.iloc[1] != default.chain_log_volume.iloc[1]
+
+
+def test_null_open_interest_zero_counts_each_stock_on_each_date_alone():
+    every = [(k, t) for k in (90., 95., 100., 105., 110.) for t in ("put", "call")]
+    one = [(100., "call")]
+    parts = {("SPY", "2020-01-02"): every, ("QQQ", "2020-01-02"): one,
+             ("SPY", "2020-01-03"): one, ("QQQ", "2020-01-03"): every}
+    chain = pd.concat([_null_oi_chain(d, s, empty) for (s, d), empty in parts.items()])   # repeated index
+    meta = _null_oi_meta(list(parts))
+    zero = _proxy_option_builder(null_open_interest="zero")
+    together = zero.transform(chain, meta).set_index(["symbol", "quote_date"])
+    default = _proxy_option_builder().transform(chain, meta).set_index(["symbol", "quote_date"])
+    for (symbol, date), empty in parts.items():
+        alone = zero.transform(_null_oi_chain(date, symbol, empty), _null_oi_meta([(symbol, date)]))
+        alone = alone.set_index(["symbol", "quote_date"])
+        nodes = [c for c in alone if c.startswith("chain_node_") or c == "chain_log_volume"]
+        pd.testing.assert_frame_equal(together.loc[[(symbol, date)], nodes], alone[nodes], check_exact=True)
+        decoded = empty is one
+        assert bool(together.loc[(symbol, date), "chain_node_02_log_oi"] == 0.) is decoded
+        if not decoded:
+            assert together.loc[(symbol, date)].equals(default.loc[(symbol, date)])
+
+
+def test_null_open_interest_zero_feeds_the_decoded_value_to_the_lagged_columns():
+    chain = pd.concat([_null_oi_chain("2020-01-02", empty=[(100., "call")]),
+                       _null_oi_chain("2020-01-03", empty=[(100., "call"), (90., "put")]),
+                       _null_oi_chain("2020-01-06")], ignore_index=True)
+    chain.loc[(chain.date == "2020-01-03") & (chain.strike == 110.), "open_interest"] = 300.
+    meta = _proxy_option_meta("2020-01-02", "2020-01-03", "2020-01-06")
+    zero = _proxy_option_builder(null_open_interest="zero").transform(chain, meta)
+    # snapshots: 9 x 100 + 0 on the first day; 6 x 100 + 2 x 300 + 0 + 0 on the second
+    assert np.isnan(zero.chain_log_lag_open_interest.iloc[0])
+    assert zero.chain_log_lag_open_interest.iloc[1] == pytest.approx(np.log1p(900.))
+    assert zero.chain_log_lag_open_interest.iloc[2] == pytest.approx(np.log1p(1200.))
+    assert zero.chain_log_lag_oi_change.iloc[2] == pytest.approx(np.log1p(1200.)-np.log1p(900.))
+
+
+def test_null_open_interest_zero_reaches_the_curve_only_through_a_mask_that_lists_open_interest():
+    chain, meta = _null_oi_chain(empty=[(90., "put"), (90., "call")]), _proxy_option_meta()
+    curve = lambda frame: frame.filter(regex="^rn_")  # noqa: E731
+    default = _proxy_option_builder().transform(chain, meta)
+    zero = _proxy_option_builder(null_open_interest="zero").transform(chain, meta)
+    clean = _proxy_option_builder().transform(_null_oi_chain(), meta)
+    assert default.rn_proxy_eligible.iloc[0] == 0 and zero.rn_proxy_eligible.iloc[0] == 1
+    pd.testing.assert_frame_equal(curve(zero), curve(clean), check_exact=True)
+    relaxed = dict(proxy_quote_fields=_NO_OPEN_INTEREST, proxy_diagnostics=True)
+    without = _proxy_option_builder(**relaxed).transform(chain, meta)
+    without_zero = _proxy_option_builder(**relaxed, null_open_interest="zero").transform(chain, meta)
+    pd.testing.assert_frame_equal(curve(without_zero), curve(without), check_exact=True)
+
+
+def test_null_open_interest_default_is_byte_identical_and_zero_changes_the_identity(tmp_path):
+    archive, meta = _proxy_option_archive(tmp_path)
+    archive_file = archive/"spy"/"options_2020.parquet"
+    rows = pd.read_parquet(archive_file)
+    rows = pd.concat([rows, rows.assign(strike=105., open_interest=np.nan)], ignore_index=True)
+    rows.to_parquet(archive_file, index=False)
+    outputs, identities = {}, {}
+    for name, options in (("absent", {}), ("missing", {"null_open_interest": "missing"}),
+                          ("zero", {"null_open_interest": "zero"})):
+        outputs[name] = tmp_path/f"{name}.parquet"
+        _proxy_option_builder(**options).build_archive(meta, archive, outputs[name])
+        identities[name], = [p.name for p in Path(str(outputs[name])+".parts").iterdir()]
+    sidecar = {name: json.loads(Path(str(path)+".sources.json").read_text())
+               for name, path in outputs.items()}
+    assert outputs["missing"].read_bytes() == outputs["absent"].read_bytes()
+    assert (Path(str(outputs["missing"])+".sources.json").read_bytes()
+            == Path(str(outputs["absent"])+".sources.json").read_bytes())
+    assert identities["missing"] == identities["absent"] != identities["zero"]
+    assert "proxy" not in sidecar["absent"]
+    assert sidecar["zero"].pop("proxy") == {**RawChainFeatureBuilder._default_proxy_options(),
+                                            "null_open_interest": "zero"}
+    assert sidecar["zero"] == sidecar["absent"]
+    assert _proxy_option_builder(null_open_interest="missing").null_open_interest == "missing"
+    assert _proxy_option_builder().null_open_interest == RawChainFeatureBuilder.NULL_OPEN_INTEREST
+
+
+@pytest.mark.parametrize("bad", ["Zero", "", "none", None, 0, False, ["zero"], {"zero"}])
+def test_null_open_interest_refuses_any_other_value_naming_the_argument(bad):
+    with pytest.raises(ValueError, match="null_open_interest"):
+        _proxy_option_builder(null_open_interest=bad)
+
+
 def test_risk_neutral_config_pins_architectures_and_excludes_actual_dte():
     path = Path(__file__).parents[1]/'configs'/'run-predictive-cdf-risk-neutral.json'
     config = json.loads(path.read_text())
@@ -3022,3 +3418,338 @@ def test_panel_one_hots_follow_the_configured_order_and_a_name_without_rows_is_a
         assert (out[f"is_{s}"] == (out.symbol == s).astype(int)).all(), s
     assert int(out["is_QQQ"].sum()) == 0
     assert out.columns.get_loc("is_QQQ") < out.columns.get_loc("market_vix9d")
+
+
+def _min_dte_problems(**over):
+    return cdf_study.panel_int_problems({"max_dte": 45, **over})
+
+
+def test_min_dte_floor_keeps_the_default_rows_with_every_column_unchanged(tmp_path, monkeypatch):
+    cfg = _fe_fixture(tmp_path, monkeypatch, "a")
+    default = ExactExpiryCDFPanel(cfg).read()
+    assert sorted(default.calendar_dte.unique())[0] < 8 < sorted(default.calendar_dte.unique())[-1]
+    assert default.term_slope_prev.notna().any()
+    for floor in (8, 13, 14):
+        floored = ExactExpiryCDFPanel({**cfg, "min_dte": floor}).read()
+        want = default[default.calendar_dte >= floor].reset_index(drop=True)
+        assert 0 < len(want) < len(default)
+        assert floored.calendar_dte.min() >= floor
+        pd.testing.assert_frame_equal(floored, want, check_exact=True)   # term slopes included
+    kept = default[default.calendar_dte >= 8]
+    assert kept.term_slope_prev.notna().any()      # the slope to the expiry the floor removes survives
+    assert len(ExactExpiryCDFPanel({**cfg, "min_dte": 1}).read()) == len(default)
+
+
+def test_min_dte_counts_the_rows_it_leaves_out_by_symbol_and_only_when_declared(tmp_path, monkeypatch):
+    cfg = _fe_fixture(tmp_path, monkeypatch, "a")
+    plain = ExactExpiryCDFPanel(cfg)
+    default = plain.read()
+    assert all("below_min_dte" not in counts for counts in plain.refused.values())
+    floored = ExactExpiryCDFPanel({**cfg, "min_dte": 8})
+    out = floored.read()
+    assert floored.refused["QQQ"]["below_min_dte"] == len(default) - len(out) > 0
+    assert floored.provenance()["refused"]["QQQ"]["below_min_dte"] == len(default) - len(out)
+
+
+def test_min_dte_attributes_the_dropped_rows_to_their_own_symbol(tmp_path, monkeypatch):
+    panel = ExactExpiryCDFPanel({**_fe_fixture(tmp_path, monkeypatch, "a"), "min_dte": 8})
+    panel.refused = {"AAA": {}, "BBB": {}, "CCC": {}}          # CCC is configured and has no row
+    frame = pd.DataFrame({"symbol": ["AAA", "AAA", "AAA", "BBB", "BBB"], "calendar_dte": [7, 8, 3, 7, 9]})
+    kept = panel._above_floor(frame)
+    assert kept.symbol.tolist() == ["AAA", "BBB"] and kept.calendar_dte.tolist() == [8, 9]
+    assert kept.index.tolist() == [0, 1]
+    assert {s: c["below_min_dte"] for s, c in panel.refused.items()} == {"AAA": 2, "BBB": 1, "CCC": 0}
+
+
+def test_min_dte_enters_the_cache_identity_only_when_declared(tmp_path, monkeypatch):
+    cfg = _fe_fixture(tmp_path, monkeypatch, "a")
+    monkeypatch.setattr("dskit.onboarding.OnboardingRoot",
+                        lambda root: type("R", (), {"content_token": lambda self: "token"})())
+
+    def identity(config):
+        return ExactExpiryCDFPanel(config).cache_identity({"python": "x"})
+
+    base, eight = identity(cfg), identity({**cfg, "min_dte": 8})
+    assert "min_dte" not in base["config"] and eight["config"]["min_dte"] == 8
+    assert base != eight and identity({**cfg, "min_dte": 8}) == eight
+    assert identity({**cfg, "min_dte": 9}) != eight
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, False, "8", 8.5, None, [8], 46])
+def test_min_dte_refuses_a_value_that_is_not_an_int_from_1_to_max_dte(bad):
+    assert any("min_dte" in p for p in _min_dte_problems(min_dte=bad)), bad
+    with pytest.raises(ValueError, match="min_dte"):
+        ExactExpiryCDFPanel({"max_dte": 45, "min_dte": bad})
+
+
+def test_min_dte_accepts_one_through_max_dte_and_may_equal_exact_dte():
+    for good in (1, 8, 45):
+        assert _min_dte_problems(min_dte=good) == [], good
+    assert _min_dte_problems(min_dte=7, exact_dte=7) == []
+    assert _min_dte_problems() == _min_dte_problems(exact_dte=7) == []
+
+
+def test_min_dte_above_exact_dte_is_refused_and_every_problem_is_reported():
+    problems = _min_dte_problems(min_dte=8, exact_dte=7)
+    assert len(problems) == 1 and "min_dte" in problems[0] and "exact_dte" in problems[0]
+    both = _min_dte_problems(min_dte=50, exact_dte=7, as_of_acquisition_ms=-1)
+    assert len(both) == 3, both                       # above max_dte, above exact_dte, the vintage
+    with pytest.raises(ValueError, match="exact_dte"):
+        ExactExpiryCDFPanel({"max_dte": 45, "min_dte": 8, "exact_dte": 7})
+
+
+def test_min_dte_orderings_are_judged_whenever_both_sides_are_numbers():
+    # A fractional bound still orders; that it is not an int is its own validator's problem.
+    fractional = cdf_study.panel_int_problems({"max_dte": 45.5, "min_dte": 46})
+    assert sum("at most max_dte" in p for p in fractional) == 1
+    assert sum("must not be below" in p for p in _min_dte_problems(min_dte=8, exact_dte=7.5)) == 1
+    for unordered in (float("nan"), "45", None, True):
+        problems = cdf_study.panel_int_problems({"max_dte": unordered, "min_dte": 8})
+        assert not any("at most max_dte" in p for p in problems), unordered
+
+
+#: The proxy-moment columns ``add_surface_dynamics`` computes from the curve's quantiles.
+_CURVE_MOMENTS = ["rn_mean", "rn_variance", "rn_skewness", "rn_kurtosis", "rn_left_tail_integral",
+                  "rn_right_tail_integral"]
+_CURVE_DERIVED = ["rn_median", "rn_iqr", "rn_left_width", "rn_right_width"]
+_CURVE_QNAMES = [RawChainFeatureBuilder._qname(p) for p in FE_PROBS]
+
+
+def _curve_fixture(tmp_path, monkeypatch):
+    """The engineered fixture with per-row curves, builder-style summaries and one rejected key (row 0)."""
+    cfg = _fe_fixture(tmp_path, monkeypatch, "a")
+    path = Path(cfg["chain_features"])
+    chain = pd.read_parquet(path)
+    n = len(chain)
+    spread = 1+(np.arange(n) % 5)/4
+    shift = np.linspace(-.04, .04, n)+.001
+    for name, q in zip(_CURVE_QNAMES, np.linspace(-.05, .05, len(FE_PROBS))):
+        chain[name] = q*spread+shift
+    chain["rn_forward_ratio"], chain["rn_projection_distance"] = 1.001, .002
+    chain["rn_interior_mass"] = np.linspace(.3, .99, n)
+    chain["rn_proxy_reason"], chain["rn_strikes_cut"] = RawChainFeatureBuilder.ELIGIBLE, 0.
+    rejected = chain.index[0]
+    chain.loc[rejected, _CURVE_QNAMES+list(RawChainFeatureBuilder.CURVE_SUMMARIES)] = np.nan
+    chain.loc[rejected, "rn_proxy_eligible"] = 0
+    chain.loc[rejected, "rn_proxy_reason"] = "insufficient_strikes"
+    chain.to_parquet(path)
+    return cfg, tuple(chain.loc[rejected, FE_IDENTITY])
+
+
+def _curve_read(cfg, limits=None):
+    panel = ExactExpiryCDFPanel(cfg if limits is None else {**cfg, "curve_limits": limits})
+    return panel, panel.read()
+
+
+def _curve_statistic(frame, name):
+    """The per-row value a limit compares, computed as the panel must, from the scaled quantiles."""
+    if name == "min_interior_mass":
+        return frame.rn_interior_mass
+    if name == "min_central_width":
+        return frame[_CURVE_QNAMES[-1]]-frame[_CURVE_QNAMES[0]]
+    return frame[_CURVE_QNAMES[len(_CURVE_QNAMES)//2]].abs()
+
+
+def test_curve_limits_absent_is_the_default_panel_and_counts_nothing(tmp_path, monkeypatch):
+    cfg, _ = _curve_fixture(tmp_path, monkeypatch)
+    plain, default = _curve_read(cfg)
+    assert all("curve_limits" not in counts for counts in plain.refused.values())
+    loose, out = _curve_read(cfg, {"min_interior_mass": 1e-9, "min_central_width": 1e-9,
+                                   "max_abs_median": 1e9})
+    pd.testing.assert_frame_equal(out, default, check_exact=True)
+    assert loose.refused["QQQ"]["curve_limits"] == 0
+
+
+@pytest.mark.parametrize("name", ["min_interior_mass", "min_central_width", "max_abs_median"])
+def test_curve_limits_each_limit_is_strict_at_its_boundary(tmp_path, monkeypatch, name):
+    cfg, _ = _curve_fixture(tmp_path, monkeypatch)
+    _, default = _curve_read(cfg)
+    statistic = _curve_statistic(default, name)
+    has_curve = default.rn_proxy_eligible == 1
+    values = statistic[has_curve]
+    row = values.index[np.argsort(values.to_numpy())[len(values)//2]]
+    at = float(statistic[row])
+    lower = name.startswith("min_")
+    beyond = np.nextafter(at, np.inf if lower else -np.inf)
+    for threshold, row_fails in ((at, False), (beyond, True)):
+        panel, out = _curve_read(cfg, {name: threshold})
+        fails = has_curve & ((statistic < threshold) if lower else (statistic > threshold))
+        assert bool(fails[row]) is row_fails and 0 < fails.sum() < has_curve.sum()
+        assert out.rn_proxy_eligible.tolist() == np.where(fails, 0, default.rn_proxy_eligible).tolist()
+        assert out.loc[fails, _CURVE_QNAMES].isna().all().all()
+        pd.testing.assert_frame_equal(out[~fails], default[~fails], check_exact=True)
+        assert panel.refused["QQQ"]["curve_limits"] == int(fails.sum())
+
+
+def test_curve_limits_a_failing_row_looks_like_a_rejected_curve_and_keeps_its_other_columns(
+        tmp_path, monkeypatch):
+    cfg, rejected_key = _curve_fixture(tmp_path, monkeypatch)
+    _, default = _curve_read(cfg)
+    width = _curve_statistic(default, "min_central_width")
+    threshold = float(width[default.rn_proxy_eligible == 1].median())
+    panel, out = _curve_read(cfg, {"min_central_width": threshold})
+    fails = (default.rn_proxy_eligible == 1) & (width < threshold)
+    assert fails.any()
+    pd.testing.assert_frame_equal(out[FE_IDENTITY], default[FE_IDENTITY])
+    rejected = (default[FE_IDENTITY].apply(tuple, axis=1) == rejected_key).to_numpy()
+    assert rejected.sum() == 1 and default.rn_proxy_eligible[rejected].item() == 0
+    curve = _CURVE_QNAMES+list(RawChainFeatureBuilder.CURVE_SUMMARIES)+["rn_proxy_eligible"]
+    reference = out.loc[rejected, curve].reset_index(drop=True)
+    for index in out.index[fails]:
+        pd.testing.assert_frame_equal(out.loc[[index], curve].reset_index(drop=True), reference)
+        assert out.loc[index, "rn_proxy_reason"] == RawChainFeatureBuilder.CURVE_LIMITS == "curve_limits"
+    assert out.rn_proxy_eligible.dtype == default.rn_proxy_eligible.dtype
+    assert out.loc[rejected, "rn_proxy_reason"].item() == "insufficient_strikes"   # untouched, not counted
+    pd.testing.assert_frame_equal(out[rejected], default[rejected], check_exact=True)
+    assert panel.refused["QQQ"]["curve_limits"] == int(fails.sum())
+    assert panel.provenance()["refused"]["QQQ"]["curve_limits"] == int(fails.sum())
+    assert out.loc[fails, _CURVE_DERIVED+_CURVE_MOMENTS].isna().all().all()
+    assert default.loc[fails, _CURVE_DERIVED+_CURVE_MOMENTS].notna().all().all()
+    other = [c for c in default if c not in set(curve+_CURVE_DERIVED+_CURVE_MOMENTS+["rn_proxy_reason"])]
+    pd.testing.assert_frame_equal(out[other], default[other], check_exact=True)
+
+
+def test_curve_limits_the_builder_rejection_clears_exactly_the_curve_columns_the_panel_clears():
+    good, broken = _proxy_option_chain("2020-01-02"), _proxy_option_chain("2020-01-03").assign(mark=np.nan)
+    out = _proxy_option_builder(proxy_diagnostics=True).transform(
+        pd.concat([good, broken]), _proxy_option_meta("2020-01-02", "2020-01-03"))
+    quantiles = [RawChainFeatureBuilder._qname(p) for p in _PROXY_CONTRACT["proxy_probabilities"]]
+    numeric = [c for c in out if c.startswith("rn_") and c not in ("rn_proxy_eligible", "rn_proxy_reason")]
+    assert sorted(numeric) == sorted(quantiles+list(RawChainFeatureBuilder.CURVE_SUMMARIES))
+    assert out.loc[1, numeric].isna().all() and out.loc[0, numeric].notna().all()
+    assert out.rn_proxy_eligible.tolist() == [1, 0]
+
+
+def test_curve_limits_a_missing_value_never_triggers_a_limit(tmp_path, monkeypatch):
+    cfg, _ = _curve_fixture(tmp_path, monkeypatch)
+    path = Path(cfg["chain_features"])
+    chain = pd.read_parquet(path)
+    chain.loc[chain.index[1], "rn_interior_mass"] = np.nan          # a curve without a mass
+    chain.to_parquet(path)
+    _, default = _curve_read(cfg)
+    panel, out = _curve_read(cfg, {"min_interior_mass": 1.})
+    lacking = default.rn_interior_mass.isna() & (default.rn_proxy_eligible == 1)
+    assert lacking.sum() == 1 and out.loc[lacking, "rn_proxy_eligible"].item() == 1
+    assert panel.refused["QQQ"]["curve_limits"] == int((default.rn_proxy_eligible == 1).sum()) - 1
+
+
+def test_curve_limits_a_mass_limit_needs_the_interior_mass_column(tmp_path, monkeypatch):
+    cfg = _fe_fixture(tmp_path, monkeypatch, "a")              # its chain features carry no mass
+    with pytest.raises(ValueError, match="rn_interior_mass"):
+        ExactExpiryCDFPanel({**cfg, "curve_limits": {"min_interior_mass": .5}}).read()
+    _, default = _curve_read(cfg)
+    panel, out = _curve_read(cfg, {"max_abs_median": 1.})       # the fixture's medians are 0
+    pd.testing.assert_frame_equal(out, default, check_exact=True)
+
+
+def test_curve_limits_enter_the_cache_identity_only_when_declared(tmp_path, monkeypatch):
+    cfg = _fe_fixture(tmp_path, monkeypatch, "a")
+    monkeypatch.setattr("dskit.onboarding.OnboardingRoot",
+                        lambda root: type("R", (), {"content_token": lambda self: "token"})())
+
+    def identity(config):
+        return ExactExpiryCDFPanel(config).cache_identity({"python": "x"})
+
+    limits = {"min_interior_mass": .5, "min_central_width": .5, "max_abs_median": 1}
+    base, limited = identity(cfg), identity({**cfg, "curve_limits": limits})
+    assert "curve_limits" not in base["config"] and limited["config"]["curve_limits"] == limits
+    assert base != limited and identity({**cfg, "curve_limits": dict(limits)}) == limited
+    assert identity({**cfg, "curve_limits": {**limits, "max_abs_median": 2}}) != limited
+
+
+_CURVE_PANEL = {"max_dte": 45, "raw_chain": {"proxy_probabilities": FE_PROBS}}
+
+
+@pytest.mark.parametrize("bad", [
+    None, {}, [], "min_interior_mass", 0.5, {"bogus": 1}, {"min_interior_mass": .5, "bogus": 1},
+    {"min_interior_mass": 0}, {"min_interior_mass": -.1}, {"min_interior_mass": 1.01},
+    {"min_interior_mass": True}, {"min_interior_mass": "0.5"}, {"min_interior_mass": float("nan")},
+    {"min_central_width": 0}, {"min_central_width": -1}, {"min_central_width": False},
+    {"min_central_width": [1]}, {"min_central_width": float("inf")},
+    {"max_abs_median": 0}, {"max_abs_median": -2}, {"max_abs_median": True},
+    {"max_abs_median": None}])
+def test_curve_limits_refuse_a_malformed_declaration(bad):
+    with pytest.raises(ValueError, match="curve_limits"):
+        ExactExpiryCDFPanel({**_CURVE_PANEL, "curve_limits": bad})
+
+
+def test_curve_limits_accept_any_nonempty_subset_and_need_the_proxy_probabilities():
+    for good in ({"min_interior_mass": 1}, {"min_interior_mass": .5}, {"min_central_width": .5},
+                 {"max_abs_median": 1}, {"min_interior_mass": .5, "min_central_width": 2,
+                                         "max_abs_median": 1.5}):
+        ExactExpiryCDFPanel({**_CURVE_PANEL, "curve_limits": good})
+    for config in ({"max_dte": 45}, {"max_dte": 45, "raw_chain": {}},
+                   {"max_dte": 45, "raw_chain": {"proxy_probabilities": []}}):
+        with pytest.raises(ValueError, match="proxy_probabilities"):
+            ExactExpiryCDFPanel({**config, "curve_limits": {"min_central_width": .5}})
+
+
+# -- curve_limits are defined at quantile LEVELS (ADR-0330 Amendment 2, Decision 5), not at grid positions ----
+
+
+CURVE_LIMITS_ALL = {"min_central_width": .5, "max_abs_median": 1.}
+
+
+@pytest.mark.parametrize("grid, limit, missing", [
+    ([.01, .1, .5, .9], "min_central_width", .99),
+    ([.05, .1, .5, .9, .99], "min_central_width", .01),
+    ([.01, .1, .4, .9, .99], "max_abs_median", .5)])
+def test_curve_limits_refuse_a_grid_that_lacks_the_level_a_limit_is_defined_at(grid, limit, missing):
+    config = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": {limit: 1.}}
+    problems = cdf_study.panel_curve_limit_problems(config)
+    assert len(problems) == 1 and limit in problems[0] and str(missing) in problems[0]
+    with pytest.raises(ValueError, match=f"curve_limits.{limit}.*{missing}"):
+        ExactExpiryCDFPanel(config)
+
+
+def test_curve_limits_need_only_the_levels_of_the_limits_declared():
+    grid = [.1, .2, .3]                                      # none of 0.01, 0.5 and 0.99
+    only_mass = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": {"min_interior_mass": .5}}
+    assert cdf_study.panel_curve_limit_problems(only_mass) == []
+    ExactExpiryCDFPanel(only_mass)
+    both = {**only_mass, "raw_chain": {"proxy_probabilities": [.01, .2, .99]},
+            "curve_limits": {"min_central_width": .5}}
+    assert cdf_study.panel_curve_limit_problems(both) == []   # a width limit needs no median level
+    assert len(cdf_study.panel_curve_limit_problems(
+        {**both, "curve_limits": {"min_central_width": .5, "max_abs_median": 1.}})) == 1
+    assert cdf_study.panel_curve_limit_problems({**both, "raw_chain": {"proxy_probabilities": [.01, .5, .99]},
+                                                 "curve_limits": CURVE_LIMITS_ALL}) == []
+
+
+
+def _levelled_rows(grid, cells, count=3):
+    """A frame of ``count`` rows with one column per level of ``grid`` (all 0), ``cells`` overriding some.
+
+    ``cells`` maps (row, level) to a value. Returns the frame and the grid's quantile column names.
+    """
+    qnames = [RawChainFeatureBuilder._qname(level) for level in grid]
+    rows = pd.DataFrame({name: np.zeros(count) for name in qnames})
+    for (row, level), value in cells.items():
+        rows.loc[row, RawChainFeatureBuilder._qname(level)] = value
+    return rows, qnames
+
+
+def test_curve_limits_measure_the_width_and_the_median_at_their_levels_not_at_grid_positions():
+    grid = [.005, .01, .25, .5, .75, .9, .99, .995]            # even length: the middle position is 0.75
+    cells = {
+        (0, .01): -1., (0, .99): 1., (0, .5): .2, (0, .005): -.1, (0, .995): .1, (0, .75): 5.,   # passes by level
+        (1, .01): -.1, (1, .99): .1, (1, .005): -3., (1, .995): 3.,                              # width 0.2 by level
+        (2, .01): -1., (2, .99): 1., (2, .5): 1.5, (2, .75): 0.}                                 # |median| 1.5 by level
+    rows, qnames = _levelled_rows(grid, cells)
+    config = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": CURVE_LIMITS_ALL}
+    refused = {}
+    out = ExactExpiryCDFPanel(config)._within_curve_limits(rows, qnames, refused)
+    assert out[qnames].isna().all(axis=1).tolist() == [False, True, True]
+    assert refused["curve_limits"] == 2
+    for limits in ({"min_central_width": .5}, {"max_abs_median": 1.}):           # each limit alone
+        alone, counts = ExactExpiryCDFPanel({**config, "curve_limits": limits}), {}
+        flagged = alone._within_curve_limits(rows, qnames, counts)[qnames].isna().all(axis=1).tolist()
+        assert flagged == ([False, True, False] if "min_central_width" in limits else [False, False, True])
+
+
+def test_curve_limits_find_the_median_by_level_on_an_even_grid_that_holds_the_three_levels():
+    grid = [.01, .25, .5, .75, .9, .99]                         # the middle position, 3, is 0.75
+    rows, qnames = _levelled_rows(grid, {(0, .5): 2., (0, .75): 0., (1, .5): 0., (1, .75): 2.})
+    config = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": {"max_abs_median": 1.}}
+    out = ExactExpiryCDFPanel(config)._within_curve_limits(rows, qnames, {})
+    assert out[qnames].isna().all(axis=1).tolist() == [True, False, False]

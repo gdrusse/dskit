@@ -15,6 +15,7 @@ from dskit.pipeline.document import date_problem
 from dskit.pipeline.base import value_hash
 from dskit.pipeline.kinds_split import label_reaches
 from dskit.pipeline.node import JsonArtifact, Node, check_int_param, reject_unknown_params
+from dskit.pipeline.records import number_ok
 from dskit.pipeline.stats import CalendarBlockBootstrap, EdgePaddedCalendarBlockBootstrap
 from dskit.pipeline.libs.predictive_cdf import (
     ChronologicalCDFStudy, CDFHyperparameterStudy, CDFThresholdAudit,
@@ -31,7 +32,7 @@ __all__ = ["BLOCK_GEOMETRIES", "CorporateActionRule", "DEFAULT_BLOCK_GEOMETRY",
            "ExactExpiryCDFPanel", "FROZEN_PANEL_CONVENTIONS",
            "OPTION_SOURCE_KEYS", "PANEL_CACHE_DIR", "PANEL_VINTAGE", "PRICE_FIELDS",
            "PriceCalendarCDFPanel", "READERS",
-           "panel_class", "panel_convention_problems", "panel_int_problems",
+           "panel_class", "panel_convention_problems", "panel_curve_limit_problems", "panel_int_problems",
            "panel_reader_problems",
            "RawChainFeatureBuilder", "CondorCDFDiagnostic",
            "EligibleCondorChain", "DecisionRegionContextBuilder", "CondorDecisionAudit",
@@ -2277,12 +2278,89 @@ def _build_part(builder, path, cached, requested):
 
 
 class RawChainFeatureBuilder:
-    """Prepare order-invariant contract tensors and option-implied proxy quantiles."""
+    """Prepare order-invariant contract tensors and option-implied proxy quantiles.
+
+    Parameters
+    ----------
+    nodes : int
+        Moneyness nodes per tensor, at least 3.
+    moneyness_bounds : sequence of float
+        Lower (negative) and upper (positive) log-moneyness of the node centers.
+    max_node_gap : float
+        Farthest a contract may sit from a node center, in log moneyness.
+    proxy_probabilities : sequence of float
+        Strictly increasing quantile levels inside (0, 1) of the option-implied proxy.
+    min_wing_nodes : int
+        Strikes required on each side of the forward.
+    max_inner_gap, max_outer_gap : float
+        Gap limits in log strike for the proxy (see ``OptionPriceCDF``).
+    proxy_quote_fields : list or tuple of str, default ``QUOTE_FIELDS``
+        The ancillary fields a quote must carry, finite and in range, to enter the
+        proxy curve (ADR-0330). Distinct members of ``QUOTE_FIELDS``, stored in that
+        order. Price validity is never optional, and the node tensors and flow
+        aggregates always use every field.
+    proxy_estimator : str, default ``PROXY_ESTIMATOR``
+        A ``module:Class`` reference to the class that builds the proxy curve; it
+        must be ``OptionPriceCDF`` or a subclass (ADR-0330).
+    proxy_diagnostics : bool, default False
+        Write ``rn_proxy_reason`` and ``rn_strikes_cut`` right after the quantile
+        columns (ADR-0330). The reason is ``eligible``; else the estimator's first
+        rejection reason; else, for a key the estimator never saw, ``no_chain_rows``
+        (no quote of that key), ``inactive_spot`` (quotes but no positive finite
+        spot) or ``no_usable_rows`` (quotes and a spot, none passing the proxy mask).
+        The cut is the strikes an eligible curve left out, ``0.0`` when the estimator
+        reports none, and NaN for a key without an eligible curve.
+    null_open_interest : {"missing", "zero"}, default ``NULL_OPEN_INTEREST``
+        How an empty (null or NaN) open interest is read (ADR-0330 amendment 2, decision 1).
+        ``"missing"`` keeps it empty. ``"zero"`` reads it as 0 unless every quote of that
+        symbol on that quote date has an empty open interest (a vendor outage, not "no
+        positions"), counted over all the chain rows :meth:`transform` is handed. The decode
+        runs before every quote mask, so the nodes, flows, exposures and lagged open interest
+        see it, and the curve too when ``proxy_quote_fields`` lists ``open_interest``.
+
+    Examples
+    --------
+    Build a curve that does not require open interest and cuts at wide gaps::
+
+        builder = RawChainFeatureBuilder(
+            nodes=9, moneyness_bounds=[-.3, .3], max_node_gap=.04,
+            proxy_probabilities=[.1, .5, .9], min_wing_nodes=3,
+            max_inner_gap=.08, max_outer_gap=.12,
+            proxy_quote_fields=["bid_size", "ask_size", "implied_volatility"],
+            proxy_estimator="dskit.pipeline.libs.predictive_cdf:InnerBlockOptionPriceCDF",
+            proxy_diagnostics=True)
+        features = builder.transform(chain, meta)
+    """
 
     NODE_FIELDS = ("log_moneyness", "iv", "log_rel_spread", "log_oi", "log_depth")
+    #: Price fields every usable quote carries, finite; never optional.
+    PRICE_FIELDS = ("strike", "mark", "bid", "ask")
+    #: Ancillary field -> (pandas comparison, bound) of its range rule: the one table.
+    _FIELD_RULES = {"bid_size": ("ge", 0), "ask_size": ("ge", 0),
+                    "open_interest": ("ge", 0), "implied_volatility": ("gt", 0)}
+    #: The ancillary quote fields: the vocabulary of ``proxy_quote_fields`` and its default.
+    QUOTE_FIELDS = tuple(_FIELD_RULES)
+    #: The default ``proxy_estimator``.
+    PROXY_ESTIMATOR = "dskit.pipeline.libs.predictive_cdf:OptionPriceCDF"
+    #: The default ``proxy_diagnostics``.
+    PROXY_DIAGNOSTICS = False
+    #: ``rn_proxy_reason`` of a key with a curve, and of the three kinds of key the estimator never sees.
+    ELIGIBLE, NO_CHAIN_ROWS, INACTIVE_SPOT, NO_USABLE_ROWS = (
+        "eligible", "no_chain_rows", "inactive_spot", "no_usable_rows")
+    #: ``rn_proxy_reason`` of a curve the panel's ``curve_limits`` removed (ADR-0330 amendment 2).
+    CURVE_LIMITS = "curve_limits"
+    #: The proxy columns besides the quantiles that a key without a curve leaves NaN
+    #: (``rn_strikes_cut`` only with ``proxy_diagnostics``).
+    CURVE_SUMMARIES = ("rn_forward_ratio", "rn_projection_distance", "rn_interior_mass",
+                       "rn_strikes_cut")
+    #: The ``null_open_interest`` choices; the first is the default.
+    NULL_OPEN_INTEREST_CHOICES = ("missing", "zero")
+    NULL_OPEN_INTEREST = NULL_OPEN_INTEREST_CHOICES[0]
 
     def __init__(self, nodes, moneyness_bounds, max_node_gap, proxy_probabilities,
-                 min_wing_nodes, max_inner_gap, max_outer_gap):
+                 min_wing_nodes, max_inner_gap, max_outer_gap,
+                 proxy_quote_fields=QUOTE_FIELDS, proxy_estimator=PROXY_ESTIMATOR,
+                 proxy_diagnostics=PROXY_DIAGNOSTICS, null_open_interest=NULL_OPEN_INTEREST):
         import math
         if (type(nodes) is not int or nodes < 3 or len(moneyness_bounds) != 2
                 or moneyness_bounds[0] >= 0 or moneyness_bounds[1] <= 0
@@ -2300,24 +2378,118 @@ class RawChainFeatureBuilder:
         self.proxy_probabilities = tuple(proxy_probabilities)
         self.min_wing_nodes = min_wing_nodes
         self.max_inner_gap, self.max_outer_gap = max_inner_gap, max_outer_gap
+        self.proxy_quote_fields = self._checked_fields(proxy_quote_fields)
+        self.proxy_estimator = proxy_estimator
+        self._proxy_class = self._resolved_estimator(proxy_estimator)
+        try:
+            self._estimator()
+        except Exception as error:
+            raise ValueError(f"proxy_estimator {proxy_estimator!r} cannot be built from this "
+                             f"builder's parameters: {error}") from error
+        if type(proxy_diagnostics) is not bool:
+            raise ValueError("proxy_diagnostics must be a bool")
+        self.proxy_diagnostics = proxy_diagnostics
+        if (not isinstance(null_open_interest, str)
+                or null_open_interest not in self.NULL_OPEN_INTEREST_CHOICES):
+            raise ValueError(f"null_open_interest must be one of "
+                             f"{list(self.NULL_OPEN_INTEREST_CHOICES)}, got {null_open_interest!r}")
+        self.null_open_interest = null_open_interest
+
+    @classmethod
+    def _checked_fields(cls, fields):
+        """Return ``fields`` as a tuple in ``QUOTE_FIELDS`` order, or refuse naming ``proxy_quote_fields``."""
+        if not isinstance(fields, (list, tuple)) or not fields:
+            raise ValueError("proxy_quote_fields must be a non-empty list or tuple of names")
+        if any(not isinstance(name, str) for name in fields):
+            raise ValueError("proxy_quote_fields members must be strings")
+        if len(set(fields)) != len(fields):
+            raise ValueError(f"proxy_quote_fields has a duplicate name: {list(fields)}")
+        unknown = [name for name in fields if name not in cls.QUOTE_FIELDS]
+        if unknown:
+            raise ValueError(f"proxy_quote_fields {unknown} are not among {list(cls.QUOTE_FIELDS)}")
+        return tuple(name for name in cls.QUOTE_FIELDS if name in fields)
+
+    @staticmethod
+    def _resolved_estimator(reference):
+        """Return the ``OptionPriceCDF`` class ``reference`` names, or refuse naming ``proxy_estimator``."""
+        from dskit.pipeline.base import import_ref, is_class_ref
+        from dskit.pipeline.libs.predictive_cdf import OptionPriceCDF
+        if not is_class_ref(reference):
+            raise ValueError(f"proxy_estimator must be a 'module:Class' reference, got {reference!r}")
+        try:
+            resolved = import_ref(reference)
+        except Exception as error:      # a module may raise anything while it is imported
+            raise ValueError(f"proxy_estimator {reference!r} cannot be imported: {error}") from error
+        if not (isinstance(resolved, type) and issubclass(resolved, OptionPriceCDF)):
+            raise ValueError(f"proxy_estimator {reference!r} must name OptionPriceCDF or a subclass")
+        return resolved
+
+    def _estimator(self):
+        """Return a new proxy estimator built from this builder's parameters (the one construction call)."""
+        return self._proxy_class(self.proxy_probabilities, 1, self.min_wing_nodes,
+                                 self.max_inner_gap, self.max_outer_gap)
+
+    def _proxy_options(self):
+        """Return the proxy options as the JSON-ready mapping the sidecar records.
+
+        ``null_open_interest`` is a member only when it is not its default, so a build
+        without it records and hashes what it did before the option existed.
+        """
+        options = {"quote_fields": list(self.proxy_quote_fields),
+                   "estimator": self.proxy_estimator, "diagnostics": self.proxy_diagnostics}
+        if self.null_open_interest != self.NULL_OPEN_INTEREST:
+            options["null_open_interest"] = self.null_open_interest
+        return options
+
+    @classmethod
+    def _default_proxy_options(cls):
+        """Return what ``_proxy_options`` is for a builder made with no proxy option."""
+        return {"quote_fields": list(cls.QUOTE_FIELDS), "estimator": cls.PROXY_ESTIMATOR,
+                "diagnostics": cls.PROXY_DIAGNOSTICS}
+
+    def _estimator_files(self):
+        """Return the source files of the modules that define the proxy estimator and its base classes.
+
+        One path per module, in method-resolution order. A subclass defined elsewhere inherits
+        most of its behaviour, so its bases' files are bound too, not only its own.
+        """
+        import sys
+        files = []
+        for klass in self._proxy_class.__mro__:
+            path = getattr(sys.modules.get(klass.__module__), "__file__", None)
+            if path and path not in files:
+                files.append(path)
+        return files
+
+    def _estimator_implementation(self):
+        """Return one sha256 hex over the bytes of every file of :meth:`_estimator_files`, in order."""
+        digest = hashlib.sha256()
+        for path in self._estimator_files():
+            digest.update(hashlib.sha256(Path(path).read_bytes()).digest())
+        return digest.hexdigest()
 
     @staticmethod
     def _qname(probability):
         return f"rn_q_{int(round(10000*probability)):04d}"
 
     @staticmethod
-    def _usable_mask(rows, within=()):
-        """Mark valid, uncrossed contracts that are not duplicated (strike, type) within ``within`` columns."""
+    def _usable_mask(rows, within=(), fields=QUOTE_FIELDS):
+        """Mark valid, uncrossed contracts that are not duplicated (strike, type) within ``within`` columns.
+
+        Price validity always applies; of the ancillary fields only the names in ``fields``
+        must be finite and in range (ADR-0330), by the ``_FIELD_RULES`` table.
+        """
         import numpy as np
+        cls = RawChainFeatureBuilder
         duplicate = rows.duplicated([*within, "strike", "type"], keep=False)
-        finite = np.isfinite(rows[["strike", "mark", "bid", "ask", "bid_size",
-                                   "ask_size", "open_interest",
-                                   "implied_volatility"]]).all(axis=1)
-        return (finite & ~duplicate & (rows.strike > 0) & (rows.mark > 0)
-                & (rows.bid >= 0) & (rows.ask >= rows.bid)
-                & (rows.mark >= rows.bid) & (rows.mark <= rows.ask)
-                & (rows.bid_size >= 0) & (rows.ask_size >= 0)
-                & (rows.open_interest >= 0) & (rows.implied_volatility > 0))
+        finite = np.isfinite(rows[[*cls.PRICE_FIELDS, *fields]]).all(axis=1)
+        valid = (finite & ~duplicate & (rows.strike > 0) & (rows.mark > 0)
+                 & (rows.bid >= 0) & (rows.ask >= rows.bid)
+                 & (rows.mark >= rows.bid) & (rows.mark <= rows.ask))
+        for name in fields:
+            comparison, bound = cls._FIELD_RULES[name]
+            valid &= getattr(rows[name], comparison)(bound)
+        return valid
 
     @staticmethod
     def _usable_quotes(rows):
@@ -2449,49 +2621,73 @@ class RawChainFeatureBuilder:
             seen > 0, spread/np.where(seen > 0, mass, 1.), np.nan)
         return columns
 
-    def _proxy(self, estimator, rows, spot):
-        """Return the eligible option-implied proxy of one group's cleaned rows, else ``None``."""
-        proxy = estimator.estimate(rows, spot)
-        if not proxy["eligible"]:
-            return None
-        import numpy as np
-        return {k: np.asarray(proxy[k]) if k == "quantiles" else proxy[k]
-                for k in ("forward_ratio", "projection_distance", "mass", "quantiles")}
-
     def _proxy_columns(self, count, spot, group, kind, quotes):
-        """Return the proxy columns, one ``estimate`` call per group on its cleaned rows."""
+        """Return the proxy columns, one ``estimate`` call per group on its cleaned rows.
+
+        ``quotes`` holds rows cleaned with ``proxy_quote_fields``, not necessarily the rows
+        of the node tensors. With ``proxy_diagnostics`` the text ``rn_proxy_reason`` and the
+        float ``rn_strikes_cut`` follow the quantile columns (ADR-0330).
+        """
         import numpy as np
         import pandas as pd
-        from dskit.pipeline.libs.predictive_cdf import OptionPriceCDF
-        estimator = OptionPriceCDF(self.proxy_probabilities, 1, self.min_wing_nodes,
-                                   self.max_inner_gap, self.max_outer_gap)
+        estimator = self._estimator()
         eligible = np.zeros(count, dtype=int)
         scalars = {name: np.full(count, np.nan) for name in
                    ("forward_ratio", "projection_distance", "mass")}
         quantiles = np.full((count, len(self.proxy_probabilities)), np.nan)
+        reason = np.full(count, self.NO_USABLE_ROWS, dtype=object)
+        cut = np.full(count, np.nan)
         bounds = np.r_[0, np.cumsum(np.bincount(group, minlength=count))]
         for i in np.flatnonzero(np.diff(bounds)):
             part = slice(bounds[i], bounds[i+1])
             rows = pd.DataFrame({"strike": quotes["strike"][part], "type": kind[part],
                                  "mark": quotes["mark"][part]})
-            proxy = self._proxy(estimator, rows, spot[i])
-            if proxy is not None:
-                eligible[i] = 1
-                for name in scalars:
-                    scalars[name][i] = proxy[name]
-                quantiles[i] = proxy["quantiles"]
+            proxy = estimator.estimate(rows, spot[i])
+            if not proxy["eligible"]:
+                reason[i] = proxy["reasons"][0]
+                continue
+            eligible[i], reason[i], cut[i] = 1, self.ELIGIBLE, proxy.get("strikes_cut", 0.)
+            for name in scalars:
+                scalars[name][i] = proxy[name]
+            quantiles[i] = proxy["quantiles"]
         columns = {"rn_proxy_eligible": eligible, "rn_forward_ratio": scalars["forward_ratio"],
                    "rn_projection_distance": scalars["projection_distance"],
                    "rn_interior_mass": scalars["mass"]}
         for j, probability in enumerate(self.proxy_probabilities):
             columns[self._qname(probability)] = quantiles[:, j]
+        if self.proxy_diagnostics:
+            columns["rn_proxy_reason"], columns["rn_strikes_cut"] = reason, cut
         return columns
 
-    def _clean_arrays(self, chain, group, spot):
+    def _decoded_open_interest(self, chain):
+        """Return ``chain`` with ``null_open_interest`` applied (``chain`` itself when nothing changes).
+
+        With ``"zero"``, a row whose open interest is empty becomes 0 unless every row of
+        its (symbol, date) has an empty open interest.
+        """
+        import pandas as pd
+        if self.null_open_interest == self.NULL_OPEN_INTEREST or chain.empty:
+            return chain
+        empty = chain["open_interest"].isna().to_numpy()
+        if not empty.any():
+            return chain
+        whole_day = (pd.Series(empty)
+                     .groupby([chain["symbol"].to_numpy(), chain["date"].to_numpy()], dropna=False)
+                     .transform("all").to_numpy(dtype=bool))
+        fill = empty & ~whole_day
+        if not fill.any():
+            return chain
+        chain = chain.copy()
+        chain["open_interest"] = chain["open_interest"].mask(fill, 0)
+        return chain
+
+    def _clean_arrays(self, chain, group, spot, fields=QUOTE_FIELDS):
         """Return the cleaned rows' group index, side and numeric arrays, ordered by (group, strike, side).
 
-        Quotes are cleaned once for the whole frame (:meth:`_usable_mask`, duplicates within
-        a group), then derived columns are computed against each row's own group spot.
+        Quotes are cleaned once for the whole frame (:meth:`_usable_mask` with ``fields``,
+        duplicates within a group), then derived columns are computed against each row's own
+        group spot. ``fields`` are the ancillary quote fields a kept row must carry
+        (ADR-0330); a field left out may be NaN or out of range in the returned arrays.
         """
         import numpy as np
         import pandas as pd
@@ -2500,7 +2696,7 @@ class RawChainFeatureBuilder:
                                    "gamma", "vega") if name in chain]
         frame = chain[names].reset_index(drop=True)
         frame["_group"] = group
-        frame = frame.loc[self._usable_mask(frame, ("_group",))]
+        frame = frame.loc[self._usable_mask(frame, ("_group",), fields)]
         owner, kind = frame["_group"].to_numpy(), frame["type"].to_numpy()
         quotes = {"strike": frame["strike"].to_numpy(dtype=float),
                   **{name: frame[name].to_numpy(dtype=float) for name in
@@ -2521,7 +2717,10 @@ class RawChainFeatureBuilder:
 
         The quotes are cleaned once for the whole frame and every group's nodes and
         aggregates come from sorted arrays and one ``bincount`` per quantity; only the
-        proxy solve runs once per group.
+        proxy solve runs once per group. The nodes and aggregates always use the rows
+        cleaned with every quote field; the proxy uses rows cleaned with
+        ``proxy_quote_fields`` (a second pass only when that is fewer fields, ADR-0330).
+        ``null_open_interest`` is applied to ``chain`` first, before any mask.
 
         Parameters
         ----------
@@ -2537,8 +2736,10 @@ class RawChainFeatureBuilder:
         -------
         pandas.DataFrame
             One row per requested key, sorted by key: node tensors and masks, the proxy
-            columns, the flow and exposure aggregates and the lagged open interest. A key
-            with no chain rows or no positive finite price is all NaN with empty masks.
+            columns (plus ``rn_proxy_reason`` and ``rn_strikes_cut`` when
+            ``proxy_diagnostics``), the flow and exposure aggregates and the lagged open
+            interest. A key with no chain rows or no positive finite price is all NaN with
+            empty masks.
         """
         import numpy as np
         import pandas as pd
@@ -2548,6 +2749,7 @@ class RawChainFeatureBuilder:
         if required-set(chain) or {"symbol", "quote_date", "expiry",
                                    "chain_underlying_price"}-set(meta):
             raise ValueError("missing raw-chain or metadata columns")
+        chain = self._decoded_open_interest(chain)
         keys = ["symbol", "quote_date", "expiry"]
         lookup = {(r.symbol, r.quote_date, r.expiry): r.chain_underlying_price
                   for r in meta[keys+["chain_underlying_price"]].itertuples(index=False)}
@@ -2567,7 +2769,16 @@ class RawChainFeatureBuilder:
                 "volume", "delta", "gamma", "vega", "moneyness", "depth", "rel_spread")}
         data = {name: [key[i] for key in ordered] for i, name in enumerate(keys)}
         data.update(self._node_columns(count, owner, kind, quotes))
-        data.update(self._proxy_columns(count, spot, owner, kind, quotes))
+        if self.proxy_quote_fields == self.QUOTE_FIELDS or not take.any():
+            proxy_arrays = (owner, kind, quotes)
+        else:
+            proxy_arrays = self._clean_arrays(chain.loc[take], group[take], spot,
+                                              self.proxy_quote_fields)
+        proxy = self._proxy_columns(count, spot, *proxy_arrays)
+        if self.proxy_diagnostics:      # a key the estimator never saw says which kind it is
+            proxy["rn_proxy_reason"][~present] = self.NO_CHAIN_ROWS
+            proxy["rn_proxy_reason"][present & ~active] = self.INACTIVE_SPOT
+        data.update(proxy)
         data.update(self._flow_columns(count, active, owner, kind, quotes))
         result = pd.DataFrame(data).sort_values(keys).reset_index(drop=True)
         group = result.groupby(["symbol", "expiry"], sort=False)
@@ -2609,6 +2820,14 @@ class RawChainFeatureBuilder:
         is written atomically to the same cached path and read back in key order, so the
         output and the sidecar are byte-identical for any ``workers``, which never enters
         the cache identity.
+
+        The cache identity also binds ``proxy_quote_fields``, ``proxy_estimator``,
+        ``proxy_diagnostics``, ``null_open_interest`` when it is not its default, and one sha256 over the source files of every module in the
+        estimator's class lineage (:meth:`_estimator_files`), so a change made only in the
+        estimator's module, or in a base of a subclass defined elsewhere, never reuses stale
+        parts (ADR-0330). The ``.sources.json``
+        sidecar gains a ``proxy`` key naming the options (:meth:`_proxy_options`) only when
+        one is not its default, so a default build's sidecar bytes are unchanged.
         """
         import pandas as pd
 
@@ -2627,12 +2846,17 @@ class RawChainFeatureBuilder:
         metadata_sha256 = hashlib.sha256(canonical_metadata.to_json(
             orient="records", date_format="iso", double_precision=15).encode()).hexdigest()
         meta["year"] = meta.quote_date.str[:4].astype(int)
+        options = self._proxy_options()
         identity = hashlib.sha256(json.dumps({
             "nodes": self.nodes, "bounds": self.bounds, "max_node_gap": self.max_node_gap,
             "probabilities": self.proxy_probabilities, "min_wing_nodes": self.min_wing_nodes,
             "max_inner_gap": self.max_inner_gap, "max_outer_gap": self.max_outer_gap,
             "metadata_sha256": metadata_sha256,
             "implementation": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "proxy_quote_fields": options["quote_fields"], "proxy_estimator": options["estimator"],
+            "proxy_diagnostics": options["diagnostics"],
+            "estimator_implementation": self._estimator_implementation(),
+            **{name: options[name] for name in ("null_open_interest",) if name in options},
         }, sort_keys=True).encode()).hexdigest()[:16]
         cache = Path(str(output)+".parts")/identity
         cache.mkdir(parents=True, exist_ok=True)
@@ -2670,6 +2894,8 @@ class RawChainFeatureBuilder:
                    "sources": source_hashes}
         if tree.store is not None:
             sidecar["store"] = tree.store
+        if options != self._default_proxy_options():
+            sidecar["proxy"] = options
         temporary_manifest.write_text(json.dumps(sidecar, indent=2, sort_keys=True)+"\n")
         temporary_manifest.replace(manifest)
         return result
@@ -2800,8 +3026,6 @@ class CorporateActionRule:
         list of str
             Every problem; empty when usable.
         """
-        from dskit.pipeline.records import number_ok
-
         if not isinstance(spec, dict):
             return [f"corporate_actions must be an object, got {spec!r}"]
         problems = [f"corporate_actions: unknown key {k!r}" for k in spec if k not in _ACTION_KEYS]
@@ -2892,7 +3116,7 @@ class CorporateActionRule:
 #: ``ObservationRows``' own read-vintage param (ADR-0154), handed to every read as is.
 PANEL_VINTAGE = "as_of_acquisition_ms"
 #: The panel's optional integer knobs and their floors.
-_PANEL_INTS = (("exact_dte", 1), (PANEL_VINTAGE, 0))
+_PANEL_INTS = (("exact_dte", 1), ("min_dte", 1), (PANEL_VINTAGE, 0))
 
 
 def panel_int_problems(config):
@@ -2901,8 +3125,10 @@ def panel_int_problems(config):
     Parameters
     ----------
     config : dict
-        A panel config. ``exact_dte`` (ADR-0230) is an int >= 1 and ``as_of_acquisition_ms``
-        (:data:`PANEL_VINTAGE`) an int >= 0, each when present.
+        A panel config. ``exact_dte`` (ADR-0230) is an int >= 1, ``min_dte`` (ADR-0330
+        amendment 1, the days-to-expiry floor) an int from 1 to ``max_dte`` and not above
+        ``exact_dte``, and ``as_of_acquisition_ms`` (:data:`PANEL_VINTAGE`) an int >= 0, each
+        when present.
 
     Returns
     -------
@@ -2913,6 +3139,69 @@ def panel_int_problems(config):
     for name, low in _PANEL_INTS:
         if name in config:
             check_int_param(problems, name, config[name], ge=low)
+    # The two orderings are compared whenever both sides are numbers; whether each is an int is
+    # check_int_param's question above (and max_dte's own validator's), never restated here.
+    floor = config.get("min_dte")
+    if number_ok(floor):
+        if number_ok(config.get("max_dte")) and floor > config["max_dte"]:
+            problems.append(f"min_dte must be at most max_dte ({config['max_dte']}), got {floor!r}")
+        if number_ok(config.get("exact_dte")) and config["exact_dte"] < floor:
+            problems.append(f"exact_dte ({config['exact_dte']}) must not be below min_dte ({floor})")
+    return problems
+
+
+#: The optional numbers of a panel's ``curve_limits`` (ADR-0330 amendment 2, decision 5).
+_CURVE_LIMIT_KEYS = ("min_interior_mass", "min_central_width", "max_abs_median")
+#: The levels ``min_central_width`` bounds, q_0.99 - q_0.01 (ADR-0330 Amendment 2, Decision 5).
+_CURVE_WIDTH_LEVELS = (0.01, 0.99)
+#: The level ``max_abs_median`` bounds, |q_0.50| (ADR-0330 Amendment 2, Decision 5).
+_CURVE_MEDIAN_LEVEL = 0.5
+#: The quantile levels each limit is defined at; a limit absent here needs none.
+_CURVE_LIMIT_LEVELS = {"min_central_width": _CURVE_WIDTH_LEVELS, "max_abs_median": (_CURVE_MEDIAN_LEVEL,)}
+
+
+def panel_curve_limit_problems(config):
+    """List what is wrong with a panel config's ``curve_limits``, when declared.
+
+    Parameters
+    ----------
+    config : dict
+        A panel config. ``curve_limits`` is a non-empty object of any of
+        ``min_interior_mass`` (a number in (0, 1]), ``min_central_width`` and
+        ``max_abs_median`` (numbers > 0); it needs ``raw_chain.proxy_probabilities``, which
+        must hold the levels 0.01 and 0.99 for ``min_central_width`` and 0.5 for ``max_abs_median``.
+
+    Returns
+    -------
+    list of str
+        Every problem; empty when the key is usable or absent.
+    """
+    if "curve_limits" not in config:
+        return []
+    spec, problems = config["curve_limits"], []
+    if not isinstance(spec, dict) or not spec:
+        return [f"curve_limits must be a non-empty object of any of {list(_CURVE_LIMIT_KEYS)}, "
+                f"got {spec!r}"]
+    problems += [f"curve_limits: unknown key {k!r}" for k in spec if k not in _CURVE_LIMIT_KEYS]
+    for name in _CURVE_LIMIT_KEYS:
+        value = spec.get(name)
+        if name not in spec or (number_ok(value) and value > 0
+                                and (name != "min_interior_mass" or value <= 1)):
+            continue
+        bound = "in (0, 1]" if name == "min_interior_mass" else "> 0"
+        problems.append(f"curve_limits.{name} must be a number {bound}, got {value!r}")
+    raw_chain = config.get("raw_chain")
+    if not (isinstance(raw_chain, dict) and raw_chain.get("proxy_probabilities")):
+        problems.append("curve_limits needs raw_chain.proxy_probabilities, the curve it limits")
+    else:
+        grid = raw_chain["proxy_probabilities"]
+        if isinstance(grid, (list, tuple)) and all(number_ok(p) for p in grid):
+            held = {RawChainFeatureBuilder._qname(p) for p in grid}
+            for name, levels in _CURVE_LIMIT_LEVELS.items():
+                missing = [level for level in levels if RawChainFeatureBuilder._qname(level) not in held]
+                if name in spec and missing:
+                    problems.append(f"curve_limits.{name} is defined at the quantile level(s) {missing}, "
+                                    f"which raw_chain.proxy_probabilities lacks")
     return problems
 
 
@@ -2962,7 +3251,13 @@ class ExactExpiryCDFPanel:
         file by store reference (``{"source", "stream", "relpath"[, "manifest_sha256"]}``,
         resolved against ``root``) or, legacy, by path string. Optional ``exact_dte``
         (int >= 1) keeps only rows whose ``actual_calendar_dte`` equals it;
-        absent keeps every horizon up to ``max_dte``. Optional ``as_of_acquisition_ms``
+        absent keeps every horizon up to ``max_dte``. Optional ``min_dte`` (int from 1 to
+        ``max_dte``, ADR-0330 amendment 1) keeps only rows whose ``calendar_dte`` is at least
+        it; the rows kept carry the values they have without it, and the rows it drops are
+        counted in ``refused[symbol]["below_min_dte"]``. Optional ``curve_limits`` (ADR-0330
+        amendment 2, decision 5; needs ``raw_chain.proxy_probabilities``): any of
+        ``min_interior_mass`` (in (0, 1]), ``min_central_width`` and ``max_abs_median`` (> 0);
+        see :meth:`_within_curve_limits`. Optional ``as_of_acquisition_ms``
         (int >= 0, ADR-0154's read vintage) bounds the acquisitions every observation read
         sees (index closes, market symbols, FRED, the surface reader's prices); keyed tables
         and price files are not bounded.
@@ -2983,7 +3278,8 @@ class ExactExpiryCDFPanel:
     def __init__(self, config, holdout_start=None):
         if holdout_start is not None and date_problem(holdout_start):
             raise ValueError("holdout_start must be an ISO date or None")
-        problems = panel_int_problems(config) + type(self).reader_problems(config)
+        problems = (panel_int_problems(config) + panel_curve_limit_problems(config)
+                    + type(self).reader_problems(config))
         if problems:
             raise ValueError("; ".join(problems))
         self.config, self.holdout_start = config, holdout_start
@@ -3057,6 +3353,92 @@ class ExactExpiryCDFPanel:
         if field not in price_frame:
             raise ValueError(f"dividend_field {field!r} is not a column of the price source")
         return price_frame[field].reindex(index)
+
+    def _above_floor(self, frame):
+        """Keep the rows at or above ``min_dte`` calendar days and count what it drops.
+
+        Parameters
+        ----------
+        frame : DataFrame
+            The panel rows, ``symbol`` and ``calendar_dte`` among their columns.
+
+        Returns
+        -------
+        DataFrame
+            ``frame`` itself without a declared ``min_dte``; else the rows whose
+            ``calendar_dte`` is at least it, re-indexed 0..n-1, with each symbol's count
+            of dropped rows in ``self.refused[symbol]["below_min_dte"]``.
+
+        Notes
+        -----
+        What ``read`` counted before this cut still describes the rows before it: the other
+        ``refused`` counters and the ``market_coverage`` rows and fractions. ``below_min_dte``
+        is the count that reconciles them with the frame returned.
+        """
+        if "min_dte" not in self.config:
+            return frame
+        below = frame.calendar_dte < self.config["min_dte"]
+        dropped = frame.symbol[below].value_counts()
+        for symbol, counts in self.refused.items():
+            counts["below_min_dte"] = int(dropped.get(symbol, 0))
+        return frame[~below].reset_index(drop=True)
+
+    def _within_curve_limits(self, rows, qnames, refused):
+        """Remove the curves that fail a declared ``curve_limits`` and count them.
+
+        Parameters
+        ----------
+        rows : DataFrame
+            One symbol's rows, the quantile columns already in units of ``reference_scale``.
+        qnames : list of str
+            The quantile columns, in probability order.
+        refused : dict
+            The symbol's counts; ``refused["curve_limits"]`` gets the curves removed.
+
+        Returns
+        -------
+        DataFrame
+            ``rows`` itself without a declared ``curve_limits``. Else a row with a curve
+            fails when its ``rn_interior_mass`` is below ``min_interior_mass``, its 0.99 minus
+            its 0.01 quantile is below ``min_central_width``, or the absolute value of its 0.5
+            quantile is above ``max_abs_median``, each found by level (the panel refuses a
+            grid without it); a missing value never fails.
+            A failing row stays and looks like a key the estimator rejected: its quantiles
+            and ``RawChainFeatureBuilder.CURVE_SUMMARIES`` NaN, ``rn_proxy_eligible`` 0 and
+            ``rn_proxy_reason`` ``RawChainFeatureBuilder.CURVE_LIMITS`` where those columns are.
+
+        Raises
+        ------
+        ValueError
+            When ``min_interior_mass`` is declared and the rows carry no ``rn_interior_mass``.
+        """
+        import numpy as np
+
+        if "curve_limits" not in self.config:
+            return rows
+        limits, builder = self.config["curve_limits"], RawChainFeatureBuilder
+        fails = np.zeros(len(rows), dtype=bool)
+        if "min_interior_mass" in limits:
+            if "rn_interior_mass" not in rows:
+                raise ValueError("curve_limits.min_interior_mass needs the raw-chain features' "
+                                 "rn_interior_mass column")
+            fails |= (rows.rn_interior_mass < limits["min_interior_mass"]).to_numpy()
+        if "min_central_width" in limits:
+            low, high = (rows[builder._qname(level)] for level in _CURVE_WIDTH_LEVELS)
+            fails |= ((high-low) < limits["min_central_width"]).to_numpy()
+        if "max_abs_median" in limits:
+            median = rows[builder._qname(_CURVE_MEDIAN_LEVEL)]
+            fails |= (median.abs() > limits["max_abs_median"]).to_numpy()
+        fails &= rows[qnames].notna().all(axis=1).to_numpy()      # a row without a curve stays as it is
+        refused[builder.CURVE_LIMITS] = int(fails.sum())
+        if fails.any():
+            rows = rows.copy()
+            rows.loc[fails, [n for n in (*qnames, *builder.CURVE_SUMMARIES) if n in rows]] = np.nan
+            if "rn_proxy_eligible" in rows:
+                rows.loc[fails, "rn_proxy_eligible"] = 0
+            if "rn_proxy_reason" in rows:
+                rows.loc[fails, "rn_proxy_reason"] = builder.CURVE_LIMITS
+        return rows
 
     def _horizon_cohort(self, rows):
         """Keep the rows at ``exact_dte`` when declared, else every row."""
@@ -3487,7 +3869,8 @@ class ExactExpiryCDFPanel:
         ValueError
             When any row's relative disagreement exceeds ``spot_tolerance``.
         """
-        # Reader refuses split coefficients !=1. Archive spot is a separate consistency check.
+        # IndexCloseRows refuses a row whose split_coefficient is present and not 1; a row
+        # without one is taken as is. Archive spot is a separate consistency check.
         mismatch = abs(rows.spot/rows.chain_underlying_price-1)
         if (mismatch > self.config["spot_tolerance"]).any():
             raise ValueError(f"{symbol}: close/option-snapshot disagreement {mismatch.max()}")
@@ -3594,7 +3977,10 @@ class ExactExpiryCDFPanel:
         return hashes
 
     def read(self):
-        """Construct raw-price terminal log returns and backward-only inputs.
+        """Construct terminal log returns from the price source's closes and backward-only inputs.
+
+        The closes are on whatever basis the price source supplies (split-adjusted, for
+        the Theta build); both ends of a return come from the same series.
 
         Returns
         -------
@@ -3725,8 +4111,11 @@ class ExactExpiryCDFPanel:
                 rows[name] = rows[name]/rows.reference_scale
             qnames = [RawChainFeatureBuilder._qname(p)
                       for p in c.get("raw_chain", {}).get("proxy_probabilities", [])]
+            rows = self._within_curve_limits(rows, qnames, refused[symbol])
             if qnames:
                 rows["rn_median"] = rows[qnames[len(qnames)//2]]
+                # Not an interquartile range: the second-highest minus the second-lowest
+                # configured quantile (97.5% minus 2.5% on the 19-level grid).
                 rows["rn_iqr"] = rows[qnames[-2]]-rows[qnames[1]]
                 rows["rn_left_width"] = rows[qnames[len(qnames)//2]]-rows[qnames[0]]
                 rows["rn_right_width"] = rows[qnames[-1]]-rows[qnames[len(qnames)//2]]
@@ -3791,6 +4180,9 @@ class ExactExpiryCDFPanel:
             result = self.add_surface_dynamics(
                 result, c["raw_chain"]["proxy_probabilities"], conv["change_lags"],
                 conv["reference_window"], conv["periods_per_year"])
+        # After the one feature that reads a stock-day's neighbouring expiries (term slopes),
+        # so a kept row's values never depend on the floor.
+        result = self._above_floor(result)
         if c.get("matched_dte_vrp"):
             result = self.add_matched_dte_vrp(
                 result, c["reference_floor"], conv["reference_window"], conv["periods_per_year"])
@@ -3817,7 +4209,11 @@ class ExactExpiryCDFPanel:
         Returns
         -------
         dict
-            ``refused`` (per-symbol exclusion counts), ``sha256`` (source
+            ``refused`` (per-symbol counts: of rows dropped, except
+            ``planned_and_actual_horizons_differ``,
+            ``unknown_dividend_window_not_entry_eligible``, ``strategy_dividend_eligible``,
+            ``strategy_dividend_ineligible``, ``iv_for_train_only_imputation`` and
+            ``curve_limits``, which count rows kept), ``sha256`` (source
             file hashes), ``readers`` (the price/index reader
             fingerprints), ``market_coverage`` and ``macro_event_status``
             (empty when the read declared neither), ``adapter_sha256``
