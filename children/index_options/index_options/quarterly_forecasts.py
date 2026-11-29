@@ -856,12 +856,20 @@ class Pipeline:
 
     REPORT_INFO = {"rows", "symbols", "first_quote", "last_quote", "names_missing"}
 
+    def _complete_columns(self, quarter):
+        """Return the inputs a row must all carry to be forecast: every arm's ``complete_columns`` of the fit document."""
+        arms = self.fit_document(quarter).get("arms", {})
+        return sorted({name for arm in arms.values() for name in arm.get("complete_columns", [])})
+
     def structure(self, quarter, frame, grid=None):
         """Return the structural facts of one quarter's forecasts; no value is returned or shown."""
         import numpy as np
 
-        panel = self._bounded(quarter, KEYS)
-        panel = panel[~panel["symbol"].isin(self.exceptions)].sort_values(KEYS).reset_index(drop=True)
+        complete = self._complete_columns(quarter)
+        panel = self._bounded(quarter, [*KEYS, *complete])
+        if complete:            # a row lacking a required input is neither trained on nor forecast: it is not expected
+            panel = panel[panel[complete].notna().all(axis=1)]
+        panel = panel[~panel["symbol"].isin(self.exceptions)][KEYS].sort_values(KEYS).reset_index(drop=True)
         missing = sorted(set(panel["symbol"])-set(frame["symbol"]))
         grid = grid or self.grid
         cdf = frame[grid.columns].to_numpy(float)

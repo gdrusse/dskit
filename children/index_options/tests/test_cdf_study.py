@@ -3753,3 +3753,64 @@ def test_curve_limits_find_the_median_by_level_on_an_even_grid_that_holds_the_th
     config = {"max_dte": 45, "raw_chain": {"proxy_probabilities": grid}, "curve_limits": {"max_abs_median": 1.}}
     out = ExactExpiryCDFPanel(config)._within_curve_limits(rows, qnames, {})
     assert out[qnames].isna().all(axis=1).tolist() == [True, False, False]
+
+
+# ADR-0330 Amendment 5: spread quality applies only to the curve.
+@pytest.mark.parametrize("limit", [1., 1.25])
+def test_proxy_spread_limit_filters_only_curve_quotes_and_keeps_boundary(limit):
+    chain = _proxy_option_chain().assign(volume=5., delta=.3, gamma=.01, vega=.1)
+    wide = chain.strike == 90.
+    chain.loc[wide, "bid"] = chain.loc[wide, "mark"] * (1. - limit/2.)
+    chain.loc[wide, "ask"] = chain.loc[wide, "mark"] * (1. + limit/2.)
+    meta = _proxy_option_meta()
+    plain = _proxy_option_builder(proxy_diagnostics=True).transform(chain, meta)
+    limited = _proxy_option_builder(proxy_diagnostics=True, max_proxy_relative_spread=1.).transform(chain, meta)
+    expected_chain = chain if limit == 1. else chain.loc[~wide]
+    expected = _proxy_option_builder(proxy_diagnostics=True).transform(expected_chain, meta)
+    curve = [name for name in plain if name.startswith("rn_")]
+    pd.testing.assert_frame_equal(limited[curve], expected[curve])
+    noncurve = [name for name in plain if name not in curve]
+    pd.testing.assert_frame_equal(limited[noncurve], plain[noncurve])
+    assert plain.rn_proxy_eligible.item() == 1
+    assert limited.rn_proxy_eligible.item() == (1 if limit == 1. else 0)
+
+
+def test_proxy_spread_limit_handles_groups_and_all_quotes_removed():
+    tight = _proxy_option_chain("2020-01-02")
+    wide = _proxy_option_chain("2020-01-03")
+    wide["bid"], wide["ask"] = wide.mark*.25, wide.mark*1.75
+    chain = pd.concat([wide, tight]).sample(frac=1, random_state=9)
+    meta = _proxy_option_meta("2020-01-02", "2020-01-03", "2020-01-06")
+    out = _proxy_option_builder(proxy_diagnostics=True, max_proxy_relative_spread=1.).transform(chain, meta)
+    assert out.rn_proxy_eligible.tolist() == [1, 0, 0]
+    assert out.rn_proxy_reason.tolist() == ["eligible", "no_usable_rows", "no_chain_rows"]
+    tight_only = _proxy_option_builder(proxy_diagnostics=True).transform(tight, _proxy_option_meta())
+    pd.testing.assert_frame_equal(out.iloc[:1].reset_index(drop=True), tight_only)
+
+
+@pytest.mark.parametrize("bad", [True, False, 0, -1., float("nan"), float("inf"), "1.0", [], {}])
+def test_proxy_spread_limit_refuses_invalid_limits(bad):
+    with pytest.raises(ValueError, match="max_proxy_relative_spread"):
+        _proxy_option_builder(max_proxy_relative_spread=bad)
+
+
+def test_proxy_spread_limit_default_bytes_and_recorded_cache_identity(tmp_path):
+    archive, meta = _proxy_option_archive(tmp_path)
+    identities, outputs, sidecars = {}, {}, {}
+    for name, options in (("absent", {}), ("none", {"max_proxy_relative_spread": None}),
+                          ("limit1", {"max_proxy_relative_spread": 1.}),
+                          ("limit2", {"max_proxy_relative_spread": 2.})):
+        output = tmp_path/f"{name}.parquet"
+        _proxy_option_builder(**options).build_archive(meta, archive, output)
+        identities[name], = [p.name for p in Path(str(output)+".parts").iterdir()]
+        outputs[name] = output.read_bytes()
+        sidecars[name] = json.loads(Path(str(output)+".sources.json").read_text())
+    assert outputs["absent"] == outputs["none"]
+    assert sidecars["absent"] == sidecars["none"]
+    assert "proxy" not in sidecars["absent"]
+    assert identities["absent"] == identities["none"]
+    assert len({identities["absent"], identities["limit1"], identities["limit2"]}) == 3
+    for name, limit in (("limit1", 1.), ("limit2", 2.)):
+        assert sidecars[name].pop("proxy") == {**RawChainFeatureBuilder._default_proxy_options(),
+                                              "max_proxy_relative_spread": limit}
+        assert sidecars[name] == sidecars["absent"]

@@ -7077,3 +7077,50 @@ def test_raw_proxy_public_query_preserves_declared_quantiles_and_refuses_disorde
     np.testing.assert_array_equal(curve.cdf([-3., -1., 2., 4.]), [[0., .1, .9, 1.]])
     with pytest.raises(ValueError, match="quantiles"):
         owner.proxy_curve([[2., -1.]])
+
+
+# ---- ADR-0330 Amendment 5: median-to-knot decay instead of one end interval -------------------
+
+@pytest.mark.parametrize("low", [True, False])
+def test_median_tail_cap_uses_the_whole_distance_to_the_median(low):
+    # Both ends have a short, nearly flat adjacent interval. The median is deliberately
+    # not a knot, and the two sides differ, so end-interval and reflected-side errors fail.
+    p = np.array([0., .04, .12, .35, .65, .83, .96, 1.])
+    values = np.array([-.5, -.4, -.399, -.12, .18, .299, .3, .5])
+    proxy = predictive_cdf.MedianTailCompletedOptionPriceCDF(**_option_curve_params())
+    _, _, extra = proxy._complete_tails(p, values, 100., (60., 100.), (160., 100.))
+    expected_scale = (.43 if low else .27)/np.log(.5/.04)
+    side = extra["tails"]["low" if low else "high"]
+    assert side["rule"] == "interior"
+    assert side["scale"] == pytest.approx(expected_scale, rel=1e-12)
+    assert side["probability"] == pytest.approx(.04*expected_scale/((.1 if low else .2)+expected_scale))
+
+
+def test_median_tail_cap_changes_only_tail_values_of_the_existing_estimator():
+    rows = _block_chain(_BLOCK_NEAR)
+    for strike, right in ((70., "put"), (130., "call")):
+        rows.loc[(rows.strike == strike) & (rows.type == right), "mark"] *= 1.2
+    previous = _tail_completed().estimate(rows, 100.)
+    got = predictive_cdf.MedianTailCompletedOptionPriceCDF(**_option_curve_params()).estimate(rows, 100.)
+    assert previous["eligible"] and got["eligible"]
+    ignored = {"quantiles", "tails"}
+    assert {k: v for k, v in previous.items() if k not in ignored} == {
+        k: v for k, v in got.items() if k not in ignored}
+    levels = np.asarray(_option_curve_params()["probabilities"])
+    inside = (levels >= got["probabilities"][1]) & (levels <= got["probabilities"][-2])
+    np.testing.assert_array_equal(np.asarray(got["quantiles"])[inside], np.asarray(previous["quantiles"])[inside])
+    assert got["tails"] != previous["tails"]
+    assert np.isfinite(got["quantiles"]).all() and (np.diff(got["quantiles"]) >= 0).all()
+
+
+@pytest.mark.parametrize("low", [True, False])
+def test_median_tail_cap_leaves_a_side_at_half_probability_alone(low):
+    p = np.array([0., .5, .7, 1.]) if low else np.array([0., .3, .5, 1.])
+    values = np.array([-.3, -.1, .1, .3])
+    proxy = predictive_cdf.MedianTailCompletedOptionPriceCDF(**_option_curve_params())
+    with np.errstate(all="raise"):
+        quantiles, _, extra = proxy._complete_tails(p, values, 100., (70., .5), (130., .5))
+    assert extra["tails"]["low" if low else "high"] == {"probability": 0., "scale": None, "rule": "none"}
+    levels = proxy.proxy_probabilities
+    reached = levels < .5 if low else levels > .5
+    np.testing.assert_array_equal(quantiles[reached], np.interp(levels, p, values)[reached])
