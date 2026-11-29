@@ -1,0 +1,1316 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=0.65in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{fancyvrb}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[hidelinks,pdftitle={MIO: from forecasts to joint scenarios}]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\newcommand{\head}[1]{\vspace{5pt}{\large\textbf{#1}}\par}
+\pagestyle{plain}
+\raggedbottom
+\begin{document}
+{\LARGE\textbf{MIO: from forecasts to joint scenarios}}\par
+{\large One document, one notation: stages 1 to 11, with the copula of stage 10 defined (29 November 2026)}\par
+
+Owner: Russell. Stages 1 to 9 and 11, the update order and the recipe check: Claude Fable 5.2, 27 November. Stage 10's method and code: Codex (GPT-6.2-Sol), branch \texttt{codex/t-copula-20261127}, ADR-0331. This edition merges the two write-ups and restates the copula in the notation of the chain; it changes no definition of either. Each stage from the model's inputs to joint scenarios is written as it would read in the MIO formulation: its definition, the sets its indices run over, its dimension and, where it is carried forward, its update, with a why for each step that is not obvious.
+
+Sources. Stages 1 and 4 to 7 restate definitions agreed on 25 November. Stages 2 and 3 describe the locked recipe (A0008); their symbols marked new, stages 8 and 9 and the update lines are the 27 November proposal, still awaiting confirmation. A0002, A0006, A0008 and A0009 are locked rows of the Path, the owner's decision ledger: the score, the cell definition, the forecast recipe and the stock list. ``Step 1'' is the earlier proposal of 27 November that introduced \(\mathcal E\), \(d^\star\), \(w\), \(\mathcal C_a\), \(\mathcal O_{a,d}\) and \(\mathcal H_d\); its four choices are still open. ``The Page'' and ``the Working Draft'' are the owner's MIO working draft. Stage 10 is the method of \emph{A Student t copula for MIO scenarios} (27 November), whose code is the Julia package \texttt{DskitCopulas}. The copula has been checked on synthetic data only: no market fit has been run, and nothing here says which dependence family is best.
+
+What changed in the merge. Most of the companion's symbols were already taken in the chain and are renamed here (table at the end), among them its \(K\), \(b\), \(T_\nu\), \(y\), \(q\), \(Q\) and \(s_0\). Its cost bounds and its paragraph on what identifies a reusable result are not repeated; they remain in the companion. Its sections are folded into stage 10 (fit), stage 11 (draw) and three closing sections (code, tests and review, how to judge it).
+
+
+\head{Status on 29 November 2026: what changed after the 27 November text}
+
+Stages 1 to 9 below were written on 27 November. Three things have changed since, by owner decision (ADR-0330 Amendments 2 to 5). The definitions and counts in the stages are updated in place; the worked example of stage 2, the ``When there are no quantiles'' counts and the recipe check near the end were computed under the earlier state and are marked so.
+
+\textbf{1. The stock list is 32 names, not 166.} A stock is kept only if at most 10 percent of its forecasts lack a market curve in each of 2017, 2018 and 2019 (owner rule, 27 November); HUM and VRTX fall under it on the curve below, and of Alphabet's two share classes only GOOGL is kept (owner, 28 November). So \(\lvert N\rvert=32\), at most \(32\times 8=256\) cells and \(256\times 255/2=32{,}640\) pairs of cells. No forecast is made in the last week before expiry (calendar days to expiry at least 8). A0009's wording is the owner's to update.
+
+\textbf{2. The market curve of stage 2 is built by four changed rules.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Which quotes.} A quote enters the curve only if its spread is at most its own mid-market mark: \(\text{ask}_{nt}^{j}(s)-\text{bid}_{nt}^{j}(s)\le\text{mark}_{nt}^{j}(s)\), that is, the ask is at most three times the bid. Open interest is no longer required. Why: an option bid one tick and offered a dollar has a midpoint that says nothing.
+\item \textbf{How many strikes.} Three usable strikes on each side of the forward, not five. A gap in log strike above 0.1 no longer rejects the chain: the curve is built from the block of strikes around the forward with no such gap inside it.
+\item \textbf{Which curves are kept.} A curve is dropped if the probability between its first and last interior knots is below 0.5, if its 1 percent to 99 percent width is below 0.5 in normalized units, or if its median is more than 1 normalized unit from zero.
+\item \textbf{The tails.} The curve no longer stops at its last usable strikes. On each side, with \(\text{mass}\) the probability beyond the curve's end interior knot, \(\text{len}\) the log-price distance from that knot to the end strike, and \(\text{val}\) the price of the out-of-the-money option struck at the end strike:
+\[
+\begin{aligned}
+\text{scl}^{\text{own}}&:=\frac{\text{log-price distance from the curve's median to its end knot}}{\ln\left(1/(2\,\text{mass})\right)},\\
+\text{scl}^{\text{price}}&:=\text{the scale whose tail reprices val with no jump in density at the end strike},\\
+\text{scl}&:=\min\left\lbrace\text{scl}^{\text{price}},\ \text{scl}^{\text{own}}\right\rbrace,\qquad
+\text{prob}:=\text{mass}\cdot\frac{\text{scl}}{\text{len}+\text{scl}} .
+\end{aligned}
+\]
+Beyond the end strike the probability falls off exponentially in log price with scale \(\text{scl}\), starting from \(\text{prob}\) at the end strike; between the end strike and the end knot the curve runs straight in log price against probability. A side is left as before when \(\text{val}\le 0\) or \(\text{mass}\ge\tfrac12\). Why: the quotes still say something about the part beyond the last strike, and a curve that stops there is passed far too often by the outcome.
+\end{itemize}
+
+These names (mark, mass, len, val, scl, prob) are used only in this section. The exact definitions, the evidence and the acceptance checks are in the decision log, ADR-0330 Amendments 4 and 5, with the estimator in \texttt{dskit/pipeline/libs/predictive\_cdf.py}.
+
+\textbf{3. Nothing is filled, and the recipe is being chosen again.} A forecast whose 21 inputs are not all present is neither trained on nor forecast (owner rule: no imputed input); the median fill described under ``When there are no quantiles'' is gone. On the corrected data a zoo of 99 candidates was rerun and ranked on 2019 (trained from 2017; quotes and settlements before 2020). The same family won: the 21-input network of stage 3, here called \texttt{fl21}, at 0.73 percent better than the raw market curve (95 percent interval \(-1.28\) to \(+2.75\)); 3 of 99 candidates beat the raw curve and none clearly. The owner accepted it on 29 November. The settings locked on 5 November (stage 3's numbers) no longer lead on the corrected data, so the settings are being tuned again on 2019 by the same procedure: 135 trials of five seeds each over learning rate \(10^{-5}\) to \(10^{-3}\), dropout 0.1 to 0.5, weight decay 0.03 to 1, hidden size 32, 64 or 128, mixture width 8, 16 or 32 and 1 to 10 epochs, then a follow-up grid and a check on new seeds. Stage 3's architecture is unchanged; its numbers will be replaced by the tuned ones, and the quarterly retraining through 2023 follows with them. A0008's wording is the owner's to update.
+
+
+\head{Reading the notation}
+
+These general marks are defined once. Every other symbol is defined again in each stage that uses it.
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(:=\) means ``is defined as''. \(\leftarrow\) means ``is assigned'': the left side is the value at the next cutoff, and the right side uses the values held now.
+\item \(n\in N\) means \(n\) is a member of the set \(N\). \(\lvert N\rvert\) is the number of members of \(N\). \(\#\lbrace\cdot\rbrace\) is the number of items that meet the condition inside the braces. \(\cup\) joins two sets.
+\item \(\mathbb R\) is the real numbers and \(\mathbb Z\) the integers; a subscript such as \(\ge 0\) restricts them. \([0,1]\) is the numbers from 0 to 1. A superscript on \(\mathbb R\) or on \([0,1]\) is the length of a list: \(\mathbb R^{19}\) is a list of 19 real numbers.
+\item An arrow between two sets, as in \(\mathbb R\to[0,1]\), describes a function that takes a member of the first and returns a member of the second. A superscript \(-1\) on a function marks its inverse, which returns the input that gives a stated output. \(\mapsto\) reads ``is sent to''.
+\item A bracket with a set under it, as in \(\left(\cdot\right)_{n\in N}\), is a list with one entry for each member of that set.
+\item A hat marks a forecast or an estimate. A prime, as in \(d'\), marks the next cutoff. A tilde marks a simulated value. Bold marks a list of numbers.
+\item A bar inside brackets, as in \((z\mid\mathcal F_d)\), reads ``given the information \(\mathcal F_d\)''.
+\item \(\ln\) is the natural logarithm and a root sign the square root. \(\sum\) is a sum; the lines under and over it give the range of its counter. A superscript 2 is a square. \(\max\) takes the larger of two numbers; \(\min\) takes the smallest member of a set.
+\item CDF is short for cumulative distribution function: the probability that a quantity is at or below a stated value.
+\end{itemize}
+
+Three rules govern superscripts and subscripts.
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Placement.} As in the Working Draft's \((\cdot)_{knt}^{ij}\), a superscript says which kind of piece is meant and a subscript says which stock, expiry, rank or session. There the superscripts are the transaction side and the option type; here they are also the seed and the mixture component. A value read at a level takes the level in brackets, as in \(A_{n,\rho,d}(\beta)\).
+\item \textbf{Origin.} A quantity with the subscripts \(nt\) belongs to the forecast issued at the current cutoff \(d\), and \(d\) is left out, as in the Working Draft. The same quantity for a forecast issued at an earlier session \(a\) adds a bar and the origin, as in \(\eta_{nt\mid a}\). Each such definition therefore holds at every origin.
+\item \textbf{Nothing undefined.} Every superscript and subscript is an index over a set named in the stage that uses it. The only exceptions are these marks, which are not indices and are defined where they appear: the hat, prime, tilde and bold above; the star in \(d^{\star}\); the superscript \(-1\) of an inverse; the superscript \(Z\) of the forecast CDF; the word market on the set \(\mathcal Q^{\text{market}}\); the signs on \(\beta_{-}\), \(\beta_{+}\), \(s_{-}\) and \(s_{+}\); and the labels lo and hi on \(s_{\text{lo}}\) and \(s_{\text{hi}}\). Anything else is written out in words.
+\end{itemize}
+
+\head{Existing sets and clocks}
+
+\[
+\begin{aligned}
+&i\in I=\lbrace b,s\rbrace,\qquad j\in J=\lbrace c,p\rbrace,\qquad n\in N,\qquad t\in T,\qquad k\in K_{nt}^{j},\\
+&d:\ \text{current cutoff session and forecast origin},\qquad a<d:\ \text{historical origin},\\
+&\beta\in\mathcal Q:\ \text{calibration thresholds},\qquad \rho:\ \text{original expiry rank}.
+\end{aligned}
+\]
+
+\textbf{Symbols.} All are already in the MIO and are reused unchanged.
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(i\), \(I\), \(b\), \(s\): the transaction side, one of the set \(I\); \(b\) is buy and \(s\) is sell.
+\item \(j\), \(J\), \(c\), \(p\): the option type, one of the set \(J\); \(c\) is call and \(p\) is put. Elsewhere \(p\) with a subscript, or as the argument of a CDF, is a price.
+\item \(n\), \(N\): one stock, and the stock universe: 32 names since 28 November (the status section above; A0009 as written names 166).
+\item \(t\), \(T\): the remaining calendar days to an expiry, and the set of such values in use.
+\item \(k\), \(K_{nt}^{j}\): one option contract, and the contracts available for stock \(n\), expiry \(t\) and type \(j\).
+\item \(d\): the current cutoff session. Sessions are trading days numbered in order. The information used is what was available by this session's cutoff, and the forecasts issued now have \(d\) as their origin.
+\item \(a\): an earlier session at which a forecast was issued; its origin.
+\item \(\beta\), \(\mathcal Q\): one calibration threshold, a probability level between 0 and 1, and the configured set of them. The agreed default has 11, from 0.01 to 0.99.
+\item \(\rho\): the original expiry rank, the expiry's place in line on the day the forecast is issued. For a stock with weekly expiries, rank 1 is its nearest listed Friday expiry and rank 2 the one after it. A forecast keeps its rank for life.
+\end{itemize}
+
+The sets below are not yet in the Working Draft. They are what the indices of this section run over.
+
+\[
+\begin{aligned}
+\rho&\in\mathcal R_n, &&\mathcal R_n:=\begin{cases}\lbrace 1,\dots,8\rbrace,& n\text{ a weekly name},\\ \lbrace 1,2,3\rbrace,& n\text{ a monthly-only name},\end{cases}\\
+(n,\rho)&\in\mathcal C, &&\mathcal C:=\lbrace (n,\rho):\ n\in N,\ \rho\in\mathcal R_n\rbrace,\\
+\beta&\in\mathcal Q^{\text{market}}, &&\mathcal Q^{\text{market}}:\ \text{probability levels of the market quantiles},\\
+e&\in\mathcal E, &&\mathcal E:\ \text{seeds},\\
+y&\in Y, &&Y:\ \text{mixture components of one seed},\\
+\omega&\in\Omega, &&\Omega:\ \text{scenarios}.
+\end{aligned}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(\mathcal R_n\) (proposed in step 1): the ranks used for stock \(n\). A0006 sets ranks 1 to 8 for a stock with weekly expiries and positions 1 to 3 for a stock with monthly expiries only.
+\item \(\mathcal C\) (new): the set of all cells. A cell \((n,\rho)\) is one stock with one rank: the group whose forecasts are counted and calibrated together. It has at most 32 x 8 = 256 members.
+\item \(\mathcal Q^{\text{market}}\) (new): the probability levels at which the option market's quantiles are read; \(\beta\) in it is one level. The word market is a typed-out label, not an index. There are 19 levels: 0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.975 and 0.99. It is a different grid from the calibration thresholds \(\mathcal Q\); in both, \(\beta\) is a probability level.
+\item \(e\), \(\mathcal E\) (new): one seed, and the set of seeds. A seed fixes the random start of one trained network. There are 5: 11, 29, 47, 53 and 71.
+\item \(y\), \(Y\) (new): one mixture component of a seed's network, and the set of them. There are 3.
+\item \(\omega\), \(\Omega\) (new): one scenario, and the set of scenarios. Its size is not chosen.
+\item \(d'\) (new): the next cutoff session after \(d\). If every session is processed, \(d'=d+1\).
+\end{itemize}
+
+At origin \(d\) the cell \((n,\rho)\) and the forecast \((n,t)\) name the same thing when \(t\) is the number of calendar days from \(d\) to the expiry of rank \(\rho\). Every stage below is per stock and expiry, so it carries \(n\) with \(t\) or \(\rho\); the contract indices \(i\), \(j\) and \(k\) enter in stage 11. In every update, the left side belongs to the next cutoff and the right side uses the snapshot at \(d\), as in the holdings update.
+
+\head{Stage 1. Preprocessing (agreed)}
+
+\[
+\begin{aligned}
+r_{n,d}&:=\ln\left(\frac{S_{n,d}}{S_{n,d-1}}\right),\\
+\chi_{n,d}&:=\sqrt{\frac{1}{22}\sum_{\ell=0}^{21} r_{n,d-\ell}^{2}},\\
+\kappa_{nt}&:=\max\left(\chi_{n,d},\ 0.001\right)\sqrt{\eta_{nt}},\\
+Z_{nt}&:=\frac{\ln(p_{nt}/S_{n,d})}{\kappa_{nt}}.
+\end{aligned}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(n\), \(t\), \(d\): the stock, the calendar days to the expiry, and the current cutoff session.
+\item \(S_{n,d}\): the split-adjusted closing price of stock \(n\) at session \(d\), in dollars per share. It is positive.
+\item \(r_{n,d}\): the log return of stock \(n\) over session \(d\).
+\item \(\ell\): a counter that steps back over the last 22 sessions. The subscript \(d-\ell\) is the session \(\ell\) sessions before \(d\), so 0 is session \(d\) itself. The superscript 2 is a square.
+\item \(\chi_{n,d}\): the root mean square of the last 22 one-session log returns of stock \(n\), ending at session \(d\). It is zero or positive. Code field \texttt{rv\_22}.
+\item \(\eta_{nt}\): for stock \(n\) and the expiry \(t\) calendar days after \(d\), the number of trading sessions from session \(d\) to the session whose close is the expiry price. A positive integer. Code field \texttt{sessions\_to\_expiry}.
+\item \(\kappa_{nt}\): the scale that the return of stock \(n\) to expiry \(t\) is divided by. It is positive. Code field \texttt{reference\_scale}.
+\item \(p_{nt}\): the price of stock \(n\) at the expiry \(t\) calendar days after \(d\). It is not known at \(d\).
+\item \(Z_{nt}\): the normalized log return of stock \(n\) to expiry \(t\). This is what the model forecasts.
+\end{itemize}
+
+\textbf{Indices and dimension.} The first two lines hold for every stock \(n\in N\) and every session \(d\): one \(r\) and one \(\chi\) per stock and session, so \(\lvert N\rvert\) = 32 of each at a cutoff. The last two hold for every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\): one \(\eta\), \(\kappa\) and \(Z\) per forecast. At an earlier origin \(a\) they read \(\chi_{n,a}\), \(\eta_{nt\mid a}\), \(\kappa_{nt\mid a}\) and \(Z_{nt\mid a}\).
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{What the scale measures.} The root mean square of the last 22 daily log returns says how much the stock has typically moved in one session lately. It uses only past prices, so it is known at the origin.
+\item \textbf{Why divide the return by a scale.} Stocks differ widely in how much they move, and a two-month return moves more than a one-week return. Dividing by a scale known at the origin puts every forecast in comparable units, so one network can serve all 166 stocks and every expiry. The earlier comparison memo also gives numerical stability as the reason.
+\item \textbf{Why 22.} It is the look-back window of the scale, about one trading month. It is not the forecast horizon: the horizon enters through \(\eta_{nt}\).
+\item \textbf{Why the square root of the session count.} The typical size of a return grows roughly with the square root of the number of sessions it covers. Multiplying the one-session scale by that root stretches it to the forecast's own horizon.
+\item \textbf{Why the floor of 0.001.} It keeps the scale positive for a stock that has barely moved, so the division is always defined.
+\item \textbf{Why these exact numbers.} 22 and 0.001 are the preprocessing the locked model was trained with. Changing either would change what the trained networks expect, so they are restated here, not chosen.
+\end{itemize}
+
+\textbf{Update (agreed, restated).} When the next session is observed, for every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d'\):
+
+\[
+\chi_{n,d'}\ \leftarrow\ \sqrt{\frac{1}{22}\sum_{\ell=0}^{21} r_{n,d'-\ell}^{2}},\qquad
+\kappa_{nt}\ \leftarrow\ \max\left(\chi_{n,d'},\ 0.001\right)\sqrt{\eta_{nt}}
+\]
+
+Here \(d'\) is the next cutoff session, \(r_{n,d'-\ell}\) is the log return of stock \(n\), \(\ell\) sessions before it, and \(\eta_{nt}\) and \(\kappa_{nt}\) are now counted from the origin \(d'\). The window slides by one session: the oldest squared return leaves and the newest enters. Carried state: each stock's last 22 squared returns, 22 x \(\lvert N\rvert\) = 3,652 numbers.
+
+\head{Stage 2. Model input (new symbols)}
+
+\[
+q_{nt}(\beta)\in\mathbb R\quad\text{for }\beta\in\mathcal Q^{\text{market}},\qquad
+\left(\left(q_{nt}(\beta)\right)_{\beta\in\mathcal Q^{\text{market}}},\ \ln\eta_{nt},\ t/\eta_{nt}\right)\in\mathbb R^{\lvert\mathcal Q^{\text{market}}\rvert+2}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(n\), \(t\): the stock and the calendar days to the expiry. The origin is the current cutoff session \(d\), left out of the subscripts.
+\item \(\beta\), \(\mathcal Q^{\text{market}}\) (new): one probability level, and the set of 19 levels at which the market's quantiles are read. The word market is a typed-out label, not an index.
+\item \(q_{nt}(\beta)\) (new): the market-implied quantile for stock \(n\) and expiry \(t\) at level \(\beta\). Under the distribution implied by that expiry's option prices, the normalized return \(Z_{nt}\) of stage 1 falls at or below this value with probability \(\beta\). Code fields \texttt{rn\_q\_0100} to \texttt{rn\_q\_9900}.
+\item \(\eta_{nt}\): the number of trading sessions to the expiry-price session, as in stage 1. \(\ln\eta_{nt}\) is its natural logarithm. Code field \texttt{log\_sessions\_to\_expiry}.
+\item \(t/\eta_{nt}\): calendar days per trading session over the forecast's life. For one full week it is 7/5 = 1.4. Code field \texttt{calendar\_days\_per\_session}.
+\end{itemize}
+
+\textbf{Where the quantiles come from.} They are built from the end-of-day option quotes of stock \(n\) for the expiry \(t\) calendar days after \(d\).
+
+\textbf{The idea in three facts.} The construction is not specific to this project; it rests on three standard things.
+
+\begin{enumerate}\setlength{\itemsep}{2pt}
+\item Prices across strikes are probabilities. The slope of the put price across strikes is the market's probability that the stock finishes at or below that strike; from calls it is 1 plus the slope of the call price. This is the textbook result of Breeden and Litzenberger (1978).
+\item The slope is read from out-of-the-money options: puts below the forward and calls above it. Those are the options that trade and are quoted tightly. This is market convention; Cboe's VIX is built the same way.
+\item A call and a put at one strike differ in price by the forward minus the strike. This is put-call parity, which holds because otherwise there would be free money. It is the only reason the forward appears: it marks the boundary in fact 2, and it lets the put half and the call half be placed on one curve.
+\end{enumerate}
+
+So there are not two different functions. There is one rule, slope equals probability, applied to puts on the low side and to calls on the high side. Restating the puts as call prices is bookkeeping, so that one formula covers both halves. Facts 1 and 3 are exact for options that cannot be exercised early. Ours can, so here they are approximations. Fact 2 is a regularity, not a law, and the code does not check it chain by chain; it held at all 25 two-sided strikes of the worked example.
+
+The seven definitions below carry this out, in order; each is followed by its symbols and its reason. All symbols in this part are new unless stated.
+
+\textbf{1. Usable quotes and midpoints.}
+
+\[
+\begin{aligned}
+U_{nt}^{j}&:=\lbrace s:\ \text{bid}_{nt}^{j}(s)>0\ \text{ and }\ \text{ask}_{nt}^{j}(s)\ge\text{bid}_{nt}^{j}(s)\rbrace,\\
+\text{mid}_{nt}^{j}(s)&:=\tfrac12\left(\text{bid}_{nt}^{j}(s)+\text{ask}_{nt}^{j}(s)\right),\\
+\text{gap}_{nt}^{j}(s)&:=\text{ask}_{nt}^{j}(s)-\text{bid}_{nt}^{j}(s).
+\end{aligned}
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(n\), \(t\), \(d\): the stock, the calendar days to the expiry, and the origin session (existing). \(j\): the option type; as a superscript, \(c\) is call and \(p\) is put (existing).
+\item \(s\): a strike price in dollars per share, read in brackets. A contract is named here by its strike; in the Working Draft the same contract is named by its index \(k\).
+\item \(\text{bid}_{nt}^{j}(s)\), \(\text{ask}_{nt}^{j}(s)\): the Working Draft's per-share bid and ask of the option of type \(j\) on stock \(n\), expiry \(t\) and strike \(s\), read at the close of session \(d\).
+\item \(U_{nt}^{j}\): the set of strikes whose option of type \(j\) has a usable quote. The data rules also require finite sizes, a positive implied volatility and, since 28 November, a spread no wider than the quote's own mark (the status section above); open interest is no longer required.
+\item \(\text{mid}_{nt}^{j}(s)\): the midpoint of the quote, defined for \(s\) in \(U_{nt}^{j}\).
+\item \(\text{gap}_{nt}^{j}(s)\): the distance between the ask and the bid.
+\end{itemize}
+
+\textbf{Why.} The midpoint stands for the option's price. If the true price lies between the bid and the ask, the midpoint is off by at most half the gap. With a bid of zero nobody is offering to buy, so half the ask is not a price.
+
+\textbf{2. What a call minus a put pays.} From the agreed payoffs of one call and one put of stock \(n\) and expiry \(t\) at the same strike \(s\):
+
+\[
+m\left(p_{nt}-s\right)\mathbf 1\lbrace p_{nt}\ge s\rbrace\ -\ m\left(s-p_{nt}\right)\mathbf 1\lbrace p_{nt}\le s\rbrace\ =\ m\left(p_{nt}-s\right)
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(m\): the contract multiplier, 100 shares (existing).
+\item \(p_{nt}\): the price of stock \(n\) at that expiry, not known at \(d\) (existing).
+\item \(\mathbf 1\lbrace\cdot\rbrace\): 1 if the condition inside is true, else 0 (existing).
+\end{itemize}
+
+\textbf{Why.} Holding the call and owing the put pays the stock price minus the strike in every outcome. That is the payoff of agreeing today to buy the stock at expiry for \(s\).
+
+\textbf{3. The forward.}
+
+\[
+\begin{aligned}
+\text{fwd}_{nt}(s)&:=s+\text{mid}_{nt}^{c}(s)-\text{mid}_{nt}^{p}(s)\quad\text{for }s\in U_{nt}^{c}\cap U_{nt}^{p},\\
+\text{fwd}_{nt}&:=\operatorname{median}\lbrace \text{fwd}_{nt}(s):\ s\in U_{nt}^{c}\cap U_{nt}^{p}\rbrace.
+\end{aligned}
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(U_{nt}^{c}\cap U_{nt}^{p}\): the strikes at which both the call and the put have a usable quote.
+\item \(\text{fwd}_{nt}(s)\): with a strike in brackets, the forward that this one strike implies.
+\item \(\text{fwd}_{nt}\): without brackets, the forward of stock \(n\) for that expiry: the middle value over those strikes. The forward is the price agreed today for buying the stock at the expiry.
+\end{itemize}
+
+\textbf{Why.} By definition 2 the call minus the put is worth the forward minus the strike, if interest is ignored, so each strike quoted on both sides gives the forward. The median guards against one bad quote. Both sides are needed because the value is a difference of the two.
+
+\textbf{4. One call price per strike, from the out-of-the-money option.}
+
+\[
+\begin{aligned}
+U_{nt}&:=\lbrace s\in U_{nt}^{p}:\ s\le\text{fwd}_{nt}\rbrace\ \cup\ \lbrace s\in U_{nt}^{c}:\ s\ge\text{fwd}_{nt}\rbrace,\\
+\text{cq}_{nt}(s)&:=\begin{cases}\text{mid}_{nt}^{p}(s)+\text{fwd}_{nt}-s, & s<\text{fwd}_{nt},\\ \text{mid}_{nt}^{c}(s), & s>\text{fwd}_{nt},\end{cases}\qquad s\in U_{nt}.
+\end{aligned}
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(U_{nt}\): the strikes kept: those with a usable put at or below the forward and those with a usable call at or above it.
+\item \(\text{cq}_{nt}(s)\): the call-equivalent quote at strike \(s\). At a strike exactly equal to the forward with both options usable, it is the average of the two lines.
+\end{itemize}
+
+\textbf{Why.} A call price can be had two ways at any strike: the call's own midpoint, or the put's midpoint plus the forward minus the strike, which is definition 3 rearranged. The step takes whichever option is out of the money, because its quote is the tighter one. A put is out of the money below the forward and a call above it. The forward appears only in the first line because only a put needs converting into a call price. In the worked example the gap at strike 145 is 1.05 for the call and 0.01 for the put; at strike 160 it is 0.01 for the call and 0.55 for the put.
+
+\textbf{Where the forward's value matters.} The forward does two jobs: it decides where the step switches from puts to calls, and it joins the two halves. Between two strikes that both use puts it cancels out of the slope of definition 5, and between two that both use calls it never appears. It enters only the one slope that spans the switch, and that slope sits in the middle of the distribution. In the worked example that pair is 152.5 and 155: with the forward of 154.11 the curve reads 0.446 at 153.75, and with the close of 153.83 in its place it would read 0.558. That is why the forward is taken from the option quotes themselves and not from the stock's close.
+
+\textbf{5. Slopes between neighbouring strikes.} For two neighbouring strikes \(s_{-}<s_{+}\) in \(U_{nt}\), with no kept strike between them:
+
+\[
+\begin{aligned}
+\text{slope}_{nt}(s_{-},s_{+})&:=\frac{\text{cq}_{nt}(s_{+})-\text{cq}_{nt}(s_{-})}{s_{+}-s_{-}},\\
+\left|\text{error in the slope}\right|&\le\frac{\tfrac12\,\text{gap}(s_{-})+\tfrac12\,\text{gap}(s_{+})}{s_{+}-s_{-}}.
+\end{aligned}
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(s_{-}\), \(s_{+}\): the lower and the higher of the two strikes; the signs are labels, not indices.
+\item \(\text{slope}_{nt}(s_{-},s_{+})\): the change in the call-equivalent quote per dollar of strike between them. It should lie between -1 and 0.
+\item \(\text{gap}(s_{-})\), \(\text{gap}(s_{+})\): the gap of definition 1 for the option used at each strike.
+\end{itemize}
+
+\textbf{Why.} The bound shows why tight quotes matter: the slope divides a difference of two midpoints by a small strike step. Between strikes 145 and 146 of the worked example the bound is 0.015 with the puts and 0.625 with the calls, on a quantity that must lie between -1 and 0.
+
+\textbf{6. From slopes to the market's CDF.}
+
+\[
+\frac{\partial}{\partial s}\left(p_{nt}-s\right)\mathbf 1\lbrace p_{nt}\ge s\rbrace=-\mathbf 1\lbrace p_{nt}>s\rbrace
+\quad\Longrightarrow\quad
+\Pr\left(p_{nt}\le s\right)=1+\frac{\partial\,(\text{call price})}{\partial s}
+\]
+
+\[
+\begin{aligned}
+\operatorname{iso}(\text{slope}_{nt})&:=\ \text{the values }b\text{ that minimize }\sum_{(s_{-},s_{+})}\left(s_{+}-s_{-}\right)\left(b(s_{-},s_{+})-\text{slope}_{nt}(s_{-},s_{+})\right)^{2}\\
+&\phantom{:=}\ \text{ subject to }b\text{ never falling as the strike rises, and }-1\le b\le 0,\\
+\widehat G_{nt}\left(\tfrac12(s_{-}+s_{+})\right)&:=1+\operatorname{iso}(\text{slope}_{nt})(s_{-},s_{+}).
+\end{aligned}
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(\partial/\partial s\): the rate of change as the strike rises by one dollar.
+\item \(\Pr\): the probability that option prices imply, with interest ignored. It is not a real-world probability.
+\item \(b\): a trial set of slopes, one number \(b(s_{-},s_{+})\) per pair of neighbouring strikes; the sum runs over all the pairs.
+\item \(\operatorname{iso}\): the smoothed slopes: the closest set to the raw slopes, weighting each pair by its strike step, among sets that never fall and stay between -1 and 0.
+\item \(\widehat G_{nt}\): the market-implied CDF of the expiry price of stock \(n\): the implied probability of finishing at or below a price. It is set at the midpoint of each pair of neighbouring strikes.
+\end{itemize}
+
+\textbf{Why.} Raising a call's strike by one dollar lowers its payoff by one dollar whenever the stock ends above the strike, and by nothing otherwise. So the fall in the call price per dollar of strike is the probability of ending above, and 1 plus the slope is the probability of ending at or below. For two strikes that both use puts, this is simply the slope of the put price. Quotes are noisy, so raw slopes can run the wrong way; a probability cannot fall as the price rises, and the smoothing enforces that with the smallest change.
+
+\textbf{7. Completing the curve and reading the quantiles.}
+
+\[
+\begin{aligned}
+\widehat G_{nt}(s_{\text{lo}})&:=0,\qquad \widehat G_{nt}(s_{\text{hi}}):=1,\\
+q_{nt}(\beta)&:=\frac{1}{\kappa_{nt}}\ \ln\left(\frac{\widehat G_{nt}^{-1}(\beta)}{S_{n,d}}\right)\quad\text{for }\beta\in\mathcal Q^{\text{market}}.
+\end{aligned}
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(s_{\text{lo}}\), \(s_{\text{hi}}\): the lowest and the highest strike of the pairs kept, which are the pairs whose value of \(\widehat G_{nt}\) lies strictly between 0.0001 and 0.9999. The subscripts lo and hi are labels, not indices.
+\item Between its points \(\widehat G_{nt}\) is a straight line in the logarithm of the price.
+\item \(\widehat G_{nt}^{-1}(\beta)\): the price at which the curve equals \(\beta\); the superscript \(-1\) marks the inverse.
+\item \(\beta\), \(\mathcal Q^{\text{market}}\): one probability level and the set of 19 levels.
+\item \(S_{n,d}\), \(\kappa_{nt}\): the closing price at the origin and the scale of stage 1 (existing). The code divides by the stock price carried with the chain; in the worked example that equals the close.
+\item \(q_{nt}(\beta)\): the model input.
+\end{itemize}
+
+\textbf{Why.} As written here the curve is closed to 0 and to 1 at the last usable strikes, which cuts off whatever probability the market puts further out. Since 28 November each side is continued beyond its last strike instead (the status section above). Dividing by the scale puts the quantiles in the same normalized units as the return being forecast.
+
+\textbf{How much is cut off.} The panel stores, for each forecast, how much of the probability the kept points cover: the last kept value minus the first. For the worked example it is 0.996. Across the 761,825 forecasts of 2020 to 2023 that have quantiles the median is 0.96. It is below 0.95 for 44 percent of them, below 0.90 for 22 percent and below 0.80 for 6 percent, and it is lower at long horizons: the median is 0.98 within a week and 0.94 beyond four weeks. Where it is low, closing the curve packs the uncovered probability into the last strike gaps, so the outermost quantile inputs mostly record where the last bid was, not the market's tail. No rule rejects a chain for low coverage, and the stored figure does not say which side the shortfall is on.
+
+\textbf{When a chain is used.} All of these must hold, or no quantiles are built:
+
+\[
+\begin{aligned}
+&\lvert U_{nt}^{c}\cap U_{nt}^{p}\rvert\ge 1,\qquad \lvert U_{nt}\rvert\ge 11,\\
+&\#\lbrace s\in U_{nt}:s<\text{fwd}_{nt}\rbrace\ge 3,\qquad \#\lbrace s\in U_{nt}:s>\text{fwd}_{nt}\rbrace\ge 3,\\
+&\min_{s<\text{fwd}_{nt}}\ln\frac{\text{fwd}_{nt}}{s}\le 0.05,\qquad
+\min_{s>\text{fwd}_{nt}}\ln\frac{s}{\text{fwd}_{nt}}\le 0.05,\\
+&\ln\frac{s_{+}}{s_{-}}\le 0.1\ \text{ for every neighbouring pair},
+\end{aligned}
+\]
+
+and at least three pairs must be kept in definition 7. The minima run over the strikes in \(U_{nt}\).
+
+\textbf{Why.} The rules ask for enough strikes on both sides of the forward, one close to it on each side, and no wide hole. The numbers 3 (5 before 28 November), 0.05 and 0.1 are set in the panel build's configuration, and since 27 November a gap above 0.1 cuts the chain there instead of rejecting it; 0.0001 and three are fixed in the code. The last three rules are in logarithms of the strike, so they are harder to meet for a low-priced stock, whose one-dollar strike steps are large in those terms. That is a likely reason the stocks that most often lack quantiles are low-priced ones; it was not examined here.
+
+\textbf{Why it is only a proxy.} Option prices mix probability with the price of risk; these stock options can be exercised early, which definitions 2 to 6 ignore; and no interest or dividend adjustment is applied.
+
+\textbf{When there are no quantiles (the state on 27 November; superseded).} Since 28 November such a forecast is dropped, not filled, and the counts below describe the 166-stock list under the earlier rules. If the chain is too thin (no strike quoted on both sides, too few strikes on either side of the forward, or gaps that are too wide), no quantiles are produced for that forecast. The fit code then replaces each missing input with its median over the training rows, and the network is not told that it was filled. On the locked stock list this is common: 353,516 of the 1,115,341 validation forecasts of 2020 to 2023, or 31.7 percent, have no market quantiles. The share is 39 percent for expiries within a week and 47 percent beyond 50 days. Twenty-seven of the 166 stocks lack them for more than half of their forecasts, and RIG and HPE almost always. These counts come from the eligibility flag in the zoo's saved score rows.
+
+\textbf{Indices and dimension.} One input list for every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\). It has \(\lvert\mathcal Q^{\text{market}}\rvert+2\) = 19 + 2 = 21 numbers. At an earlier origin \(a\) it reads \(q_{nt\mid a}(\beta)\) and \(\eta_{nt\mid a}\).
+
+\textbf{This is the whole input.} The study lists 327 candidate feature columns, among them past returns, realized volatility, implied-volatility level, volume and open interest. The locked recipe reads none of those: its inputs are these 21 numbers only, as the planned 2020Q1 fit document confirms. The stock's own price history enters in one place, the scale \(\kappa_{nt}\) of stage 1, which divides both the quantiles and the return being forecast.
+
+\textbf{Why no other inputs.} Candidates with many more inputs were tried. On the forecasts that have market quantiles they scored slightly worse, and the zoo chose on those forecasts alone. On the forecasts without market quantiles they scored better. The check near the end of this section gives the numbers.
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why the market's quantiles.} Option prices already hold the market's view of where the stock may finish. The locked recipe gives the network that view and the two calendar numbers, and nothing else. The choice came from the model selection recorded in A0008; it is restated here, not argued again.
+\item \textbf{Why they are a proxy.} Option prices mix probability with the price of risk, so these quantiles are not real-world probabilities. The network is trained on realized outcomes to turn them into a real-world forecast.
+\item \textbf{Why the two calendar numbers.} One network serves every horizon, so it must be told the horizon. The logarithm gives its length; the ratio tells it how much of the period is weekends and holidays.
+\end{itemize}
+
+\textbf{No update.} The input is rebuilt at each origin from that session's quotes.
+
+\head{Worked example: the 21 inputs of one real forecast (computed under the 27 November rules)}
+
+This follows stages 1 and 2 with real numbers from our data, for one forecast: Apple (AAPL), made at the close of Monday 6 March 2023, for the expiry of Friday 17 March 2023. The quotes are the 136 contracts the frozen option-chain export holds for that stock, day and expiry; the returns and the stored inputs are the panel row of the same forecast. Every input recomputed below equals the value stored in the panel to ten decimal places. Dollar amounts are per share.
+
+\textbf{The day.} The panel holds seven forecasts for AAPL that day, one per listed expiry. The rank follows A0006's seven-day windows. The worked forecast is rank 2.
+
+{\small\begin{tabular}{@{}rrrrrr@{}}
+\hline
+
+\textbf{\parbox[b]{0.72in}{\raggedleft Rank}} & \textbf{\parbox[b]{0.72in}{\raggedleft Expiry}} & \textbf{\parbox[b]{0.72in}{\raggedleft Calendar days}} & \textbf{\parbox[b]{0.72in}{\raggedleft Sessions}} & \textbf{\parbox[b]{0.72in}{\raggedleft Scale}} & \textbf{\parbox[b]{0.72in}{\raggedleft Market quantiles}} \\
+\hline
+
+1 & Fri 10 Mar & 4 & 4 & 0.0346 & built \\
+
+2 & Fri 17 Mar & 11 & 9 & 0.0519 & built \\
+
+3 & Fri 24 Mar & 18 & 14 & 0.0648 & built \\
+
+4 & Fri 31 Mar & 25 & 19 & 0.0755 & built \\
+
+5 & Thu 6 Apr & 31 & 23 & 0.0830 & built \\
+
+6 & Fri 14 Apr & 39 & 28 & 0.0916 & built \\
+
+7 & Fri 21 Apr & 46 & 33 & 0.0995 & none, so filled \\
+
+\hline
+\end{tabular}}
+
+The columns are \(t\), \(\eta_{nt}\) and \(\kappa_{nt}\). The seventh forecast is a real case of the fill described above: the estimator rejected that chain, so its 19 quantile inputs were the training medians. Why it was rejected was not examined here.
+
+\textbf{Step 1. The scale.} The 22 daily log returns of AAPL ending on 6 March are drawn below. The newest is the move from 151.03 on Friday 3 March to 153.83 on Monday 6 March, \(\ln(153.83/151.03)=0.01837\). Their squares sum to 0.0065951.
+
+\begin{center}\includegraphics[width=0.9\linewidth]{/home/russell/dskit/.claude/worktrees/mio-copula-20261126/children/index_options/docs/memos/2026-11-27-input-example-returns.png}\end{center}
+
+\[
+\chi_{n,d}=\sqrt{\frac{0.0065951}{22}}=0.017314,\qquad
+\kappa_{nt}=\max\left(0.017314,\ 0.001\right)\sqrt{9}=0.051942
+\]
+
+So AAPL had typically moved 1.73 percent a session, and the scale for a nine-session forecast is 5.19 percent. The floor of 0.001 does not bind.
+
+\textbf{Step 2. The two calendar numbers.} From 6 March to 17 March there are \(t=11\) calendar days and \(\eta_{nt}=9\) trading sessions.
+
+\[
+\ln\eta_{nt}=\ln 9=2.1972,\qquad t/\eta_{nt}=11/9=1.2222
+\]
+
+\textbf{Step 3. Midpoints and the forward.} Of the 136 quoted contracts, 80 pass the quote rules. Thirty-seven are dropped for a bid of zero, and 19 because the data holds no positive implied volatility for them; the rules require one even though these steps do not use it. Seven of the strikes near the stock price:
+
+{\small\begin{tabular}{@{}rrrrrrrr@{}}
+\hline
+
+\textbf{\parbox[b]{0.72in}{\raggedleft Strike}} & \textbf{\parbox[b]{0.72in}{\raggedleft Call bid}} & \textbf{\parbox[b]{0.72in}{\raggedleft Call ask}} & \textbf{\parbox[b]{0.72in}{\raggedleft Call mid}} & \textbf{\parbox[b]{0.72in}{\raggedleft Put bid}} & \textbf{\parbox[b]{0.72in}{\raggedleft Put ask}} & \textbf{\parbox[b]{0.72in}{\raggedleft Put mid}} & \textbf{\parbox[b]{0.72in}{\raggedleft Strike + call mid - put mid}} \\
+\hline
+
+148.0 & 6.95 & 7.10 & 7.025 & 0.91 & 0.94 & 0.925 & 154.100 \\
+
+149.0 & 6.15 & 6.30 & 6.225 & 1.12 & 1.15 & 1.135 & 154.090 \\
+
+150.0 & 5.40 & 5.55 & 5.475 & 1.36 & 1.40 & 1.380 & 154.095 \\
+
+152.5 & 3.75 & 3.85 & 3.800 & 2.16 & 2.21 & 2.185 & 154.115 \\
+
+155.0 & 2.38 & 2.44 & 2.410 & 3.25 & 3.35 & 3.300 & 154.110 \\
+
+157.5 & 1.36 & 1.39 & 1.375 & 4.70 & 4.85 & 4.775 & 154.100 \\
+
+160.0 & 0.70 & 0.71 & 0.705 & 6.25 & 6.80 & 6.525 & 154.180 \\
+
+\hline
+\end{tabular}}
+
+The last column is the forward that each strike implies. Twenty-five strikes have both a call and a put; their values run from 153.705 to 154.465, and the median is \(\text{fwd}_{nt}=154.11\), against a close of 153.83.
+
+\textbf{Step 4. One call-equivalent price per strike.} Below the forward the put is used, restated as a call; above it the call is used.
+
+\[
+\begin{aligned}
+\text{cq}_{nt}(150)&=1.380+154.11-150=5.490,\\
+\text{cq}_{nt}(152.5)&=2.185+154.11-152.5=3.795,\\
+\text{cq}_{nt}(155)&=2.410.
+\end{aligned}
+\]
+
+That gives 31 strikes from 110 to 180: 20 from puts and 11 from calls.
+
+\begin{center}\includegraphics[width=0.9\linewidth]{/home/russell/dskit/.claude/worktrees/mio-copula-20261126/children/index_options/docs/memos/2026-11-27-input-example-call-equivalent.png}\end{center}
+
+\textbf{Step 5. Slopes into a CDF.} Between each pair of neighbouring strikes, the fall in price per dollar of strike is the market's probability of finishing above, so 1 plus the slope is the probability of finishing at or below.
+
+{\small\begin{tabular}{@{}rrrrrrr@{}}
+\hline
+
+\textbf{\parbox[b]{0.72in}{\raggedleft Lower strike}} & \textbf{\parbox[b]{0.72in}{\raggedleft Upper strike}} & \textbf{\parbox[b]{0.72in}{\raggedleft Price at lower}} & \textbf{\parbox[b]{0.72in}{\raggedleft Price at upper}} & \textbf{\parbox[b]{0.72in}{\raggedleft Slope}} & \textbf{\parbox[b]{0.72in}{\raggedleft CDF}} & \textbf{\parbox[b]{0.72in}{\raggedleft Set at price}} \\
+\hline
+
+149.0 & 150.0 & 6.245 & 5.490 & -0.755 & 0.245 & 149.50 \\
+
+150.0 & 152.5 & 5.490 & 3.795 & -0.678 & 0.322 & 151.25 \\
+
+152.5 & 155.0 & 3.795 & 2.410 & -0.554 & 0.446 & 153.75 \\
+
+155.0 & 157.5 & 2.410 & 1.375 & -0.414 & 0.586 & 156.25 \\
+
+157.5 & 160.0 & 1.375 & 0.705 & -0.268 & 0.732 & 158.75 \\
+
+160.0 & 162.5 & 0.705 & 0.340 & -0.146 & 0.854 & 161.25 \\
+
+\hline
+\end{tabular}}
+
+For example, from 152.5 to 155 the price falls by 1.385 over 2.5 dollars, a slope of -0.554, so the market puts 0.446 on AAPL finishing at or below 153.75. The smoothing changed 2 of the 30 slopes here. The curve is kept from 115 to 177.5, where it is completed to 0 and to 1.
+
+\begin{center}\includegraphics[width=0.9\linewidth]{/home/russell/dskit/.claude/worktrees/mio-copula-20261126/children/index_options/docs/memos/2026-11-27-input-example-market-cdf.png}\end{center}
+
+\textbf{Step 6. Read the 19 quantiles and divide by the scale.} Take the level \(\beta=0.5\). It lies between 0.446 at 153.75 and 0.586 at 156.25, a fraction \((0.5-0.446)/(0.586-0.446)=0.3857\) of the way. The line is straight in the logarithm of price, so the return at the quantile is:
+
+\[
+\ln\frac{153.75}{153.83}+0.3857\left(\ln\frac{156.25}{153.83}-\ln\frac{153.75}{153.83}\right)=-0.000520+0.3857\times 0.016129=0.005701
+\]
+
+\[
+q_{nt}(0.5)=\frac{0.005701}{0.051942}=0.110
+\]
+
+That is a price of 154.71. All 19, in the same way:
+
+{\small\begin{tabular}{@{}rrrr@{}}
+\hline
+
+\textbf{\parbox[b]{0.72in}{\raggedleft Level}} & \textbf{\parbox[b]{0.72in}{\raggedleft Price}} & \textbf{\parbox[b]{0.72in}{\raggedleft Log return}} & \textbf{\parbox[b]{0.72in}{\raggedleft Input}} \\
+\hline
+
+0.01 & 133.99 & -0.1381 & -2.659 \\
+
+0.025 & 139.00 & -0.1014 & -1.952 \\
+
+0.05 & 141.00 & -0.0871 & -1.677 \\
+
+0.1 & 144.79 & -0.0606 & -1.167 \\
+
+0.15 & 146.79 & -0.0469 & -0.903 \\
+
+0.2 & 148.21 & -0.0372 & -0.716 \\
+
+0.25 & 149.61 & -0.0278 & -0.535 \\
+
+0.3 & 150.75 & -0.0202 & -0.390 \\
+
+0.4 & 152.82 & -0.0066 & -0.127 \\
+
+0.5 & 154.71 & 0.0057 & 0.110 \\
+
+0.6 & 156.49 & 0.0171 & 0.330 \\
+
+0.7 & 158.20 & 0.0280 & 0.539 \\
+
+0.75 & 159.12 & 0.0338 & 0.650 \\
+
+0.8 & 160.14 & 0.0402 & 0.774 \\
+
+0.85 & 161.17 & 0.0466 & 0.897 \\
+
+0.9 & 162.76 & 0.0564 & 1.086 \\
+
+0.95 & 165.06 & 0.0705 & 1.357 \\
+
+0.975 & 167.34 & 0.0842 & 1.621 \\
+
+0.99 & 170.25 & 0.1014 & 1.952 \\
+
+\hline
+\end{tabular}}
+
+The level is \(\beta\) and the price is \(\widehat G_{nt}^{-1}(\beta)\). The log return is the logarithm of that price divided by the close of 153.83. The input is \(q_{nt}(\beta)\), the log return divided by the scale of 0.051942.
+
+\textbf{The 21 inputs.} The network receives the 19 numbers of the last column, then 2.1972 and 1.2222. Before they enter the network each is standardized with the fit's own mean and spread; those constants live in the saved fit, which was not opened.
+
+\textbf{From the inputs to the forecast.} The figure follows the same forecast through the network of stage 3 to the output of stage 4.
+
+\begin{center}\includegraphics[width=0.9\linewidth]{/home/russell/dskit/.claude/worktrees/mio-copula-20261126/children/index_options/docs/memos/2026-11-27-input-example-network-flow.png}\end{center}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Left, the input.} The 19 market quantiles of step 6, one dot per input number.
+\item \textbf{Middle, the network.} The encoder turns the 19 quantiles into 8 numbers. The head takes those 8 and the two calendar numbers, 2.197 and 1.222, and returns three normal curves: three weights, three widths and three fixed centres. In the locked recipe five such networks, one per seed, are averaged, which gives 15 curves.
+\item \textbf{Right, the output.} The forecast CDF at its 13 saved points, beside the market's curve it started from. The two agree on the left and in the centre. On the right the network leaves more room for a large rise: it puts 0.839 at or below one scale where the market puts 0.877.
+\item \textbf{The target.} AAPL closed at 155.00 on 17 March, a normalized return of \(\ln(155.00/153.83)/0.051942=0.146\). That one number is what the forecast is trained and scored against. The forecast had put 0.52 at or below it, which is the raw PIT of stage 5.
+\end{itemize}
+
+The output shown is the zoo's version of this recipe, with the zoo's settings and one seed, read from the zoo's saved score rows. The locked five-seed forecasts were not opened.
+
+\textbf{How it was checked.} The scale, the forward, both calendar numbers and all 19 quantiles were recomputed from the quotes with the pipeline's own rules and compared with the panel row. The largest difference is 0.0000000002.
+
+\head{Stage 3. Network (architecture unchanged; the settings of 5 November are being tuned again)}
+
+For every seed \(e\in\mathcal E\) there is one network. It has two parts:
+
+\[
+\operatorname{enc}_{d}^{e}:\ \mathbb R^{\lvert\mathcal Q^{\text{market}}\rvert}\to\mathbb R^{8},\qquad
+\operatorname{head}_{d}^{e}:\ \mathbb R^{8+2}\to\mathbb R^{3\lvert Y\rvert},\qquad e\in\mathcal E
+\]
+
+For every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\), it returns one weight, one centre and one standard deviation per component:
+
+\[
+\left(\text{wt}_{nt}^{ey},\ \text{loc}_{d}^{ey},\ \text{sd}_{nt}^{ey}\right)_{y\in Y}
+:=\operatorname{head}_{d}^{e}\left(\operatorname{enc}_{d}^{e}\left(\left(q_{nt}(\beta)\right)_{\beta\in\mathcal Q^{\text{market}}}\right),\ \ln\eta_{nt},\ t/\eta_{nt}\right)
+\]
+
+\[
+\text{wt}_{nt}^{ey}>0,\qquad \sum_{y\in Y}\text{wt}_{nt}^{ey}=1,\qquad \text{sd}_{nt}^{ey}>0.1
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(e\), \(\mathcal E\) (new): one seed, and the set of 5 seeds.
+\item \(y\), \(Y\) (new): one mixture component, and the set of 3 components of one seed's network.
+\item \(d\): the current cutoff session. \(n\), \(t\): the stock and the calendar days to the expiry.
+\item \(\operatorname{enc}_{d}^{e}\) (new): the encoder of seed \(e\) in force at session \(d\). It takes the market quantiles and returns 8 numbers, through one hidden layer of 64. It includes the standardization of its inputs.
+\item \(\operatorname{head}_{d}^{e}\) (new): the head of seed \(e\) in force at session \(d\). It takes the encoder's 8 numbers and the two calendar numbers, through one hidden layer of 8, and returns 3 numbers per component. It includes the standardization of the two calendar numbers.
+\item \(q_{nt}(\beta)\), \(\beta\), \(\mathcal Q^{\text{market}}\): the market-implied quantile at level \(\beta\) and the set of 19 levels (stage 2).
+\item \(\ln\eta_{nt}\), \(t/\eta_{nt}\): the logarithm of the session count and the calendar days per session (stage 2).
+\item \(\text{wt}_{nt}^{ey}\) (new): the weight that seed \(e\) gives component \(y\) in the forecast for stock \(n\) and expiry \(t\).
+\item \(\text{loc}_{d}^{ey}\) (new): the centre of component \(y\) of seed \(e\), in normalized-return units. It has no \(n\) or \(t\): it is a constant of the head, the same for every stock and expiry.
+\item \(\text{sd}_{nt}^{ey}\) (new): the standard deviation, or width, of component \(y\) of seed \(e\) in that forecast, in normalized-return units.
+\end{itemize}
+
+\textbf{Indices and dimension.} One encoder and one head for every seed \(e\in\mathcal E\); each pair serves every stock and expiry. One weight and one standard deviation for every seed \(e\), component \(y\in Y\), stock \(n\in N\) and expiry \(t\in T\); one centre for every seed and component. Each network has (19 x 64 + 64) + (64 x 8 + 8) + (10 x 8 + 8) + (8 x 9 + 9) = 1,969 trained weights, where 19 is \(\lvert\mathcal Q^{\text{market}}\rvert\) and 9 is \(3\lvert Y\rvert\). Over the seeds that is 1,969 x \(\lvert\mathcal E\rvert\) = 9,845, plus 2 x 21 = 42 standardization constants. The count is mine, from the layer sizes in the code. At an earlier origin \(a\) the outputs read \(\text{wt}_{nt\mid a}^{ey}\), \(\text{loc}_{a}^{ey}\) and \(\text{sd}_{nt\mid a}^{ey}\).
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why several seeds.} Training starts from random numbers set by the seed, so two seeds give slightly different networks. Pooling five reduces the effect of one lucky or unlucky start. A0008 fixes the five seeds.
+\item \textbf{Why the centres are constants.} This is the recipe's ``fixed location'': the input can move weight between the centres and widen or narrow each curve, but it cannot move the centres. The choice is A0008's, restated here.
+\item \textbf{Why the weights sum to 1.} So that each seed's mixture is a probability distribution.
+\item \textbf{Why the width has a floor of 0.1.} The code adds it to every width, so no component can be narrower than that.
+\item \textbf{Why standardize the inputs.} The 21 inputs differ in size. Subtracting each one's training mean and dividing by its training spread puts them on one scale for training.
+\item \textbf{Why 64, 8 and 8.} The encoder's 64 and 8 are tuned values locked in A0008. The head's 8 is set in the recipe's fit template.
+\end{itemize}
+
+\textbf{Update (locked, A0008).} For every seed \(e\in\mathcal E\):
+
+\[
+\left(\operatorname{enc}_{d'}^{e},\ \operatorname{head}_{d'}^{e}\right)\ \leftarrow\
+\begin{cases}
+\operatorname{fit}^{e}\left(\text{all mature history before }d'\right), & d'\text{ the first session of a quarter},\\
+\left(\operatorname{enc}_{d}^{e},\ \operatorname{head}_{d}^{e}\right), & \text{otherwise}.
+\end{cases}
+\]
+
+Here \(d'\) is the next cutoff session and \(\operatorname{fit}^{e}\) is the locked training procedure of A0008 run with seed \(e\) (learning rate 0.0001, dropout 0.11, weight decay 0.045, 6 epochs). It returns that seed's trained encoder and head, with the centres \(\text{loc}_{d'}^{ey}\) and the standardization constants inside them. Mature history means forecasts whose outcome had settled.
+
+\textbf{Why each quarter, and why only mature history.} Retraining each quarter lets the networks learn from the newest outcomes. Using only outcomes settled before the quarter starts means no forecast in the quarter is trained on its own future.
+
+\head{Stage 4. Forecast CDF (agreed)}
+
+\[
+\widehat\Psi_{nt}^{Z}(z\mid\mathcal F_d)=\frac{1}{\lvert\mathcal E\rvert}\sum_{e\in\mathcal E}\ \sum_{y\in Y}\text{wt}_{nt}^{ey}\ \Phi\left(\frac{z-\text{loc}_{d}^{ey}}{\text{sd}_{nt}^{ey}}\right),\qquad \widehat\Psi_{nt}^{Z}:\mathbb R\to[0,1]
+\]
+
+In price coordinates, as agreed:
+
+\[
+\widehat\Psi_{nt}(p\mid\mathcal F_d)=\widehat\Psi_{nt}^{Z}\left(\frac{\ln(p/S_{n,d})}{\kappa_{nt}}\mid\mathcal F_d\right),\qquad p>0
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(n\), \(t\), \(d\): the stock, the calendar days to the expiry, and the origin.
+\item \(\mathcal F_d\): the information available by the cutoff of session \(d\).
+\item \(z\): any value of the normalized return.
+\item \(\widehat\Psi_{nt}^{Z}(z\mid\mathcal F_d)\): for stock \(n\) and expiry \(t\), the forecast probability, made with that information, that the normalized return \(Z_{nt}\) of stage 1 is at or below \(z\). The superscript \(Z\) is a label for normalized-return units, not an index.
+\item \(e\), \(\mathcal E\): one seed and the set of 5 seeds. \(y\), \(Y\): one mixture component and the set of 3 components of a seed.
+\item \(\text{wt}_{nt}^{ey}\), \(\text{loc}_{d}^{ey}\), \(\text{sd}_{nt}^{ey}\): the weight, centre and standard deviation of component \(y\) of seed \(e\) (stage 3).
+\item \(\Phi\): the standard normal CDF.
+\item \(p\): any price level, in dollars per share.
+\item \(\widehat\Psi_{nt}(p\mid\mathcal F_d)\): the same forecast in price terms: the probability that the expiry price \(p_{nt}\) is at or below \(p\).
+\item \(S_{n,d}\), \(\kappa_{nt}\): the closing price at the origin and the scale of stage 1.
+\end{itemize}
+
+\textbf{Indices and dimension.} One CDF for every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\). It has \(\lvert\mathcal E\rvert\,\lvert Y\rvert\) = 5 x 3 = 15 components, so a forecast is \(3\lvert\mathcal E\rvert\,\lvert Y\rvert\) = 45 numbers: 15 weights, 15 centres and 15 standard deviations. Those are saved, with each weight already divided by the number of seeds, and so is the curve at 13 values of \(z\) from -3 to 3 (25 on the fine grid). At an earlier origin \(a\) the same two lines hold with \(\mathcal F_a\), \(S_{n,a}\), \(\kappa_{nt\mid a}\) and the stage 3 outputs of origin \(a\).
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why a mixture.} One normal curve cannot be lopsided or fat-tailed. A weighted sum of several can, and it stays a smooth, valid CDF that can be evaluated exactly at any point.
+\item \textbf{Why the average over seeds.} Averaging the seeds' CDFs with equal weight is the linear pool that A0008 locks. An average of mixtures is again a mixture.
+\item \textbf{Why two coordinate systems.} The network works in normalized units, but payoffs need dollars. The second line converts: a price \(p\) corresponds to the normalized return \(\ln(p/S_{n,d})/\kappa_{nt}\).
+\item \textbf{Why 13 saved points.} They are the grid on which A0002 scores forecasts. The PIT of stage 5 needs the curve at the exact realized price, which the 45 numbers give.
+\end{itemize}
+
+\textbf{No update.} A forecast is evaluated once, at its origin, and kept as issued.
+
+\head{Stage 5. Raw PIT (agreed)}
+
+\[
+\begin{aligned}
+E_{n\rho\mid a}&:=\text{the expiry that holds rank }\rho\text{ for stock }n\text{ at origin }a,\\
+t_{n\rho\mid a}&:=\text{calendar days from }a\text{ to }E_{n\rho\mid a},\\
+\eta_{n\rho\mid a}&:=\text{trading sessions from }a\text{ to the session whose close is the expiry price},\\
+d^{\star}_{n\rho\mid a}&:=\min\lbrace\, d\ge a+\eta_{n\rho\mid a} :\ \text{the expiry-price record is available by cutoff }d \,\rbrace,\\
+u_{n\rho\mid a}&:=\widehat\Psi_{nt}\left(S_{n,\,a+\eta_{n\rho\mid a}}\mid\mathcal F_a\right)\in[0,1],\qquad t=t_{n\rho\mid a}.
+\end{aligned}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(n\), \(\rho\), \(a\): the stock, the original expiry rank, and the origin session of a past forecast. In every subscript of this stage they appear in that order, with the origin after the bar.
+\item \(E_{n\rho\mid a}\) (proposed in step 1): the expiry date of that forecast.
+\item \(t_{n\rho\mid a}\), \(\eta_{n\rho\mid a}\): its calendar days and its trading sessions to expiry, counted at its origin.
+\item \(d^{\star}_{n\rho\mid a}\) (proposed in step 1): the earliest usable cutoff, the first cutoff session at which the forecast's outcome may be used. The star is a mark that names this cutoff, not an index.
+\item \(S_{n,\,a+\eta_{n\rho\mid a}}\): the closing price of stock \(n\) at the session reached \(\eta_{n\rho\mid a}\) sessions after \(a\), which is the expiry-price session. It is the realized expiry price.
+\item \(\mathcal F_a\): the information available by the cutoff of session \(a\).
+\item \(\widehat\Psi_{nt}(\cdot\mid\mathcal F_a)\): the forecast CDF of stage 4 in price terms, exactly as issued at origin \(a\).
+\item \(u_{n\rho\mid a}\): the raw PIT of that forecast, a number from 0 to 1. PIT is short for probability integral transform.
+\end{itemize}
+
+\textbf{Indices and dimension.} One of each for every stock \(n\in N\), every rank \(\rho\in\mathcal R_n\) and every origin \(a<d\) at which that cell received a forecast. The raw PIT exists once the outcome has settled; it is one number, shared by all the contracts of that stock and expiry.
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why read the CDF at the realized price.} It turns each outcome into a score from 0 to 1: the probability the forecast gave to a price at or below the one that occurred. If the forecasts were perfectly calibrated, these scores would be spread evenly from 0 to 1; bunching shows where they are wrong. It also puts every stock and horizon on one scale.
+\item \textbf{Why the forecast as issued.} The score must judge what was actually forecast at \(a\), with that day's price, scale and model version.
+\item \textbf{Why an earliest usable cutoff.} An outcome may be used only once it has happened and its record was on hand. Otherwise the history would hold information we did not have at the time.
+\item \textbf{Why the rank is fixed at issue.} A0006 groups forecasts by the rank the expiry had when the forecast was made, so a group always holds forecasts of a similar horizon.
+\end{itemize}
+
+\textbf{Update.} Created once, at the first cutoff \(d'\) with \(d^{\star}_{n\rho\mid a}\le d'\). Never revised.
+
+\head{Stage 6. Counters (agreed)}
+
+\[
+\begin{aligned}
+M_{n,\rho,d} &:= \#\lbrace a<d :\ d^{\star}_{n\rho\mid a}\le d \rbrace\in\mathbb Z_{\ge 0},\\
+A_{n,\rho,d}(\beta) &:= \#\lbrace a<d :\ d^{\star}_{n\rho\mid a}\le d,\ u_{n\rho\mid a}\le\beta \rbrace\in\mathbb Z_{\ge 0},\qquad \beta\in\mathcal Q.
+\end{aligned}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(n\), \(\rho\), \(d\): the stock and rank of the cell, and the current cutoff.
+\item \(a\): the origin of a past forecast of that cell.
+\item \(d^{\star}_{n\rho\mid a}\): that forecast's earliest usable cutoff (stage 5).
+\item \(u_{n\rho\mid a}\): its raw PIT (stage 5).
+\item \(\beta\), \(\mathcal Q\): one calibration threshold and the configured set of 11.
+\item \(M_{n,\rho,d}\): for the cell of stock \(n\) and rank \(\rho\), the number of its forecasts whose outcome is usable by cutoff \(d\).
+\item \(A_{n,\rho,d}(\beta)\): for the same cell and cutoff, the number of those whose raw PIT is at or below the threshold \(\beta\).
+\end{itemize}
+
+\textbf{Indices and dimension.} One \(M\) for every cell \((n,\rho)\in\mathcal C\) and one \(A\) for every cell and every threshold \(\beta\in\mathcal Q\), at each cutoff \(d\). That is \(1+\lvert\mathcal Q\rvert\) = 12 integers per cell and \((1+\lvert\mathcal Q\rvert)\,\lvert\mathcal C\rvert\), at most 15,936, in all.
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why counts, not every score.} The correction of stage 7 needs only, for each threshold, the share of scores at or below it. Twelve integers per cell hold that. The storage never grows and an update is an addition.
+\item \textbf{Why per cell.} Forecast errors differ by stock and by horizon. A0006 sets the cell as the group that is calibrated together.
+\item \textbf{What the counts cannot do.} They do not record which scores occurred together, so they cannot supply the dependence between cells. Stage 9 keeps that record.
+\end{itemize}
+
+\textbf{Update.} For every cell \((n,\rho)\in\mathcal C\):
+
+\[
+\begin{aligned}
+M_{n,\rho,d'} &\leftarrow M_{n,\rho,d}+\#\lbrace a :\ d<d^{\star}_{n\rho\mid a}\le d' \rbrace,\\
+A_{n,\rho,d'}(\beta) &\leftarrow A_{n,\rho,d}(\beta)+\#\lbrace a :\ d<d^{\star}_{n\rho\mid a}\le d',\ u_{n\rho\mid a}\le\beta \rbrace,\qquad \beta\in\mathcal Q.
+\end{aligned}
+\]
+
+Here \(d'\) is the next cutoff session, and the condition \(d<d^{\star}_{n\rho\mid a}\le d'\) picks the forecasts whose outcome became usable since \(d\). Both counters start at zero. Only those forecasts are read; no PIT history is scanned again.
+
+\head{Stage 7. Correction map (agreed working map)}
+
+\[
+\widehat\Gamma_{n,\rho,d}(\beta):=\frac{A_{n,\rho,d}(\beta)+\zeta\beta}{M_{n,\rho,d}+\zeta}\quad\text{for }\beta\in\mathcal Q,\qquad
+\widehat\Gamma_{n,\rho,d}(0):=0,\qquad \widehat\Gamma_{n,\rho,d}(1):=1
+\]
+
+Between two neighbouring points the map is a straight line:
+
+\[
+\widehat\Gamma_{n,\rho,d}(u):=\frac{\beta_{+}-u}{\beta_{+}-\beta_{-}}\ \widehat\Gamma_{n,\rho,d}(\beta_{-})+\frac{u-\beta_{-}}{\beta_{+}-\beta_{-}}\ \widehat\Gamma_{n,\rho,d}(\beta_{+}),\qquad \beta_{-}\le u\le\beta_{+}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(n\), \(\rho\), \(d\): the stock and rank of the cell, and the current cutoff.
+\item \(\beta\), \(\mathcal Q\): one calibration threshold and the configured set of 11.
+\item \(M_{n,\rho,d}\), \(A_{n,\rho,d}(\beta)\): the cell's counters of stage 6.
+\item \(\zeta\): the strength, one positive number shared by all cells. A larger value pulls the map toward no correction. Its value is not chosen yet.
+\item \(\widehat\Gamma_{n,\rho,d}\): the correction map of the cell of stock \(n\) and rank \(\rho\) at cutoff \(d\). It takes a probability from 0 to 1 and returns a corrected probability from 0 to 1.
+\item \(u\): without subscripts, any raw PIT value from 0 to 1.
+\item \(\beta_{-}\), \(\beta_{+}\): the neighbouring points just below and just above \(u\), among the 11 thresholds and the two ends 0 and 1. The signs are labels, not indices.
+\end{itemize}
+
+\textbf{Indices and dimension.} One map for every cell \((n,\rho)\in\mathcal C\) at each cutoff \(d\). It is fixed by its values at the thresholds: \(\lvert\mathcal Q\rvert\) = 11 numbers per cell and \(\lvert\mathcal Q\rvert\,\lvert\mathcal C\rvert\), at most 14,608, per cutoff.
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why this formula.} Write \(A\) and \(M\) for the two counters above. The share of past scores at or below \(\beta\) is \(A/M\). If the forecasts were right, that share would be \(\beta\) itself. The formula is a weighted average of the two, shown here for \(M\) above zero:
+\end{itemize}
+
+\[
+\frac{A+\zeta\beta}{M+\zeta}=\frac{M}{M+\zeta}\cdot\frac{A}{M}+\frac{\zeta}{M+\zeta}\cdot\beta
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{What that gives.} With no outcomes the map returns \(\beta\), which is no correction. As outcomes accumulate it moves toward the observed share.
+\item \textbf{Why the strength.} It sets how many outcomes it takes before the data outweigh ``no correction''. It is not a count of independent observations.
+\item \textbf{Why fixed ends and straight lines.} They make the map continuous and strictly increasing from (0, 0) to (1, 1). The corrected forecast is then still a valid CDF, and the map can be inverted, which stage 11 needs.
+\item \textbf{What 11 thresholds can fix.} They split the scores into twelve bands. The map corrects how much probability each band holds, not the shape inside a band, so it cannot repair a wrong far tail.
+\end{itemize}
+
+\textbf{Update.} After the counters, for every cell \((n,\rho)\in\mathcal C\):
+
+\[
+\widehat\Gamma_{n,\rho,d'}(\beta)\ \leftarrow\ \frac{A_{n,\rho,d'}(\beta)+\zeta\beta}{M_{n,\rho,d'}+\zeta},\qquad \beta\in\mathcal Q
+\]
+
+Here \(d'\) is the next cutoff session and the counters on the right are the updated ones of stage 6. The map issued at \(d\) is kept, not overwritten, until every forecast issued with it has settled.
+
+\textbf{Why keep the issued map.} A forecast must be corrected with what was known at its own origin. Using a later map would let later outcomes into an earlier score.
+
+\head{Stage 8. Corrected CDF and corrected PIT}
+
+The composition was agreed; the symbol \(w\) was proposed in step 1.
+
+\[
+\begin{aligned}
+p &\mapsto \widehat\Gamma_{n,\rho,d}\left(\widehat\Psi_{nt}(p\mid\mathcal F_d)\right)\in[0,1], &&t=t_{n\rho\mid d},\\
+w_{n\rho\mid a} &:= \widehat\Gamma_{n,\rho,a}\left(u_{n\rho\mid a}\right)\in[0,1].
+\end{aligned}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(n\), \(\rho\): the stock and rank of the cell. \(d\): the current cutoff and origin. \(a\): the origin of a past forecast.
+\item \(p\): any price level, in dollars per share.
+\item \(t_{n\rho\mid d}\): the calendar days from \(d\) to the expiry of rank \(\rho\).
+\item \(\widehat\Psi_{nt}(p\mid\mathcal F_d)\): the forecast CDF of stage 4 in price terms, issued at \(d\) with the information \(\mathcal F_d\).
+\item \(\widehat\Gamma_{n,\rho,d}\), \(\widehat\Gamma_{n,\rho,a}\): the cell's correction map of stage 7, as issued at \(d\) and as issued at \(a\).
+\item \(u_{n\rho\mid a}\): the raw PIT of the past forecast (stage 5).
+\item \(w_{n\rho\mid a}\) (proposed in step 1): the corrected PIT of the forecast for stock \(n\) and rank \(\rho\) issued at origin \(a\), a number from 0 to 1.
+\end{itemize}
+
+\textbf{Indices and dimension.} One corrected CDF for every cell \((n,\rho)\in\mathcal C\) forecast at \(d\), and one corrected PIT for every cell and every origin \(a<d\) whose outcome has settled.
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why compose the two.} The base forecast says the price will be at or below \(p\) with some probability. The map replaces that probability with the share of past cases in which the outcome did fall at or below a level given the same probability. The first line is the forecast with its measured miscalibration removed.
+\item \textbf{Why the corrected PIT.} Scenarios are drawn through the corrected CDFs, so dependence must be measured on scores made the same way.
+\end{itemize}
+
+\textbf{Update.} \(w_{n\rho\mid a}\) is computed once, at settlement, with the stored map of origin \(a\).
+
+\head{Stage 9. Joint observation and joint record (proposed in step 1; one new symbol)}
+
+\[
+\begin{aligned}
+\mathcal C_a &:= \lbrace (n,\rho)\in\mathcal C :\ \text{a valid forecast was issued at }a \rbrace,\\
+\mathcal O_{a,d} &:= \lbrace (n,\rho)\in\mathcal C_a :\ d^{\star}_{n\rho\mid a}\le d \rbrace,\\
+\mathbf w_a &:= \left(w_{n\rho\mid a}\right)_{(n,\rho)\in\mathcal C_a}\in[0,1]^{\lvert\mathcal C_a\rvert},\\
+\mathcal H_d &:= \lbrace \left(a,\ n,\ \rho,\ u_{n\rho\mid a},\ w_{n\rho\mid a}\right) :\ a<d,\ (n,\rho)\in\mathcal O_{a,d} \rbrace .
+\end{aligned}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(a\), \(d\): an origin session and the current cutoff session.
+\item \((n,\rho)\), \(\mathcal C\): a cell, one stock with one rank, and the set of all cells.
+\item \(\mathcal C_a\) (proposed in step 1): the cells that received a valid forecast at origin \(a\). The subscript is the origin.
+\item \(d^{\star}_{n\rho\mid a}\): the earliest usable cutoff of the forecast for stock \(n\) and rank \(\rho\) issued at origin \(a\) (stage 5). The star is a mark, not an index.
+\item \(\mathcal O_{a,d}\) (proposed in step 1): the cells of origin \(a\) whose outcome is usable by cutoff \(d\). The subscripts are the origin and the cutoff.
+\item \(u_{n\rho\mid a}\), \(w_{n\rho\mid a}\): the raw and the corrected PIT.
+\item \(\mathbf w_a\): the joint observation of origin \(a\): the list of its corrected PITs, one per cell in \(\mathcal C_a\). At cutoff \(d\) only the entries in \(\mathcal O_{a,d}\) are known.
+\item \(\mathcal H_d\) (new): the joint record at cutoff \(d\): every settled row.
+\end{itemize}
+
+\textbf{Indices and dimension.} One joint observation for every origin \(a<d\), with \(\lvert\mathcal C_a\rvert\) entries, at most \(\lvert\mathcal C\rvert\) = 256. The joint record has one row for every origin \(a<d\) and every cell in \(\mathcal O_{a,d}\). The 2020Q1 forecast receipt records 69,687 rows over 62 sessions, about 1,120 per session, so every session is an origin. Over the roughly 1,070 sessions of open forecasts that is about 1.2 million rows, and never more than about 1.4 million.
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why one observation per origin.} A solve holds forecasts all made at the same cutoff. Dependence must therefore be measured between scores of forecasts made on the same day.
+\item \textbf{Why cells, not calendar dates, as coordinates.} A cell means the same thing at every origin, the same stock at the same place in line, so its scores can be compared across origins.
+\item \textbf{Why keep every row.} Dependence needs to know which scores occurred together. The counters of stage 6 discard that.
+\end{itemize}
+
+\textbf{Update.} For every origin \(a<d'\):
+
+\[
+\begin{aligned}
+\mathcal O_{a,d'} &\leftarrow \mathcal O_{a,d}\cup\lbrace (n,\rho)\in\mathcal C_a :\ d<d^{\star}_{n\rho\mid a}\le d' \rbrace,\\
+\mathcal H_{d'} &\leftarrow \mathcal H_d\cup\lbrace \left(a,\ n,\ \rho,\ u_{n\rho\mid a},\ w_{n\rho\mid a}\right) :\ d<d^{\star}_{n\rho\mid a}\le d' \rbrace.
+\end{aligned}
+\]
+
+Here \(d'\) is the next cutoff session, and the condition picks the forecasts whose outcome became usable since \(d\). Rows are appended, never rewritten, because a settled score does not change.
+
+\head{Stage 10. Copula (Student t or Gaussian; fitted from the joint record)}
+
+The object is unchanged from the proposal; this stage now also says how it is estimated.
+
+\[
+\operatorname{Cop}_d:=\text{the joint CDF of }\left(w_{g\mid d}\right)_{g\in\mathcal C_d},\qquad
+\operatorname{Cop}_d:[0,1]^{\lvert\mathcal C_d\rvert}\to[0,1],\qquad g=(n,\rho).
+\]
+
+\textbf{10a. Signs and counts from shared origins.} For every origin \(a<d\) and every cell \(g\in\mathcal C_d\):
+
+\[
+\begin{aligned}
+\text{obs}_{ag}&:=\mathbf 1\lbrace g\in\mathcal O_{a,d}\rbrace,\qquad
+\text{sgn}_{ag}:=\begin{cases}+1,&\text{obs}_{ag}=1\text{ and }w_{g\mid a}>\tfrac12,\\ -1,&\text{obs}_{ag}=1\text{ and }w_{g\mid a}\le\tfrac12,\\ 0,&\text{obs}_{ag}=0,\end{cases}\\
+\text{cnt}_{gg'}&:=\sum_{a<d}\text{obs}_{ag}\,\text{obs}_{ag'},\qquad
+\text{con}_{gg'}:=\sum_{a<d}\text{sgn}_{ag}\,\text{sgn}_{ag'} .
+\end{aligned}
+\]
+
+\textbf{10b. Dispersion matrix.} With a required pair count \(\text{cnt}_{\min}\ge 2\), a base shrinkage \(\text{shr}_0\in[0,1]\) and an eigenvalue floor \(\delta\in(0,1)\):
+
+\[
+\begin{aligned}
+\text{raw}_{gg}&:=1,\qquad
+\text{raw}_{gg'}:=\begin{cases}\sin\!\left(\dfrac{\pi}{2}\,\dfrac{\text{con}_{gg'}}{\text{cnt}_{gg'}}\right),&\text{cnt}_{gg'}\ge\text{cnt}_{\min},\\[6pt] 0,&g\ne g'\text{ and }\text{cnt}_{gg'}<\text{cnt}_{\min},\end{cases}\\
+\text{eig}&:=\text{the smallest eigenvalue of the matrix raw},\qquad
+\text{shr}:=\begin{cases}\max\left\lbrace\text{shr}_0,\ \dfrac{\delta-\text{eig}}{1-\text{eig}}\right\rbrace,&\text{eig}<\delta,\\[6pt] \text{shr}_0,&\text{eig}\ge\delta,\end{cases}\\
+\widehat R_d&:=(1-\text{shr})\,\text{raw}+\text{shr}\,\mathrm I=L_dL_d^{\top}.
+\end{aligned}
+\]
+
+\textbf{10c. Degrees of freedom.} With a declared finite set \(\mathcal V\subset[1,200]\), a set \(\mathcal P\) of scoring pairs of cells and a clipping bound \(\varepsilon\in(0,\tfrac12)\), for each candidate \(\nu\in\mathcal V\cup\lbrace\infty\rbrace\):
+
+\[
+\begin{aligned}
+\text{lat}_{ag}^{\nu}&:=\text{St}_\nu^{-1}\!\left(\min\lbrace 1-\varepsilon,\ \max\lbrace\varepsilon,\ w_{g\mid a}\rbrace\rbrace\right),\\
+\text{quad}_{agg'}^{\nu}&:=\left(\text{lat}_{ag'}^{\nu}\right)^2+\frac{\left(\text{lat}_{ag}^{\nu}-\widehat R_{d,gg'}\,\text{lat}_{ag'}^{\nu}\right)^2}{1-\widehat R_{d,gg'}^{\,2}},\\
+\text{lc}_{agg'}^{\nu}&:=-\ln(2\pi)-\tfrac12\ln\!\left(1-\widehat R_{d,gg'}^{\,2}\right)-\tfrac{\nu+2}{2}\ln\!\left(1+\frac{\text{quad}_{agg'}^{\nu}}{\nu}\right)-\ln\text{st}_\nu\!\left(\text{lat}_{ag}^{\nu}\right)-\ln\text{st}_\nu\!\left(\text{lat}_{ag'}^{\nu}\right),\\
+\mathcal J_d&:=\lbrace (a,g,g'):\ (g,g')\in\mathcal P,\ a<d,\ \text{obs}_{ag}\,\text{obs}_{ag'}=1\rbrace,\\
+\text{score}_d(\nu)&:=\frac{1}{\lvert\mathcal J_d\rvert}\sum_{(a,g,g')\in\mathcal J_d}\text{lc}_{agg'}^{\nu},\qquad
+\widehat\nu_d:=\text{the }\nu\in\mathcal V\cup\lbrace\infty\rbrace\text{ with the largest }\text{score}_d(\nu).
+\end{aligned}
+\]
+
+An exact tie goes to \(\nu=\infty\), then to the larger finite \(\nu\). A cell with \(\text{cnt}_{gg}<\text{cnt}_{\min}\), or a pair of \(\mathcal P\) with \(\text{cnt}_{gg'}<\text{cnt}_{\min}\), stops the fit; so does a matrix whose factor cannot be computed.
+
+At \(\nu=\infty\) the lc line is read as its limit, \(\text{lc}=-\tfrac12\ln(1-\widehat R^{\,2})-\tfrac12\left(\text{quad}-\text{lat}_{ag}^2-\text{lat}_{ag'}^2\right)\). The copula of this stage is then taken to be the fitted one,
+
+\[
+\operatorname{Cop}_d(\mathbf v)=F_{\widehat\nu_d,\widehat R_d}\!\left(\left(\text{St}_{\widehat\nu_d}^{-1}(v_g)\right)_{g\in\mathcal C_d}\right),\qquad \mathbf v\in(0,1)^{\lvert\mathcal C_d\rvert},
+\]
+
+with values on the boundary by limits.
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(d\), \(a\): the current cutoff and origin, and a historical origin before it.
+\item \(g\), \(g'\) (new): two cells of \(\mathcal C_d\), each a pair \((n,\rho)\) of a stock and an original expiry rank. \(w_{g\mid a}\) is \(w_{n\rho\mid a}\), the corrected PIT of stage 8; \(w_{g\mid d}\) is the one the forecast issued now will have once it settles.
+\item \(\mathcal C_d\), \(\mathcal O_{a,d}\): the cells forecast at \(d\), held in one fixed order (it is the order of the rows of every matrix and list below), and the cells of origin \(a\) whose outcome is usable by \(d\) (stage 9).
+\item \(\mathbf 1\lbrace\cdot\rbrace\): 1 if the condition inside is true, else 0. \(\arcsin\) is the inverse of the sine.
+\item \(\text{obs}_{ag}\) (new): 1 if cell \(g\) has a usable corrected PIT from origin \(a\) at cutoff \(d\), else 0. The subscripts are the origin and the cell.
+\item \(\text{sgn}_{ag}\) (new): which side of one half that PIT fell on; 0 when there is none. A PIT of exactly one half counts as the lower side.
+\item \(\text{cnt}_{gg'}\) (new): the number of origins at which both cells have a usable PIT. \(\text{con}_{gg'}\) (new): the number of those origins at which the two fell on the same side, minus the number at which they fell on opposite sides.
+\item \(\text{cnt}_{\min}\) (new, a setting): the least pair count for a pair's estimate to be used.
+\item \(\text{raw}\) (new): the matrix of pair estimates before repair, \(\lvert\mathcal C_d\rvert\) by \(\lvert\mathcal C_d\rvert\). \(\sin\) is the sine and \(\pi\) the circle constant.
+\item \(\text{eig}\), \(\text{shr}_0\), \(\text{shr}\), \(\delta\) (new): the smallest eigenvalue of raw; the base shrinkage (a setting); the shrinkage applied; the eigenvalue floor (a setting). \(\mathrm I\) is the identity matrix.
+\item \(\widehat R_d\) (new): the dispersion matrix of the copula at cutoff \(d\); \(\widehat R_{d,gg'}\) is its entry for the pair, and \(R_{gg'}\) without the hat is the true value it estimates. It describes the linkage of the latent values; correlations of simulated prices or of returns can differ. \(L_d\) (new): its lower-triangular factor; \(\top\) is the transpose.
+\item \(\nu\), \(\mathcal V\), \(\widehat\nu_d\) (new): degrees of freedom, the declared candidates (not empty, all different), and the one chosen at \(d\). \(\nu=\infty\) is the Gaussian copula.
+\item \(\text{St}_\nu\), \(\text{st}_\nu\) (new): the CDF and the density of the standard Student t distribution with \(\nu\) degrees of freedom; at \(\nu=\infty\) they are the standard normal \(\Phi\) and its density. \(\text{St}_\nu^{-1}\) is the inverse CDF.
+\item \(\varepsilon\) (new, a setting): the clipping bound, small enough to matter only at the ends and large enough that \(1-\varepsilon\) is below 1 in machine arithmetic. A PIT is moved into \([\varepsilon,1-\varepsilon]\) for this score only.
+\item \(\text{lat}_{ag}^{\nu}\) (new): the latent value of that PIT under candidate \(\nu\). \(\text{quad}_{agg'}^{\nu}\) (new): the quadratic form of the pair's two latent values. \(\text{lc}_{agg'}^{\nu}\) (new): the log of the pair's copula density.
+\item \(\mathcal P\) (new, a setting): the unordered pairs of cells the score is computed on. \(\mathcal J_d\) (new): the origins and scoring pairs with both PITs usable, each unordered pair once. \(\text{score}_d(\nu)\) (new): the mean log copula density of candidate \(\nu\) over \(\mathcal J_d\).
+\item \(F_{\nu,R}\) (new): the joint CDF of a centred Student t vector with \(\nu\) degrees of freedom and dispersion \(R\); a normal vector with covariance \(R\) at \(\nu=\infty\). \(\mathbf v\), \(v_g\): one level for each cell.
+\end{itemize}
+
+\textbf{Indices and dimension.} One fit at each cutoff \(d\). \(\text{obs}\) and \(\text{sgn}\) have one entry for every origin \(a<d\) and every cell \(g\in\mathcal C_d\): about 1,070 by at most 256. \(\text{cnt}\), \(\text{con}\), \(\text{raw}\), \(\widehat R_d\) and \(L_d\) are \(\lvert\mathcal C_d\rvert\) by \(\lvert\mathcal C_d\rvert\): at most 32,640 distinct pairs. \(\widehat\nu_d\) is one number. The score has one term for every member of \(\mathcal J_d\) and every candidate.
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why a copula.} Stage 8 gives each cell its own corrected CDF but says nothing about cells moving together. The copula holds only that linkage. Portfolio tail risk depends on many positions losing together; without the linkage it cannot be measured.
+\item \textbf{Why a Student t.} Each scenario gets one shared shock to the size of all its surprises (stage 11), so several cells can land far in their tails together. A Gaussian copula cannot do that in the limit. The t copula also predicts that joint lows and joint highs are equally likely; more joint lows than highs in the data would count against it.
+\item \textbf{Why only shared origins.} A solve holds forecasts all made at one cutoff, so dependence is measured between scores of forecasts made on the same day. A score of one cell is never paired with another cell's score from a different day.
+\item \textbf{Why signs.} For this family, the share of same-side pairs fixes the pair's dispersion: the mean of \(\text{sgn}_{ag}\text{sgn}_{ag'}\) is \(\tfrac{2}{\pi}\arcsin R_{gg'}\), whatever \(\nu\) is. Inverting gives the sine line. It needs no \(\nu\), is not moved by extreme scores and is cheap however many pairs there are. Its cost: it ignores how far each score is from one half, and it assumes each cell's corrected PITs are centred on one half (see ``What is not established'').
+\item \textbf{Why zero for thin pairs.} A pair with fewer than \(\text{cnt}_{\min}\) shared origins has no usable estimate. Zero is a stated prior, and the counts are kept so it can be seen. A scoring pair or a cell that is too thin stops the fit instead.
+\item \textbf{Why shrink.} Pair-by-pair estimates need not form a valid matrix together. Moving every pair the same share of the way to zero raises every eigenvalue \(x\) to \((1-\text{shr})x+\text{shr}\), keeps the diagonal at one and makes the factor \(L_d\) exist in exact arithmetic. It is a repair, not an optimal amount.
+\item \textbf{Why choose \(\nu\) on pairs.} The full likelihood over up to 256 cells with missing entries is costly and fragile. The pair score uses the same \(\widehat R_d\) for every candidate, so candidates differ only in tail shape. Independence scores exactly zero on it, which gives a fixed reference. Every usable pair and origin weighs the same, so a pair seen more often counts for more.
+\item \textbf{Why clip.} A PIT of exactly 0 or 1 has an infinite latent value. Clipping keeps the score finite, at the cost of hiding how extreme such a score was; the count of clipped PITs is reported.
+\item \textbf{Letters that differ only by type.} \(\mathcal J_d\) is not the option types \(J\); \(\mathcal V\) is not the payoff \(V\); \(\mathrm I\) is not the sides \(I\); \(F_{\nu,R}\) is not the information \(\mathcal F_d\); \(R\) and \(\widehat R_d\) are not the real numbers \(\mathbb R\) or the ranks \(\mathcal R_n\).
+\end{itemize}
+
+\textbf{Update.} Nothing is incremented. At every cutoff \(d'\) at which scenarios are needed, steps 10a to 10c are run again on \(\mathcal H_{d'}\) with \(\mathcal C_{d'}\):
+
+\[
+\left(\widehat R_{d'},\ L_{d'},\ \widehat\nu_{d'}\right)\leftarrow\text{fit}\left(\mathcal H_{d'},\ \mathcal C_{d'};\ \text{cnt}_{\min},\ \text{shr}_0,\ \delta,\ \mathcal V,\ \mathcal P,\ \varepsilon\right).
+\]
+
+A refit is used, not an increment, because the cells in \(\mathcal C_{d'}\) change with the cutoff and late outcomes add rows to old origins. The measured cost at full size is about half a second (``Tests and timing'').
+
+\textbf{Worked example (invented numbers).} Cutoff \(d=10\), two cells A and B. Each entry is the corrected PIT and its earliest usable cutoff.
+
+\begin{center}\begin{tabular}{@{}c c c l@{}}\hline
+Origin \(a\)&Cell A&Cell B&Pair at cutoff 10\\ \hline
+1 & \((0.15,\ 4)\) & \((0.10,\ 6)\) & both below one half\\
+2 & \((0.72,\ 5)\) & \((0.65,\ 7)\) & both above one half\\
+3 & \((0.25,\ 6)\) & \((0.75,\ 8)\) & opposite sides\\
+4 & \((0.82,\ 7)\) & \((0.78,\ 11)\) & B is usable only from 11\\
+5 & \((0.45,\ 8)\) & none & A alone\\ \hline
+\end{tabular}\end{center}
+
+Then \(\text{cnt}_{AB}=3\) and \(\text{con}_{AB}=2-1=1\), so \(\text{raw}_{AB}=\sin(\pi/6)=0.5\). With \(\text{cnt}_{\min}=2\), \(\text{shr}_0=0.2\) and \(\delta=0.01\): \(\text{eig}=0.5\), \(\text{shr}=0.2\) and \(\widehat R_{10,AB}=0.4\). With \(\mathcal V=\lbrace 4,8\rbrace\) the three usable pairs give \(\text{score}_{10}(4)=0.17571\), \(\text{score}_{10}(8)=0.15123\) and \(\text{score}_{10}(\infty)=0.13082\), so \(\widehat\nu_{10}=4\). These numbers were recomputed independently of the package; the package's README example asserts the same \(0.4\), the choice \(\nu=4\) and a later pair's score.
+
+\head{Stage 11. Joint scenarios}
+
+\[
+\begin{aligned}
+\boldsymbol\xi(\omega)&\sim\text{standard normal, one independent entry for each cell of }\mathcal C_d, &&\omega\in\Omega,\\
+\text{rad}(\omega)&\sim\text{chi-square with }\widehat\nu_d\text{ degrees of freedom, one draw for the whole scenario}, &&\widehat\nu_d<\infty,\\
+\tilde{\mathbf w}(\omega)&:=\begin{cases}\text{St}_{\widehat\nu_d}\!\left(L_d\,\boldsymbol\xi(\omega)\sqrt{\widehat\nu_d/\text{rad}(\omega)}\right),&\widehat\nu_d<\infty,\\[3pt] \Phi\!\left(L_d\,\boldsymbol\xi(\omega)\right),&\widehat\nu_d=\infty,\end{cases}
+&&\tilde{\mathbf w}(\omega)\sim\operatorname{Cop}_d,\\
+\tilde p_{nt}(\omega)&:=\widehat\Psi_{nt}^{-1}\left(\widehat\Gamma_{n,\rho,d}^{-1}\left(\tilde w_{n\rho}(\omega)\right)\mid\mathcal F_d\right), &&t=t_{n\rho\mid d},\\
+V_{knt}^{ic}(\omega)&:=m\left(\tilde p_{nt}(\omega)-s_{knt}^{ic}\right)\mathbf 1\lbrace \tilde p_{nt}(\omega)\ge s_{knt}^{ic}\rbrace,\\
+V_{knt}^{ip}(\omega)&:=m\left(s_{knt}^{ip}-\tilde p_{nt}(\omega)\right)\mathbf 1\lbrace \tilde p_{nt}(\omega)\le s_{knt}^{ip}\rbrace.
+\end{aligned}
+\]
+
+\textbf{Symbols.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(d\): the current cutoff and origin. \(\mathcal F_d\): the information available by its cutoff.
+\item \(\omega\), \(\Omega\) (new): one scenario and the set of scenarios.
+\item \((n,\rho)\), \(\mathcal C_d\): a cell, and the cells forecast at \(d\).
+\item \(g\), \(g'\), \(\nu\), \(R_{gg'}\): two cells, a finite number of degrees of freedom and the pair's dispersion, as in stage 10. \(\lambda_{gg'}\) (new): the limiting chance that the second cell is in its far tail given that the first is.
+\item \(\operatorname{Cop}_d\), \(L_d\), \(\widehat\nu_d\), \(\text{St}_\nu\), \(\Phi\): the copula of stage 10, the factor of its dispersion matrix, its degrees of freedom, and the Student t and normal CDFs, applied to each entry of a list separately. The mark \(\sim\) reads ``is drawn at random from''.
+\item \(\boldsymbol\xi(\omega)\) (new): the list of independent standard normal draws of scenario \(\omega\), one per cell.
+\item \(\text{rad}(\omega)\) (new): the shared radial draw of scenario \(\omega\). One number for all cells; a new one for each scenario.
+\item \(\tilde w_{n\rho}(\omega)\), \(\tilde{\mathbf w}(\omega)\) (new): the simulated corrected PIT of cell \((n,\rho)\) in scenario \(\omega\), and the list of them over the cells.
+\item \(\widehat\Gamma_{n,\rho,d}^{-1}\): the inverse of the correction map of stage 7 for the cell of stock \(n\) and rank \(\rho\) at cutoff \(d\). The superscript \(-1\) marks the inverse: it returns the raw probability that the map sends to a stated corrected probability.
+\item \(\widehat\Psi_{nt}^{-1}(\cdot\mid\mathcal F_d)\): the inverse of the forecast CDF of stage 4 in price terms: it returns the price at which that CDF equals a stated probability.
+\item \(t_{n\rho\mid d}\): the calendar days from \(d\) to the expiry of rank \(\rho\).
+\item \(\tilde p_{nt}(\omega)\) (new): the simulated expiry price of stock \(n\) at that expiry in scenario \(\omega\).
+\item \(i\), \(k\): the transaction side, in \(I\), and the contract, in \(K_{nt}^{j}\). The superscripts \(ic\) and \(ip\) fix the option type \(j\) to call and to put.
+\item \(m\): the contract multiplier, 100 shares.
+\item \(s_{knt}^{ic}\), \(s_{knt}^{ip}\): the strike of that call or put, in dollars per share.
+\item \(\mathbf 1\lbrace\cdot\rbrace\): 1 if the condition inside is true, else 0.
+\item \(V_{knt}^{ic}(\omega)\), \(V_{knt}^{ip}(\omega)\) (new): the agreed expiry payoff of one call or put, read at the scenario's price instead of a known price.
+\end{itemize}
+
+\textbf{Indices and dimension.} One simulated score and one simulated price for every scenario \(\omega\in\Omega\) and every cell \((n,\rho)\in\mathcal C_d\): \(\lvert\Omega\rvert\,\lvert\mathcal C_d\rvert\) prices, at most 256 per scenario. One radial draw per scenario. One payoff for every scenario, side \(i\in I\), type \(j\in J\), contract \(k\in K_{nt}^{j}\), stock and expiry. The number of scenarios is not chosen.
+
+\textbf{Why.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why multiply by \(L_d\).} Independent normal draws become draws with dispersion \(\widehat R_d\), because \(L_dL_d^{\top}=\widehat R_d\).
+\item \textbf{Why one radial draw per scenario.} A small \(\text{rad}(\omega)\) enlarges every cell's surprise in that scenario at once. That shared scale is what lets many cells reach their tails together. A separate draw for each cell would remove that shared scale and give a different joint law.
+\item \textbf{Why apply the CDF.} Each entry of the scaled list is a Student t draw, so its CDF value is spread evenly from 0 to 1, as a corrected PIT must be.
+\item \textbf{Why invert.} A draw is a score from 0 to 1, but payoffs need prices. First the current map's inverse turns the corrected score back into a raw forecast probability; then the current forecast's inverse CDF returns its price. Each cell's simulated prices then follow its own corrected forecast, while the draw carries the linkage between cells. Example: a map segment through \((0.3,\ 0.2)\) and \((0.7,\ 0.8)\) sends raw 0.4 to corrected 0.35, so a draw of 0.35 enters the raw quantile at 0.4; if that quantile is \(100+20\cdot 0.4\) dollars, the price is \$108.
+\item \textbf{Why the inverses exist.} The map and the mixture CDF are strictly increasing, so for a score strictly between 0 and 1 there is exactly one price. The sampler refuses a draw that is not strictly inside.
+\item \textbf{Why the payoff lines.} They are the agreed call and put payoffs with the scenario's price in place of the known price. All contracts on one stock and expiry read the same scenario price. A list of expiry prices gives no path in between, so it supports no rule for trading before expiry.
+\end{itemize}
+
+\textbf{A prediction that can be tested.} For a pair with dispersion \(R_{gg'}>-1\) and finite \(\nu\), the chance that the second cell is in its far low tail given that the first is, in the limit, equals the same chance for the high tails:
+
+\[
+\lambda_{gg'}:=2\,\text{St}_{\nu+1}\!\left(-\sqrt{\frac{(\nu+1)\left(1-R_{gg'}\right)}{1+R_{gg'}}}\right).
+\]
+
+It is zero for the Gaussian copula and positive for any finite \(\nu\), even for a thin pair set to \(R_{gg'}=0\).
+
+\textbf{No update.} Scenarios are drawn again at every solve, because the forecasts, the maps, the cells and the copula state change with the cutoff.
+
+\head{Order of one update}
+
+Names in the block: \texttt{R\_hat}, \texttt{L} and \texttt{nu\_hat} are the copula's dispersion, its factor and its degrees of freedom; \texttt{cnt}, \texttt{con} and \texttt{obs} and \texttt{sgn} are the usable-entry and side marks; \texttt{eig}, \texttt{shr}, \texttt{shr\_0}, \texttt{cnt\_min} and \texttt{delta} are the smallest eigenvalue, the shrinkage applied and the three settings; \texttt{I} is the identity matrix; \texttt{raw} are the pair counts, the sign sums and the unrepaired matrix of stage 10; \texttt{chi}, \texttt{eta}, \texttt{kappa}, \texttt{zeta}, \texttt{beta} and \texttt{rho} are the Greek letters above; \texttt{d\_star} is the earliest usable cutoff; \texttt{Psi\_hat} and \texttt{Gamma\_hat} are the forecast CDF and the correction map; \texttt{F[a]} is the information at origin \texttt{a}; \texttt{S[n, session]} is the closing price of stock \texttt{n} at that session; \texttt{M} and \texttt{A} are the counters; \texttt{u} and \texttt{w} are the raw and the corrected PIT; \texttt{H} is the joint record; \texttt{enc[e]} and \texttt{head[e]} are the encoder and head of seed \texttt{e}; \texttt{q[n,t](beta)} is the market-implied quantile; \texttt{wt}, \texttt{loc} and \texttt{sd} are the mixture weights, centres and standard deviations, indexed by seed \texttt{e} and component \texttt{y}; \texttt{\textless{}-} is the assignment.
+
+\begin{Verbatim}[fontsize=\footnotesize]
+UPDATE from cutoff d to the next cutoff d'
+
+1. Observe returns, expiry-price records and option quotes through d'.
+
+2. Preprocess. FOR each stock n: chi[n,d'] <- 22-session RMS.
+               FOR each forecast (n,t): recount eta[n,t]; kappa[n,t] <- scale.
+
+3. Settle. FOR each (a, n, rho) with d < d_star[n,rho|a] <= d':
+       u[n,rho|a] <- Psi_hat[n,t](S[n, a + eta[n,rho|a]] | F[a])    (Appendix C)
+       w[n,rho|a] <- Gamma_hat[n,rho,a](u[n,rho|a])                 (map of origin a)
+       APPEND row (a, n, rho, u, w, and the step 1 fields) to H.
+
+4. Count. FOR each cell (n,rho), each threshold beta:
+       M[n,rho,d']       <- M[n,rho,d]       + new rows of the cell
+       A[n,rho,d'](beta) <- A[n,rho,d](beta) + new rows with u <= beta
+
+5. Map. FOR each cell (n,rho), each threshold beta:
+       Gamma_hat[n,rho,d'](beta) <-
+           (A[n,rho,d'](beta) + zeta * beta) / (M[n,rho,d'] + zeta)
+       Store it as version d'. Keep earlier versions that open forecasts use.
+
+6. At a quarter start only. FOR each seed e:
+       (enc[e], head[e]) <- fit[e](mature history)       (locked, A0008)
+
+7. Forecast. FOR each cell (n,rho) with valid inputs at d', t its calendar days:
+       Build the inputs q[n,t](beta), ln eta[n,t], t / eta[n,t].
+       FOR each seed e, component y: evaluate wt[e,y,n,t], loc[e,y], sd[e,y,n,t].
+       Save Psi_hat[n,t](. | F[d']) with map version d'.
+
+8. Copula state (stage 10), refitted from H:
+       FOR each origin a < d', each cell g of C[d']: obs[a,g], sgn[a,g]
+       cnt <- obs' obs;  con <- sgn' sgn
+       raw[g,g] <- 1
+       raw[g,g'] <- sin(pi/2 * con[g,g'] / cnt[g,g'])  if cnt[g,g'] >= cnt_min, else 0
+       eig <- smallest eigenvalue of raw
+       shr <- max(shr_0, (delta - eig) / (1 - eig)) if eig < delta, else shr_0
+       R_hat <- (1 - shr) * raw + shr * I;   L <- lower factor of R_hat
+       nu_hat <- candidate with the largest mean pair log density
+                 (a tie: the Gaussian, then the larger nu)
+
+9. Solve with the forecasts and maps of d'.
+\end{Verbatim}
+
+\textbf{Why this order.} Step 3 comes before steps 4 and 5 so that every new score is made with the map of its own origin before its outcome changes any counter. Step 7 comes after step 5 so that each new forecast is issued with the newest map.
+
+\head{Sizes at a glance}
+
+{\small\begin{tabular}{@{}r >{\raggedright\arraybackslash}p{1.35in} >{\raggedright\arraybackslash}p{1.35in} >{\raggedright\arraybackslash}p{1.35in} >{\raggedright\arraybackslash}p{1.35in}@{}}
+\hline
+
+\textbf{Stage} & \textbf{Object} & \textbf{One for every} & \textbf{Size in general} & \textbf{Size now} \\
+\hline
+
+1 & Return window & stock & 22 per stock & 704 \\
+
+2 & Model input & stock and expiry & \(\lvert\mathcal Q^{\text{market}}\rvert+2\) numbers & 21 \\
+
+3 & Network & seed & 1,969 weights per seed & 9,845 \\
+
+4 & Forecast CDF & stock and expiry & \(3\lvert\mathcal E\rvert\,\lvert Y\rvert\) numbers & 45 \\
+
+5 & Raw PIT & cell and settled origin & 1 number & 1 \\
+
+6 & Counters & cell & \(1+\lvert\mathcal Q\rvert\) integers & 12 per cell, at most 3,072 \\
+
+7 & Correction map & cell and cutoff & \(\lvert\mathcal Q\rvert\) numbers & 11 per cell, at most 2,816 \\
+
+8 & Corrected PIT & cell and settled origin & 1 number & 1 \\
+
+9 & Joint record & settled cell and origin & 1 row & about 0.2 million rows \\
+
+10 & Copula & cutoff & one \(\lvert\mathcal C_d\rvert\) by \(\lvert\mathcal C_d\rvert\) matrix, its factor and one number \(\widehat\nu_d\) & at most 256 by 256 \\
+
+11 & Scenario prices & scenario and cell & \(\lvert\Omega\rvert\,\lvert\mathcal C_d\rvert\) prices & not chosen \\
+
+\hline
+\end{tabular}}
+
+Carried to the next cutoff: the return window (every session), the networks (refitted each quarter), the counters (incremented), the correction maps (recomputed, old versions kept while in use) and the joint record (appended). Rebuilt each time: the model input, the forecast CDF, the copula state (refitted from the joint record) and the scenarios. The raw and corrected PIT are created once, at settlement.
+
+\head{Check of the recipe choice against the raw outputs (the 5 November zoo, before the data corrections)}
+
+The owner asked whether this was truly the best recipe, judged from raw outputs and not from write-ups. Read for this check: the zoo's saved per-row score files for every candidate, the zoo selection file, the ledger of 135 tuning trials, the 15-cell follow-up grid and the candidate lists. Not read: any memo, the scores of the locked quarterly forecasts (A0008 marks them unread by agents) and anything from 2024 on. The score is threshold-weighted CRPS on the 13-point grid, as in the zoo; lower is better. The zoo's own numbers were reproduced exactly.
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.93in} >{\raggedright\arraybackslash}p{0.93in} >{\raggedright\arraybackslash}p{0.93in} >{\raggedright\arraybackslash}p{0.93in} >{\raggedright\arraybackslash}p{0.93in} >{\raggedright\arraybackslash}p{0.93in}@{}}
+\hline
+
+\textbf{Forecasts of 2020 to 2023} & \textbf{Rows} & \textbf{This recipe} & \textbf{Best rival} & \textbf{Against the best blend} & \textbf{Rank of 11} \\
+\hline
+
+With market quantiles & 761,825 & 0.52193 & 0.52304 & better by 0.21\% (-0.004 to 0.425) & 1 \\
+
+Without market quantiles & 353,516 & 0.49698 & 0.49359 & worse by 0.64\% (0.08 to 1.20) & 10 \\
+
+All & 1,115,341 & 0.51402 & 0.51377 & worse by 0.05\% (-0.21 to 0.31) & 5 \\
+
+\hline
+\end{tabular}}
+
+The brackets are 95 percent intervals clustered by expiry and by stock. ``This recipe'' is the zoo's version of it: zoo settings and one seed. The best blend is M51, a blend built on the 90-input network. Where market quantiles are missing every blend equals that 90-input network alone, and the 65-input network is the best rival.
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{The zoo chose on the first row only.} Its scoring kept only forecasts with market quantiles. On those this recipe leads, in all four years against the two best blends, but the interval against the best one just reaches zero.
+\item \textbf{The lead is the size of seed noise.} The zoo used one seed per candidate. In the earlier candidate scan, three seeds of one 90-input network differed by 0.23 percent, about the size of this lead. A rerun of one candidate with the same seed moved its score by 0.03 percent.
+\item \textbf{Where market quantiles are missing it is not the best.} There it equals the pooled baseline, as expected of a model whose inputs were filled, and it trails the 90-input network in all four years.
+\item \textbf{Over all forecasts it is a tie.} It ranks fifth of 11, behind four blends by less than the interval, and behind the best blend in three of four years.
+\item \textbf{Its lead grows with the horizon.} With market quantiles it gains nothing on the best blends for expiries within a week and about 0.35 percent beyond four weeks.
+\item \textbf{The tuning holds.} All 135 trials and the 15 grid cells were scored on 2019. The top is flat: the ten best trials span 0.016 percent. The locked settings are the best cell of the grid, which used five fresh seeds, at 0.493855 against 0.493887 for the next cell, and about 0.23 percent better than the zoo's settings on that year.
+\item \textbf{Unequal treatment.} Only this recipe was tuned and pooled over five seeds. The rivals were scored with one seed and untuned settings.
+\item \textbf{Not confirmed.} How the tuned five-seed recipe scores on 2020 to 2023 is in the quarterly scores, which were not opened. No candidate was compared on clean, unused years.
+\end{itemize}
+
+So the choice is confirmed for forecasts that have market quantiles, and not for the 31.7 percent that lack them. Whether that matters depends on how the optimizer treats those forecasts: the files it reads carry no flag for them, and its own filters were not traced here. Changing the recipe, or routing those forecasts to a second model, would touch the locked row A0008 and is the owner's decision; nothing was changed.
+
+The scripts behind this check and the worked example are in the session scratchpad, which is temporary; they were not added to the repository.
+
+\head{Stage 10 in code}
+
+The Julia package \texttt{DskitCopulas} (\texttt{julia/DskitCopulas}, ADR-0331) owns the fit, the score on later origins and the draw. It reads plain rows and knows nothing of MIO: the caller builds the rows of \(\mathcal H_d\) and owns the forecasts and maps.
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.55in} >{\raggedright\arraybackslash}p{2.45in} >{\raggedright\arraybackslash}p{2.7in}@{}}
+\hline
+\textbf{In this document} & \textbf{In the package} & \textbf{Note} \\
+\hline
+origin \(a\), cutoff \(d\) & \texttt{origin}, \texttt{cutoff} & integers, dates or date-times, all of one type \\
+earliest usable cutoff \(d^\star_{n\rho\mid a}\) & \texttt{known\_at} & a row is read only if \texttt{origin < cutoff} and \texttt{known\_at <= cutoff} \\
+cell \(g=(n,\rho)\), \(\mathcal C_d\) & \texttt{coordinate}, \texttt{coordinates} & one text label per cell; the list fixes the row order \\
+corrected PIT \(w_{g\mid a}\) & \texttt{pit} & in \([0,1]\) \\
+\(\text{cnt}_{\min}\), \(\text{shr}_0\), \(\delta\), \(\varepsilon\) & \texttt{min\_overlap}, \texttt{shrinkage}, \texttt{eigen\_floor}, \texttt{epsilon} & settings of the fit \\
+\(\mathcal V\), \(\mathcal P\) & \texttt{df\_grid}, \texttt{score\_pairs} & the Gaussian is always added; pairs are positions in the cell list \\
+\(\widehat R_d\), \(L_d\), \(\widehat\nu_d\) & \texttt{model.dispersion}, \texttt{model.factor}, \texttt{model.df} & \texttt{Inf} is the Gaussian \\
+\(\text{cnt}\), \(\text{eig}\), \(\text{shr}\), \(\text{score}_d(\nu)\) & \texttt{diagnostics.overlap}, \texttt{raw\_eigenmin}, \texttt{effective\_shrinkage}, \texttt{candidate\_scores} & also side counts, thin-pair count and clipped PITs \\
+\(\tilde{\mathbf w}(\omega)\) over \(\Omega\) & \texttt{sample\_copula(rng, model, scenarios)} & one row per cell, one column per scenario \\
+\hline
+\end{tabular}}
+
+The worked example of stage 10, as code:
+
+\begin{Verbatim}[fontsize=\footnotesize]
+using DskitCopulas, Random
+cells = ["A-rank1", "B-rank2"]
+row(a, g, k, w) = (origin=a, coordinate=cells[g], known_at=k, pit=w)
+records = [row(1,1,4,.15), row(1,2,6,.10), row(2,1,5,.72), row(2,2,7,.65), row(3,1,6,.25),
+           row(3,2,8,.75), row(4,1,7,.82), row(4,2,11,.78), row(5,1,8,.45)]
+fit = fit_copula(records, 10, cells; score_pairs=[(1, 2)], min_overlap=2, shrinkage=0.2,
+                 eigen_floor=0.01, df_grid=[4.0, 8.0], epsilon=1e-8)
+W = sample_copula(Xoshiro(71), fit.model, 256; batch_size=64)        # the draws of stage 11
+later = score_copula(fit.model, [row(10,1,14,.40), row(10,2,16,.70)], 30)
+\end{Verbatim}
+
+\texttt{score\_copula} scores a frozen fit on origins from the fit's cutoff up to a later cutoff, with the selected \(\nu\), the Gaussian and independence on the same terms. The inverse maps of stage 11 are not in the package; an MIO adapter that applies \(\widehat\Gamma^{-1}\) and \(\widehat\Psi^{-1}\) and feeds the optimizer is not built.
+
+\head{Tests and timing (synthetic data only)}
+
+The package's 99 tests pass (Julia 1.13.4, rerun for this document on 28 November): exact density references, the cutoff rules, ragged data, the repair, refusals of malformed input, seeded draws and the order of the inverse maps. Codex's benchmark at the chain's full size (1,070 origins, 1,328 cells, about 5 percent missing, data generated with \(\nu=4\)):
+
+\begin{center}{\small\begin{tabular}{@{}l r r@{}}
+\hline
+\textbf{Step} & \textbf{200 origins, 8 cells} & \textbf{1,070 origins, 1,328 cells} \\
+\hline
+Fit (stage 10) & 6.6 ms & 0.54 s \\
+Score later origins & 2.0 ms & 0.07 s \\
+Draw 1,024 and 2,048 scenarios & 1.2 ms & 0.48 s \\
+Shrinkage applied & 0.200 & 0.432 \\
+\hline
+\end{tabular}}\end{center}
+
+Times are medians of three warm runs. Peak memory over the whole benchmark was 0.74 GiB (758 MiB). Both cases chose the generating \(\nu=4\) from \(\lbrace 2,4,8,16,32,\infty\rbrace\). The shrinkage of 0.432 at full size shows how far 881,128 pair estimates from 1,070 origins are from a valid matrix before repair.
+
+\head{Independent review of the implementation (Claude, 28 November)}
+
+Read: the 361 lines of the package, its tests and the companion. Run: the test file, and separate checks written for this review on synthetic data. No market data was used.
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{The code is the mathematics of stages 10 and 11.} The pair log density equals an independent reference (a bivariate t density from a different routine) to \(2\times10^{-15}\) on 200 random points. The constant \(-\ln 2\pi\) is exact for every \(\nu\).
+\item \textbf{It recovers what it should.} From 6,000 origins of a known four-cell t copula with \(\nu=5\) and 10 percent missing, the largest dispersion error was 0.026 and the chosen \(\nu\) was 5.
+\item \textbf{Draws follow the fitted law.} Over 400,000 draws each margin is uniform (largest distance 0.002), for the pair with fitted dispersion 0.61 the mean sign product is 0.420 against 0.421 expected, and the chance that the second cell is below its 1 percent point given that the first is (0.335) equals the same chance for the 99 percent points (0.339).
+\item \textbf{No look-ahead.} Rows issued at or after the cutoff, or known only after it, do not change a fit.
+\item \textbf{Finding 1, the one that matters: the sign rule assumes each cell's corrected PITs are centred on one half, and nothing checks it.} With PITs whose median is 0.41 a true dispersion of \(-0.20\) was estimated as \(-0.12\); with a median of 0.25 it was estimated as \(+0.17\), the wrong sign. The package reports the lower and upper counts of each cell but accepts any split. Proposed: the adapter refuses, or at least reports, a cell whose split is further from even than chance allows, before any market fit.
+\item \textbf{Finding 2: overlapping horizons.} Scores from origins a day apart share most of their outcome window, so 1,070 origins are far fewer independent observations. The estimates stay unbiased but are noisier than the counts suggest, and \(\text{score}_d\) has no error bar. The companion says so; the evaluation below must use blocks.
+\item \textbf{Finding 3: no selection of the settings.} \(\text{cnt}_{\min}\), \(\text{shr}_0\), \(\delta\), \(\mathcal V\) and \(\mathcal P\) are inputs with no recommended values. They need to be fixed before outcomes are looked at.
+\item \textbf{Nothing blocking in the code.} No defect was found in the fit, the score or the draw.
+\end{itemize}
+
+\head{What is not established, and how to decide}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{No market fit exists.} Whether a finite \(\nu\) earns its place over the Gaussian copula on real corrected PITs is unknown.
+\item \textbf{Centring first.} Before a fit, check each cell's corrected PITs against one half (Finding 1). Stage 7's map is what should make this hold.
+\item \textbf{Decide on later origins.} Freeze the settings, the scoring pairs and a tail level; fit at a cutoff; then compare, on origins after it, the mean pair log density of the chosen \(\nu\), the Gaussian and independence, and the observed rates of joint lows and joint highs against the forecast rates.
+\item \textbf{Uncertainty by blocks.} Resample whole origins in blocks longer than the longest horizon, so that same-day lists and overlapping windows stay together.
+\item \textbf{Read the result.} Prefer the Gaussian if the finite \(\nu\) overstates joint extremes or shows no stable gain. More joint lows than joint highs would point to an asymmetric family; groups with different tails to a grouped or factor model.
+\item \textbf{Outside this document.} Any study on market data needs its own authorization; the locked rows A0001 to A0010 are unchanged.
+\end{itemize}
+
+\head{Symbols renamed in the merge}
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.6in} >{\raggedright\arraybackslash}p{1.6in} >{\raggedright\arraybackslash}p{3.5in}@{}}
+\hline
+\textbf{Companion} & \textbf{Here} & \textbf{Why} \\
+\hline
+\(K\) (number of cells) & \(\lvert\mathcal C_d\rvert\) & \(K_{nt}^{j}\) is the set of contracts \\
+\(b\), \(b'\) (cells) & \(g\), \(g'\) & \(b\) is the buy side \\
+\(T_\nu\), \(f_\nu\) & \(\text{St}_\nu\), \(\text{st}_\nu\) & \(T\) is the set of expiries \\
+\(x\), \(y\) (latent values) & \(\text{lat}_{ag}^{\nu}\), \(\text{lat}_{ag'}^{\nu}\) & \(y\) is a mixture component \\
+\(q\) (quadratic form; also a level) & \(\text{quad}\); levels \(v_g\) & \(q_{nt}(\beta)\) is the market quantile \\
+\(Q(\omega)\) (chi-square draw) & \(\text{rad}(\omega)\) & \(\mathcal Q\) is the set of thresholds, and \(\chi\) is the 22-session scale \\
+\(\mathbf z(\omega)\) & \(\boldsymbol\xi(\omega)\) & \(z\) is the argument of the forecast CDF \\
+\(s_0\), \(h\), \(\ell\) & \(\text{shr}_0\), \(\text{shr}\), \(\text{eig}\) & \(s\) is the strike and \(\ell\) the lag of stage 1 \\
+\(r\) (a matrix entry) & \(\widehat R_{d,gg'}\) & \(r\) is the log return \\
+\(O\), \(D\), \(H\), \(B\), \(A\) & obs, sgn, cnt, con, raw & \(\mathcal H_d\) is the joint record; words follow the chain's wt, loc, sd \\
+\(h_{\min}\), \(\epsilon\), ordered \(\mathcal C_d\) & \(\text{cnt}_{\min}\), \(\varepsilon\), \(\mathcal C_d\) in a fixed order & same meaning \\
+\(\mathcal L_d(\nu)\) & \(\text{score}_d(\nu)\) & a word, as the rest \\
+\(\lambda_L=\lambda_U\) & \(\lambda_{gg'}\) & one value for both tails, named by its pair \\
+\(w^{\epsilon}\), \(F_{K,\nu,R}\) & inside \(\text{lat}\); \(F_{\nu,R}\) & the clipped PIT is not named; \(K\) is dropped \\
+\(N_a\), \(E_s\), \(G\), \(M_s\), \(B_s\) & not used & the cost bounds are not repeated \\
+\hline
+\end{tabular}}
+
+Kept from the chain: \(n\), \(\rho\), \(t\), \(\eta\), \(a\), \(d\), \(d^\star\), \(\omega\), \(\Omega\), \(u\), \(w\), \(\widehat\Gamma\), \(\widehat\Psi\), \(\mathcal C\), \(\mathcal O\), \(\mathcal H\), \(\operatorname{Cop}_d\), \(m\), \(s_{knt}^{ij}\), \(V\). Kept from the companion: \(\widehat R_d\), \(L_d\), \(\nu\), \(\mathcal V\), \(\mathcal P\), \(\mathcal J_d\), \(\delta\).
+
+\head{References for stage 10}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item Demarta and McNeil (2005), \emph{The t copula and related copulas}, International Statistical Review 73: the shared radial draw, the tail coefficient, two-step estimation.
+\item Schmid and Schmidt (2007), \emph{Nonparametric inference on multivariate versions of Blomqvist's beta}, Metrika 66: the sign relation of stage 10b.
+\item Higham (2002), \emph{Computing the nearest correlation matrix}, IMA Journal of Numerical Analysis 22: valid correlation matrices.
+\item Diebold, Gunther and Tay (1998), \emph{Evaluating density forecasts}, International Economic Review 39: the PIT.
+\item Kn\"uppel, \emph{Evaluating the calibration of multi-step-ahead density forecasts using raw moments}, Bundesbank: serial dependence of overlapping PITs.
+\item Patton (2006), \emph{Modelling asymmetric exchange rate dependence}, International Economic Review 47: asymmetric alternatives.
+\end{itemize}
+
+\head{To confirm}
+
+With (a) recommended in each:
+
+\begin{enumerate}\setlength{\itemsep}{2pt}
+\item Names and indices of the network's parts: (a) roman words with the seed and the component as superscripts, as in \(\text{wt}_{nt}^{ey}\), following bid and ask and the \((\cdot)_{knt}^{ij}\) placement; (b) single letters of your choice.
+\item Update clock: (a) counters, maps and the joint record update at every session even when the solve is weekly, as the agreed daily variance update already does; (b) they update only at solves.
+\item Issued maps: (a) keep each version until its forecasts settle, since older versions can be rebuilt from the joint record; (b) keep every version.
+\item New sets and symbols of stages 2 to 9 and 11 (\(\mathcal Q^{\text{market}}\), \(\mathcal E\), \(Y\), \(\Omega\) with their members \(e\), \(y\) and \(\omega\); the market quantile \(q_{nt}(\beta)\) and the names used to build it; \(\mathcal C\), \(\mathcal H_d\), \(d'\), bold for a list, the tilde and Cop): (a) accept; (b) rename.
+\item Scenario payoff lines of stage 11: (a) keep them as the shape of the agreed payoff under a scenario; (b) leave them out until joint scenarios are agreed.
+\item Stage 10's names (the cell label \(g\); the roman words obs, sgn, cnt, con, raw, eig, shr, lat, quad, lc, score, rad; \(\text{St}_\nu\); \(\boldsymbol\xi\)): (a) accept; (b) rename.
+\item The centring check of Finding 1: (a) the MIO adapter refuses a cell whose corrected PITs are not centred on one half; (b) report only.
+\item Copula refit clock: (a) at every solve, since a fit takes about half a second; (b) quarterly, with the networks.
+\end{enumerate}
+
+The four choices of step 1 (the earlier proposal named in the opening) stay open. The copula's settings, a market fit and the MIO adapter are not authorized by this document.
+
+\end{document}
