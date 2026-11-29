@@ -65,10 +65,13 @@ include("search.jl")
 include("worker.jl")
 include("programs/budgeted_select.jl")
 include("programs/assignment.jl")
+include("programs/scenario_wealth.jl")
 
 function __init__()
     register_program!(BudgetedSelect())
     register_program!(Assignment())
+    register_program!(ScenarioMeanWealth())
+    register_program!(ScenarioEnvelopeWealth())
     register_search!(FixAndReoptimise)
     return
 end
@@ -77,6 +80,8 @@ end
     @compile_workload begin
         register_program!(BudgetedSelect())
         register_program!(Assignment())
+        register_program!(ScenarioMeanWealth())
+        register_program!(ScenarioEnvelopeWealth())
         register_search!(FixAndReoptimise)
         dir = mktempdir()
         path = joinpath(dir, "cost.arrow")

@@ -397,6 +397,53 @@ function lifecycle_seeded_session(mode; solver="HiGHS", ids=["x", "y"], values=[
     return s, h, live(s, h)
 end
 
+# --- ADR-0333: the scenario wealth programs on hand-checkable instances -------------------
+
+"""Every acceptance case has base wealth b[w] = w0 = 1000 unless it says otherwise."""
+const W0 = 1000.0
+
+"""Wire data of a scenario program: one profit row per contract (four scenarios each)."""
+function scenario_data(profit; base=fill(W0, length(first(profit))), upper=fill(10, length(profit)),
+                       ids=["c$i" for i in eachindex(profit)], knots=nothing)
+    data = Dict{String,Any}("contracts" => ids, "profit" => profit, "base_wealth" => base,
+                            "upper" => upper)
+    knots === nothing || merge!(data, tangents(knots; w0=sum(base) / length(base)))
+    return data
+end
+
+"""The tangents of ln(W / w0) at W = y w0 in wealth units: u <= ln(y) - 1 + W / (y w0)."""
+tangents(ys; w0=W0) = Dict{String,Any}("tangent_intercept" => [log(y) - 1 for y in ys],
+                                       "tangent_slope" => [1 / (y * w0) for y in ys])
+
+const MEAN = "scenario_mean_wealth"
+const ENVELOPE = "scenario_envelope_wealth"
+
+"""A one-shot solve of a scenario program at alpha 0.75 unless given."""
+scenario_solve(s, program, data; alpha=0.75, beta) =
+    rpc(s, "solve"; program, data, params=Dict("alpha" => alpha, "beta" => beta), solver="HiGHS",
+        solver_options=OPTS)
+
+"""The units of a reply's solution."""
+units_of(r) = r["solution"]["units"]
+
+"""The exact Rockafellar-Uryasev CVaR of equally weighted losses: the least RU value over
+the breakpoints, where the convex piecewise-linear RU function attains its minimum."""
+function exact_cvar(losses, alpha)
+    n = length(losses)
+    return minimum(eta + sum(max(l - eta, 0.0) for l in losses) / ((1 - alpha) * n) for eta in losses)
+end
+
+"""The losses w0 - W[w] at units `x` (one row of `profit` per contract)."""
+scenario_losses(profit, x; base=fill(W0, length(first(profit)))) =
+    [sum(base) / length(base) - (base[w] + sum(profit[a][w] * x[a] for a in eachindex(x)))
+     for w in eachindex(base)]
+
+"""The record's `cvar` binding row."""
+cvar_row(r) = only(row for row in r["record"]["binding"] if row["name"] == "cvar")
+
+"""Case 2's tangent points y = 0.1, 0.2, ..., 1.9."""
+const CASE2_KNOTS = [k / 10 for k in 1:19]
+
 
 @testset "DskitJuMP" begin
 
@@ -1622,6 +1669,179 @@ end
         end
     end
 
+end
+
+@testset "scenario wealth (ADR-0333): describe" begin
+    s = Session()
+    for (program, fields) in ((MEAN, ["base_wealth", "contracts", "profit", "upper"]),
+                              (ENVELOPE, ["base_wealth", "contracts", "profit", "tangent_intercept",
+                                          "tangent_slope", "upper"]))
+        r = rpc(s, "describe"; program)
+        @test r["program"] == program && r["update"] == false && r["components"] == []
+        @test r["variables"] == Dict("units" => Dict("index" => ["contract"], "domain" => "integer"))
+        @test sort(collect(keys(r["schema"]["fields"]))) == fields
+        @test r["schema"]["fields"]["profit"] == Dict("type" => "float64", "dims" => ["contract", "scenario"])
+        @test r["schema"]["fields"]["upper"] == Dict("type" => "int64", "dims" => ["contract"])
+    end
+    @test rpc(s, "describe"; program=MEAN)["schema"]["dims"] ==
+          Dict("contract" => "contracts", "scenario" => nothing)
+    @test rpc(s, "describe"; program=ENVELOPE)["schema"]["dims"] ==
+          Dict("contract" => "contracts", "scenario" => nothing, "knot" => nothing)
+end
+
+@testset "scenario wealth case 1: the CVaR cap binds (E)" begin
+    s = Session()
+    profit = [[20.0, 20.0, 20.0, -40.0]]
+    r = scenario_solve(s, MEAN, scenario_data(profit); beta=0.08)
+    @test r["record"]["termination"] == "OPTIMAL" && units_of(r) == [2]
+    @test r["record"]["objective"] ≈ 10.0 atol = 1e-9
+    # The cap is tight: CVaR at x = 2 is 80 = beta w0, recomputed from x, never from eta.
+    @test exact_cvar(scenario_losses(profit, [2]), 0.75) ≈ 80.0 atol = 1e-9
+    @test cvar_row(r)["rows"] == 1 && cvar_row(r)["binding"] == 1
+    @test abs(cvar_row(r)["min_slack"]) <= 1e-9
+    r = scenario_solve(s, MEAN, scenario_data(profit); beta=1.0)
+    @test units_of(r) == [10]
+    @test r["record"]["objective"] ≈ 50.0 atol = 1e-9
+end
+
+@testset "scenario wealth cases 2-3: K and E differ; beta acts as the Kelly fraction" begin
+    s = Session()
+    profit = [[100.0, 100.0, 100.0, -100.0]]
+    r = scenario_solve(s, MEAN, scenario_data(profit; upper=[9]); beta=1.0)
+    @test units_of(r) == [9]
+    @test r["record"]["objective"] ≈ 450.0 atol = 1e-9
+    kelly(x) = (3 * log(1 + x / 10) + log(1 - x / 10)) / 4
+    @test kelly(5) ≈ 0.130812 atol = 1e-6
+    @test kelly(4) ≈ 0.124648 atol = 1e-6
+    @test kelly(6) ≈ 0.12343 atol = 1e-5
+    data = scenario_data(profit; upper=[9], knots=CASE2_KNOTS)
+    r = scenario_solve(s, ENVELOPE, data; beta=1.0)
+    @test r["record"]["termination"] == "OPTIMAL" && units_of(r) == [5]
+    @test r["record"]["objective"] ≈ kelly(5) atol = 1e-9  # both wealths sit on knots: exact
+    # The neighbours, fixed on a live model: each objective is the exact mean log there too.
+    h = rpc(s, "open"; program=ENVELOPE, data, params=Dict("alpha" => 0.75, "beta" => 1.0),
+            solver="HiGHS", solver_options=OPTS, components=Dict())["handle"]
+    for x in (4, 6)
+        @test rpc(s, "fix"; handle=h, values=Dict("units" => Dict("keys" => [["c1"]], "values" => [x])))["fixed"] == 1
+        r = solve_h(s, h)
+        @test units_of(r) == [x]
+        @test r["record"]["objective"] ≈ kelly(x) atol = 1e-9
+        @test r["record"]["objective"] < kelly(5)
+    end
+    # Case 3: beta = 0.3 caps the tail loss 100 x at 300, so K stops at 3 below its optimum 5.
+    r = scenario_solve(s, ENVELOPE, data; beta=0.3)
+    @test units_of(r) == [3]
+    @test r["record"]["objective"] ≈ kelly(3) atol = 1e-9
+    @test abs(cvar_row(r)["min_slack"]) <= 1e-9
+end
+
+@testset "scenario wealth case 4: a sure gain fills to the displayed size (the domain bound)" begin
+    s = Session()
+    data = scenario_data([[5.0, 1.0, 2.0, 3.0]]; upper=[7], knots=CASE2_KNOTS)
+    for program in (MEAN, ENVELOPE)
+        r = scenario_solve(s, program, data; beta=1.0)
+        @test r["record"]["termination"] == "OPTIMAL" && units_of(r) == [7]
+    end
+    @test scenario_solve(s, MEAN, data; beta=1.0)["record"]["objective"] ≈ 7 * 11 / 4 atol = 1e-9
+end
+
+@testset "scenario wealth case 5: both sides of one quote, at most one is taken" begin
+    s = Session()
+    # One call quote, bid 0.80 ask 0.90, multiplier 100, fee 1; value 150 in three of four
+    # scenarios: buy = V - 90 - 1, sell = 80 - V - 1, so buy + sell = -12 in every scenario.
+    value = [150.0, 150.0, 150.0, 0.0]
+    data = scenario_data([value .- 91.0, 79.0 .- value]; upper=[5, 5], ids=["q:buy", "q:sell"],
+                         knots=CASE2_KNOTS)
+    for program in (MEAN, ENVELOPE)
+        x = units_of(scenario_solve(s, program, data; beta=1.0))
+        @test minimum(x) == 0 && x[1] > 0
+    end
+    @test units_of(scenario_solve(s, MEAN, data; beta=1.0)) == [5, 0]
+end
+
+@testset "scenario wealth: a held book over the cap leaves no feasible point, even x = 0" begin
+    s = Session()
+    # w0 = 900; at x = 0 the losses are (-100, -100, -100, 300): CVaR 300 > beta w0 = 90.
+    base = [1000.0, 1000.0, 1000.0, 600.0]
+    @test exact_cvar([sum(base) / 4 - b for b in base], 0.75) ≈ 300.0
+    for program in (MEAN, ENVELOPE)
+        data = scenario_data([[10.0, 10.0, 10.0, -10.0]]; base, knots=program == ENVELOPE ? CASE2_KNOTS : nothing)
+        r = scenario_solve(s, program, data; beta=0.1)
+        @test r["record"]["termination"] == "INFEASIBLE" && r["record"]["status"] == "NO_SOLUTION"
+        @test r["solution"] == Dict("units" => nothing) && r["record"]["objective"] === nothing
+        @test cvar_row(r)["min_slack"] === nothing
+    end
+end
+
+@testset "scenario wealth: K below the knots' range under-penalizes near ruin (refused in Python)" begin
+    s = Session()
+    # Tangents only at 0.5, 1, 1.5: past both outer knots the envelope rises by 0.02 per unit,
+    # so K fills to 15 where W / w0 = 0.1 < 0.5; the exact mean log is highest at 10.
+    profit = [[100.0, 100.0, 100.0, -60.0]]
+    r = scenario_solve(s, ENVELOPE, scenario_data(profit; upper=[15], knots=[0.5, 1.0, 1.5]); beta=1.0)
+    @test units_of(r) == [15]
+    envelope(y) = minimum(log(k) - 1 + y / k for k in (0.5, 1.0, 1.5))
+    @test r["record"]["objective"] ≈ (3 * envelope(2.5) + envelope(0.1)) / 4 atol = 1e-9
+    exact(x) = (3 * log(1 + x / 10) + log(1 - 0.06x)) / 4
+    @test exact(10) > exact(15) && 1 - 0.06 * 15 < 0.5
+end
+
+@testset "scenario wealth: the record counts and names" begin
+    s = Session()
+    profit = [[20.0, 20.0, 20.0, -40.0], [1.0, -1.0, 1.0, -1.0]]
+    n, na, nr = 4, 2, length(CASE2_KNOTS)
+    r = scenario_solve(s, MEAN, scenario_data(profit); beta=0.08)
+    @test r["record"]["variables"] == na + 2n + 1 && r["record"]["constraints"] == 2n + 1
+    @test [row["name"] for row in r["record"]["binding"]] == ["cvar"]
+    r = scenario_solve(s, ENVELOPE, scenario_data(profit; knots=CASE2_KNOTS); beta=0.08)
+    @test r["record"]["variables"] == na + 3n + 1 && r["record"]["constraints"] == 2n + 1 + n * nr
+    @test [(row["name"], row["rows"]) for row in r["record"]["binding"]] == [("cvar", 1), ("envelope", n * nr)]
+    @test r["record"]["binding"][2]["binding"] >= n && abs(r["record"]["binding"][2]["min_slack"]) <= 1e-9
+end
+
+@testset "scenario wealth: a live model rebuilds on a change (no update! hook)" begin
+    s = Session()
+    params = Dict("alpha" => 0.75, "beta" => 0.08)
+    o(data) = rpc(s, "open"; program=MEAN, data, params, solver="HiGHS", solver_options=OPTS,
+                  components=Dict())
+    first = o(scenario_data([[20.0, 20.0, 20.0, -40.0]]))
+    @test first["timings"]["path"] == "built" && units_of(solve_h(s, first["handle"])) == [2]
+    rpc(s, "close"; handle=first["handle"])
+    again = o(scenario_data([[20.0, 20.0, 20.0, -20.0]]))  # CVaR 20 x <= 80: x = 4
+    @test again["timings"]["path"] == "rebuilt" && units_of(solve_h(s, again["handle"])) == [4]
+    @test kind(rpc(s, "fix"; handle=again["handle"],
+                   values=Dict("units" => Dict("keys" => [["c1"]], "values" => [11])))) == "bad_value"
+    @test kind(rpc(s, "fix"; handle=again["handle"],
+                   values=Dict("units" => Dict("keys" => [["c1"]], "values" => [1.5])))) == "bad_value"
+end
+
+@testset "scenario wealth case 7: refusals" begin
+    s = Session()
+    good = scenario_data([[20.0, 20.0, 20.0, -40.0]]; knots=CASE2_KNOTS)
+    params(alpha, beta) = Dict{String,Any}("alpha" => alpha, "beta" => beta)
+    sol(program, data, p) = rpc(s, "solve"; program, data, params=p, solver="HiGHS", solver_options=OPTS)
+    for program in (MEAN, ENVELOPE)
+        data = program == MEAN ? scenario_data([[20.0, 20.0, 20.0, -40.0]]) : good
+        @test sol(program, data, params(0.75, 0.08))["record"]["termination"] == "OPTIMAL"
+        for p in (params(0.0, 0.08), params(1.0, 0.08), params(1.5, 0.08), params(true, 0.08),
+                  params(0.75, -0.1), params(0.75, true), Dict{String,Any}("alpha" => 0.75),
+                  merge(params(0.75, 0.08), Dict{String,Any}("w0" => 1000.0)))
+            @test kind(sol(program, data, p)) == "bad_request"
+        end
+        for bad in (merge(data, Dict("contracts" => ["a", "b"])),                       # contract dims disagree
+                    merge(data, Dict("base_wealth" => [1000.0, 1000.0, 1000.0])),       # scenario dims disagree
+                    merge(data, Dict("upper" => [-1])),                                 # a negative size
+                    merge(data, Dict("base_wealth" => [0.0, 0.0, 0.0, 0.0])),           # w0 = 0
+                    merge(data, Dict("profit" => [Float64[]], "base_wealth" => Float64[])))  # no scenario
+            @test kind(sol(program, bad, params(0.75, 0.08))) == "bad_data"
+        end
+    end
+    for bad in (merge(good, Dict("tangent_slope" => [0.0; good["tangent_slope"][2:end]])),  # y <= 0 has no tangent
+                merge(good, Dict("tangent_slope" => -good["tangent_slope"])),
+                merge(good, Dict("tangent_intercept" => good["tangent_intercept"][1:end-1])),
+                merge(good, Dict("tangent_intercept" => Float64[], "tangent_slope" => Float64[])))
+        @test kind(sol(ENVELOPE, bad, params(0.75, 0.08))) == "bad_data"
+    end
 end
 
 end # testset DskitJuMP
