@@ -38199,7 +38199,7 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 10. `solve_program` returns the same solution and record as the wire `solve` for cases 1 and 2.
 11. `check_outcome` on a program with no method of its own returns nothing; `param_names` on such a program is a MethodError, and `exact_params` is never called for it.
 
-**Pending.** alpha, beta, N and y[r] are set under ADR-0332 (planned in build unit U6a and not in this log until that unit lands); a null value refuses.
+**Pending.** alpha, beta, N and y[r] are set under ADR-0332; a null value refuses.
 
 **Deferred.** update!, reserve, margin, slope and budget rows, CRRA above 1, the exponential cone, data runs.
 
@@ -38293,7 +38293,7 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 
 **D8 Parity.** Julia mixture CDF against Python within 1e-12. Inverse: |CDF(inverse(q)) - q| <= 1e-12 and |z Julia - z Python| <= 1e-10. Python's 42-step bisection is unchanged.
 
-**D9 Outputs.** The chain writes the joint record and the issued map versions (origin, cell, the map's values at the thresholds) as append-only segments, one per cutoff. The map versions let Python score a map without re-implementing it (ADR-0332, planned in build unit U6a and not in this log until that unit lands). The receipt reports rows settled, `skipped_unissued` by reason, dropped rows by reason and `pending_at_end`.
+**D9 Outputs.** The chain writes the joint record and the issued map versions (origin, cell, the map's values at the thresholds) as append-only segments, one per cutoff. The map versions let Python score a map without re-implementing it (ADR-0332). The receipt reports rows settled, `skipped_unissued` by reason, dropped rows by reason and `pending_at_end`.
 
 **Conformance (generated).** Every Julia step resolves to a kernel; the (cutoff, step) log equals the declared order filtered by triggers; an undeclared read or write refuses; settlement rows are exactly those with d < d* <= d'; changing an outcome after d' leaves the state at d' unchanged; a resumed run equals an uninterrupted one; each `check: elementwise` assign equals its generated reference; every generated program answers `param_names` and `check_outcome`.
 
@@ -38453,3 +38453,82 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 - A fold must have fit_cutoff < score_cutoff <= known_through; `origin_before` drops later origins.
 - Origin 1 can never be scored (nothing precedes it), so acceptance 9's date check runs on origins 5 and 6 (2020-01-02, 2020-01-03) and on the index's date of session 1.
 - `copula_study`: block b is refit at its first origin and scored through its last origin (cutoff last origin + max(horizon, 1), so a horizon of 0 still scores every origin; review fix); the first block's fit is also held and scored over every block. The refit share is Var(D) / (Var(D) + Var(S)) over block sums of `full`, S frozen and D = refit - frozen. Its terms table has no dates and its manifest no date range (it reads no record).
+
+## ADR-0332 — Choose copula settings on 2019; confirm once on 2020Q1-2021Q2 only if a pre-read check shows the test can decide (2026-11-29; owner answers "A for all" and delegation of the same day; amends ADR-0331 and ADR-0223)
+
+**Problem.** ADR-0331 leaves cnt_min, shrinkage, the eigenvalue floor, the degrees-of-freedom set, the scoring pairs and epsilon open, picks the degrees of freedom in sample, and gives its scores no error bar. The correction strength zeta is also open.
+
+**Owner consent (29 Nov 2026).** Under A0008 and A0010 the owner consents to reading the PIT outcomes of 2020Q1-2021Q2, including the A0010 selection quarters 2020Q1, 2021Q1 and 2021Q2, for copula confirmation. 2021Q3-2023Q4 stays unopened. The consent is spent only if step F below passes.
+
+**Owner answers of 29 Nov 2026 ("A for all"), all seven, as they bind this ADR.**
+1. Stage C window 2020Q1-2021Q2, bound 2021-07-01, with the consent above.
+2. zeta is chosen on 2019H2 and frozen before C.
+3. Ranks beyond the horizon cap refuse the promoted family and use the highest control that cleared.
+4. The pinned fold-table reader becomes public as `kinds_split.PinnedFoldTable`.
+5. Three nu values are carried; family alpha is 0.05.
+6. Minimum power 0.8 at the owner's target nu.
+7. The primary score is the full-dimension held-out log score. The pairwise score is secondary.
+
+**Decision.**
+1. **Source and bounds.** The joint record and the issued map versions as the chain writes them (ADR-0334), built from the pinned recipe on the pinned panel. Recipe, panel and fold-table hashes are pinned; a mismatch refuses. Every chain and terms config of this ADR carries `read_bound`: 2020-01-01 for stage S, 2021-07-01 for stage C. The bound holds at every hand-over:
+   - the Python writers refuse a window not wholly before it, push the bound into every read and date d* on the bounded calendar only (ADR-0334 D3);
+   - the launcher and Julia refuse any boundary file reaching it or written under a later bound (ADR-0328 amendment 2);
+   - the chain writes its read_bound and the date of every session into the record's index, and the terms task and the Python record reader refuse a record written under a later bound or holding an opened date at or past theirs (ADR-0334 D9, ADR-0331 amendment 1). A stage S config cannot consume a record built for stage C.
+   Real writes also need the owner's named authorisation in the run config. Real runs wait for the recipe lock and the owner's rewrite of A0008.
+2. **Stage S (2019, nominating only).**
+   - Window. Fit on rows appended before 2019-07-01; score origins of 2019-07-01..2019-12-31 whose rows are appended before 2020-01-01. S scores two quarters, 2019Q3 and 2019Q4.
+   - Forecast source. S's forecasts are those of the pinned recipe from the pinned 2019 two-fold table, not the quarterly retrains. Fold 1 (trained through 2018-12-31) forecasts 2019-01-02..2019-06-28; its rows are fit history only. Fold 2 (trained through 2019-06-28) forecasts 2019-07-01..2019-12-31; its rows are the scored ones. The dates are the table's; the code takes them from the pinned table, never from this text.
+   - Writer path. The child's `FoldForecastSource` is a `BoundarySource` over the forecast-parameter rows of those two fits. It serves the calendar quarters 2019Q1 to 2019Q4. Each quarter comes from the one fold whose forecast window contains the whole quarter; any other window refuses. It writes the same four declared tables through the same `ChainBoundary`, under read_bound 2020-01-01, and needs the same owner authorisation naming those quarters and that bound.
+   - Why a second source. `quarterly_forecasts.Quarter` and A0008 know the retrains from 2019Q4 on only ("2019Q1-Q3 never"), so the retrain source cannot write 2019Q3. S on the 2019Q4 retrain alone would be one quarter from a different fit, and the owner's answer 2 names 2019H2. The S configs name the fold source; a config of S that names the retrain source refuses.
+   - S nominates the nuisance settings and three degrees-of-freedom values and gives no verdict.
+3. **zeta.** For each zeta on a declared grid the chain is run over 2019 from the stage S boundary. Each scored forecast (origin a in 2019H2, cell g) is scored by the Brier score of its own issued map: the mean over the thresholds beta of (Gamma[a, g, zeta](beta) - 1{u <= beta})^2, where u is the raw PIT and the map of origin a uses only rows with d* <= a. This is `ThresholdBrier` with the map as the forecast distribution and u as the outcome, a proper score of the map. The zeta with the lowest mean is taken (ties to the larger zeta), then frozen.
+4. **Step F (before any read of C; synthetic and 2019 only).** C is opened only if all three hold. The unit rule is fixed here and never chosen from C.
+   - (a) The unit rule is certified: two gapped blocks per quarter (block 20, gap 10 sessions; 12 units in C, 4 in S) with rho_upper <= rho_cert, where rho_upper is the larger of the synthetic refit-share bound and the within-quarter intraclass bound from S's two quarter pairs, both at conf_rho.
+   - (b) phi_upper <= phi_cert. The estimator is the lag-1 autocorrelation of S's per-origin Gaussian-minus-independence differences of the primary term, taken every `gap` sessions, with the Fisher upper bound at conf_phi on floor(n/gap) values.
+   - (c) The power of the whole ladder at the target nu = 10 is at least 0.8.
+   - Otherwise the result is "infeasible, control kept": C stays unread and the consent unspent.
+5. **Stage C (one shot).** Quarters 2020Q1-2021Q2, expanding refits on the recipe's pinned quarterly fold table read through the public `kinds_split.PinnedFoldTable`, written by the retrain source. Purge by label_reaches; bounds applied at the read and re-checked. The 2019 rows, and the 2019Q4 rows from the quarterly retrain, are fit history only.
+6. **Statistic.**
+   - Primary term (owner answer 7). The per-origin term that every test, bound and nomination reads is `full`: the full-dimension held-out log copula density of the origin over its observed cells among the in-band cells (the `cells` argument of ADR-0331 amendment 1, the cells with horizon <= 10 sessions). A comparison is the per-origin difference of `full` between a candidate and its control, summed within each unit.
+   - Secondary term. `pair`, the pairwise sum, is written beside it and reported. It feeds no unit sum, no key of the ladder, no nomination, no phi or rho bound and no power figure.
+   - The term is a declared setting of the comparison (`term`), not a default, and both child configs of this ADR set it to `full`.
+   - Test. `stats.cluster_bootstrap_t` over the unit sums gives the p-value; the same call with alpha = 2 x 0.05/4 gives the one-sided bound. `FixedFamilyLedger`: family alpha 0.05, four keys (Gaussian against independence, then three t values against Gaussian), each at 0.0125. The t keys are tested only after the Gaussian key passes. The ledger is written before the first C fit and a rerun refuses. n_boot + 1 >= 20 x 4/0.05. Diebold-Mariano, Newey-West and effective sample size are reported only, and so is the within-quarter intraclass correlation measured on C.
+7. **Certification.** Type-I rate and one-sided coverage at 0.0125 on synthetic block sums, 20,000 replicates, n_boot 1,999, over phi x rho x units. The pass limit is computed in code, not typed: rejections <= floor(n p + z sqrt(n p (1 - p))) with z the 99.5% normal quantile. For n = 20,000 and p = 0.0125 that is floor(250 + 2.5758 x 15.712) = floor(290.47) = 290, and coverage of at least 1 - 290/20,000 = 98.55%. rho_cert and phi_cert are the largest grid values that pass. The certified model is first-order dependence at the gap scale plus a quarter shock; other dependence shapes are not certified.
+8. **Scope.** The verdict covers ranks with horizon <= 10 sessions. Outside that band the adapter refuses the promoted family and uses the highest control that cleared, or independence.
+9. **Centring check.** The Python `PitCentringCheck` uses the sample rule and the sign test of ADR-0334 addendum 1 item 1 (planned in build unit U5a and not in this log until that unit lands) (rows in origin order, every hmax-th from the first; k counts w above 1/2). It is pinned to the Julia kernel by the two shared fixtures.
+10. **Amendments.** ADR-0331 amendment 1 (family, overlap pseudocount, per-origin terms, diagnostics, the record's bound). ADR-0223: the pinned fold-table reader becomes public and is shared with `_FoldPlan`.
+
+**Expected outcome, stated now.** Step F fails under this window. S holds two quarter pairs, whose intraclass bound is 0.98 even at an estimate of 0. S's 125 sessions give 12 thinned values and a phi bound of 0.50 at an estimate of 0. So C is not opened, MIO keeps its control, and the consented quarters stay unread. Proposal: a verdict needs quarter units over at least 8 quarters (2020Q1-2021Q4), which is a new consent and is not opened here.
+
+**Grade: development evidence at every stage, C included.**
+- Stage S. The recipe was tuned on 2019 with the same two-fold table, so S's PITs are over-calibrated there. That biases zeta toward large values (a map close to the identity scores well when raw PITs are already calibrated) and the nominated dependence toward weak and thin-tailed.
+- Stage C is not clean out-of-sample evidence. A0008 records that the locked recipe was chosen by the full-span zoo on 2020-2023 and then tuned on 2019. The re-tuned recipe of 29 November descends from the same fixed_loc design, and its quarterly scores for 2020-2023 have been read while its lock was being decided. The forecasts of 2020Q1-2021Q2 therefore come from a model selected with those quarters' outcomes. Their marginal PITs are selected-on, which tends to make them look better calibrated and the measured dependence weaker than it would be on untouched data.
+- Wording. Stage C is a one-shot confirmation in the sense that its ledger is written once and its keys are fixed before the read. Its result is called a "promotion on development evidence", never a validation. Only data from 2024 on is clean, and A0010 keeps it closed to MIO.
+- Record. The ladder refuses to write a verdict unless the verdict record carries a `lineage_overlap` statement naming the recipe hash, the quarters scored and the selection work that read them. The ledger header carries the same statement.
+- Scope not changed. The owner approved stage C with consent on 29 Nov 2026 knowing the overlap with A0010's selection quarters. The limitation changes the grade and the wording, not the window.
+
+**Resolved review findings.**
+- Gate order: step F comes first and uses no C data.
+- Unit choice: fixed before the read; the C-derived intraclass value selects nothing.
+- phi: a declared estimator and an upper bound, not a point estimate.
+- 2019Q4: the "never read 2019Q4 as a scored quarter" line is removed; S scores it as development evidence, from the two-fold fit.
+- Stage C lineage: stated in Grade and required in the verdict record.
+- Certification limit: 290, derived in code.
+- Primary score: `full`, per owner answer 7; `pair` is report-only.
+- Stage S source: the fold source of section 2; the retrain source cannot write 2019Q3.
+- Record bound: carried in the record's index and enforced by every reader.
+- Centring sample: one stated rule shared by Julia and Python.
+
+**Decisions taken for the owner (owner delegated, 29 Nov 2026; recommended option taken).**
+- The control is kept when C cannot decide.
+- Target nu = 10.
+- Real runs wait for the recipe lock and the A0008 rewrite.
+- Stage C is graded development evidence and keeps its window.
+- The primary term is `full` over the in-band cells; this is owner answer 7 applied, not a new choice.
+- Stage S keeps the 2019H2 window of owner answer 2 and gets its own source over the two-fold fits, rather than being cut down to the 2019Q4 retrain.
+
+**Never read.** Any data from 2024 on; the sealed holdout; the sealed quarterly forecasts; the old b10d67de score rows; 2021Q3-2023Q4.
+
+**Build.** Code and synthetic tests only. Unit U6a builds `kinds_split.PinnedFoldTable` (the move of `_FoldPlan`'s spec and row checks) and the tier-1 `dskit.pipeline.blocked_comparison` (`QuarterAlignedBlocks`, `DependenceBounds`, `BlockedComparison`, `BlockedCertification`, the `certify` verb). The full certification run (about 36 scenarios x 20,000 x 1,999 draws) is not run in U6a: it must be planned, registered in the storage catalog and launched through the storage guard. Until it has run, rho_cert and phi_cert stay null and stage C refuses.
+
+**Sweep.** Reused owners found on 29 Nov 2026 in this worktree: stats.cluster_bootstrap_t, stats.cluster_bootstrap_pvalue, stats.benjamini_hochberg, attempts.FixedFamilyLedger, attempts.AttemptRegistry, mean_interval.MIN_INDEPENDENT_UNITS, kinds_split.label_reaches, distribution_scores.ThresholdBrier. At build (U6a, 29 Nov 2026): `tools/sweep/sweep` over 44 refs and 99 other worktrees found no near match for PinnedFoldTable, blocked_comparison, copula_selection, copula_diagnostics, FoldForecastSource, QuarterAlignedBlocks, DependenceBounds, BlockedComparison, BlockedCertification or rejection_limit (the nearest, `_fold_table`, is a test helper); its mentions pass timed out, so `git grep -F` over all 43 local and remote branch refs was run instead and found none of them outside this log.
