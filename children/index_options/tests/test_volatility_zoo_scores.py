@@ -931,3 +931,17 @@ def test_a_part_that_reads_no_rows_refuses(tmp_path):
     document["candidates"][1]["source"]["filters"]["candidate"] = "no_such_candidate"
     with pytest.raises(ZooScoreRefusal, match="no rows"):
         run(document)
+
+
+def test_code_hashes_name_this_module_when_it_runs_as_main():
+    # Run as `python -m index_options.volatility_zoo_scores`, the module's __name__ is "__main__"; the receipt's code
+    # hashes must still label it by its package path instead of failing after every score is computed.
+    import sys
+    from unittest import mock
+
+    stages = mock.Mock(spec=ZooStageScores)
+    stages.d = {"contexts": {"source": "absent"}}
+    module = sys.modules["index_options.volatility_zoo_scores"]
+    with mock.patch.object(module, "__name__", "__main__"):
+        hashes = ZooStageScores._code_hashes(stages)
+    assert any(label.endswith("index_options/volatility_zoo_scores.py") for label in hashes)

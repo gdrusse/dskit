@@ -46,8 +46,8 @@
     "notes": "ADR-0335 R2: wing_twcrps and decision_brier read each row's listed strikes and wings from this JSON-text column. The fifth panel has none, so panel and panel_sha256 stay null until the producer has written a panel version carrying it; until then every document naming a listed term is blocked, not generated. planned_panel is where that asset is planned (not created).",
     "column": "listed_context",
     "planned_panel": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
-    "panel": null,
-    "panel_sha256": null
+    "panel": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+    "panel_sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
   },
   "grid": {
     "notes": "ADR-0335 R9 and Minor disposition 4: the published grid is this block of the quarterly run file, pinned by dskit's canonical value hash (dskit.pipeline.base.value_hash). A different grid refuses. path is relative to this file.",

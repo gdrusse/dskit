@@ -1558,7 +1558,7 @@ class ZooStageScores:
         """Return the source hashes of this module, the child adapters it calls and the dskit modules."""
         import importlib
 
-        modules = [__name__] + list(_DSKIT_SOURCES) + (list(_CONTEXT_SOURCES)
+        modules = [__spec__.name if __name__ == "__main__" else __name__] + list(_DSKIT_SOURCES) + (list(_CONTEXT_SOURCES)
                                                         if self.d["contexts"]["source"] == "archive" else [])
         out = {}
         for name in modules:

@@ -7,7 +7,7 @@
       "module": "index_options.volatility_zoo",
       "source_sha256": "447f72beb5ea72ead7d1d1edadade526d860d371637f6ed02d6c42ebb3f8544d"
     },
-    "settings_sha256": "4156bbabf126aaa3fb2c4c6727436988f78593ab1405674ef3e4d34ee2bad2ce",
+    "settings_sha256": "579f800ac9a751b55ba38b8dae17c8f2b96dcd7bb4ea8a6f7c9821d54f77b260",
     "original_generator": {
       "path": "/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/zoo.py",
       "sha256": "5df1b143622f9e0fd33d42d2959a2da2b218312f17ac8612e6dd3f3f17fe8293"
@@ -128,8 +128,8 @@
     "listed_context": {
       "column": "listed_context",
       "planned_panel": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
-      "panel": null,
-      "panel_sha256": null
+      "panel": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+      "panel_sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
     },
     "encoders": {
       "mlp": null,
@@ -238,16 +238,34 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i0-lb.json",
+      "document_identity": "3e6bfecb2665ca1af32f25e555634cd68873e4a9d6d7e37c53f63e948385d3ec",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-lb",
+      "changed": [
+        "candidates.0.name: \"s1-i0-lb\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-lb\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-lb/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -287,16 +305,34 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i0-lc.json",
+      "document_identity": "8d4a1528b4b0958b77182988f3608ebd2e05a3031518daeeeba75c23541640a0",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-lc",
+      "changed": [
+        "candidates.0.name: \"s1-i0-lc\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-lc\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-lc/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses: [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}, {\"kind\": \"decision_brier\", \"weight\": 1.0}] (recorded [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}])",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"decision_brier\": \"declared\", \"tail_crps\": \"fixed\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -387,16 +423,35 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i0-le.json",
+      "document_identity": "16c144cb9a18f5a92a250967776fd6396ec4925223dc565370a66024597298b6",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-le",
+      "changed": [
+        "candidates.0.name: \"s1-i0-le\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-le\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i0-le/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.0.kind: \"nll\" (recorded \"crps\")",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -489,16 +544,37 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i1-lb.json",
+      "document_identity": "2c6598cdd27c484e41925d1c0c03092492d3185f1f50a556515f8ab9452ce098",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-lb",
+      "changed": [
+        "arms.context_chain.features: 31 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 12 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 31 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i1-lb\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-lb\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-lb/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -538,16 +614,37 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i1-lc.json",
+      "document_identity": "3adbf5a9427bc02f6b44eafd95f8d99b1d0c9d1134fc1b8a03f37db5d013967a",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-lc",
+      "changed": [
+        "arms.context_chain.features: 31 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 12 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 31 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i1-lc\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-lc\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-lc/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses: [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}, {\"kind\": \"decision_brier\", \"weight\": 1.0}] (recorded [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}])",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"decision_brier\": \"declared\", \"tail_crps\": \"fixed\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -641,16 +738,38 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i1-le.json",
+      "document_identity": "5ad0ad37a9b9a2ee21806c441fba685ed8dfbbe53952a12e78d247122f96d060",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-le",
+      "changed": [
+        "arms.context_chain.features: 31 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 12 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 31 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i1-le\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-le\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i1-le/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.0.kind: \"nll\" (recorded \"crps\")",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -743,16 +862,37 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i2-lb.json",
+      "document_identity": "7aac1695c73f094a5cfdc5d5b8e53b6f25e31264c71237bdaf31e3aeb5612a6a",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-lb",
+      "changed": [
+        "arms.context_chain.features: 45 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 26 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 45 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i2-lb\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-lb\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-lb/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -792,16 +932,37 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i2-lc.json",
+      "document_identity": "2d531efd26e90b574ef6d9fffc7a4f326755ef63e938b6d4fe1c33ea72399fd7",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-lc",
+      "changed": [
+        "arms.context_chain.features: 45 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 26 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 45 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i2-lc\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-lc\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-lc/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses: [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}, {\"kind\": \"decision_brier\", \"weight\": 1.0}] (recorded [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}])",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"decision_brier\": \"declared\", \"tail_crps\": \"fixed\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -895,16 +1056,38 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i2-le.json",
+      "document_identity": "16129eb095afc8351ccaba850f20ed2a84c91226c8320cb456b9fe67a69c11d8",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-le",
+      "changed": [
+        "arms.context_chain.features: 45 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 26 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 45 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i2-le\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-le\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i2-le/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.0.kind: \"nll\" (recorded \"crps\")",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -997,16 +1180,37 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i3-lb.json",
+      "document_identity": "3bdc0f74f4924a5d7a9f5e166384b658eeaafe4cd2068764f056ca4ac3c2a7a3",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-lb",
+      "changed": [
+        "arms.context_chain.features: 73 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 54 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 73 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i3-lb\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-lb\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-lb/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -1046,16 +1250,37 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i3-lc.json",
+      "document_identity": "ec3308029a0e174b7a90171491c854cd3e74872a29dc2787422a38a51d96cc61",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-lc",
+      "changed": [
+        "arms.context_chain.features: 73 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 54 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 73 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i3-lc\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-lc\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-lc/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses: [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}, {\"kind\": \"decision_brier\", \"weight\": 1.0}] (recorded [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}])",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"decision_brier\": \"declared\", \"tail_crps\": \"fixed\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -1149,16 +1374,38 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i3-le.json",
+      "document_identity": "534b7596da966dcdc300cffe698b82f274fec60f958ca0f2f9b3936cbef351e6",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-le",
+      "changed": [
+        "arms.context_chain.features: 73 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 54 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 73 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i3-le\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-le\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i3-le/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.0.kind: \"nll\" (recorded \"crps\")",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -1252,16 +1499,38 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i4-lb.json",
+      "document_identity": "28af89e8ae677585841748fabd0038fb4d2945e691545a337bc474c825b54f16",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-lb",
+      "changed": [
+        "arms.context_chain.features: 73 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 54 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 73 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i4-lb\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "capacity.pooled.ticker_heads: true (recorded false)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-lb\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-lb/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -1301,16 +1570,38 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i4-lc.json",
+      "document_identity": "c4c5d03bbe89bfaacac66d61e93d92377b027eeed3c342a9cdcbd5083c05bf0d",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-lc",
+      "changed": [
+        "arms.context_chain.features: 73 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 54 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 73 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i4-lc\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "capacity.pooled.ticker_heads: true (recorded false)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-lc\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-lc/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses: [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}, {\"kind\": \"decision_brier\", \"weight\": 1.0}] (recorded [{\"kind\": \"crps\", \"weight\": 1.0}, {\"kind\": \"tail_crps\", \"weight\": 1.0}])",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"decision_brier\": \"declared\", \"tail_crps\": \"fixed\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     },
     {
@@ -1405,35 +1696,42 @@
       "reference_population": {
         "eligible": "rn_proxy_eligible"
       },
-      "panel": null,
-      "status": "blocked",
-      "blocked_by": [
-        "listed-context asset not built"
-      ],
+      "panel": {
+        "path": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
+        "sha256": "7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40"
+      },
+      "status": "generated",
+      "blocked_by": [],
       "reuses": null,
-      "document": null,
-      "document_identity": null,
-      "output": null,
-      "changed": [],
+      "document": "fit-s1-i4-le.json",
+      "document_identity": "96df0450400ec64086bc4ce7279416117345ec1b9bd991bb0899d0d6dd3d7e3f",
+      "output": "/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-le",
+      "changed": [
+        "arms.context_chain.features: 73 entries (recorded 21 entries)",
+        "arms.context_chain.context_indices: 54 entries (recorded [19, 20])",
+        "arms.context_chain.complete_columns: 73 entries (recorded 21 entries)",
+        "candidates.0.name: \"s1-i4-le\" (recorded \"fixed_loc_market_only_mlp64\")",
+        "candidates.0.adapters.pooled.0.params.width: 64 (recorded 16)",
+        "candidates.0.adapters.unpooled.0.params.width: 64 (recorded 16)",
+        "capacity.pooled.ticker_heads: true (recorded false)",
+        "output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-le\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21\")",
+        "panel: \"/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet\" (recorded \"/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet\")",
+        "panel_sha256: \"7b8b9cba4150d46b0a1db6ded84871caba279127eaeba598e4e2504d8385ed40\" (recorded \"3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b\")",
+        "source_hashes: 8 keys: /home/russell/wt/fable-volatility-zoo-20261129/dskit/__init__.py, /home/russell/wt/fable-volatility-zoo-20261129 (recorded 8 keys: /home/russell/wt/codex-claude-data-finish-20261128/dskit/__init__.py, /home/russell/wt/codex-claude-data-finish-)",
+        "study.output: \"/mnt/d/volatility-zoo-20261129/zoo-2019/stage-1/s1-i4-le/unused\" (recorded \"/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/fits/fl21/unused\")",
+        "study.decision_context: added \"listed_context\"",
+        "training.dropout: 0.1 (recorded 0.3)",
+        "training.learning_rate: 0.0002 (recorded 0.0003)",
+        "training.losses.0.kind: \"nll\" (recorded \"crps\")",
+        "training.losses.1.kind: \"wing_twcrps\" (recorded \"tail_crps\")",
+        "training.seeds: [11, 29, 47] (recorded [11])",
+        "training.weight_decay: 0.05 (recorded 0.3)",
+        "training.context_sources: added {\"wing_twcrps\": \"declared\"}",
+        "reference_population: added {\"eligible\": \"rn_proxy_eligible\"}"
+      ],
       "needs": []
     }
   ],
   "post_hoc": [],
-  "blocked": [
-    "s1-i0-lb",
-    "s1-i0-lc",
-    "s1-i0-le",
-    "s1-i1-lb",
-    "s1-i1-lc",
-    "s1-i1-le",
-    "s1-i2-lb",
-    "s1-i2-lc",
-    "s1-i2-le",
-    "s1-i3-lb",
-    "s1-i3-lc",
-    "s1-i3-le",
-    "s1-i4-lb",
-    "s1-i4-lc",
-    "s1-i4-le"
-  ]
+  "blocked": []
 }
