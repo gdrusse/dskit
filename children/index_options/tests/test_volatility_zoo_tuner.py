@@ -201,7 +201,7 @@ def test_the_committed_settings_validate_and_pin_the_manifest_cell(tmp_path):
     assert cell["document_identity"] == s["candidate"]["document_identity"]
 
 
-def test_the_committed_pin_is_what_the_live_zoo_generates():
+def test_the_committed_pin_is_what_the_live_zoo_generates(zoo_source_root):
     # Fails, like the zoo's own committed-files test, while a pinned dskit source has moved and the zoo's
     # documents are not yet regenerated with its write verb; then re-pin candidate.document_identity.
     assert vt.VolatilityZooTuner.from_file(COMMITTED).cell()["id"] == CELL

@@ -11,14 +11,13 @@ Updated 2026-11-30 by Claude Opus 5.5 (MIO Julia chain: built, reviewed, merged 
 
 ## Next (in order)
 
-1. Owner: decide the zoo tests (below), then resume zoo HPO as the archived zoo note says (`docs/archive/re-entry/index_options.md`, top entry, Next 1-3).
+1. Resume zoo HPO as the archived zoo note says (`docs/archive/re-entry/index_options.md`, top entry, Next 1-3).
 2. MIO chain on real inputs: only after the owner names the window and confirms stage C's standing; the run configs are `configs/mio-chain*.json`, the launcher is ADR-0328 amendment 2's.
 3. Minor backlog worth doing first: narrow `refit_copula!`'s ArgumentError catch to data-support errors; pin the scenario RNG stream in a test; run one committed test through the full solve path (real kernels, OptionBook, log_envelope); OptionBook should refuse quotes with no scenario values or bid > ask; tie the committed PDF to its .tex.
 
 ## Blocked / owner decisions
 
-- **Zoo tests fail on main:** 5 tests in `test_volatility_zoo.py`/`test_volatility_zoo_tuner.py` hash `source_pins` under the deleted worktree `/home/russell/wt/fable-volatility-zoo-20261129`; the fit documents embed those absolute paths and hashes. Options: regenerate the pins from a stable root (moves the documents' identities) or make the tests skip when the root is gone.
-- **`test_configs.py::test_exact_manifest_and_agent_parity`** has been failing for weeks (about 1,100 unlisted child files). Refresh the list or retire the test: owner's call.
+- **Zoo source pins (owner, 2026-11-30: skip, retire):** the 5 zoo tests that regenerate documents now skip while `source_pins.root` (`/home/russell/wt/fable-volatility-zoo-20261129`, deleted) is missing (`zoo_source_root` fixture in `tests/conftest.py`); the child's exact file-manifest test is retired, the CLAUDE/AGENTS parity check kept.
 - `tests/pipeline/test_uncertainty_set.py` end-to-end failed once under a 17-minute combined run and passed twice alone and in the full suite: likely load-sensitive.
 - Two recorders still enabled at boot (from the zoo note); stopping them needs the owner's word.
 - Full Minor backlog (about 35 items): `/home/russell/mnt/mio-ls-runs/projects/index_options/scratch/mio-julia-chain/handoff/workflow-3-result.json` (`units[].minor`, `finalMinor`); design: `design-r5-final.json` in the same directory.
