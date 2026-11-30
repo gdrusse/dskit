@@ -7,10 +7,12 @@ module DskitCopulas
 
 using Dates: Date, DateTime
 using Distributions: Chisq, Normal, TDist, cdf, logpdf, params, quantile
-using LinearAlgebra: LowerTriangular, Symmetric, cholesky, eigmin, isposdef, lmul!
+using LinearAlgebra: LowerTriangular, Symmetric, cholesky, diag, eigmin, isposdef, ldiv!, lmul!
 using Random: AbstractRNG, rand, randn!
+using SpecialFunctions: loggamma
 
-export fit_copula, score_copula, sample_copula
+export fit_copula, score_copula, sample_copula, copula_model, exceedance_diagnostics
+export CopulaFamily, SelectedDf, FixedDf, Independence
 
 const MIN_DF = 1.0
 const MAX_DF = 200.0
@@ -76,12 +78,71 @@ function _candidates(grid)
     return sort!(push!(finite, Inf); rev=true)
 end
 
+"""
+    CopulaFamily
+
+The family a fit holds (ADR-0331 amendment 1). A family answers three hooks: the candidates it
+scores (`_family_candidates`), the dispersion it fits (`_dispersion_for`) and the df it keeps
+from the candidate scores (`_choose`). The fit never branches on a family's name.
+"""
+abstract type CopulaFamily end
+
+"""Choose the df in sample: the best candidate score, ties to the Gaussian and then larger df (ADR-0331)."""
+struct SelectedDf <: CopulaFamily end
+
+"""
+    FixedDf(nu)
+
+Hold the df at `nu` (in [1, 200], or `Inf` for the Gaussian) whatever the candidates score. An
+`nu` off the declared grid joins the candidates, so its score is reported beside theirs.
+"""
+struct FixedDf <: CopulaFamily
+    df::Float64
+    function FixedDf(nu)
+        df = nu isa Real && !(nu isa Bool) && !isnan(nu) ? Float64(nu) :
+             throw(ArgumentError("FixedDf takes a real df"))
+        (MIN_DF <= df <= MAX_DF || df == Inf) ||
+            throw(ArgumentError("FixedDf takes a df in [$MIN_DF, $MAX_DF] or Inf, got $nu"))
+        return new(df)
+    end
+end
+
+"""Independent coordinates: identity dispersion and the Gaussian, whose log copula density is zero."""
+struct Independence <: CopulaFamily end
+
+"""The candidates `family` scores, given the declared ones (sorted with Inf first)."""
+_family_candidates(::CopulaFamily, candidates) = candidates
+_family_candidates(family::FixedDf, candidates) =
+    family.df in candidates ? candidates : sort!(push!(copy(candidates), family.df); rev=true)
+
+"""The df `family` keeps from the candidate scores."""
+_choose(::SelectedDf, candidate_scores) = argmax(candidate -> candidate.score, candidate_scores).df
+_choose(family::FixedDf, candidate_scores) = family.df
+_choose(::Independence, candidate_scores) = Inf
+
+"""The dispersion, its factor and the repair diagnostics `family` fits from the pair moments."""
+_dispersion_for(::CopulaFamily, args...) = _dispersion(args...)
+
+function _dispersion_for(::Independence, counts, concordance, labels, pairs, minimum, shrinkage, floor, kappa)
+    prior_only_pairs = _check_support(counts, labels, pairs, minimum)
+    p = length(labels)
+    matrix = [j == k ? 1.0 : 0.0 for j in 1:p, k in 1:p]
+    diagnostics = (; raw_eigenmin=1.0, effective_shrinkage=1.0, prior_only_pairs)
+    return matrix, cholesky(Symmetric(matrix, :L)).L, diagnostics
+end
+
+function _family(value)
+    value isa CopulaFamily || throw(ArgumentError("family must be SelectedDf(), FixedDf(nu) or Independence()"))
+    return value
+end
+
 function _checked_clock(value)
     value isa _Clock && !(value isa Bool) ||
         throw(ArgumentError("cutoff must be an integer, Date or DateTime"))
     return value
 end
 
+"""The PIT matrix (origins by `labels`, NaN where absent) and its sorted origins."""
 function _panel(records, cutoff::T, labels, first_origin=nothing) where {T}
     columns = Dict(label => j for (j, label) in enumerate(labels))
     origins = Dict{T,Int}()
@@ -106,7 +167,8 @@ function _panel(records, cutoff::T, labels, first_origin=nothing) where {T}
         push!(entries, (a, j, Float64(pit)))
     end
 
-    for (i, a) in enumerate(sort!(collect(keys(origins))))
+    order = sort!(collect(keys(origins)))
+    for (i, a) in enumerate(order)
         origins[a] = i
     end
     pits = fill(NaN, length(origins), length(labels))
@@ -115,7 +177,7 @@ function _panel(records, cutoff::T, labels, first_origin=nothing) where {T}
         isnan(pits[i, j]) || throw(ArgumentError("duplicate origin $a for $(labels[j])"))
         pits[i, j] = pit
     end
-    return pits
+    return pits, order
 end
 
 function _moments(pits)
@@ -137,7 +199,8 @@ function _moments(pits)
     return counts, transpose(signed) * signed, (lower=lower, upper=upper, ties=ties)
 end
 
-function _dispersion(counts, concordance, labels, pairs, minimum, shrinkage, floor)
+"""Refuse a coordinate or scoring pair below `minimum` origins; return the count of other pairs below it."""
+function _check_support(counts, labels, pairs, minimum)
     p = length(labels)
     for j in 1:p
         count = counts[j, j]
@@ -149,18 +212,19 @@ function _dispersion(counts, concordance, labels, pairs, minimum, shrinkage, flo
         count >= minimum ||
             throw(ArgumentError("score pair $(labels[j]), $(labels[k]) has $count origins, need $minimum"))
     end
+    return count(counts[j, k] < minimum for k in 1:p for j in 1:k-1)
+end
 
+function _dispersion(counts, concordance, labels, pairs, minimum, shrinkage, floor, kappa)
+    p = length(labels)
+    prior_only_pairs = _check_support(counts, labels, pairs, minimum)
     raw = zeros(p, p)
-    prior_only_pairs = 0
     for k in 1:p
         raw[k, k] = 1.0
         for j in 1:k-1
             count = counts[j, k]
-            if count < minimum
-                prior_only_pairs += 1
-            else
-                raw[j, k] = raw[k, j] = sinpi(concordance[j, k] / (2.0 * count))
-            end
+            count < minimum && continue
+            raw[j, k] = raw[k, j] = sinpi(concordance[j, k] / (2.0 * count)) * (count / (count + kappa))
         end
     end
     raw_eigenmin = eigmin(Symmetric(raw))
@@ -198,11 +262,12 @@ _distribution(df) = isinf(df) ? Normal() : TDist(df)
 _log_kernel(::Normal, q) = 0.5 * q
 _log_kernel(dist::TDist, q) = ((only(params(dist)) + 2.0) * 0.5) * log1p(q / only(params(dist)))
 
-function _candidate_score(pits, used, pairs, matrix, dist, epsilon, terms, df)
+"""The marginal quantiles and log densities of the PITs where `mask` holds (clipped at `epsilon`)."""
+function _transforms(pits, mask, dist, epsilon, df)
     quantiles = zeros(size(pits))
     marginal = zeros(size(pits))
     for index in eachindex(pits)
-        used[index] || continue
+        mask[index] || continue
         z = quantile(dist, clamp(pits[index], epsilon, 1.0 - epsilon))
         density = logpdf(dist, z)
         isfinite(z) && isfinite(density) ||
@@ -210,24 +275,89 @@ function _candidate_score(pits, used, pairs, matrix, dist, epsilon, terms, df)
         quantiles[index] = z
         marginal[index] = density
     end
+    return quantiles, marginal
+end
 
+"""The bivariate log copula density of one pair-origin term (coefficient `r`)."""
+function _pair_term(dist, r, x, y, mx, my, df)
+    determinant = (1.0 - r) * (1.0 + r)
+    q = (x - r * y)^2 / determinant + y^2
+    term = -LOG_2PI - 0.5 * log(determinant) - _log_kernel(dist, q) - mx - my
+    isfinite(term) || throw(ArgumentError("nonfinite copula log density for df $df"))
+    return term
+end
+
+function _candidate_score(pits, used, pairs, matrix, dist, epsilon, terms, df)
+    quantiles, marginal = _transforms(pits, used, dist, epsilon, df)
     total = 0.0
     for (j, k) in pairs
         r = matrix[j, k]
-        determinant = (1.0 - r) * (1.0 + r)
-        constant = -LOG_2PI - 0.5 * log(determinant)
         for i in axes(pits, 1)
             if !isnan(pits[i, j]) && !isnan(pits[i, k])
-                x, y = quantiles[i, j], quantiles[i, k]
-                q = (x - r * y)^2 / determinant + y^2
-                term = constant - _log_kernel(dist, q) - marginal[i, j] - marginal[i, k]
-                isfinite(term) || throw(ArgumentError("nonfinite copula log density for df $df"))
-                total += term
+                total += _pair_term(dist, r, quantiles[i, j], quantiles[i, k], marginal[i, j], marginal[i, k], df)
             end
         end
     end
     isfinite(total) || throw(ArgumentError("nonfinite composite score for df $df"))
     return total / terms
+end
+
+"""The log joint density of the centred elliptical family at squared radius `q` in `d` dimensions, less its log determinant."""
+_log_joint(::Normal, d, q) = -0.5 * d * LOG_2PI - 0.5 * q
+function _log_joint(dist::TDist, d, q)
+    nu = only(params(dist))
+    return loggamma((nu + d) / 2) - loggamma(nu / 2) - 0.5 * d * log(nu * π) - ((nu + d) / 2) * log1p(q / nu)
+end
+
+"""
+The full-dimension log copula density of one origin over the cells `observed` (indices), from
+the Cholesky factor of the observed sub-matrix: log f_R(z) minus the marginal log densities.
+"""
+function _full_term(dist, matrix, observed, z, marginal, df)
+    d = length(observed)
+    d < 2 && return 0.0
+    factor = cholesky(Symmetric(matrix[observed, observed], :L); check=false)
+    isposdef(factor) || throw(ArgumentError("the observed dispersion is not positive definite"))
+    solved = ldiv!(factor.L, copy(z))
+    q = sum(abs2, solved)
+    logdet = 2.0 * sum(log, diag(factor.L))
+    term = _log_joint(dist, d, q) - 0.5 * logdet - sum(marginal)
+    isfinite(term) || throw(ArgumentError("nonfinite full-dimension log density for df $df"))
+    return term
+end
+
+"""Per origin: the full term over the observed `columns`, their count, and the pairwise sum with its term count."""
+function _origin_terms(pits, order, pairs, matrix, df, epsilon, columns)
+    dist = _distribution(df)
+    observed = .!isnan.(pits)
+    quantiles, marginal = _transforms(pits, observed, dist, epsilon, df)
+    rows = map(axes(pits, 1)) do i
+        present = [j for j in columns if observed[i, j]]
+        full = _full_term(dist, matrix, present, quantiles[i, present], marginal[i, present], df)
+        pair, count = 0.0, 0
+        for (j, k) in pairs
+            observed[i, j] && observed[i, k] || continue
+            pair += _pair_term(dist, matrix[j, k], quantiles[i, j], quantiles[i, k], marginal[i, j],
+                               marginal[i, k], df)
+            count += 1
+        end
+        (origin=order[i], cells=length(present), full, pair, pair_terms=count)
+    end
+    return rows
+end
+
+"""The column indices of the coordinate IDs `cells` (all coordinates when `nothing`)."""
+_columns(labels, ::Nothing) = collect(eachindex(labels))
+function _columns(labels, cells)
+    ids = collect(cells)
+    allunique(ids) || throw(ArgumentError("cells must be distinct coordinate IDs"))
+    columns = Int[]
+    for id in ids
+        j = findfirst(==(id), labels)
+        j === nothing && throw(ArgumentError("cell $(repr(id)) is not a fitted coordinate"))
+        push!(columns, j)
+    end
+    return columns
 end
 
 function _score_panel(pits, pairs, matrix, candidates, epsilon)
@@ -239,7 +369,7 @@ end
 
 """
     fit_copula(records, cutoff, coordinates; score_pairs, min_overlap,
-               shrinkage, eigen_floor, df_grid, epsilon)
+               shrinkage, eigen_floor, df_grid, epsilon, family, overlap_pseudocount)
 
 Fit a latent dispersion by fixed-median PIT sign concordance and choose degrees
 of freedom by pooled bivariate log copula score. Each record supplies
@@ -257,6 +387,11 @@ before shrinkage. Exact median values count on the lower side. `shrinkage` is in
 `epsilon` is in (0, 0.5) and must leave `1-epsilon < 1` in Float64. It clips
 the PITs used for numerical density evaluation only.
 
+`family` (required) is `SelectedDf()` (the df of the best candidate score), `FixedDf(nu)` (held
+at `nu`) or `Independence()` (identity dispersion, Gaussian). `overlap_pseudocount` kappa >= 0
+(required) multiplies each supported pair's raw estimate by cnt/(cnt + kappa) before the common
+shrinkage; `SelectedDf()` with kappa 0 is the fit of ADR-0331 exactly (ADR-0331 amendment 1).
+
 Return `(; model, diagnostics)`. The fitted state exposes its `cutoff`,
 `coordinates`, `dispersion`, `factor`, `df` and scoring settings for inspection.
 Treat the state and its arrays as read-only. Diagnostics report fit coverage, side
@@ -264,11 +399,14 @@ counts, repair, all candidate scores, their common term count and clipping count
 Malformed input or numerical failure raises `ArgumentError`.
 """
 function fit_copula(records, cutoff, coordinates; score_pairs, min_overlap, shrinkage,
-                    eigen_floor, df_grid, epsilon)
+                    eigen_floor, df_grid, epsilon, family, overlap_pseudocount)
     _checked_clock(cutoff)
+    chosen = _family(family)
     labels = _coordinates(coordinates)
     pairs = _pairs(score_pairs, length(labels))
-    candidates = _candidates(df_grid)
+    candidates = _family_candidates(chosen, _candidates(df_grid))
+    kappa = _finite_float(overlap_pseudocount, "overlap_pseudocount")
+    kappa >= 0 || throw(ArgumentError("overlap_pseudocount must be at least 0"))
     minimum = _integer(min_overlap, 2, "min_overlap")
     s = _finite_float(shrinkage, "shrinkage")
     floor = _finite_float(eigen_floor, "eigen_floor")
@@ -278,19 +416,19 @@ function fit_copula(records, cutoff, coordinates; score_pairs, min_overlap, shri
     0 < eps < 0.5 && 1.0 - eps < 1.0 ||
         throw(ArgumentError("epsilon must be in (0, 0.5) and leave a strict Float64 upper bound"))
 
-    pits = _panel(records, cutoff, labels)
+    pits, _ = _panel(records, cutoff, labels)
     counts, concordance, side_counts = _moments(pits)
-    matrix, factor, repair = _dispersion(counts, concordance, labels, pairs, minimum, s, floor)
+    matrix, factor, repair = _dispersion_for(chosen, counts, concordance, labels, pairs, minimum, s, floor, kappa)
     scores = _score_panel(pits, pairs, matrix, candidates, eps)
-    selected = argmax(candidate -> candidate.score, scores.candidate_scores)
-    model = _CopulaModel(cutoff, labels, matrix, factor, selected.df, candidates, pairs, eps)
+    df = _choose(chosen, scores.candidate_scores)
+    model = _CopulaModel(cutoff, labels, matrix, factor, df, candidates, pairs, eps)
     diagnostics = (; overlap=counts, side_counts, min_overlap=minimum, shrinkage=s,
-                   eigen_floor=floor, repair..., scores...)
+                   eigen_floor=floor, overlap_pseudocount=kappa, family=chosen, repair..., scores...)
     return (; model, diagnostics)
 end
 
 """
-    score_copula(model, records, cutoff)
+    score_copula(model, records, cutoff; origin_terms = false, cells = nothing)
 
 Score a frozen fit on forecasts with `model.cutoff <= origin < cutoff` and
 `known_at <= cutoff`. Use the fitted coordinate order, scoring pairs, numerical
@@ -299,16 +437,54 @@ independence scores with all training candidate df scores, counts for each edge
 (including zeros), total pair-origin terms and the number of clipped unique
 PITs. All candidate scores share the same terms and normalization.
 An incompatible cutoff or empty eligible panel raises `ArgumentError`.
+
+With `origin_terms = true` the result also holds `origin_terms`, one row per scored origin in
+origin order: `origin`, `cells` (the observed cells among `cells`, coordinate IDs, all when
+`nothing`), `full` (the log copula density of the selected family over those cells, 0 below two),
+`pair` (the sum of its pair-origin terms) and `pair_terms`. The `pair` sum over origins divided
+by the `pair_terms` sum is `selected_score` (ADR-0331 amendment 1).
 """
-function score_copula(model::_CopulaModel, records, cutoff)
+function score_copula(model::_CopulaModel, records, cutoff; origin_terms=false, cells=nothing)
     _checked_clock(cutoff)
     typeof(cutoff) === typeof(model.cutoff) && cutoff > model.cutoff ||
         throw(ArgumentError("scoring cutoff must use the fit clock and follow the fit cutoff"))
-    pits = _panel(records, cutoff, model.coordinates, model.cutoff)
+    origin_terms isa Bool || throw(ArgumentError("origin_terms must be true or false"))
+    columns = _columns(model.coordinates, cells)
+    pits, order = _panel(records, cutoff, model.coordinates, model.cutoff)
     scores = _score_panel(pits, model.score_pairs, model.dispersion, model.candidates, model.epsilon)
-    return (; scores..., selected_df=model.df,
-            selected_score=only(row.score for row in scores.candidate_scores if row.df == model.df),
-            gaussian_score=first(scores.candidate_scores).score)
+    result = (; scores..., selected_df=model.df,
+              selected_score=only(row.score for row in scores.candidate_scores if row.df == model.df),
+              gaussian_score=first(scores.candidate_scores).score)
+    origin_terms || return result
+    rows = _origin_terms(pits, order, model.score_pairs, model.dispersion, model.df, model.epsilon, columns)
+    return (; result..., origin_terms=rows)
+end
+
+"""
+    copula_model(coordinates, dispersion; df, cutoff, score_pairs, epsilon)
+
+A frozen model of a declared truth: the coordinate IDs, a unit-diagonal positive definite
+`dispersion`, the df (in [1, 200] or Inf), the fit clock `cutoff`, the scoring pairs and the
+interior bound. For synthetic studies and checks; it scores and samples like a fitted model.
+Malformed input raises `ArgumentError`.
+"""
+function copula_model(coordinates, dispersion; df, cutoff, score_pairs, epsilon)
+    _checked_clock(cutoff)
+    labels = _coordinates(coordinates)
+    pairs = _pairs(score_pairs, length(labels))
+    nu = FixedDf(df).df
+    eps = _finite_float(epsilon, "epsilon")
+    0 < eps < 0.5 && 1.0 - eps < 1.0 ||
+        throw(ArgumentError("epsilon must be in (0, 0.5) and leave a strict Float64 upper bound"))
+    p = length(labels)
+    matrix = Matrix{Float64}(dispersion)
+    size(matrix) == (p, p) && all(isfinite, matrix) && matrix == transpose(matrix) &&
+        all(matrix[j, j] == 1.0 for j in 1:p) ||
+        throw(ArgumentError("dispersion must be a finite symmetric $p x $p matrix with a unit diagonal"))
+    decomposition = cholesky(Symmetric(matrix, :L); check=false)
+    isposdef(decomposition) || throw(ArgumentError("dispersion is not positive definite"))
+    candidates = nu == Inf ? [Inf] : [Inf, nu]
+    return _CopulaModel(cutoff, labels, matrix, decomposition.L, nu, candidates, pairs, eps)
 end
 
 function _draw_block!(rng, draws, model, distribution, radial, scales)
@@ -357,5 +533,7 @@ function sample_copula(rng::AbstractRNG, model::_CopulaModel, scenarios; batch_s
     end
     return result
 end
+
+include("diagnostics.jl")
 
 end # module

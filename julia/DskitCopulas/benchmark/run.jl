@@ -58,7 +58,8 @@ function benchmark(origins, dimensions, later_origins, scenarios)
             " finite_df_grid=[2,4,8,16,32]")
     fitted = measure("fit") do
         fit_copula(rows, fit_cutoff, ids; score_pairs=score_edges, min_overlap=10,
-                   shrinkage=.2, eigen_floor=.025, df_grid=[2, 4, 8, 16, 32], epsilon=1e-7)
+                   shrinkage=.2, eigen_floor=.025, df_grid=[2, 4, 8, 16, 32], epsilon=1e-7,
+                   family=SelectedDf(), overlap_pseudocount=0)
     end
     model = fitted.model
     result = measure("prospective_score") do
@@ -89,7 +90,8 @@ function benchmark_gaussian()
         for (j, w) in enumerate(pair)
     ]
     model = fit_copula(rows, 10, ids; score_pairs=[(1, 2)], min_overlap=2, shrinkage=.2,
-                       eigen_floor=.025, df_grid=[4], epsilon=1e-7).model
+                       eigen_floor=.025, df_grid=[4], epsilon=1e-7, family=SelectedDf(),
+                       overlap_pseudocount=0).model
     @assert model.df == Inf
     println("\nGaussian draw control coordinates=2 scenarios=2048 batch_size=256")
     measure("gaussian_draw") do

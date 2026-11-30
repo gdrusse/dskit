@@ -195,7 +195,8 @@ records = [row(1,1,4,.15), row(1,2,6,.10), row(2,1,5,.72),
 later_records = [row(10,1,14,.40), row(10,2,16,.70)]
 fit = fit_copula(records, 10, cells;
     score_pairs=[(1, 2)], min_overlap=2, shrinkage=0.2,
-    eigen_floor=0.01, df_grid=[4.0, 8.0], epsilon=1e-8)
+    eigen_floor=0.01, df_grid=[4.0, 8.0], epsilon=1e-8,
+    family=SelectedDf(), overlap_pseudocount=0)
 U = sample_copula(Xoshiro(71), fit.model, 256; batch_size=64)
 evidence = score_copula(fit.model, later_records, 30)
 \end{verbatim}

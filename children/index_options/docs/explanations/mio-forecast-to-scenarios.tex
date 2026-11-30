@@ -1209,7 +1209,8 @@ row(a, g, k, w) = (origin=a, coordinate=cells[g], known_at=k, pit=w)
 records = [row(1,1,4,.15), row(1,2,6,.10), row(2,1,5,.72), row(2,2,7,.65), row(3,1,6,.25),
            row(3,2,8,.75), row(4,1,7,.82), row(4,2,11,.78), row(5,1,8,.45)]
 fit = fit_copula(records, 10, cells; score_pairs=[(1, 2)], min_overlap=2, shrinkage=0.2,
-                 eigen_floor=0.01, df_grid=[4.0, 8.0], epsilon=1e-8)
+                 eigen_floor=0.01, df_grid=[4.0, 8.0], epsilon=1e-8, family=SelectedDf(),
+                 overlap_pseudocount=0)
 W = sample_copula(Xoshiro(71), fit.model, 256; batch_size=64)        # the draws of stage 11
 later = score_copula(fit.model, [row(10,1,14,.40), row(10,2,16,.70)], 30)
 \end{Verbatim}

@@ -33,7 +33,8 @@ training = [(origin=a, coordinate=cells[j], known_at=a+1, pit=training_pits[a,j]
             for a in 1:3 for j in 1:2]
 
 model, fit = fit_copula(training, 5, cells; score_pairs=[(1, 2)], min_overlap=2,
-                       shrinkage=.2, eigen_floor=.05, df_grid=[4, 8], epsilon=1e-6)
+                       shrinkage=.2, eigen_floor=.05, df_grid=[4, 8], epsilon=1e-6,
+                       family=SelectedDf(), overlap_pseudocount=0)
 @assert model.df == 4
 @assert model.dispersion[1, 2] ≈ 0.4
 
@@ -46,6 +47,15 @@ scores = score_copula(model, subsequent, 7)
 uniforms = sample_copula(Xoshiro(321), model, 2000; batch_size=256)
 @assert size(uniforms) == (2, 2000)
 ```
+
+`family` and `overlap_pseudocount` are required ([ADR-0331 amendment 1](../../docs/architecture/decision-log.md)).
+`SelectedDf()` picks the df by score, `FixedDf(nu)` holds it (Inf is the Gaussian) and
+`Independence()` fits the identity. kappa multiplies a pair's raw estimate by cnt/(cnt + kappa);
+kappa 0 is the fit above. `score_copula(...; origin_terms=true, cells)` adds per-origin terms:
+the full-dimension log copula density over the observed `cells`, and the pairwise sum and its
+count, whose totals give `selected_score`. `exceedance_diagnostics` reports observed and
+simulated joint-tail shares per scoring pair; `copula_model` builds a declared truth for
+synthetic checks.
 
 The sign estimator assumes calibrated continuous PIT margins. The overlap
 matrix and side counts show coverage and median bias. Median ties count on
