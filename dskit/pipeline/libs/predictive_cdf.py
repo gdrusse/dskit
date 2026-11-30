@@ -3869,7 +3869,9 @@ class DecisionRegionScores:
         Source-hashed threshold inventories, bound to caller identities. A
         record may also carry ``intervals``: the decision wings as
         ``[low, high]`` pairs whose endpoints are among its thresholds, in the
-        same units. Only the wing methods read them.
+        same units. Only the wing methods read them. A record with thresholds
+        and no intervals is legal: it scores strikes but has no wing (NaN, count
+        zero), like an empty record; intervals without thresholds are refused.
 
     Attributes
     ----------
@@ -3898,9 +3900,11 @@ class DecisionRegionScores:
     def __init__(self, context):
         import numpy as np
         self.inventory, identities, self._intervals = [], set(), []
+        self.identities = []
         self._segments = None
         for record in context:
             identity = tuple(record["identity"])
+            self.identities.append(identity)
             values = np.asarray(record["thresholds"], dtype=float)
             weights = np.asarray(record["weights"], dtype=float)
             if (not identity or any(not isinstance(v, str) or not v for v in identity)
@@ -3944,6 +3948,37 @@ class DecisionRegionScores:
         bias[counts == 0] = np.nan
         return {"decision_strike_brier": brier, "decision_bias": bias,
                 "decision_strike_count": counts}
+
+    @staticmethod
+    def fixed_wing_records(identities, intervals):
+        """Return the same fixed-wing record for every identity: the one owner of that context.
+
+        Parameters
+        ----------
+        identities : iterable of tuple
+            One forecast identity per row.
+        intervals : list of [low, high]
+            The wings, such as a study's ``tail_intervals``.
+
+        Returns
+        -------
+        list of dict
+            Per row: its ``identity``, the wings as its ``intervals`` and their
+            distinct endpoints, equally weighted, as its ``thresholds`` (a
+            local loss needs the two together).
+
+        Examples
+        --------
+        Two rows on the wings either side of zero::
+
+            DecisionRegionScores.fixed_wing_records([("A", "d1"), ("A", "d2")],
+                                                    [[-2.5, -.5], [.5, 2.5]])
+        """
+        wings = [list(pair) for pair in intervals]
+        edges = sorted({float(edge) for pair in wings for edge in pair})
+        return [{"identity": tuple(identity), "thresholds": edges,
+                 "weights": [1./len(edges)]*len(edges), "intervals": wings}
+                for identity in identities]
 
     @classmethod
     def overlapping(cls, intervals):
@@ -4057,9 +4092,9 @@ class DecisionRegionScores:
                 if intervals is None:
                     raise ValueError("decision wing intervals missing")
                 pairs = self._checked_intervals(intervals)
-                if bool(len(cutoffs)) != bool(len(pairs)):
-                    raise ValueError("decision wing intervals and thresholds must be "
-                                     "both empty or both non-empty")
+                if len(pairs) and not len(cutoffs):
+                    raise ValueError("decision wing intervals need listed thresholds: a record with "
+                                     "intervals and no thresholds is refused")
                 if not np.isin(pairs, cutoffs).all():
                     raise ValueError("decision wing endpoint is not a listed threshold")
                 rows.append(np.asarray(self.segments_from_groups(self.wing_groups(pairs)),
@@ -4076,14 +4111,15 @@ class DecisionRegionScores:
             ``(lower, upper, density, counts)``: three (records, width) float
             arrays, zero padded (a zero-width padding segment integrates to
             zero), and the integer segment count per record. A record with
-            no thresholds is a null region with count zero.
+            no thresholds, or thresholds but no wing intervals (two strikes
+            straddling zero make none), is a null region with count zero.
 
         Raises
         ------
         ValueError
-            When a record lacks ``intervals``, has exactly one of thresholds
-            and intervals empty, lists an endpoint that is not among its
-            thresholds, or has an interval straddling zero.
+            When a record lacks ``intervals``, has intervals but no thresholds,
+            lists an endpoint that is not among its thresholds, or has an
+            interval straddling zero.
         """
         import numpy as np
         segments = self._wing_segments()
@@ -4558,6 +4594,10 @@ class _CDFLossTerm(ABC):
 
     scope = ""
     context_keys = ()
+    #: The context sources a local term may read when ``context_sources`` routes it (ADR-0335 R2):
+    #: ``fixed`` is the study's tail intervals, ``declared`` the row's own listed context. A global
+    #: term reads no routed context.
+    allowed_sources = ()
 
     def __init__(self, family):
         self.family = family
@@ -4601,6 +4641,7 @@ class _CDFCRPS(_CDFLossTerm):
 class _CDFDecisionBrier(_CDFLossTerm):
     scope = "local"
     context_keys = ("thresholds", "weights")
+    allowed_sources = ("declared",)
 
     def eligible(self, context):
         return context["weights"].sum(1) > 0
@@ -4642,6 +4683,7 @@ class _CDFWingTwCRPS(_CDFLossTerm):
 
     scope = "local"
     context_keys = ("lower", "upper", "density")
+    allowed_sources = ("declared",)
 
     def eligible(self, context):
         return context["density"].sum(1) > 0
@@ -4688,6 +4730,8 @@ class _CDFTailCRPS(_CDFWingTwCRPS):
     ``weighted_crps`` at ``tail_weight = w`` (ADR-0236).
     """
 
+    allowed_sources = ("fixed",)
+
     def _segment_weights(self, density):
         """Return one per unit length on every non-empty segment."""
         return (density > 0).to(density.dtype)
@@ -4713,11 +4757,33 @@ class _CompositeLossCDF:
     _WING_KEYS = _CDFWingTwCRPS.context_keys
     #: The per-fit population-scale cache; ``None`` (no caching) outside a fit.
     _normalization_cache = None
+    #: Where a term reads its context (ADR-0335 R2), by source name: the key prefix of that
+    #: source's arrays in the one flat context. ``declared`` is the attached context, unprefixed;
+    #: ``fixed`` is built in-process from ``fixed_intervals`` for the same rows.
+    _CONTEXT_SOURCES = {"declared": "", "fixed": "fixed:"}
+    #: The per-term routing; ``None`` (the default) means every term reads the declared context.
+    context_sources = None
+    #: The fixed source's wings; ``None`` unless a term reads the fixed source.
+    fixed_intervals = None
 
     @staticmethod
     def _scopes_ok(scopes):
         """Say whether a loss list's set of term scopes is acceptable: here exactly both."""
         return scopes == {"global", "local"}
+
+    @classmethod
+    def loss_sources(cls, kind):
+        """Return the context sources the loss term ``kind`` may read under ``context_sources``.
+
+        A local term names its one source (``fixed`` or ``declared``); a global term, and a kind the
+        composite does not know (which it refuses itself), names none.
+        """
+        return cls._LOSSES[kind].allowed_sources if kind in cls._LOSSES else ()
+
+    @classmethod
+    def listed_losses(cls):
+        """Return, sorted, the loss kinds that read only the row's declared (listed) context."""
+        return tuple(sorted(kind for kind in cls._LOSSES if cls.loss_sources(kind) == ("declared",)))
 
     def _set_composite(self, losses, family):
         """Validate and bind the loss terms and the component family."""
@@ -4742,6 +4808,62 @@ class _CompositeLossCDF:
             self.family_config or {"kind": self._DEFAULT_FAMILY})
         self._terms = [self._LOSSES[term["kind"]](self.family) for term in losses]
 
+    def _set_context_sources(self, sources, intervals):
+        """Validate and bind the per-term context routing (ADR-0335 R2), after ``_set_composite``.
+
+        ``sources`` absent keeps every term on the one attached context, as before. Set, it names
+        every local term exactly once, each ``fixed`` or ``declared``; ``intervals`` (the fixed
+        source's wings) are required exactly when a term reads ``fixed``.
+        """
+        import copy
+        if sources is None:
+            if intervals is not None:
+                raise ValueError("fixed_intervals are read only through context_sources")
+            return
+        local = {t["kind"] for t in self.loss_config if self._LOSSES[t["kind"]].scope == "local"}
+        if (not isinstance(sources, dict) or set(sources) != local
+                or any(not isinstance(v, str) or v not in self._CONTEXT_SOURCES
+                       for v in sources.values())):
+            raise ValueError("context_sources must route every local loss term, and only those, to "
+                             f"one of {sorted(self._CONTEXT_SOURCES)}")
+        for kind, source in sources.items():
+            allowed = self._LOSSES[kind].allowed_sources
+            if source not in allowed:
+                raise ValueError(f"context_sources routes {kind} to {source!r}, but that term reads "
+                                 f"{' or '.join(allowed)} (ADR-0335 R2)")
+        if ("fixed" in sources.values()) != (intervals is not None):
+            raise ValueError("fixed_intervals are required exactly when a context_sources term reads fixed")
+        if intervals is not None:
+            try:
+                if not len(DecisionRegionScores._checked_intervals(intervals)):
+                    raise ValueError("no interval")
+                DecisionRegionScores(DecisionRegionScores.fixed_wing_records(
+                    [("fixed_intervals",)], intervals)).segment_arrays()
+            except (ValueError, TypeError) as error:
+                raise ValueError(f"invalid fixed_intervals: {error}") from None
+        self.context_sources = copy.deepcopy(sources)
+        self.fixed_intervals = copy.deepcopy(intervals)
+
+    def _term_sources(self):
+        """Return each configured term's context source name, in ``loss_config`` order."""
+        sources = self.context_sources or {}
+        return [sources.get(t["kind"], "declared") for t in self.loss_config]
+
+    def _view(self, context, source):
+        """Return one source's arrays of a flat context under their plain names (declared: itself)."""
+        prefix = self._CONTEXT_SOURCES[source]
+        if not prefix:
+            return context
+        return {key[len(prefix):]: value for key, value in context.items() if key.startswith(prefix)}
+
+    def _context_scorers(self, scorer):
+        """Return ``(source, scorer)`` for every source the terms can read; the declared one always."""
+        found = [("declared", scorer)]
+        if self.fixed_intervals is not None:
+            found.append(("fixed", DecisionRegionScores(
+                DecisionRegionScores.fixed_wing_records(scorer.identities, self.fixed_intervals))))
+        return found
+
     def _refuse_mps_ops(self):
         """Refuse, at construction, a loss term whose torch ops the MPS device lacks.
 
@@ -4758,10 +4880,21 @@ class _CompositeLossCDF:
         return self.family.curve(weights, means, scales)
 
     def _context_arrays(self, scorer):
-        """Return the numpy context arrays the configured terms read, refusing early."""
-        arrays = dict(zip(("thresholds", "weights"), scorer.arrays()))
-        if set(self._WING_KEYS) & {k for term in self._terms for k in term.context_keys}:
-            arrays.update(zip(self._WING_KEYS, scorer.segment_arrays()))
+        """Return the numpy context arrays the configured terms read, refusing early.
+
+        One flat mapping: the declared source's arrays under their plain names and every other
+        source's under its prefix. A source's wing arrays are built only when a term reading
+        that source needs them.
+        """
+        arrays = {}
+        for source, owner in self._context_scorers(scorer):
+            found = dict(zip(("thresholds", "weights"), owner.arrays()))
+            keys = {k for term, read in zip(self._terms, self._term_sources()) if read == source
+                    for k in term.context_keys}
+            if set(self._WING_KEYS) & keys:
+                found.update(zip(self._WING_KEYS, owner.segment_arrays()))
+            prefix = self._CONTEXT_SOURCES[source]
+            arrays.update({prefix+key: value for key, value in found.items()})
         return arrays
 
     def fit_decision_context(self, fit_context, cal_context):
@@ -4820,8 +4953,8 @@ class _CompositeLossCDF:
             raise ValueError(f"identity-keyed {kind} context was not attached")
         context = {key: self._context_tensor(value) for key, value
                    in self._context_arrays(scorer).items()}
-        for term_config, term in zip(self.loss_config, self._terms):
-            if not term.population_count(context) > 0:
+        for term_config, term, source in zip(self.loss_config, self._terms, self._term_sources()):
+            if not term.population_count(self._view(context, source)) > 0:
                 raise ValueError(f"no eligible {rows} rows for {term_config['kind']}")
         return context
 
@@ -4853,15 +4986,16 @@ class _CompositeLossCDF:
     def _population_scales(self, context):
         """Count each term's eligible rows in a full context: rows over the count."""
         rows = len(context["weights"])
-        return [rows/term.population_count(context) for term in self._terms]
+        return [rows/term.population_count(self._view(context, source))
+                for term, source in zip(self._terms, self._term_sources())]
 
     def _objective_loss(self, y, logw, mu, sigma, indices, context):
         import torch
         local = {key: value[indices] for key, value in context.items()}
         total = mu.sum()*0.
-        for term_config, term, normalization in zip(
-                self.loss_config, self._terms, self._normalizations(context)):
-            values, eligible = term.values(y, logw, mu, sigma, local)
+        for term_config, term, normalization, source in zip(
+                self.loss_config, self._terms, self._normalizations(context), self._term_sources()):
+            values, eligible = term.values(y, logw, mu, sigma, self._view(local, source))
             # A mask, not values[eligible]: boolean indexing syncs the host every step.
             masked = torch.where(eligible, values, torch.zeros_like(values))
             total = total + term_config["weight"]*masked.sum()/len(y)*normalization
@@ -4881,7 +5015,7 @@ class _CompositeLossCDF:
         curve = self.curve(x)
         total, terms = 0., {}
         # CPU float64 evaluation is bounded by the same configured mini-batch.
-        for term_config, term in zip(self.loss_config, self._terms):
+        for term_config, term, source in zip(self.loss_config, self._terms, self._term_sources()):
             sums, n = 0., 0
             for start in range(0, len(y), self.batch_size):
                 sl = slice(start, start+self.batch_size)
@@ -4889,7 +5023,7 @@ class _CompositeLossCDF:
                         (y[:, None], np.log(curve.weights), curve.means, curve.scales)]
                 batch = {key: torch.as_tensor(a[sl], dtype=torch.float64)
                          for key, a in arrays.items()}
-                values, eligible = term.values(*args, batch)
+                values, eligible = term.values(*args, self._view(batch, source))
                 sums += values[eligible].sum().item()
                 n += int(eligible.sum())
             mean = sums/n if n else None
@@ -5031,6 +5165,53 @@ class MixtureLossSpec(_CompositeLossCDF):
                                     self._context(rows, target))
 
 
+class _CDFLocation:
+    """Where a ``TorchCDF``'s component means come from: the network's own outputs (free location)."""
+
+    @staticmethod
+    def _output_layer(module):
+        """Return the mixture head's final linear layer (the encoder's ``head``, or the plain MLP itself)."""
+        return getattr(module, "head", module)[-1]
+
+    def attach(self, owner, module):
+        """Add any parameter the location needs to a freshly built module; return the module."""
+        return module
+
+    def means(self, owner, model, mu):
+        """Return the ``(rows, K)`` component means given the network's decoded ones."""
+        return mu
+
+
+class _CDFBiasLocation(_CDFLocation):
+    """``fixed_location`` with one head: the output layer's own mean biases, the same for every input."""
+
+    def means(self, owner, model, mu):
+        k = owner.components
+        return self._output_layer(model).bias[k:2*k][None, :].expand(len(mu), -1)
+
+
+class _CDFSharedLocation(_CDFLocation):
+    """``fixed_location`` with per-task heads (ADR-0335 R1): ONE trainable mean vector for every head.
+
+    Each head sets only its mixture weights and scales. The shared means start from the values
+    head 0's mean-bias slice holds after the layer's standard initialisation (a copy, no random
+    draw), and are their own parameter, never that slice.
+    """
+
+    #: The shared means' name in the module and its state dict.
+    NAME = "shared_means"
+
+    def attach(self, owner, module):
+        import torch
+        k = owner.components
+        start = self._output_layer(module).bias.detach()[k:2*k].clone()
+        module.register_parameter(self.NAME, torch.nn.Parameter(start))
+        return module
+
+    def means(self, owner, model, mu):
+        return getattr(model, self.NAME)[None, :].expand(len(mu), -1)
+
+
 class TorchCDF(_CompositeLossCDF, MixtureMLPCDF):
     """Configurable encoder, family and composite proper scores for scalar CDFs.
 
@@ -5058,6 +5239,19 @@ class TorchCDF(_CompositeLossCDF, MixtureMLPCDF):
         Absent means Gaussian components. ``{"kind": "student", "degrees": k}``
         with integer ``k >= 3`` selects Student components; ``{"kind":
         "gaussian"}`` names the default explicitly.
+    fixed_location : bool
+        True: the component means do not depend on the input; the network sets only weights
+        and scales. With one head they are the output layer's mean biases; with
+        ``head_features`` they are one shared trainable vector, identical for every head
+        (ADR-0335 R1), started from head 0's mean biases after initialisation.
+    context_sources : dict or None
+        Absent: every term reads the one attached decision context. Set (ADR-0335 R2): every
+        local term, and only those, mapped to ``"declared"`` (the attached context) or
+        ``"fixed"`` (the same rows' fixed wings from ``fixed_intervals``, built by
+        ``DecisionRegionScores.fixed_wing_records``), such as ``{"tail_crps": "fixed",
+        "decision_brier": "declared"}``.
+    fixed_intervals : list of [low, high] or None
+        The fixed source's wings, required exactly when a term reads ``"fixed"``.
     settings : dict
         Existing mixture training and output-head settings. ``feature_indices``
         (the base class's one rule; absent = every column) picks the encoder's
@@ -5080,18 +5274,22 @@ class TorchCDF(_CompositeLossCDF, MixtureMLPCDF):
     _ENCODERS = {"mlp": _CDFMLPEncoder, "gru": _CDFGRUEncoder, "lstm": _CDFLSTMEncoder,
                  "cnn": _CDFCNNEncoder, "external": _CDFExternalEncoder}
 
-    def __init__(self, encoder, losses, family=None, fixed_location=False, **settings):
+    def __init__(self, encoder, losses, family=None, fixed_location=False, context_sources=None,
+                 fixed_intervals=None, **settings):
         import copy
         super().__init__(**settings)
-        if type(fixed_location) is not bool or (fixed_location and self.head_features):
-            raise ValueError("fixed_location must be a bool and refuses head features")
+        if type(fixed_location) is not bool:
+            raise ValueError("fixed_location must be a bool")
         self.fixed_location = fixed_location
+        self._location = (_CDFLocation() if not fixed_location else
+                          _CDFSharedLocation() if self.head_features else _CDFBiasLocation())
         if self.left_cdf_weight:
             raise ValueError("TorchCDF refuses left_cdf_weight: it trains on composite losses")
         self._refuse_head_inputs()
         if not isinstance(encoder, dict) or encoder.get("kind") not in self._ENCODERS:
             raise ValueError("unknown CDF encoder")
         self._set_composite(losses, family)
+        self._set_context_sources(context_sources, fixed_intervals)
         if _is_mps(self.device):
             self._refuse_mps_ops()
         self.encoder_config = copy.deepcopy(encoder)
@@ -5107,14 +5305,14 @@ class TorchCDF(_CompositeLossCDF, MixtureMLPCDF):
                 "losses": self.loss_config}
 
     def _forward(self, model, x, heads):
-        """Decode the mixture; ``fixed_location`` replaces the means by the head's own biases.
+        """Decode the mixture; ``fixed_location`` replaces the means by input-free ones.
 
         The network then sets only weights and scales: component means do not depend on the input.
+        With one head they are the output layer's own mean biases; with per-task heads, one shared
+        parameter (``_CDFSharedLocation``), identical for every head.
         """
         logw, mu, sigma = super()._forward(model, x, heads)
-        if self.fixed_location:
-            mu = model.head[-1].bias[self.components:2*self.components][None, :].expand(len(x), -1)
-        return logw, mu, sigma
+        return logw, self._location.means(self, model, mu), sigma
 
     def validate_encoder(self, features):
         """Check a sequence encoder; MLP has no sequence and is refused."""
@@ -5145,10 +5343,14 @@ class TorchCDF(_CompositeLossCDF, MixtureMLPCDF):
             settings["family"] = self.family_config
         if self.fixed_location:
             settings["fixed_location"] = True
+        if self.context_sources is not None:
+            settings["context_sources"] = self.context_sources
+        if self.fixed_intervals is not None:
+            settings["fixed_intervals"] = self.fixed_intervals
         return settings
 
     def _build_module(self, features):
-        return self.encoder.build(self, features)
+        return self._location.attach(self, self.encoder.build(self, features))
 
     def _research_state(self):
         import torch
@@ -5166,6 +5368,10 @@ class TorchCDF(_CompositeLossCDF, MixtureMLPCDF):
             state["family"] = self.family_config
         if self.head_features:
             state["head_features"] = list(self.head_features)
+        if self.context_sources is not None:
+            state["context_sources"] = self.context_sources
+            if self.fixed_intervals is not None:
+                state["fixed_intervals"] = self.fixed_intervals
         if self.patience is not None:
             state.update(patience=self.patience, best_epoch_by_seed=self.best_epochs,
                          monitor_loss_by_seed=self.monitor_losses)
@@ -6601,18 +6807,19 @@ class ChronologicalCDFStudy:
         No ``decision_context`` declared: every row gets the configured ``tail_intervals`` as
         its wing intervals and their distinct endpoints, equally weighted, as its strike
         inventory (the loss requires the two together), so the composite loss (one global and
-        one local term) trains on fixed wings of the normalized return.
+        one local term) trains on fixed wings of the normalized return. Declared: each cell of
+        that column is a record or its JSON text, bound to its row's identity.
         """
         field = self.config.get("decision_context")
         if field is None:
-            wings = [list(pair) for pair in self.config["tail_intervals"]]
-            edges = sorted({float(edge) for pair in wings for edge in pair})
-            return [{"identity": tuple(row), "thresholds": edges,
-                     "weights": [1./len(edges)]*len(edges), "intervals": wings}
-                    for row in frame[self.config["identity"]].itertuples(index=False, name=None)]
+            return DecisionRegionScores.fixed_wing_records(
+                frame[self.config["identity"]].itertuples(index=False, name=None),
+                self.config["tail_intervals"])
         if not field or field not in frame:
             raise ValueError("decision-aware model lacks frozen context")
-        context = frame[field].tolist()
+        # A cell is a record, or its JSON text (a flat column a bounded parquet reader can carry).
+        context = [json.loads(cell) if isinstance(cell, str) else cell
+                   for cell in frame[field].tolist()]
         expected = [tuple(row) for row in frame[self.config["identity"]].itertuples(
             index=False, name=None)]
         if len(context) != len(expected) or any(
@@ -6716,9 +6923,10 @@ class ChronologicalCDFStudy:
                 key = DecisionRegionScores.WING_METRICS[0]
                 wing = scorer.wing_score(curve, by)[key]
                 wing_reference = scorer.wing_score(baseline_curve, by)[key]
-                report["wing_twcrps"] = float(np.nanmean(wing)) if report["eligible_n"] else None
+                # A row with strikes but no wing is NaN here, so "any row scored" is the wing test.
+                report["wing_twcrps"] = float(np.nanmean(wing)) if np.isfinite(wing).any() else None
                 report["reference_wing_twcrps"] = (
-                    float(np.nanmean(wing_reference)) if report["eligible_n"] else None)
+                    float(np.nanmean(wing_reference)) if np.isfinite(wing_reference).any() else None)
                 report["wing_twcrps_skill_pct"] = self._equal_cell_skill(
                     band, wing, wing_reference)
             report["scope"] = "reported_group_slice"

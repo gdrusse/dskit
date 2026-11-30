@@ -30,8 +30,9 @@ target fold (purged), so a fold with no earlier evidence keeps the declared fall
 consecutive blocks of ``refit_days`` calendar days from the fold's first validation quote, and each block is
 fitted on the validation rows of this and every earlier fold that settled strictly before the block starts
 (so earlier blocks of the same fold teach it once they have settled); the fold's fit-band rows use the first
-block's state. A block with too little to learn from keeps the fallback, ``fitted`` false. Any rule takes
-``half_life_days``: a learning row is weighted ``0.5 ** ((reference - settlement) / half_life_days)``, the
+block's state. A block with too little to learn from keeps the fallback, ``fitted`` false. ``deterministic``
+teaches nothing and reads no outcome; only a kind that learns nothing (``centre_neutral``) may name it, and
+such a kind may name no other. Any learning rule takes ``half_life_days``: a learning row is weighted ``0.5 ** ((reference - settlement) / half_life_days)``, the
 reference being the block start for ``rolling`` and the target fold's first validation quote otherwise; every
 kind uses the weights (``min_rows`` still counts rows, and quantile bucket edges stay unweighted).
 Rows are read under an ``end_before`` bound pushed into the parquet scan, so no row at or
@@ -55,6 +56,12 @@ a learning row missing one does not teach. The kind ``location_scale`` adjusts O
 ``F(z) = G((z - mu) / s)`` with ``G`` its CDF on the extended line (linear in the tails as in the PIT), ``mu``
 and ``log s`` linear in the standardized features, fitted on the weighted grid twCRPS from the component itself
 (``mu = 0``, ``s = 1``).
+
+``centre_neutral`` (ADR-0335) is a deterministic transform of ONE component, fitted to nothing: with
+``p = F(centre)`` of each row's own curve, the new curve is ``q F(z) / p`` below the centre knot and
+``q + (1 - q) (F(z) - p) / (1 - p)`` at and above it, so the centre probability becomes ``q`` and each side's
+conditional shape is kept. Its array owner is :meth:`GridCDFMethod.centre_neutral`;
+:meth:`GridCDFMethod.left_quantile` exposes the quantile average's left inverse at arbitrary levels.
 
 The output is one new directory, built beside it and published by one rename: ``forecasts.parquet``,
 ``tables/<name>.csv`` plus ``tables/windows.csv``, ``fit.json`` and ``summary.json``.
@@ -542,7 +549,7 @@ class _CalendarYears:
 class _Panel:
     """The scored rows as numpy arrays, with the component CDFs, derived categories and extra features."""
 
-    def __init__(self, frame, params, grid):
+    def __init__(self, frame, params, grid, outcomes=True):
         import numpy as np
         import pandas as pd
 
@@ -562,7 +569,9 @@ class _Panel:
         self.band = frame[roles["band"]].astype(str).to_numpy()
         self.is_fit = self.band == FIT_BAND
         self.is_val = self.band == VAL_BAND
-        self.y = pd.to_numeric(frame[roles["outcome"]]).to_numpy(dtype=float)
+        # A run that teaches nothing and scores nothing never decodes the outcome: its column is not even read.
+        self.y = (pd.to_numeric(frame[roles["outcome"]]).to_numpy(dtype=float) if outcomes
+                  else np.full(len(frame), np.nan))
         self.date_days = _Dates.day_numbers(frame[roles["date"]])
         self.settle_days = _Dates.day_numbers(frame[roles["settlement"]])
         self.eligible = frame[roles["eligible"]].fillna(False).astype(bool).to_numpy()
@@ -660,10 +669,26 @@ class _LearningRule(ABC):
     KEYS = ()
     #: Whether ``fit.json`` lists the fold's blocks; a rule with one block per fold has nothing to list.
     LISTS_BLOCKS = False
+    #: Whether the rule teaches from outcomes; a method kind's ``LEARNS`` must match it (refused otherwise).
+    LEARNS = True
+    #: Whether ``forecast_only`` admits the rule: one frozen state per fold, fixed before the forecast rows.
+    FORECAST_ONLY = False
 
     def problems(self, spec):
         """Return the problems with the rule's own keys in a method ``spec``; the default has none."""
         return []
+
+    def teachable(self, panel, names):
+        """Return the rows that may teach a method needing ``names``: ready, eligible, with a finite outcome."""
+        return panel.usable(names)
+
+    def reads_outcomes(self, forecast_only):
+        """Say whether a run reads the outcome column: a rule that teaches does, and so does any scored run."""
+        return self.LEARNS or not forecast_only
+
+    def admits(self, learn):
+        """Say whether a block with the learning rows ``learn`` is fitted; a learning rule needs at least one."""
+        return bool(len(learn))
 
     @abstractmethod
     def blocks(self, panel, fold, spec):
@@ -693,6 +718,8 @@ class _SingleBlockRule(_LearningRule):
 
 class _FitBandRule(_SingleBlockRule):
     """The target fold's own fit band."""
+
+    FORECAST_ONLY = True
 
     def mask(self, panel, fold):
         """Return band ``fit`` rows of ``fold``."""
@@ -755,8 +782,39 @@ class _RollingRule(_LearningRule):
         return out
 
 
+class _DeterministicRule(_SingleBlockRule):
+    """No row teaches: the rule of a kind that transforms each row's own curves and learns nothing.
+
+    Only a kind whose ``LEARNS`` is false may name it, so an outcome-fitted kind can never use it to skip
+    its causal rule. Every block is fitted with no learning rows, and no outcome or PIT is read for it.
+    """
+
+    LEARNS = False
+    FORECAST_ONLY = True
+
+    def problems(self, spec):
+        """Refuse ``half_life_days``: it weights learning rows, and this rule has none."""
+        if "half_life_days" in spec:
+            return ["method.half_life_days weights learning rows; learn 'deterministic' has none"]
+        return []
+
+    def mask(self, panel, fold):
+        """Return an all-false mask: no row teaches."""
+        import numpy as np
+
+        return np.zeros(panel.rows, dtype=bool)
+
+    def teachable(self, panel, names):
+        """Return the all-false :meth:`mask` without reading an outcome."""
+        return self.mask(panel, None)
+
+    def admits(self, learn):
+        """Say yes: a deterministic block is fitted with no learning rows."""
+        return True
+
+
 LEARNING_RULES = {"fit_band": _FitBandRule(), "prior_validation": _PriorValidationRule(),
-                  "rolling": _RollingRule()}
+                  "rolling": _RollingRule(), "deterministic": _DeterministicRule()}
 
 
 # ------------------------------------------------------------------------------------------ cell bucketing
@@ -1090,10 +1148,13 @@ class _Method(ABC):
     A subclass declares ``KIND``, its extra spec keys in ``_KEYS`` (those in ``_REQUIRED`` must be given,
     the others take ``_DEFAULTS``) and implements ``_extra_problems``, ``used``, ``fit`` and ``predict``.
     ``fit`` receives the learning ``weights`` (None for equal weights, which every kind must leave on its
-    unweighted path) and the ``tag`` that names the block's artifacts.
+    unweighted path) and the ``tag`` that names the block's artifacts. ``LEARNS`` says whether the kind is
+    fitted to outcomes; it must equal the learning rule's, so a deterministic transform names the rule
+    ``deterministic`` and an outcome-fitted kind may not.
     """
 
     KIND = ""
+    LEARNS = True
     _KEYS = ()
     _REQUIRED = ()
     _DEFAULTS = {}
@@ -1117,10 +1178,20 @@ class _Method(ABC):
         if rule is None:
             problems.append(f"method.learn must be one of {sorted(LEARNING_RULES)}, got {learn!r}")
         else:
-            problems += rule.problems(spec)
+            problems += rule.problems(spec) + cls._rule_problems(learn, rule)
         if "half_life_days" in spec and not (number_ok(spec["half_life_days"]) and spec["half_life_days"] > 0):
             problems.append(f"method.half_life_days must be a number above zero, got {spec['half_life_days']!r}")
         return problems + cls._extra_problems({**cls._DEFAULTS, **spec}, params, names)
+
+    @classmethod
+    def _rule_problems(cls, learn, rule):
+        """Return a problem when the rule and the kind disagree on learning from outcomes."""
+        if rule.LEARNS == cls.LEARNS:
+            return []
+        fitting = sorted(name for name, r in LEARNING_RULES.items() if r.LEARNS == cls.LEARNS)
+        if cls.LEARNS:
+            return [f"{cls.KIND} learns from outcomes: method.learn {learn!r} teaches nothing, use one of {fitting}"]
+        return [f"{cls.KIND} is a deterministic transform: method.learn must be one of {fitting}, got {learn!r}"]
 
     @classmethod
     @abstractmethod
@@ -1261,6 +1332,145 @@ class _PitMapMethod(_Method):
         return out
 
 
+class _CurveArrays:
+    """The refusals of the public array transforms: knots, probability rows and open-interval numbers.
+
+    Nothing is clipped, sorted, filled or rearranged; malformed input raises ValueError.
+    """
+
+    @staticmethod
+    def knots(knots):
+        """Return ``knots`` as a float array, refusing anything but at least two finite, strictly increasing values."""
+        import numpy as np
+
+        z = np.asarray(knots, dtype=float)
+        if z.ndim != 1 or len(z) < 2 or not np.isfinite(z).all() or (np.diff(z) <= 0).any():
+            raise ValueError("knots must be a 1-D array of at least two finite, strictly increasing values")
+        return z
+
+    @staticmethod
+    def rows(cdf, width):
+        """Return ``cdf`` as a ``(rows, width)`` float array (a 1-D curve is one row), refusing a malformed curve."""
+        import numpy as np
+
+        f = np.asarray(cdf, dtype=float)
+        f = f[None, :] if f.ndim == 1 else f
+        if f.ndim != 2 or f.shape[1] != width:
+            raise ValueError(f"cdf must be (rows, knots) with one column per knot ({width}), got shape "
+                             f"{np.shape(cdf)}")
+        if not np.isfinite(f).all():
+            raise ValueError(f"cdf must be finite: {int((~np.isfinite(f)).any(axis=1).sum())} rows are not")
+        if (f < 0).any() or (f > 1).any():
+            raise ValueError(f"cdf must lie in [0, 1]: {int(((f < 0) | (f > 1)).any(axis=1).sum())} rows do not")
+        if (np.diff(f, axis=1) < 0).any():
+            raise ValueError(f"cdf must be non-decreasing along each row: "
+                             f"{int((np.diff(f, axis=1) < 0).any(axis=1).sum())} rows decrease")
+        return f
+
+    @classmethod
+    def closed(cls, knots, cdf, tail):
+        """Return ``(grid, rows)``: the :class:`_Grid` that closes ``knots`` by ``tail`` and the checked ``cdf`` rows."""
+        import numpy as np
+
+        z = cls.knots(knots)
+        f = cls.rows(cdf, len(z))
+        if not (number_ok(tail) and tail > 0):
+            raise ValueError(f"tail must be a finite number above zero, got {tail!r}")
+        return _Grid(z, [str(v) for v in z], np.ones(len(z)), tail), f
+
+    @staticmethod
+    def open_probability(value, label):
+        """Return ``value`` as a float, refusing anything but a real number strictly between 0 and 1."""
+        if not (number_ok(value) and 0 < value < 1):
+            raise ValueError(f"{label} must be a number strictly between 0 and 1, got {value!r}")
+        return float(value)
+
+
+class _CentreNeutralMap:
+    """Move each curve's probability at a fixed centre to a target ``q`` and keep both conditional sides.
+
+    For ``p = F(centre)``: ``q F(z) / p`` below the centre, ``q + (1 - q) (F(z) - p) / (1 - p)`` at and above
+    it. ``p`` is each row's own value at the centre, which must be one of the knots; nothing is learned.
+    The kind and the array facade both call :meth:`apply`, so they publish the same bytes.
+    """
+
+    @staticmethod
+    def centre_index(knots, centre):
+        """Return the index of ``centre`` among ``knots``, refusing a centre that is not exactly one of them."""
+        import numpy as np
+
+        hit = np.flatnonzero(knots == centre) if number_ok(centre) else []
+        if not len(hit):
+            raise ValueError(f"centre {centre!r} is not a knot {knots.tolist()}: supply the centre as an explicit "
+                             "knot, mapping only its neighbours would miss the target probability")
+        return int(hit[0])
+
+    @classmethod
+    def apply(cls, knots, cdf, centre, probability):
+        """Return the mapped ``(rows, knots)`` curves; see :meth:`GridCDFMethod.centre_neutral`."""
+        import numpy as np
+
+        z = _CurveArrays.knots(knots)
+        f = _CurveArrays.rows(cdf, len(z))
+        at = cls.centre_index(z, centre)
+        q = _CurveArrays.open_probability(probability, "probability")
+        p = f[:, at:at + 1]
+        undefined = int(((p <= 0) | (p >= 1)).sum())
+        if undefined:
+            raise ValueError(f"the curve's probability at the centre must be strictly between 0 and 1: "
+                             f"{undefined} rows have 0 or 1 there, where the map is undefined")
+        out = f.copy()
+        out[:, :at] = q * (f[:, :at] / p)
+        # The ratio first: ``(F - p) / (1 - p)`` is exactly 1 at F = 1 and never above it, and ``q + (1 - q)`` does
+        # not round above 1, so the top stays inside [0, 1] and the minimum states that bound; it is 0 at the centre.
+        out[:, at:] = np.minimum(q + (1 - q) * ((f[:, at:] - p) / (1 - p)), 1.0)
+        # A row already at the target is the map's fixed point: keep it as it is, so a second pass is bitwise
+        # the identity and not a rounding apart.
+        done = p[:, 0] == q
+        out[done] = f[done]
+        return out
+
+
+class _CentreNeutralMethod(_Method):
+    """Map one component, row by row, to a target probability at a centre knot; a deterministic transform."""
+
+    KIND = "centre_neutral"
+    LEARNS = False
+    _KEYS = ("component", "centre", "probability")
+    _REQUIRED = ("component", "centre", "probability")
+
+    @classmethod
+    def _extra_problems(cls, spec, params, names):
+        problems = []
+        cls._name_problems(problems, "component", spec.get("component"), names)
+        grid, centre = params.get("z_grid"), spec.get("centre")
+        if not (number_ok(centre) and isinstance(grid, list) and centre in grid):
+            problems.append(f"method.centre must be a knot of z_grid (an off-grid centre refuses), got {centre!r}")
+        probability = spec.get("probability")
+        if not (number_ok(probability) and 0 < probability < 1):
+            problems.append(f"method.probability must be a number strictly between 0 and 1, got {probability!r}")
+        if params.get("fallback") != spec.get("component"):
+            problems.append("centre_neutral needs fallback equal to its component: a row it cannot map keeps its "
+                            "own missing curve, never another unmapped one")
+        return problems
+
+    def used(self):
+        """Return the mapped component."""
+        return [self.spec["component"]]
+
+    def fit(self, panel, rows, fold, weights=None, tag=None):
+        """Return the fixed state: the declared parameters, marked deterministic; ``rows`` is empty and unread."""
+        state = {"kind": self.KIND, "deterministic": True, "learned_from_outcomes": False,
+                 "component": self.spec["component"], "centre": self.spec["centre"],
+                 "probability": self.spec["probability"]}
+        return _Fitted(state, None)
+
+    def predict(self, panel, rows, fitted):
+        """Return the component's curves at ``rows`` mapped by :class:`_CentreNeutralMap`."""
+        return _CentreNeutralMap.apply(self.grid.z, panel.cdf[self.spec["component"]][rows], self.spec["centre"],
+                                       self.spec["probability"])
+
+
 # --------------------------------------------------------------------------------- parametric pool numerics
 
 
@@ -1341,20 +1551,49 @@ class _QuantileGrid:
         """Return the ``(rows, levels + 2)`` quantiles of the grid CDFs in the rows of ``cdf``."""
         import numpy as np
 
-        n, k = cdf.shape
+        n = cdf.shape[0]
         clean = np.maximum.accumulate(np.clip(cdf, 0.0, 1.0), axis=1)
         f = np.concatenate([np.zeros((n, 1)), clean, np.ones((n, 1))], axis=1)
-        base = np.arange(n)[:, None]
-        # Each row's knots lie in [0, 1]; a shift of two per row makes the whole array sorted, so one search
-        # serves every row.
-        position = np.searchsorted((f + 2.0 * base).ravel(), (self.inner[None, :] + 2.0 * base).ravel(),
-                                   side="left").reshape(n, self.levels)
-        local = np.clip(position - base * (k + 2), 1, k + 1)
-        flat = f.ravel()
-        upper, lower = flat[base * (k + 2) + local], flat[base * (k + 2) + local - 1]
-        t = np.clip((self.inner[None, :] - lower) / np.maximum(upper - lower, 1e-300), 0.0, 1.0)
-        inner = self.x[local - 1] + t * (self.x[local] - self.x[local - 1])
+        inner = self.left_inverse(self.x, f, self.inner)
         return np.concatenate([np.full((n, 1), self.x[0]), inner, np.full((n, 1), self.x[-1])], axis=1)
+
+    @staticmethod
+    def left_inverse(line, closed, levels, exact=False):
+        """Return ``inf {x : F(x) >= p}`` of each closed piecewise-linear curve at every level ``p``.
+
+        Parameters
+        ----------
+        line : numpy.ndarray
+            The ``width`` points of the closed line, ascending: the grid with its two tail ends.
+        closed : numpy.ndarray
+            ``(rows, width)`` non-decreasing values in [0, 1] at ``line``, 0 first and 1 last.
+        levels : numpy.ndarray
+            Probabilities strictly inside (0, 1), in any order.
+        exact : bool
+            False keeps the fixed-level inverse's own search, whose row shift can let a knot a few rounding
+            errors below a level count as reaching it (its bytes are pinned); True compares every row with the
+            level directly, so the answer never depends on the row's position.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(rows, len(levels))`` quantiles; a flat part at the level inverts to its left end.
+        """
+        import numpy as np
+
+        n, width = closed.shape
+        if exact:
+            position = np.stack([(closed < level).sum(axis=1) for level in levels], axis=1)
+        else:
+            base = np.arange(n)[:, None]
+            # Each row's knots lie in [0, 1]; a shift of two per row makes the whole array sorted, so one search
+            # serves every row.
+            position = np.searchsorted((closed + 2.0 * base).ravel(), (levels[None, :] + 2.0 * base).ravel(),
+                                       side="left").reshape(n, len(levels)) - base * width
+        local = np.clip(position, 1, width - 1)
+        upper, lower = np.take_along_axis(closed, local, axis=1), np.take_along_axis(closed, local - 1, axis=1)
+        t = np.clip((levels[None, :] - lower) / np.maximum(upper - lower, 1e-300), 0.0, 1.0)
+        return line[local - 1] + t * (line[local] - line[local - 1])
 
     def locate(self, pooled):
         """Return ``(position, cdf)``: the CDF at every grid point of the quantile functions in ``pooled``.
@@ -2901,7 +3140,8 @@ class _ResidualRidgeMethod(_FeatureSourced, _Method):
 
 #: The method kinds a document may name, kind -> class.
 METHOD_KINDS = {cls.KIND: cls for cls in (_PitMapMethod, _LinearPoolMethod, _BestComponentMethod, _BinaryGbmMethod,
-                                          _BetaPoolMethod, _QuantileAverageMethod, _LocationScaleMethod, _ResidualRidgeMethod)}
+                                          _BetaPoolMethod, _QuantileAverageMethod, _LocationScaleMethod, _ResidualRidgeMethod,
+                                          _CentreNeutralMethod)}
 
 
 # --------------------------------------------------------------------------------------- components
@@ -3298,8 +3538,9 @@ class GridCDFMethod(Node):
         include the date column) must be unique there and are left-joined onto the main rows, an unmatched
         row being NaN; components are keyed by ``name``, so an external and an internal one may share a
         ``source`` prefix); ``fallback`` (component used where the method is not fitted or a needed CDF is
-        missing); ``method`` (``{kind, learn: "fit_band" | "prior_validation" | "rolling", refit_days (rolling
-        only, int >= 1), half_life_days? (number > 0), ...}`` with the kind's own keys, see
+        missing); ``method`` (``{kind, learn: "fit_band" | "prior_validation" | "rolling" | "deterministic",
+        refit_days (rolling only, int >= 1), half_life_days? (number > 0, not with deterministic), ...}`` with
+        the kind's own keys, see
         :data:`METHOD_KINDS`); ``comparators`` (component names) and ``ranked_folds`` (ints) for the tables;
         ``tables`` (list of ``{name, by, regions, region_groups?}``; a region group sums named regions into
         a strike zone); optional ``buckets`` (derived bucketed columns,
@@ -3307,13 +3548,16 @@ class GridCDFMethod(Node):
 
     With ``forecast_only=True`` and ``label_cutoff`` (exclusive calendar cutoff),
     only quote dates are bounded by ``end_before``: targets settling later remain.
-    The method must use ``fit_band``. Fit rows precede the cutoff in both clocks;
+    The method must use ``fit_band`` (or ``deterministic``, which needs no fit
+    rows). Fit rows precede the cutoff in both clocks;
     validation rows start at the cutoff and carry NaN outcomes and declared PITs.
     No evaluation tables are constructed, and only validation forecasts are saved.
     Historical components must preserve their own as-of learned states; dynamic
     component ``pit_map`` is refused.
 
-    The kinds and their keys (all take ``learn`` and ``half_life_days``; ``min_rows`` counts rows):
+    The kinds and their keys (all take ``learn``, and every kind but ``centre_neutral`` ``half_life_days``;
+    ``min_rows`` counts rows): ``centre_neutral`` (``component``, ``centre`` a knot of ``z_grid``,
+    ``probability`` in (0, 1); ``learn`` must be ``deterministic`` and ``fallback`` the component);
     ``pit_map`` (``component``, ``knots``, ``min_rows``, ``by?``); ``linear_pool`` (``components``,
     ``min_rows``, ``by?``, ``quantile_by?``, ``per_threshold?``, ``shrink_rows?``, where ``shrink_rows``
     counts weight mass under a half life); ``best_component`` (``components``, ``by``, ``default``,
@@ -3348,7 +3592,9 @@ class GridCDFMethod(Node):
     ``rows_missing_features`` (global cell only). A ``location_scale`` cell holds ``features``, ``feature_mean``,
     ``feature_sd``, ``location_intercept``, ``location_coefficients`` (``a``), ``log_scale_intercept``,
     ``log_scale_coefficients`` (``b``), ``objective``, ``start_objective`` (the component itself),
-    ``iterations``, ``converged`` and ``rows_missing_features`` (global cell only).
+    ``iterations``, ``converged`` and ``rows_missing_features`` (global cell only). A ``centre_neutral`` fold
+    has ``learning_rows`` 0 and the state ``{kind, deterministic: true, learned_from_outcomes: false,
+    component, centre, probability}``, which tells a fixed transform from a fitted model.
 
     Examples
     --------
@@ -3457,6 +3703,119 @@ class GridCDFMethod(Node):
             raise ValueError("invalid calibration map or probabilities")
         return _PitMap(len(g)).apply(values, g)
 
+    @staticmethod
+    def centre_neutral(knots, cdf, centre, probability):
+        """Map each curve to probability ``q`` at a centre knot, keeping both conditional sides (ADR-0335).
+
+        The array owner of the ``centre_neutral`` kind. For ``p = F(centre)``, each row's own value there:
+        ``q F(z) / p`` below the centre and ``q + (1 - q) (F(z) - p) / (1 - p)`` at and above it, the ratio
+        formed first so that the top never rounds above 1 and the centre is exactly ``q``. Nothing is
+        learned, clipped, filled or rearranged; the map is monotone and bitwise idempotent (a row already at
+        ``q`` is returned as it is), and a closed curve's end probabilities 0 and 1 map to 0 and 1, so the
+        declared finite-tail closure is kept.
+
+        Parameters
+        ----------
+        knots : array-like
+            ``(K,)`` finite, strictly increasing knots that contain ``centre``.
+        cdf : array-like
+            ``(rows, K)`` probabilities at the knots, finite, in [0, 1] and non-decreasing; a 1-D curve is one
+            row.
+        centre : float
+            The z value of the centre; it must be one of ``knots`` exactly.
+        probability : float
+            The target ``q`` at the centre, strictly between 0 and 1.
+
+        Returns
+        -------
+        numpy.ndarray
+            A new ``(rows, K)`` float array.
+
+        Raises
+        ------
+        ValueError
+            Malformed knots or curves, an off-grid centre, ``q`` outside (0, 1), or a row whose ``p`` is 0 or 1.
+        """
+        return _CentreNeutralMap.apply(knots, cdf, centre, probability)
+
+    @staticmethod
+    def left_quantile(knots, cdf, levels, tail):
+        """Return the left generalized inverse ``inf {x : F(x) >= p}`` of closed grid curves at any levels.
+
+        The curve is piecewise linear through ``(knots, cdf)`` and closed by the module's tails: 0 at
+        ``knots[0] - tail`` and 1 at ``knots[-1] + tail``. A flat part at the level inverts to its left end.
+        It is the inverse the quantile average uses (:class:`_QuantileGrid`), taken at arbitrary levels.
+
+        Parameters
+        ----------
+        knots : array-like
+            ``(K,)`` finite, strictly increasing knots.
+        cdf : array-like
+            ``(rows, K)`` probabilities at the knots, finite, in [0, 1] and non-decreasing; a 1-D curve is one
+            row.
+        levels : array-like
+            1-D, non-empty probabilities strictly inside (0, 1), in any order.
+        tail : float
+            The closing tail width, above zero.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(rows, len(levels))`` quantiles.
+
+        Raises
+        ------
+        ValueError
+            Malformed knots, curves, levels or tail.
+        """
+        import numpy as np
+
+        p = np.asarray(levels, dtype=float)
+        if p.ndim != 1 or not len(p) or not np.isfinite(p).all() or (p <= 0).any() or (p >= 1).any():
+            raise ValueError("levels must be a non-empty 1-D array of probabilities strictly inside (0, 1)")
+        grid, f = _CurveArrays.closed(knots, cdf, tail)
+        parts = [_QuantileGrid.left_inverse(grid.line, grid.extend(f[start:start + QUANTILE_CHUNK]), p, exact=True)
+                 for start in range(0, len(f), QUANTILE_CHUNK)]
+        return np.concatenate(parts, axis=0) if parts else np.empty((0, len(p)))
+
+    @staticmethod
+    def closed_pit(knots, cdf, y, tail):
+        """Return each row's closed curve evaluated at its own outcome ``y``: the PIT under the published closure.
+
+        The curve is piecewise linear through ``(knots, cdf)`` and closed by the module's tails: 0 at
+        ``knots[0] - tail`` and 1 at ``knots[-1] + tail``, and 0 or 1 beyond them. It is the one definition of
+        that closure for every caller that needs the curve's value at an outcome.
+
+        Parameters
+        ----------
+        knots : array-like
+            ``(K,)`` finite, strictly increasing knots.
+        cdf : array-like
+            ``(rows, K)`` probabilities at the knots, finite, in [0, 1] and non-decreasing; a 1-D curve is one
+            row.
+        y : array-like
+            One outcome per row, in the knots' units.
+        tail : float
+            The closing tail width, above zero.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(rows,)`` values in [0, 1].
+
+        Raises
+        ------
+        ValueError
+            Malformed knots, curves or tail, or a ``y`` that is not one finite value per row.
+        """
+        import numpy as np
+
+        grid, f = _CurveArrays.closed(knots, cdf, tail)
+        y = np.asarray(y, dtype=float)
+        if y.shape != (len(f),) or not np.isfinite(y).all():
+            raise ValueError(f"y must be one finite outcome per row ({len(f)}), got shape {y.shape}")
+        return grid.pit(f, y)
+
     @classmethod
     def validate_params(cls, params):
         """List the problems with ``params``, empty when none.
@@ -3495,8 +3854,11 @@ class GridCDFMethod(Node):
                 problems.append("forecast_only refuses evaluation tables")
             if any("pit_map" in item for item in params.get("components", []) if isinstance(item, dict)):
                 problems.append("forecast_only requires precomputed historical calibration")
-            if params.get("method", {}).get("learn") != "fit_band":
-                problems.append("forecast_only requires one frozen fit_band state per fold")
+            learn = params.get("method", {}).get("learn")
+            rule = LEARNING_RULES.get(learn) if isinstance(learn, str) else None
+            if rule is None or not rule.FORECAST_ONLY:
+                frozen = sorted(name for name, r in LEARNING_RULES.items() if r.FORECAST_ONLY)
+                problems.append(f"forecast_only requires one frozen state per fold: method.learn one of {frozen}")
         return problems
 
     @classmethod
@@ -3728,7 +4090,9 @@ class GridCDFMethod(Node):
         """Return the parquet columns to read besides the component CDFs."""
         p = self.params
         roles = p["columns"]
-        wanted = [*roles["identity"], *(roles[r] for r in COLUMN_ROLES if r != "identity")]
+        outcome = LEARNING_RULES[p["method"]["learn"]].reads_outcomes(bool(p.get("forecast_only")))
+        skipped = {"identity"} | (set() if outcome else {"outcome"})
+        wanted = [*roles["identity"], *(roles[r] for r in COLUMN_ROLES if r not in skipped)]
         derived = {*p.get("buckets", {}), YEAR_COLUMN, PERIOD_COLUMN}
         wanted += [spec["column"] for spec in p.get("buckets", {}).values()]
         wanted += _Components(p["components"], None).key_columns()
@@ -3746,7 +4110,8 @@ class GridCDFMethod(Node):
         table = _Source.read(p["source"], list(dict.fromkeys([*frame_columns, *components.source_columns()])),
                              date_columns, p["end_before"])
         raw = components.internal_matrices(table)
-        return _Panel(table.select(frame_columns).to_pandas(date_as_object=False), p, grid), raw
+        outcomes = LEARNING_RULES[p["method"]["learn"]].reads_outcomes(bool(p.get("forecast_only")))
+        return _Panel(table.select(frame_columns).to_pandas(date_as_object=False), p, grid, outcomes), raw
 
     def _publish(self, work, started):
         import numpy as np
@@ -3808,12 +4173,12 @@ class GridCDFMethod(Node):
 
         spec = self.params["method"]
         rule = LEARNING_RULES[spec["learn"]]
-        teach, ready = panel.usable(method.used()), panel.ready(method.used())
+        teach, ready = rule.teachable(panel, method.used()), panel.ready(method.used())
         cdf = panel.cdf[self.params["fallback"]].copy()
         fitted_rows = np.zeros(panel.rows, dtype=bool)
         record = {}
         for fold in np.unique(panel.fold):
-            blocks = [self._fit_block(panel, method, block, int(fold), teach, ready, cdf, fitted_rows)
+            blocks = [self._fit_block(panel, method, rule, block, int(fold), teach, ready, cdf, fitted_rows)
                       for block in rule.blocks(panel, fold, spec)]
             record[str(int(fold))] = self._fold_record(rule, spec, blocks)
         return cdf, fitted_rows, record
@@ -3828,11 +4193,12 @@ class GridCDFMethod(Node):
         with np.errstate(over="ignore", under="ignore"):
             return 0.5 ** ((reference - panel.settle_days[learn]) / half_life)
 
-    def _fit_block(self, panel, method, block, fold, teach, ready, cdf, fitted_rows):
+    def _fit_block(self, panel, method, rule, block, fold, teach, ready, cdf, fitted_rows):
         """Fit one block from the rows allowed to teach it, forecast its rows into ``cdf`` and describe it.
 
         A learning row whose weight underflows to zero is dropped (it teaches nothing and would only empty a
-        cell's mass); a block left with no learning rows, or that the method declines, keeps the fallback.
+        cell's mass); a block the rule does not admit (a learning rule's block with no learning rows), or that
+        the method declines, keeps the fallback. The deterministic rule admits every block.
         """
         import numpy as np
 
@@ -3841,7 +4207,7 @@ class GridCDFMethod(Node):
         if weights is not None:
             keep = np.isfinite(weights) & (weights > 0)
             learn, weights = learn[keep], weights[keep]
-        fit = method.fit(panel, learn, fold, weights, block.tag) if len(learn) else None
+        fit = method.fit(panel, learn, fold, weights, block.tag) if rule.admits(learn) else None
         rows = block.target[ready[block.target]] if fit is not None else block.target[:0]
         for start in range(0, len(rows), CHUNK_ROWS):
             part = rows[start:start + CHUNK_ROWS]

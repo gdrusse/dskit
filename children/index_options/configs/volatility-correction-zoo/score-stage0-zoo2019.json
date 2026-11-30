@@ -1,0 +1,197 @@
+{
+  "schema": "volatility-zoo-scores/v1",
+  "name": "stage0-zoo2019-20261129",
+  "notes": "ADR-0335 Stage 0: the 27 models of the 2019 zoo (ZOO = /home/russell/data/index_options/runs/zoo-selection-2019/v20261128, rows on its work_root) rescored with no fit through index_options.volatility_zoo_scores on the published centre-neutral curve. DIAGNOSTIC ONLY: the window is 2019, so this ranking is recorded and never selects; a 2019-only candidate cannot be ranked on 2020 to 2023 (ADR-0335 Stage 0). Units are the two halves the 28 November evaluator ranked (settings.json evaluation.periods; ranked_folds [1, 2]): fold 1 validates 2019H1 and fold 2 validates 2019H2; fold 1's fold-table role is 'warmup' but the as-run ranking pooled both halves, and since nothing here selects both are kept as units. A0007's five regimes begin in 2020, so one diagnostic regime covers 2019. Inputs are each model's feature count from its fit document under ZOO/docs (read as JSON); candidate filters are the fit documents' arm and candidate names; sha256 pins are each rows.parquet's hash as its summary.json records it. Run from children/index_options: python -m index_options.volatility_zoo_scores plan configs/volatility-correction-zoo/score-stage0-zoo2019.json, then run. Hand-authored on 2026-11-29; never generated. Supersedes, for scoring only, ZOO/evaluate_zoo.py (sha256 87f6f6e5e86cfa6ff613915d25e1fde168aa8174460ae3976c866b3085b5eb6a, never imported or run).",
+  "diagnostic_only": true,
+  "authority": {
+    "notes": "R8(c): checked before any hash, open or plan step. Roots: the zoo's score rows, the fifth panel, the listed-strike store, this configs directory (grid pin) and the Stage 0 output tree. Denied: anything sealed, the locked full-span rerun of 5 November, score tables and gates, the pattern-search table, quarter names 2024Q1 onward and archive year files 2020 onward (this window ends in 2019).",
+    "allow_roots": [
+      "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores",
+      "/home/russell/data/index_options/derived/panel-quote-quality/v20261128",
+      "/mnt/d/full-span-tails-20261128/ob",
+      "..",
+      "/home/russell/data/index_options/runs/volatility-correction-zoo/stage0"
+    ],
+    "deny_fragments": ["sealed", "/full-span-rerun-20261105", "score-table-", "score-gate-", "ps_fourway", "/analysis/"],
+    "deny_patterns": ["(?<![0-9])20(2[4-9]|[3-9][0-9])Q[1-4]", "options_20([2-9][0-9])\\.parquet"]
+  },
+  "grid": {
+    "notes": "R9 and Minor disposition 4: the published grid is the `grid` block of configs/quarterly-forecasts-run.json, pinned by dskit's value_hash; restated here and re-read at run time.",
+    "source": {"path": "../quarterly-forecasts-run.json", "block": "grid"},
+    "value_hash": "cb86e426816d424ee7a0976c8590736ad20a2a7b8967e067304aa2d67f961bc8",
+    "block": {"z_grid": [-3, -2.5, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3], "score_weights": [0.25, 1, 1, 1, 1, 1, 0.25, 1, 1, 1, 1, 1, 0.25], "tail": 4.0, "levels": 199, "batch_rows": 4096},
+    "labels": ["zm3", "zm2.5", "zm2", "zm1.5", "zm1", "zm0.5", "zp0", "zp0.5", "zp1", "zp1.5", "zp2", "zp2.5", "zp3"]
+  },
+  "publication": {"notes": "Plan section 2; document values.", "centre": 0, "probability": 0.5, "raw_suffix": "__raw"},
+  "roster": {
+    "notes": "R8(c): the panel every zoo fit document pins (panel_sha256 3a099c9c...), both clocks bounded before 2020-01-01 (the zoo's own end_before) and the 32 names in the read call; identity, settlement, sessions to expiry and eligibility only.",
+    "panel": {
+      "path": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet",
+      "sha256": "3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b",
+      "sha256_file": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.sha256"
+    },
+    "symbols": ["AAPL", "AMZN", "AVGO", "BA", "BBY", "BIDU", "C", "CAT", "CHTR", "CMG", "CRM", "DVN", "EOG", "EXPE", "FDX", "GILD", "GM", "GOOGL", "GS", "ISRG", "MU", "NEM", "NFLX", "NOW", "NVDA", "PANW", "PYPL", "REGN", "TSLA", "UAL", "WDC", "WYNN"],
+    "symbols_sha256": "9bef86e1dccea56209fddf3abcad0e3a0e30f86af300a018afeca4502db6ef01",
+    "quote_end_before": "2020-01-01",
+    "settlement_end_before": "2020-01-01",
+    "columns": {"symbol": "symbol", "quote_date": "quote_date", "expiry": "expiry", "settlement_date": "settlement_date", "horizon": "sessions_to_expiry", "eligible": "rn_proxy_eligible"},
+    "min_share_of_base_rows": 0.5,
+    "min_roster_share": 0.5
+  },
+  "rows": {
+    "notes": "The StrikeRegionScores rows.parquet schema; validation band only, the fold in the read call.",
+    "columns": {"symbol": "symbol", "quote_date": "quote_date", "expiry": "expiry", "settlement_date": "settlement_date", "fold": "fold", "band": "band", "outcome": "y", "market_eligible": "market_eligible"},
+    "band_value": "val",
+    "outcome_tolerance": 1e-12,
+    "cdf_bound_tolerance": 1e-6
+  },
+  "units": {
+    "notes": "The 2019 units this window has: the two halves (settings.json evaluation.periods). One diagnostic regime: A0007's pinned regimes start in 2020.",
+    "unit_table": [
+      {"name": "2019H1", "first": "2019-01-02", "last": "2019-06-28"},
+      {"name": "2019H2", "first": "2019-07-01", "last": "2019-12-31"}
+    ],
+    "regime_table": [{"name": "R2019", "first": "2019-01-02", "last": "2019-12-31"}],
+    "regime_pin": null
+  },
+  "candidates": [
+    {"name": "fl21", "identifier": 1, "inputs": 21, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "fixed_loc_market_only_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/fl21/rows.parquet", "sha256": "295033caf3bb79e3e1be9e9c9c195ef8c34a6a0f99384e8d958cd68d14925e71"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/fl21/rows.parquet", "sha256": "295033caf3bb79e3e1be9e9c9c195ef8c34a6a0f99384e8d958cd68d14925e71"}]}},
+    {"name": "f21", "identifier": 2, "inputs": 21, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "market_only_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/f21/rows.parquet", "sha256": "f5f5e2ee5e7ee9a57b201cb0da4e7dee2961dd6f1d1dcb8bff5864103cb6cbb0"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/f21/rows.parquet", "sha256": "f5f5e2ee5e7ee9a57b201cb0da4e7dee2961dd6f1d1dcb8bff5864103cb6cbb0"}]}},
+    {"name": "wide-mlp64", "identifier": 3, "inputs": 72, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "wide_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp64/rows.parquet", "sha256": "2ac1e0b9309a1ca522eaaa4818e8927269c2ea9a7c16ddc07ae46b1f0a79d59a"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp64/rows.parquet", "sha256": "2ac1e0b9309a1ca522eaaa4818e8927269c2ea9a7c16ddc07ae46b1f0a79d59a"}]}},
+    {"name": "wide-mlp", "identifier": 4, "inputs": 72, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "wide_mlp"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp/rows.parquet", "sha256": "fb09bb3c72cdc4707bf27c013700447972b6fec7ab6b4806adffa9dad0713169"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp/rows.parquet", "sha256": "fb09bb3c72cdc4707bf27c013700447972b6fec7ab6b4806adffa9dad0713169"}]}},
+    {"name": "r1", "identifier": 5, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "tcn"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/r1/rows.parquet", "sha256": "12d4e685b67f2d18832fe73bc9da7dcad6c855316395cb629ecd4ac59a005402"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/r1/rows.parquet", "sha256": "12d4e685b67f2d18832fe73bc9da7dcad6c855316395cb629ecd4ac59a005402"}]}},
+    {"name": "wide-mlp64-s29", "identifier": 6, "inputs": 72, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "wide_mlp64_s29"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp64-s29/rows.parquet", "sha256": "55a7d7834a1a7c2bc74c79ce33220088ae9e9f5790c33dcbe62ab4361f3a72fc"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp64-s29/rows.parquet", "sha256": "55a7d7834a1a7c2bc74c79ce33220088ae9e9f5790c33dcbe62ab4361f3a72fc"}]}},
+    {"name": "wide-mlp64-s47", "identifier": 7, "inputs": 72, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "wide_mlp64_s47"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp64-s47/rows.parquet", "sha256": "62337070368793815f63dd941e964cb3cdffe2214b5141c85a982ebbe4d466a8"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp64-s47/rows.parquet", "sha256": "62337070368793815f63dd941e964cb3cdffe2214b5141c85a982ebbe4d466a8"}]}},
+    {"name": "wider-mlp64", "identifier": 8, "inputs": 85, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "wider_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wider-mlp64/rows.parquet", "sha256": "77fcd6fbca0e96e7162152a2594fa8e116b1d8435bbe63fed4aa41fc482543f5"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wider-mlp64/rows.parquet", "sha256": "77fcd6fbca0e96e7162152a2594fa8e116b1d8435bbe63fed4aa41fc482543f5"}]}},
+    {"name": "mlp64-d03", "identifier": 9, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "mlp64_d03"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/mlp64-d03/rows.parquet", "sha256": "5cce36c480b091fbfe5c6152ea61c7e40d84bce356102239092d8edb461d1657"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/mlp64-d03/rows.parquet", "sha256": "5cce36c480b091fbfe5c6152ea61c7e40d84bce356102239092d8edb461d1657"}]}},
+    {"name": "mix5", "identifier": 10, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "tcn"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/mix5/rows.parquet", "sha256": "80755034c7730111409dd0c803b2589804d6fe4c745daae960ca608ed21d99ac"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/mix5/rows.parquet", "sha256": "80755034c7730111409dd0c803b2589804d6fe4c745daae960ca608ed21d99ac"}]}},
+    {"name": "mlp", "identifier": 11, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "mlp"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/mlp/rows.parquet", "sha256": "73fdda662a17c0bca8e71183a20e0a0bfc379e612273ed5bd03a471c1519116f"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/mlp/rows.parquet", "sha256": "73fdda662a17c0bca8e71183a20e0a0bfc379e612273ed5bd03a471c1519116f"}]}},
+    {"name": "l3", "identifier": 12, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "tcn"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/l3/rows.parquet", "sha256": "64289c55dbe664eb33f6b0dce7976089d8b0860156e8fe6b9772e266cd814a2e"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/l3/rows.parquet", "sha256": "64289c55dbe664eb33f6b0dce7976089d8b0860156e8fe6b9772e266cd814a2e"}]}},
+    {"name": "wide-tcn32", "identifier": 13, "inputs": 72, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "wide_tcn32"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-tcn32/rows.parquet", "sha256": "05a265aa0119145c6cbc948779d5901448c4f5ee9520eeb4e641c0717a7ac0a4"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-tcn32/rows.parquet", "sha256": "05a265aa0119145c6cbc948779d5901448c4f5ee9520eeb4e641c0717a7ac0a4"}]}},
+    {"name": "r1s29", "identifier": 14, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "tcn"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/r1s29/rows.parquet", "sha256": "9258abd2a6383aab9e4a6383622f9faf1ce13f0775f04e69c20131fde50d814d"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/r1s29/rows.parquet", "sha256": "9258abd2a6383aab9e4a6383622f9faf1ce13f0775f04e69c20131fde50d814d"}]}},
+    {"name": "s47", "identifier": 15, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "tcn"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/s47/rows.parquet", "sha256": "036402a19c0912885427b6ab00a0c07424b8684c6219d07015021b2d8ea99272"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/s47/rows.parquet", "sha256": "036402a19c0912885427b6ab00a0c07424b8684c6219d07015021b2d8ea99272"}]}},
+    {"name": "wide", "identifier": 16, "inputs": 72, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "tcn"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide/rows.parquet", "sha256": "f172bd8638a90adef01c22bf88d7733faa3808217954d57832bdc301a7551a7f"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide/rows.parquet", "sha256": "f172bd8638a90adef01c22bf88d7733faa3808217954d57832bdc301a7551a7f"}]}},
+    {"name": "gru", "identifier": 17, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "gru"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/gru/rows.parquet", "sha256": "c7608b2ae0fde4c0c63350a1e20436669540a19bcec7d0cc146d9d42ec5936f8"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/gru/rows.parquet", "sha256": "c7608b2ae0fde4c0c63350a1e20436669540a19bcec7d0cc146d9d42ec5936f8"}]}},
+    {"name": "tcn", "identifier": 18, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "tcn"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/tcn/rows.parquet", "sha256": "d6e05b3a4fd21117f2a710f54974a5e7c1ebf85a196000a3fc94227badda26fa"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/tcn/rows.parquet", "sha256": "d6e05b3a4fd21117f2a710f54974a5e7c1ebf85a196000a3fc94227badda26fa"}]}},
+    {"name": "f65", "identifier": 19, "inputs": 62, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "selected65_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/f65/rows.parquet", "sha256": "92646dc2249157a4286e3b5b2876ea07bfa33533989adffadf09ac1690649295"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/f65/rows.parquet", "sha256": "92646dc2249157a4286e3b5b2876ea07bfa33533989adffadf09ac1690649295"}]}},
+    {"name": "locked-s11", "identifier": 20, "inputs": 21, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "fixed_loc_market_only_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/locked-s11/rows.parquet", "sha256": "d34bf15532e1816245de2159e3400ba36f71d58dfeb27f4895e1254b3e14e178"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/locked-s11/rows.parquet", "sha256": "d34bf15532e1816245de2159e3400ba36f71d58dfeb27f4895e1254b3e14e178"}]}},
+    {"name": "locked-s11-matched", "identifier": 21, "inputs": 21, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "fixed_loc_market_only_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/locked-s11-matched/rows.parquet", "sha256": "5f53d636ec9e988e9885a29c332a4b89cf2a7d1f8e91f02b910634a5ca712f95"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/locked-s11-matched/rows.parquet", "sha256": "5f53d636ec9e988e9885a29c332a4b89cf2a7d1f8e91f02b910634a5ca712f95"}]}},
+    {"name": "fl21-e1", "identifier": 22, "inputs": 21, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "fixed_loc_market_only_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/fl21-e1/rows.parquet", "sha256": "92621fc12c20b1a6db05f9282575b45a6c472252b162354ee2b711fb0649b6ec"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/fl21-e1/rows.parquet", "sha256": "92621fc12c20b1a6db05f9282575b45a6c472252b162354ee2b711fb0649b6ec"}]}},
+    {"name": "f21-e1", "identifier": 23, "inputs": 21, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "market_only_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/f21-e1/rows.parquet", "sha256": "d5352663bcfbd17f417837a9f16fc3b630402aef0b2689dde2dc955f2efa1500"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/f21-e1/rows.parquet", "sha256": "d5352663bcfbd17f417837a9f16fc3b630402aef0b2689dde2dc955f2efa1500"}]}},
+    {"name": "wide-mlp64-e1", "identifier": 24, "inputs": 72, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "wide_mlp64"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp64-e1/rows.parquet", "sha256": "0276ca8184e756d30427d98b93cd7ef1ff05a84dd53498644a71f671edb00373"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/wide-mlp64-e1/rows.parquet", "sha256": "0276ca8184e756d30427d98b93cd7ef1ff05a84dd53498644a71f671edb00373"}]}},
+    {"name": "tcn-lr1e4", "identifier": 25, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "tcn"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/tcn-lr1e4/rows.parquet", "sha256": "0d2412b91a7f6c98840a4c24cc45403ee14723d9cf1e24ccba56cd245900d4fa"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/tcn-lr1e4/rows.parquet", "sha256": "0d2412b91a7f6c98840a4c24cc45403ee14723d9cf1e24ccba56cd245900d4fa"}]}},
+    {"name": "dlinear", "identifier": 26, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "dlinear"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/dlinear/rows.parquet", "sha256": "40c1fb5bfdb991d46c9cdeb2803675b06f79ba36ec7f17505b6970afe6e58db2"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/dlinear/rows.parquet", "sha256": "40c1fb5bfdb991d46c9cdeb2803675b06f79ba36ec7f17505b6970afe6e58db2"}]}},
+    {"name": "patchtst_hf32", "identifier": 27, "inputs": 63, "source": {"kind": "rows", "prefix": "model_cdf_", "filters": {"arm": "context_chain", "candidate": "patchtst_hf32"}, "parts": [
+      {"label": "2019H1", "role": "scored", "fold": 1, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/patchtst_hf32/rows.parquet", "sha256": "dd4ab999e3c977078c20691ea6c35afc1a5bb434ca5e435a847a13bdc66591cb"},
+      {"label": "2019H2", "role": "scored", "fold": 2, "path": "/home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128/scores/patchtst_hf32/rows.parquet", "sha256": "dd4ab999e3c977078c20691ea6c35afc1a5bb434ca5e435a847a13bdc66591cb"}]}}
+  ],
+  "references": {
+    "notes": "R3, R4 and Revision 3: the references come from fl21's rows (the 21-input arm, the least-filtered population); compare_across_candidates reports, per reference, how far every other model's stored copy differs on shared rows (R4: the 2019 zoo's baselines are arm-dependent). market° is derived, never read. The recalibrated market of the 2019 zoo lives in its methods' fit.json maps, not in rows.parquet: indeterminate here.",
+    "source": "fl21",
+    "compare_across_candidates": true,
+    "required": {"market_neutral": {"neutral_of": "market"}, "market": {"prefix": "market_cdf_"}, "baseline": {"prefix": "baseline_cdf_"}},
+    "optional": {"pooled_baseline": {"prefix": "pooled_cdf_"}, "recalibrated_market": {"absent": "not stored in the 2019 zoo's rows.parquet (its market_cal maps are in methods/*/fit.json); Stage 0 fits nothing, so it is indeterminate and does not gate"}}
+  },
+  "contexts": {
+    "notes": "B and G2: the zoo score documents' listed_strikes block (manifest 9d0df128...) through StrikeRegionScores' archive adapter; 2019 archive files only.",
+    "source": "archive",
+    "listed_strikes": {"source": "archive", "archive_root": {"source": "theta-exact-expiry-archive", "stream": "files", "manifest_sha256": "9d0df128745c04168d82649622325cdc982c35732b7bb164ce03b15daac08a86"}, "data_root": "/mnt/d/full-span-tails-20261128/ob", "min_valid_strikes": 2},
+    "columns": {"spot": "spot", "reference_scale": "reference_scale"}
+  },
+  "metrics": {
+    "notes": "The one metric set (plan section 3), identical to the quarterly document except its strata (the two halves).",
+    "market_reference": "market",
+    "tail_levels": {"lower": [0.01, 0.025, 0.05, 0.1], "upper": [0.9, 0.95, 0.975, 0.99]},
+    "mass_beyond": 3.0,
+    "coverage_levels": [0.5, 0.8, 0.9],
+    "pit_bins": 10,
+    "level": 0.95,
+    "max_condition_number": 10000000000.0,
+    "bootstrap": {"replicates": 2000, "level": 0.95, "seed": 11, "min_finite_share": 0.95},
+    "strata": ["unit"]
+  },
+  "gates": [
+    {"name": "G1", "conditions": [{"metric": "W_lower_gain", "reference": "market_neutral", "at_least": 0.0}]},
+    {"name": "G2", "conditions": [{"metric": "B_brier_mean", "at_most_reference": "market_neutral"}]},
+    {"name": "G3", "conditions": [{"metric": "T_below_0.05", "between": [0.035, 0.065]}, {"metric": "T_below_0.01", "between": [0.005, 0.02]}, {"metric": "T_above_0.95", "between": [0.035, 0.065]}]},
+    {"name": "G4", "conditions": [{"metric": "C_coverage_0.5", "between": [0.47, 0.53]}, {"metric": "C_coverage_0.8", "between": [0.77, 0.83]}]},
+    {"name": "G5", "conditions": [{"metric": "V1", "between": [0.85, 1.2]}]}
+  ],
+  "skill_gate": {"notes": "A0005's form on the units this window has: 2 of 2 halves (diagnostic).", "score": "D_crps", "references": ["market_neutral", "market", "baseline"], "min_units": 2},
+  "eligibility_gate": {"notes": "A0007's form on 2019 (diagnostic): 2 of 2 halves and the one diagnostic regime, joint reading.", "score": "P", "references": ["market_neutral", "market", "baseline", "pooled_baseline", "recalibrated_market"], "min_units": 2, "min_regimes": 1, "reading": "joint"},
+  "primary": {"metric": "P_gain", "reference": "market_neutral"},
+  "selection": {"notes": "Run for the record; diagnostic_only means it never selects.", "rule": "one_standard_error", "min_eligible": 1},
+  "null": {"draws": 2000, "seed": 11},
+  "restatement": {
+    "notes": "The plan's quoted values are 2020 to 2023 quarterly measurements, not comparable to 2019: reported only, no stop.",
+    "control": "fl21",
+    "stop_on_cross": false,
+    "items": [
+      {"metric": "V1", "quoted": null, "gate": "G5"},
+      {"metric": "T_below_0.01", "quoted": null, "gate": "G3"},
+      {"metric": "T_mass_below_-3", "quoted": null, "gate": null},
+      {"metric": "T_mass_above_3", "quoted": null, "gate": null}
+    ]
+  },
+  "disclosures": [
+    "The 2019 ranking is diagnostic only and never selects; selection is on 2020 to 2023 by annual walk-forward folds (owner decision, ADR-0335).",
+    "2019 is the year the fl21 recipe and this zoo were tuned and chosen on; one rising year cannot rank volatility or tail forecasts (plan section 4).",
+    "2020 to 2023 is a selection sample, not a test; the only test is 2024 to 2025, sealed (A0003).",
+    "Stored forecasts are scored at the published knots with the published closure; no network or reference is fit (ADR-0335 Revision 3, Stage 0 path).",
+    "This output is not an MIO handoff and no MIO consumer admits it (ADR-0335 R6)."
+  ],
+  "input_hashing": {"notes": "27 rows.parquet files of 250 to 260 MB (about 6.9 GB) are hashed in full against their summary.json pins; set forecast_files to pinned to skip that read (verify-inputs then hashes them).", "forecast_files": "full", "panel": "pinned"},
+  "output": {"notes": "A fresh root under the planned Stage 0 tree (not created by the author).", "root": "/home/russell/data/index_options/runs/volatility-correction-zoo/stage0/zoo2019/v20261129"}
+}

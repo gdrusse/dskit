@@ -1655,3 +1655,512 @@ def test_the_parity_plan_takes_another_recipe_into_its_own_folder_and_matches_a_
     direct.run_quarter(q)
     weights = lambda p: AtomicFitStore.file_hash(p.fit_root(q) / "fit" / "model" / "weights.pt")
     assert weights(parity) == weights(direct)
+
+
+# --- ADR-0335: candidate-complete recipes and the centre-neutral publication -----------------------------------
+
+from dskit.pipeline.libs.predictive_cdf import StudentMixtureCurve
+
+#: The run file's grid block in ``_world``; the recipe pins it by dskit's value hash (ADR-0335 R9, Minor 4).
+ZOO_GRID = {"z_grid": Z_GRID, "score_weights": SCORE_WEIGHTS, "tail": 4.0, "levels": 39, "batch_rows": 32}
+CENTRE_NEUTRAL = {"centre": 0, "probability": .5, "grid_sha256": value_hash(ZOO_GRID)}
+INPUTS = {"features": FEATURES, "sequence_indices": [[i] for i in range(5)], "context_indices": [5],
+          "observed_columns": [], "complete_columns": []}
+CANDIDATE = {"kind": "zoo_candidate", "learning_rate": 3e-4, "dropout": .3, "weight_decay": .3, "hidden": 8, "width": 4,
+             "epochs": 1, "seeds": [11, 29], "average": "linear_pool", "inputs": INPUTS,
+             "losses": [{"kind": "crps", "weight": 1.0}, {"kind": "tail_crps", "weight": 1.0}], "local_multiplier": 1.0,
+             "context_sources": {"tail_crps": "fixed"}, "decision_context": None, "listed_context_sha256": None,
+             "encoder": {"arch": "mlp", "arch_params": {}}, "fixed_location": True, "family": {"kind": "gaussian"},
+             "components": 3, "ticker_heads": False, "publication": CENTRE_NEUTRAL, "market_pool": None}
+POOLED = {**CANDIDATE, "market_pool": {"market_weight": .25}}
+#: The declared listed context's definition hash, as the fit records it for a term reading it (ADR-0335 R2).
+LISTED_SHA = value_hash({"source": "declared", "decision_context": "decision_context"})
+LISTED = {**CANDIDATE, "losses": [{"kind": "crps", "weight": 1.0}, {"kind": "tail_crps", "weight": 1.0},
+                                  {"kind": "decision_brier", "weight": 1.0}],
+          "context_sources": {"tail_crps": "fixed", "decision_brier": "declared"},
+          "decision_context": "decision_context", "listed_context_sha256": LISTED_SHA}
+#: The legacy tuned recipe and the identities its recipe.json was recorded with (2026-11-29).
+TUNED = {"kind": "fixed_loc", "learning_rate": 0.0002, "dropout": 0.1, "weight_decay": 0.05, "hidden": 64, "width": 64,
+         "epochs": 5, "seeds": [11, 29, 47, 53, 71], "average": "linear_pool"}
+LEGACY_RECEIPT_KEYS = {
+    "schema", "quarter", "bridge_fold", "forecast_window", "label_cutoff", "recipe", "recipe_sha256",
+    "fit_document_sha256", "panel_sha256", "fold_table_sha256", "fit_manifest_sha256", "forecasts_sha256",
+    "contexts_sha256", "device", "hardware", "code_commit", "synthetic", "ticker_lock_sha256", "rows", "expected_names",
+    "missing_names", "owner_name_exceptions", "coverage_note", "seed_average_status", "evaluation_computed", "z_grid",
+    "grid_labels"}
+
+
+def _zoo_template(tmp, change=None):
+    doc = json.loads((tmp / "fit-template.json").read_text())
+    doc["reference_population"] = {"eligible": "rn_proxy_eligible"}
+    if change:
+        change(doc)
+    (tmp / "fit-template.json").write_text(json.dumps(doc))
+
+
+def _zoo_world(tmp, recipe=CANDIDATE, quarters=("2023Q4",), change=None, panels=None, **run):
+    path = _world(tmp, recipe=recipe, panels=panels)
+    _zoo_template(tmp, change)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "quarters": list(quarters), **run}))
+    return path
+
+
+def _zoo_run(tmp, recipe=CANDIDATE, quarters=("2023Q4",), change=None, panels=None, **run):
+    path = _zoo_world(tmp, recipe, quarters, change, panels, **run)
+    qf.main(["plan", str(path)])
+    pipe = qf.Pipeline.load(path)
+    for name in quarters:
+        pipe.run_quarter(qf.Quarter.parse(name))
+    return path, pipe
+
+
+@pytest.fixture(scope="module")
+def zoo_built(tmp_path_factory):
+    """A pooled candidate (market weight 0.25) over both quarters, with the derived fine grid."""
+    tmp = tmp_path_factory.mktemp("zoo")
+    path, pipe = _zoo_run(tmp, POOLED, QUARTERS, fine_z_grid=FINE)
+    return tmp, path, pipe
+
+
+def _published(pipe, name, file="forecasts.parquet"):
+    return pd.read_parquet(pipe.forecast_store(qf.Quarter.parse(name)).path / file)
+
+
+def _components(pipe, name):
+    return pd.read_parquet(Path(pipe._forecast_spec(qf.Quarter.parse(name))["output"]) / "forecasts.parquet")
+
+
+def _neutral(cdf, at):
+    """The ADR's map by hand: 0.5 F / p below the centre column, 0.5 + 0.5 (F - p) / (1 - p) at and above it."""
+    p = cdf[:, at:at + 1]
+    return np.concatenate([.5 * cdf[:, :at] / p, .5 + .5 * (cdf[:, at:] - p) / (1 - p)], axis=1)
+
+
+# identity and validation
+
+def test_the_legacy_recipe_keeps_its_recorded_identity_and_class():
+    recipe = qf.RecipeKind.parse(TUNED)
+    assert type(recipe) is qf.Recipe and qf.Recipe(TUNED).identity == recipe.identity
+    assert recipe.identity == "bb4896a02f218d5bd4811d47aa919e2d934752aff18eaff6cc85ba5f685b192c"
+    assert recipe.training_identity == "1039e0c2d73002c17334e0dc6756deb47c50e8c904902746e2de7774c473e2bb"
+    assert qf.Recipe.KEYS == {"kind", "learning_rate", "dropout", "weight_decay", "hidden", "width", "epochs", "seeds",
+                              "average"}
+    with pytest.raises(ValueError):
+        qf.Recipe({**TUNED, "dropout": 0.0})        # legacy rules unchanged: only the new kinds allow it
+
+
+def test_the_legacy_receipt_keeps_schema_v1_and_exactly_its_fields(built):
+    _, _, pipe = built
+    for name in QUARTERS:
+        receipt = json.loads((pipe.forecast_store(qf.Quarter.parse(name)).path / "receipt.json").read_text())
+        assert receipt["schema"] == "quarterly-forecast/v1" and set(receipt) == LEGACY_RECEIPT_KEYS
+    assert sorted(p.name for p in pipe.forecast_store(qf.Quarter.parse("2023Q4")).path.iterdir()) == [
+        "complete.json", "contexts.parquet", "forecasts.parquet", "receipt.json"]
+
+
+def test_a_candidate_recipe_is_its_own_kind_and_the_legacy_class_refuses_it():
+    recipe = qf.RecipeKind.parse(CANDIDATE)
+    assert type(recipe) is qf.CandidateRecipe and recipe.KIND == "zoo_candidate"
+    assert set(CANDIDATE) == recipe.KEYS and recipe.identity == value_hash(CANDIDATE)
+    with pytest.raises(ValueError):
+        qf.Recipe(CANDIDATE)
+    with pytest.raises(ValueError, match="kind"):
+        qf.RecipeKind.parse({**CANDIDATE, "kind": "mlp"})
+
+
+def _changed(recipe, dotted, value):
+    out = copy.deepcopy(recipe)
+    *head, last = dotted.split(".")
+    node = out
+    for key in head:
+        node = node[key]
+    node[last] = value
+    return out
+
+
+RETAINED = [
+    ("inputs.features", RN), ("inputs.sequence_indices", [[i] for i in range(4)]), ("inputs.context_indices", [4, 5]),
+    ("inputs.observed_columns", RN), ("inputs.complete_columns", RN),
+    ("losses", [{"kind": "nll", "weight": 1.0}, {"kind": "tail_crps", "weight": 1.0}]),
+    ("losses", [{"kind": "crps", "weight": 2.0}, {"kind": "tail_crps", "weight": 1.0}]), ("local_multiplier", 2.0),
+    ("encoder", {"arch": "gru", "arch_params": {}}),
+    ("encoder", {"arch": "mlp", "arch_params": {"hidden_size": 8}}), ("encoder", {"arch": "tcn", "arch_params": {}}),
+    ("hidden", 16), ("width", 8), ("fixed_location", False), ("family", {"kind": "student", "degrees": 5}),
+    ("components", 5), ("ticker_heads", True), ("seeds", [11]), ("learning_rate", 1e-4), ("dropout", .1),
+    ("weight_decay", .1), ("epochs", 2), ("publication.centre", .5), ("publication.probability", .4),
+    ("publication.grid_sha256", "0" * 64), ("market_pool", {"market_weight": .5})]
+
+
+@pytest.mark.parametrize("dotted, value", RETAINED, ids=[f"{d}={v}" for d, v in RETAINED])
+def test_every_retained_field_changes_the_candidate_identity(dotted, value):
+    base = qf.RecipeKind.parse(CANDIDATE)
+    if dotted == "encoder" and "hidden_size" in value["arch_params"]:
+        with pytest.raises(ValueError, match="hidden"):     # the recipe's hidden is the one owner of hidden_size
+            qf.RecipeKind.parse(_changed(CANDIDATE, dotted, value))
+        return
+    other = qf.RecipeKind.parse(_changed(CANDIDATE, dotted, value))
+    assert other.identity != base.identity
+    trains = not dotted.startswith(("publication", "market_pool"))
+    assert (other.training_identity != base.training_identity) is trains     # a pool or map change reuses the fit
+
+
+def test_the_listed_context_declaration_and_its_source_hash_are_retained():
+    listed = qf.RecipeKind.parse(LISTED)
+    assert listed.identity != qf.RecipeKind.parse(CANDIDATE).identity
+    other = qf.RecipeKind.parse({**LISTED, "listed_context_sha256": "1" * 64})
+    assert other.identity != listed.identity and other.training_identity != listed.training_identity
+
+
+BAD_CANDIDATES = [
+    {**CANDIDATE, "extra": 1}, {k: v for k, v in CANDIDATE.items() if k != "market_pool"}, {**CANDIDATE, "dropout": 0},
+    {**CANDIDATE, "dropout": 1.0}, {**CANDIDATE, "dropout": -.1}, {**CANDIDATE, "learning_rate": 0.0},
+    {**CANDIDATE, "hidden": 8.5}, {**CANDIDATE, "components": 0}, {**CANDIDATE, "seeds": [11, 11]},
+    {**CANDIDATE, "family": {"kind": "student", "degrees": 2}}, {**CANDIDATE, "family": {"kind": "cauchy"}},
+    {**CANDIDATE, "average": "quantile_average"}, {**CANDIDATE, "market_pool": {"market_weight": 0.0}},
+    {**CANDIDATE, "market_pool": {"market_weight": 1.0}}, {**CANDIDATE, "market_pool": {"weight": .5}},
+    {**CANDIDATE, "publication": {**CENTRE_NEUTRAL, "probability": 1.0}},
+    {**CANDIDATE, "publication": {**CENTRE_NEUTRAL, "extra": 1}}, {**CANDIDATE, "publication": {**CENTRE_NEUTRAL, "grid_sha256": "x"}},
+    {**CANDIDATE, "encoder": {"arch": "nonesuch", "arch_params": {}}}, {**CANDIDATE, "encoder": {"arch": "mlp"}},
+    {**CANDIDATE, "inputs": {**INPUTS, "extra": []}}, {**CANDIDATE, "local_multiplier": 0.0},
+    {**CANDIDATE, "context_sources": None}, {**CANDIDATE, "context_sources": {"nll": "fixed"}},
+    {**CANDIDATE, "context_sources": {"tail_crps": "declared"}},       # reads a listed context none declares
+    {**LISTED, "context_sources": {"tail_crps": "fixed", "decision_brier": "fixed"}},     # declared, never read
+    {**LISTED, "decision_context": None, "listed_context_sha256": None},     # a listed term with no listed context
+    {**CANDIDATE, "decision_context": "decision_context", "listed_context_sha256": LISTED_SHA},   # the reverse
+    {**LISTED, "listed_context_sha256": None}, {**CANDIDATE, "listed_context_sha256": LISTED_SHA},
+    {**CANDIDATE, "fixed_location": 1}, {**CANDIDATE, "ticker_heads": None},
+    {**CANDIDATE, "losses": [{"kind": "crps", "weight": 1}, {"kind": "tail_crps", "weight": 1.0}]}]
+
+
+@pytest.mark.parametrize("bad", BAD_CANDIDATES, ids=range(len(BAD_CANDIDATES)))
+def test_a_malformed_candidate_recipe_refuses(bad):
+    with pytest.raises(ValueError):
+        qf.RecipeKind.parse(bad)
+
+
+#: Each end of every Stage 5 search range (plan section 5), one at a time.
+ENDS = [("learning_rate", 1e-5), ("learning_rate", 1e-3), ("dropout", 0.0), ("dropout", .5), ("weight_decay", .01),
+        ("weight_decay", 1.0), ("hidden", 32), ("hidden", 128), ("width", 8), ("width", 64), ("epochs", 1),
+        ("epochs", 10), ("local_multiplier", .25), ("local_multiplier", 4.0), ("components", 3), ("components", 5),
+        ("family", {"kind": "student", "degrees": 3}), ("family", {"kind": "student", "degrees": 30})]
+
+
+@pytest.mark.parametrize("field, value", ENDS, ids=[f"{f}={v}" for f, v in ENDS])
+def test_each_end_of_the_stage_5_ranges_validates_and_reaches_the_fit_document(tmp_path, field, value):
+    _world(tmp_path)
+    _zoo_template(tmp_path)
+    document = json.loads((tmp_path / "fit-template.json").read_text())
+    qf.RecipeKind.parse({**CANDIDATE, field: value}).apply(document)
+    training, arm = document["training"], document["arms"]["context_chain"]
+    adapter = document["candidates"][0]["adapters"]["pooled"][0]["params"]
+    expected = {**CANDIDATE, field: value}
+    for key in ("learning_rate", "dropout", "weight_decay", "epochs", "components", "family", "fixed_location",
+                "context_sources"):
+        assert training[key] == expected[key]
+    assert training["seeds"] == expected["seeds"] and training["patience"] is None
+    weights = {term["kind"]: term["weight"] for term in training["losses"]}
+    assert weights == {"crps": 1.0, "tail_crps": 1.0 * expected["local_multiplier"]}      # only the local term scales
+    assert adapter == {"arch": "mlp", "arch_params": {"hidden_size": expected["hidden"]}, "width": expected["width"]}
+    assert document["candidates"][0]["adapters"]["unpooled"][0]["params"] == adapter
+    assert {k: arm[k] for k in INPUTS} == INPUTS and document["capacity"]["pooled"]["ticker_heads"] is False
+
+
+# the publication order and its pieces, on arrays
+
+def test_seeds_pool_before_the_map_and_the_publication_takes_that_order():
+    grid = qf.ForecastGrid(ZOO_GRID)
+    w, m, s = np.array([[.5, .5]]), np.array([[-1., 1.5]]), np.array([[1., .4]])
+    pooled = qf.FamilySeedAverage("linear_pool", 2, grid, {"kind": "gaussian"}).cdf(w, m, s)
+    np.testing.assert_allclose(pooled, MixtureCurve(w, m, s).cdf(Z_GRID))
+    seeds = [MixtureCurve([[1.]], m[:, [j]], s[:, [j]]).cdf(Z_GRID) for j in range(2)]
+    at = Z_GRID.index(0)
+    pool_of_maps = np.mean([_neutral(c, at) for c in seeds], axis=0)
+    map_of_pool = _neutral(pooled, at)
+    assert not np.allclose(pool_of_maps, map_of_pool, atol=1e-3)
+    curves = qf.CentreNeutralCurves(grid, CENTRE_NEUTRAL, None)
+    published, _ = curves.publish(pooled, pooled)
+    np.testing.assert_allclose(published, map_of_pool, rtol=0, atol=1e-15)
+    assert published[0, at] == .5
+
+
+def test_the_fixed_market_pool_is_convex_on_the_neutral_curves_and_keeps_the_centre():
+    grid = qf.ForecastGrid(ZOO_GRID)
+    at = Z_GRID.index(0)
+    candidate = MixtureCurve([[.5, .5], [1., 0.]], [[.3, 1.], [.2, 0.]], [[1., 2.], [.7, 1.]]).cdf(Z_GRID)
+    market = MixtureCurve([[1.], [1.]], [[-.2], [.1]], [[1.1], [.9]]).cdf(Z_GRID)
+    for weight in (.25, .5, .75):
+        published, reference = qf.CentreNeutralCurves(grid, CENTRE_NEUTRAL, {"market_weight": weight}).publish(
+            candidate, market)
+        np.testing.assert_allclose(reference, _neutral(market, at), rtol=0, atol=1e-15)
+        np.testing.assert_allclose(published, (1 - weight) * _neutral(candidate, at) + weight * reference,
+                                   rtol=0, atol=1e-15)
+        assert (published[:, at] == .5).all() and (np.diff(published, axis=1) >= 0).all()
+
+
+def test_an_undefined_map_refuses_on_arrays():
+    grid = qf.ForecastGrid(ZOO_GRID)
+    cdf = np.tile(np.linspace(.05, .95, 13), (2, 1))
+    cdf[1, :7] = 0.
+    with pytest.raises(ValueError, match="centre"):
+        qf.CentreNeutralCurves(grid, CENTRE_NEUTRAL, None).publish(cdf, cdf[:1].repeat(2, axis=0))
+
+
+def test_the_derived_grid_is_the_interpolated_closed_published_curve():
+    grid = qf.ForecastGrid(ZOO_GRID)
+    fine = grid.finer(FINE)
+    cdf = np.tile(np.linspace(.05, .95, 13), (2, 1))
+    derived = qf.CentreNeutralCurves(grid, CENTRE_NEUTRAL, None).derived(cdf, fine)
+    knots = [Z_GRID[0] - 4.0, *Z_GRID, Z_GRID[-1] + 4.0]
+    expected = np.array([np.interp(FINE, knots, [0., *row, 1.]) for row in cdf])
+    np.testing.assert_array_equal(derived, expected)
+    np.testing.assert_array_equal(derived[:, [FINE.index(z) for z in Z_GRID]], cdf)
+
+
+# end to end on the tiny panel
+
+def test_the_published_forecast_is_the_neutral_pool_with_the_neutral_market(zoo_built):
+    _, _, pipe = zoo_built
+    at = Z_GRID.index(0)
+    for name in QUARTERS:
+        published, components = _published(pipe, name), _components(pipe, name)
+        reference = _published(pipe, name, qf.CentreNeutralPublisher.REFERENCE_FILE)
+        columns = pipe.grid.columns
+        cdf = published[columns].to_numpy(float)
+        assert (cdf[:, at] == .5).all() and (np.diff(cdf, axis=1) >= 0).all()
+        raw = components[[f"model_cdf_{label}" for label in pipe.grid.labels]].to_numpy(float)
+        market = components[[f"market_cdf_{label}" for label in pipe.grid.labels]].to_numpy(float)
+        assert components["market_eligible"].all() and published[qf.KEYS].equals(components[qf.KEYS])
+        ref = reference[[f"market_neutral_cdf_{label}" for label in pipe.grid.labels]].to_numpy(float)
+        np.testing.assert_allclose(ref, _neutral(market, at), rtol=0, atol=1e-15)
+        assert (ref[:, at] == .5).all()
+        np.testing.assert_allclose(cdf, .75 * _neutral(raw, at) + .25 * ref, rtol=0, atol=1e-12)
+        # each conditional side of the candidate's neutral curve is the raw curve's own
+        neutral = _neutral(raw, at)
+        np.testing.assert_allclose(neutral[:, :at] / .5, raw[:, :at] / raw[:, [at]], rtol=1e-12)
+        np.testing.assert_allclose((neutral[:, at:] - .5) / .5, (raw[:, at:] - raw[:, [at]]) / (1 - raw[:, [at]]),
+                                   rtol=1e-12, atol=1e-15)
+        assert not np.allclose(cdf, raw)            # the raw pool is never what is published
+
+
+def test_the_candidate_receipt_is_v2_and_carries_the_publication(zoo_built):
+    _, _, pipe = zoo_built
+    for name in QUARTERS:
+        q = qf.Quarter.parse(name)
+        store = pipe.forecast_store(q).path
+        receipt = json.loads((store / "receipt.json").read_text())
+        assert receipt["schema"] == "quarterly-forecast/v2" and LEGACY_RECEIPT_KEYS <= set(receipt)
+        pub = receipt["publication"]
+        assert pub["centre"] == 0 and pub["probability"] == .5 and pub["grid_sha256"] == value_hash(ZOO_GRID)
+        assert pub["order"] == ["seed_linear_pool", "published_grid", "centre_neutral", "fixed_market_pool"]
+        assert pub["map_owner"].endswith("GridCDFMethod.centre_neutral") and pub["tail"] == 4.0
+        assert pub["market_pool"] == {"market_weight": .25, "left": "candidate", "right": "market_neutral",
+                                      "owner": pub["market_pool"]["owner"], "learned": False}
+        assert pub["market_pool"]["owner"].endswith("ConvexCurve")
+        assert receipt["family"] == {"kind": "gaussian"} and receipt["seed_average"] == "linear_pool"
+        assert receipt["consumer"] == qf.CONSUMER_DISCLOSURE and "not intended for the mio" in receipt["consumer"].lower()
+        assert "2020" in receipt["selection_disclosure"] and "2023" in receipt["selection_disclosure"]
+        assert receipt["reference_population"]["eligible"] == "rn_proxy_eligible"
+        assert receipt["reference_population"]["fold"] == q.fold and receipt["reference_population"]["rows"] > 0
+        ref = receipt["market_neutral_reference"]
+        assert ref["sha256"] == AtomicFitStore.file_hash(store / qf.CentreNeutralPublisher.REFERENCE_FILE)
+        raw = receipt["raw_evidence"]
+        assert raw["components_sha256"] == AtomicFitStore.file_hash(
+            Path(pipe._forecast_spec(q)["output"]) / "forecasts.parquet")
+        assert receipt["forecasts_sha256"] == AtomicFitStore.file_hash(store / "forecasts.parquet")
+        assert receipt["recipe_sha256"] == pipe.recipe.identity and receipt["recipe"]["publication"] == CENTRE_NEUTRAL
+    fine = json.loads((pipe.forecast_store(qf.Quarter.parse("2023Q4")).path / "receipt.json").read_text())["fine_grid"]
+    assert fine["derived"] is True and fine["scored"] is False and "interpolat" in fine["rule"]
+    assert "fine_grid" not in json.loads((pipe.forecast_store(qf.Quarter.parse("2024Q1")).path / "receipt.json").read_text())
+
+
+def test_the_published_fine_grid_is_derived_from_the_published_curve(zoo_built):
+    _, _, pipe = zoo_built
+    published, fine = _published(pipe, "2023Q4"), _published(pipe, "2023Q4", pipe.FINE_FILE)
+    knots = [Z_GRID[0] - 4.0, *Z_GRID, Z_GRID[-1] + 4.0]
+    expected = np.array([np.interp(FINE, knots, [0., *row, 1.]) for row in published[pipe.grid.columns].to_numpy(float)])
+    np.testing.assert_array_equal(fine[pipe.fine.columns].to_numpy(float), expected)
+    assert set(fine) == {*qf.IDENTITY, "fitted", *pipe.fine.columns}
+
+
+def test_every_quarter_of_a_candidate_is_fit_only_and_reads_no_quarter_outcome(zoo_built):
+    _, _, pipe = zoo_built
+    for name in QUARTERS:
+        q = qf.Quarter.parse(name)
+        document = pipe.fit_document(q)
+        assert document["date_upper_exclusive"] == document["end_upper_exclusive"] == q.start
+        assert not (pipe.fit_root(q) / "scores").exists()
+        assert pipe._forecast_spec(q)["grid_tail"] == 4.0
+    jobs = json.loads((pipe.plan_root / "jobs-open.json").read_text())["jobs"]
+    assert [j["id"] for j in jobs] == ["forecast-2023Q4"]          # no legacy score job
+
+
+def test_the_check_verb_accepts_a_candidate_output_and_rejects_a_tampered_one(zoo_built):
+    _, path, pipe = zoo_built
+    report = pipe.check()
+    for side, name in (("open", "2023Q4"), ("sealed", "2024Q1")):
+        item = report[side][name]
+        assert item["failed"] == [] and item["centred"] is True and item["reference_centred"] is True
+        assert item["pool_weight_recorded"] is True and item["receipt_schema"] is True and item["monotone"] is True
+    assert report["open"]["2023Q4"]["fine_derived"] is True
+    q = qf.Quarter.parse("2023Q4")
+    store = pipe.forecast_store(q).path
+    frame = _published(pipe, "2023Q4")
+    frame.loc[0, "method_cdf_zp0"] = .5 + 1e-12
+    assert pipe.publisher.report(q, store, frame)["centred"] is False
+    reference = store / qf.CentreNeutralPublisher.REFERENCE_FILE
+    original = reference.read_bytes()
+    try:
+        reference.write_bytes(original + b"x")
+        with pytest.raises(IntegrityError):
+            pipe.check()
+    finally:
+        reference.write_bytes(original)
+    assert qf.main(["check", str(path)]) == 0
+
+
+def test_the_legacy_score_and_mio_verbs_refuse_a_candidate(zoo_built, tmp_path):
+    _, path, pipe = zoo_built
+    q = qf.Quarter.parse("2023Q4")
+    with pytest.raises(IntegrityError, match="GridCDFMetrics"):
+        pipe.method_scores(q)
+    with pytest.raises(IntegrityError, match="GridCDFMetrics"):
+        pipe.score_quarter(q)
+    with pytest.raises(IntegrityError, match="MIO"):
+        pipe.pin(tmp_path / "ob", "x")
+    assert not (tmp_path / "ob").exists()
+
+
+def test_a_quarter_label_cannot_move_the_publication_and_no_fit_runs_in_it(zoo_built, tmp_path, monkeypatch):
+    """Outcomes not yet settled at the quarter start are poisoned: the published files are unchanged."""
+    _, _, built_pipe = zoo_built
+    frame = _panel_rows()
+    frame.loc[frame.settlement_date >= "2023-10-01", "terminal_return"] = 9.0
+    _, pipe = _zoo_run(tmp_path, POOLED, ("2023Q4",), panels=frame, fine_z_grid=FINE)
+    q = qf.Quarter.parse("2023Q4")
+    for file in ("forecasts.parquet", qf.CentreNeutralPublisher.REFERENCE_FILE, pipe.FINE_FILE):
+        pd.testing.assert_frame_equal(_published(pipe, "2023Q4", file), _published(built_pipe, "2023Q4", file))
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the publication fitted something")
+    monkeypatch.setattr(TorchCDF, "fit", forbidden)
+    monkeypatch.setattr(CDFExperiment, "_fit", forbidden)
+    frame, mixture = pipe.mixture_rows(q)
+    files = pipe._forecast_files(q, frame, mixture, pipe.fit_document(q))
+    stored = pipe.forecast_store(q).path
+    for name in ("forecasts.parquet", qf.CentreNeutralPublisher.REFERENCE_FILE):
+        assert files[name] == (stored / name).read_bytes()
+
+
+@pytest.mark.parametrize("end", ["low", "high"])
+def test_each_end_of_the_ranges_restores_and_publishes_its_actual_family(tmp_path, end):
+    recipe = {**CANDIDATE, **({"learning_rate": 1e-5, "dropout": 0.0, "weight_decay": .01, "hidden": 32, "width": 8,
+                               "epochs": 1, "local_multiplier": .25, "components": 3,
+                               "family": {"kind": "student", "degrees": 3},
+                               "encoder": {"arch": "tcn", "arch_params": {"kernel_size": 2, "dilations": [1, 2, 4]}}}
+                              if end == "low" else
+                              {"learning_rate": 1e-3, "dropout": .5, "weight_decay": 1.0, "hidden": 128, "width": 64,
+                               "epochs": 10, "local_multiplier": 4.0, "components": 5, "fixed_location": False,
+                               "family": {"kind": "student", "degrees": 30},
+                               "encoder": {"arch": "gru", "arch_params": {"num_layers": 1}}})}
+    _, pipe = _zoo_run(tmp_path, recipe)
+    q = qf.Quarter.parse("2023Q4")
+    assert pipe.check()["open"]["2023Q4"]["failed"] == []
+    published, components = _published(pipe, "2023Q4"), _components(pipe, "2023Q4")
+    assert (published["method_cdf_zp0"] == .5).all()
+    frame, (w, m, s) = pipe.mixture_rows(q)
+    assert w.shape[1] == recipe["components"] * len(recipe["seeds"])
+    degrees = recipe["family"]["degrees"]
+    student = StudentMixtureCurve(w, m, s, degrees).cdf(Z_GRID)
+    raw = components[[f"model_cdf_{label}" for label in pipe.grid.labels]].to_numpy(float)
+    np.testing.assert_allclose(student, raw, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(pipe._averager().cdf(w, m, s), raw, rtol=0, atol=1e-12)
+    gaussian = MixtureCurve(w, m, s).cdf([-3.])
+    assert (StudentMixtureCurve(w, m, s, degrees).cdf([-3.]) > gaussian).all()      # Student tails are heavier
+    if end == "high":
+        assert not np.allclose(m, m[:1])            # free location: the means move with the inputs
+    receipt = json.loads((pipe.forecast_store(q).path / "receipt.json").read_text())
+    assert receipt["family"] == recipe["family"] and receipt["publication"]["market_pool"] is None
+
+
+def test_a_student_fit_restored_as_gaussian_refuses_the_publication(tmp_path, monkeypatch):
+    recipe = {**CANDIDATE, "family": {"kind": "student", "degrees": 3}}
+    path = _zoo_world(tmp_path, recipe)
+    qf.main(["plan", str(path)])
+    pipe = qf.Pipeline.load(path)
+    q = qf.Quarter.parse("2023Q4")
+    monkeypatch.setattr(pipe, "_averager",
+                        lambda: qf.FamilySeedAverage("linear_pool", len(pipe.recipe.seeds), pipe.grid, {"kind": "gaussian"}))
+    with pytest.raises(IntegrityError, match="family"):
+        pipe.run_quarter(q)
+    assert not pipe.forecast_store(q).path.exists()
+
+
+def test_a_per_name_head_candidate_publishes_with_shared_means(tmp_path):
+    def heads(doc):
+        doc["capacity"]["pooled"]["ticker_heads"] = True
+    _, pipe = _zoo_run(tmp_path, {**CANDIDATE, "ticker_heads": True}, change=heads)
+    q = qf.Quarter.parse("2023Q4")
+    settings = json.loads((pipe.fit_root(q) / "completed" / "summary.json").read_text())["settings"]
+    assert "head_features" in settings and settings["fixed_location"] is True
+    frame, (w, m, s) = pipe.mixture_rows(q)
+    np.testing.assert_array_equal(m, np.broadcast_to(m[:1], m.shape))        # one mean vector for every stock
+    aaa, bbb = (frame["symbol"] == "AAA").to_numpy(), (frame["symbol"] == "BBB").to_numpy()
+    assert not np.allclose(w[aaa][:1], w[bbb][:1])
+    assert pipe.check()["open"]["2023Q4"]["failed"] == [] and (_published(pipe, "2023Q4")["method_cdf_zp0"] == .5).all()
+
+
+def test_a_listed_context_candidate_binds_its_context_and_its_source_hash(tmp_path, monkeypatch):
+    def declared(doc):
+        doc["study"]["decision_context"] = "decision_context"
+    _, pipe = _zoo_run(tmp_path, LISTED, change=declared)
+    q = qf.Quarter.parse("2023Q4")
+    metadata = json.loads((pipe.fit_root(q) / "fit" / "metadata.json").read_text())
+    assert metadata["context_sources"]["decision_brier"]["definition_sha256"] == LISTED_SHA
+    assert pipe.check()["open"]["2023Q4"]["failed"] == []
+    pipe._prove_fit(q)
+    monkeypatch.setitem(pipe.recipe.values, "listed_context_sha256", "1" * 64)
+    with pytest.raises(IntegrityError, match="settings"):
+        pipe._prove_fit(q)
+
+
+def test_an_undefined_map_refuses_the_publication_and_leaves_no_receipt(tmp_path, monkeypatch):
+    path = _zoo_world(tmp_path)
+    qf.main(["plan", str(path)])
+    pipe = qf.Pipeline.load(path)
+    q = qf.Quarter.parse("2023Q4")
+    restored = qf.CentreNeutralPublisher.restored
+
+    def degenerate(self, *args):
+        cdf = restored(self, *args).copy()
+        cdf[0, :Z_GRID.index(0) + 1] = 0.
+        return cdf
+    monkeypatch.setattr(qf.CentreNeutralPublisher, "restored", degenerate)
+    with pytest.raises(IntegrityError, match="centre"):
+        pipe.run_quarter(q)
+    assert not pipe.forecast_store(q).path.exists() and not (pipe.plan_root / "receipts" / "2023Q4.json").exists()
+
+
+# the publisher's refusals (no fit)
+
+@pytest.mark.parametrize("recipe, change, match", [
+    (LISTED, None, "decision_context"),                                                   # listed terms, none declared
+    (CANDIDATE, lambda d: d["study"].update(decision_context="decision_context"), "decision_context"),   # the reverse
+    ({**CANDIDATE, "ticker_heads": True}, None, "ticker_heads"),                           # template says False
+    (CANDIDATE, lambda d: d["capacity"]["pooled"].pop("ticker_heads"), "ticker_heads"),    # template silent
+    (CANDIDATE, lambda d: d.pop("reference_population"), "reference_population"),
+], ids=["listed-undeclared", "declared-unlisted", "heads-disagree", "heads-absent", "no-reference-population"])
+def test_the_plan_refuses_a_template_that_does_not_bind_the_recipe(tmp_path, recipe, change, match):
+    path = _zoo_world(tmp_path, recipe, change=change)
+    with pytest.raises(ValueError, match=match):
+        qf.main(["plan", str(path)])
+    assert not (tmp_path / "plan" / "plan.json").exists()
+
+
+@pytest.mark.parametrize("change", [{"levels": 19}, {"tail": 5.0}, {"z_grid": [z for z in Z_GRID if z != 0],
+                                                                    "score_weights": SCORE_WEIGHTS[:-1]}])
+def test_a_grid_other_than_the_pinned_one_refuses_a_candidate(tmp_path, change):
+    path = _zoo_world(tmp_path)
+    config = json.loads(path.read_text())
+    config["grid"] = {**config["grid"], **change}
+    with pytest.raises(ValueError, match="grid"):
+        qf.Pipeline(config)

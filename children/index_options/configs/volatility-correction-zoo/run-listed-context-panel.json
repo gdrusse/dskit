@@ -1,0 +1,43 @@
+{
+  "notes": "ADR-0335 R2 (Revisions 2 and 3): the listed-context panel the zoo's LB, LC and LE documents read through study.decision_context. index_options.listed_context derives a NEW version of the fifth panel: every row and column unchanged and in order, plus one JSON-text column of the archive adapter's own records (strike_region_scores.LISTED_SOURCES['archive'], the StrikeRegionScores rules), built from the listing, spot and reference_scale only. Run from children/index_options: `python -m index_options.listed_context plan|run|check configs/volatility-correction-zoo/run-listed-context-panel.json`. Before run: register the asset with the catalog command in admission.catalog and launch through the storage guard (plan prints both); after run: check, onboard the version (localtables) and set listed_context.panel and panel_sha256 in settings.json from the receipt. Resources (estimates, not measured on the real panel): peak RAM about 2 GiB (the five-column projection of 342,815 rows, the adapter's strike cache, one 20,000-row batch with its JSON text), reserved 4 GiB; output about 0.5 to 1.2 GiB (the 253 MB parent rewritten with zstd plus roughly 4 KB of JSON per row before compression), reserved 2 GiB on the output's parent directory, which holds both the .partial build and the published root (renamed, never copied); no other scratch.",
+  "name": "panel-listed-context-v20261129",
+  "parent": {
+    "notes": "The fifth panel (ADR-0330 Amendment 4/5), the one settings.json pins; sha256_file is its recorded frame.sha256, which must equal the pin, and the full file is re-hashed by run and check.",
+    "path": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet",
+    "sha256": "3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b",
+    "sha256_file": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.sha256"
+  },
+  "identity": ["symbol", "quote_date", "expiry"],
+  "context_inputs": ["spot", "reference_scale"],
+  "outcome_columns": ["terminal_price", "terminal_return"],
+  "date_field": "quote_date",
+  "end_field": "settlement_date",
+  "date_upper_exclusive": "2024-01-01",
+  "end_upper_exclusive": "2024-01-01",
+  "symbols": {
+    "notes": "The 32 names the owner authorized for this zoo (ADR-0335), the fifth panel's symbols.json; sha256 of the sorted compact JSON list, equal to settings.json panel.tickers_sha256.",
+    "names": ["AAPL", "AMZN", "AVGO", "BA", "BBY", "BIDU", "C", "CAT", "CHTR", "CMG", "CRM", "DVN", "EOG", "EXPE", "FDX", "GILD", "GM", "GOOGL", "GS", "ISRG", "MU", "NEM", "NFLX", "NOW", "NVDA", "PANW", "PYPL", "REGN", "TSLA", "UAL", "WDC", "WYNN"],
+    "sha256": "9bef86e1dccea56209fddf3abcad0e3a0e30f86af300a018afeca4502db6ef01"
+  },
+  "listed_strikes": {
+    "source": "archive",
+    "archive_root": {"source": "theta-exact-expiry-archive", "stream": "files", "manifest_sha256": "9d0df128745c04168d82649622325cdc982c35732b7bb164ce03b15daac08a86"},
+    "data_root": "/mnt/d/full-span-tails-20261128/ob",
+    "min_valid_strikes": 2
+  },
+  "archive_date_field": "date",
+  "denied_path_parts": ["sealed"],
+  "column": "listed_context",
+  "output_root": "/mnt/d/volatility-zoo-20261129/panel-listed-context",
+  "chunk_rows": 20000,
+  "compression": "zstd",
+  "admission": {
+    "notes": "Printed by plan, never executed by the producer. The guard reserves the output's parent directory for output_gib (the .partial build is renamed into the root).",
+    "python": "/home/russell/dskit/.venv/bin/python",
+    "catalog": ["python3", "/home/russell/storage-investigation/storage_catalog.py", "plan", "index_options", "derived", "panel-listed-context", "v20261129"],
+    "guard": ["python3", "/home/russell/storage-investigation/storage_guard.py", "run"],
+    "peak_ram_gib": 4,
+    "output_gib": 2,
+    "scratch_gib": 0
+  }
+}

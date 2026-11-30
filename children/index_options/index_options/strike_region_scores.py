@@ -1142,8 +1142,7 @@ class StrikeRegionScores(Node):
             raise IntegrityError("training imputation differs from the checkpoint's: the bands were rebuilt differently")
         model = TorchCDF.load_checkpoint(root / "fit" / "model")
         state = json.loads((root / "fit" / "model" / "state.json").read_text())
-        references = {"baselines": self._baselines(cell["bands"][0], groups),
-                       "pooled": self._pooled(cell["bands"][0])}
+        references = self._references(cell, groups)
         rows, mixtures = {}, {}
         for position, band in BANDS.items():
             rows[band], mixtures[band] = self._score_band(
@@ -1185,6 +1184,19 @@ class StrikeRegionScores(Node):
         if "condition_indices" in params:
             raise ValueError("additional baseline conditions need explicit mapped columns")
         return params
+
+    def _references(self, cell, groups):
+        """Return the cell's baseline and pooled forecasters, fit on the population the queue scored against.
+
+        With the document's ``reference_population`` that is the experiment's own fold population
+        (``CDFExperiment._reference_population``, shared by every arm); without it, the arm's own fit rows.
+        """
+        w = self.world
+        population = w.exp._reference_population(w.frame, w.calendar, cell["fold"])
+        if population is None:
+            return {"baselines": self._baselines(cell["bands"][0], groups), "pooled": self._pooled(cell["bands"][0])}
+        return {"baselines": {ticker: population.baseline(ticker)[0] for ticker in groups},
+                "pooled": population.pooled()[0]}
 
     def _pooled(self, fit):
         """Return the pooled forecaster: one horizon_empirical fit of the standardized outcomes of ALL fit rows.

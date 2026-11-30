@@ -16,6 +16,10 @@ averages the seeds, publishes each quarter atomically and refuses what the owner
 * Nothing may be dated at or past 2025-11-29 (2026 stays sealed forever).
 * A fit failure publishes nothing and retries (``raise_fit_errors``); every locked name with panel rows in a
   quarter has forecasts there, or an owner exception written in the run file.
+* A ``zoo_candidate`` recipe (ADR-0335, proposed) is the candidate whole. Every quarter is fit before its start and
+  forecast; publication pools the seeds, closes the curve on the pinned grid, maps it centre-neutral and may pool
+  it with the neutral market (:class:`CentreNeutralPublisher`). Its receipts are ``quarterly-forecast/v2``; the
+  legacy score and MIO verbs refuse it.
 
 Launch order: ``docs/plans/quarterly-forecasts-runbook.md``.
 
@@ -33,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import time
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,7 +50,10 @@ from dskit.pipeline.node import atomic_write
 from .strike_region_scores import METRIC_SEAL, zlabel
 from .ticker_lock import DEFAULT_LOCK, TickerLock
 
-__all__ = ["CFloor", "CodeTree", "FOREVER_SEAL", "KEYS", "MONOTONE_TOLERANCE", "Pipeline", "Quarter", "Recipe", "ScoreGate", "SeedAverage", "main", "name_exceptions", "plan_rerun_check", "require_private"]
+__all__ = ["CFloor", "CONSUMER_DISCLOSURE", "CandidateRecipe", "CentreNeutralCurves", "CentreNeutralPublisher",
+           "CodeTree", "FOREVER_SEAL", "FamilySeedAverage", "KEYS", "MONOTONE_TOLERANCE", "MixturePublisher", "Pipeline",
+           "Publisher", "Quarter", "RECIPE_KINDS", "Recipe", "RecipeKind", "SELECTION_DISCLOSURE", "ScoreGate",
+           "SeedAverage", "main", "name_exceptions", "plan_rerun_check", "require_private"]
 
 #: Owner's ruling of 2026-11-05 (PLAN.md): inference stops at 2025-11-28; nothing is dated at or past this.
 FOREVER_SEAL = "2025-11-29"
@@ -57,6 +65,11 @@ FOLD_2020Q1, FOLD_2019Q1, FIRST_2019_QUARTER = 2, 26, 4
 TUNED_YEARS = ("2019",)
 TUNING_DISCLOSURE = ("The HPO tuned this recipe on all of 2019, so this quarter's forecasts are favored, "
                      "not independent evidence.")
+#: What every zoo-candidate receipt says of its consumer and its selection (ADR-0335 R6 and the period decision).
+CONSUMER_DISCLOSURE = ("Not intended for the MIO consumer: no zoo or promotion artifact is an MIO handoff until a "
+                       "later ADR versions that handoff (ADR-0335 R6).")
+SELECTION_DISCLOSURE = ("Candidates are selected on the 2020-2023 walk-forward folds, so their 2020-2023 forecasts are "
+                        "a selection sample, not a test; only the sealed holdout tests them (ADR-0335).")
 #: The largest CDF decrease between grid points taken as float noise, in probability units. Both forecast files are
 #: published as computed; a larger decrease refuses. MIO raises a noise point at read (owner, 2026-11-05 ~16:10).
 MONOTONE_TOLERANCE = 1e-9
@@ -248,30 +261,99 @@ class ScoreGate:
             raise IntegrityError(f"a date is at or past {FOREVER_SEAL}: 2026 stays sealed forever")
 
 
-class Recipe:
+class RecipeKind(ABC):
+    """One kind of recipe file: its fields, how it writes a fit document and how its quarters publish.
+
+    :meth:`parse` picks the kind by the file's ``kind``; each kind validates its own fields, writes them into
+    the fit template and names its publisher. The identity is the value hash of the file as written; the
+    training identity (the fit folder) leaves out the fields in ``UNTRAINED``, which change no weight.
+    """
+
+    KIND = None
+    KEYS = frozenset()
+    AVERAGES = ()
+    UNTRAINED = ("average",)
+
+    def __init__(self, values):
+        if not isinstance(values, dict) or set(values) != self.KEYS:
+            raise ValueError(f"recipe fields must be exactly {sorted(self.KEYS)}")
+        self._check(values)
+        self.values = copy.deepcopy(values)
+        self.seeds, self.average = list(values["seeds"]), values["average"]
+        self.identity = value_hash(values)
+        self.training_identity = value_hash({k: v for k, v in values.items() if k not in self.UNTRAINED})
+
+    @staticmethod
+    def parse(values):
+        """Return the recipe of the kind ``values`` names; an unknown kind refuses."""
+        kind = values.get("kind") if isinstance(values, dict) else None
+        if not isinstance(kind, str) or kind not in RECIPE_KINDS:
+            raise ValueError(f"recipe kind must be one of {sorted(RECIPE_KINDS)}, got {kind!r}")
+        return RECIPE_KINDS[kind](values)
+
+    @staticmethod
+    def _seeds_ok(seeds):
+        return (isinstance(seeds, list) and bool(seeds) and len(set(seeds)) == len(seeds)
+                and all(type(s) is int for s in seeds))
+
+    @abstractmethod
+    def _check(self, values):
+        """Refuse values of the right keys whose kind, average or types are wrong."""
+
+    @abstractmethod
+    def apply(self, document):
+        """Write the recipe into a fit document; refuse a template that cannot carry it."""
+
+    @abstractmethod
+    def forecast_only(self, quarter):
+        """Say whether the quarter is fit before its start and forecast with no outcome read."""
+
+    @abstractmethod
+    def publisher(self, pipe):
+        """Return the object that publishes this kind's quarters for ``pipe``."""
+
+    @abstractmethod
+    def seed_average(self, grid):
+        """Return the seed average of this kind on ``grid``."""
+
+    @abstractmethod
+    def settings_problems(self, settings, metadata):
+        """List how a finished fit's recorded settings and metadata differ from what :meth:`apply` wrote."""
+
+
+class Recipe(RecipeKind):
     """The tuned recipe file: HPO picks the values, the owner the seeds and the average (A0008 pending)."""
 
+    KIND = "fixed_loc"
     KEYS = {"kind", "learning_rate", "dropout", "weight_decay", "hidden", "width", "epochs", "seeds", "average"}
     AVERAGES = ("linear_pool", "quantile_average")
     #: The averages whose result is itself a mixture: a linear pool is the joint mixture of the seeds.
     MIXTURE_AVERAGES = ("linear_pool",)
 
-    def __init__(self, values):
-        if set(values) != self.KEYS:
-            raise ValueError(f"recipe fields must be exactly {sorted(self.KEYS)}")
-        if values["kind"] != "fixed_loc" or values["average"] not in self.AVERAGES:
+    def _check(self, values):
+        if values["kind"] != self.KIND or values["average"] not in self.AVERAGES:
             raise ValueError("recipe needs kind fixed_loc and an average in "+str(self.AVERAGES))
-        seeds = values["seeds"]
-        if (not isinstance(seeds, list) or not seeds or len(set(seeds)) != len(seeds)
-                or any(type(s) is not int for s in seeds)
+        if (not self._seeds_ok(values["seeds"])
                 or any(type(values[k]) is not int or values[k] < 1 for k in ("hidden", "width", "epochs"))
                 or any(type(values[k]) is not float or not values[k] > 0
                        for k in ("learning_rate", "dropout", "weight_decay"))):
             raise ValueError("invalid recipe value type")
-        self.values = copy.deepcopy(values)
-        self.seeds, self.average = list(seeds), values["average"]
-        self.identity = value_hash(values)
-        self.training_identity = value_hash({k: v for k, v in values.items() if k != "average"})
+
+    def forecast_only(self, quarter):
+        """Say yes for a sealed quarter only: an open one is the fit's validation band, as A0008's run does."""
+        return quarter.sealed
+
+    def publisher(self, pipe):
+        """Return the seed-mixture publisher of ADR-0298."""
+        return MixturePublisher(pipe)
+
+    def seed_average(self, grid):
+        """Return the Gaussian seed average by the recipe's method."""
+        return SeedAverage(self.average, len(self.seeds), grid)
+
+    def settings_problems(self, settings, metadata):
+        """Nothing beyond the shared checks of :meth:`Pipeline._prove_fit`."""
+        return []
 
     def apply(self, document):
         """Write the recipe into a fit document, as the HPO ``bo.py docs`` step does."""
@@ -285,6 +367,209 @@ class Recipe:
             params = document["candidates"][0]["adapters"][regime][0]["params"]
             params["width"] = v["width"]
             params["arch_params"]["hidden_size"] = v["hidden"]
+
+
+class CandidateRecipe(RecipeKind):
+    """A volatility-zoo candidate, complete (ADR-0335 Decision 1, R6): every field that makes it what it is.
+
+    Besides the legacy training values it retains the inputs (``inputs``: the arm's features, sequence and
+    context indices, observed and complete columns), the loss terms and ``local_multiplier`` (which scales every
+    term ``context_sources`` routes, the local terms dskit requires it to name), ``context_sources``, the
+    ``decision_context`` declaration and ``listed_context_sha256`` (the definition hash the fit records for a
+    term reading it), the encoder (``arch`` and its other knobs; ``hidden`` is its ``hidden_size``, ``width``
+    its output), ``fixed_location``, ``family`` (dskit's ``mixture_family`` block), ``components``,
+    ``ticker_heads``, the ``publication`` block (centre, probability, the grid's value hash) and the optional
+    fixed ``market_pool``. The last two and ``average`` change no weight, so they stay out of the fit folder's
+    identity. Dropout 0 is legal; types are as strict as the legacy kind's.
+    """
+
+    KIND = "zoo_candidate"
+    KEYS = frozenset({"kind", "learning_rate", "dropout", "weight_decay", "hidden", "width", "epochs", "seeds",
+                      "average", "inputs", "losses", "local_multiplier", "context_sources", "decision_context",
+                      "listed_context_sha256", "encoder", "fixed_location", "family", "components", "ticker_heads",
+                      "publication", "market_pool"})
+    AVERAGES = ("linear_pool",)
+    UNTRAINED = ("average", "publication", "market_pool")
+    INPUT_KEYS = frozenset({"features", "sequence_indices", "context_indices", "observed_columns", "complete_columns"})
+    ENCODER_KEYS = frozenset({"arch", "arch_params"})
+    PUBLICATION_KEYS = frozenset({"centre", "probability", "grid_sha256"})
+    POOL_KEYS = frozenset({"market_weight"})
+    SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+    @staticmethod
+    def _positive(value):
+        import math
+        return type(value) is float and math.isfinite(value) and value > 0
+
+    @staticmethod
+    def _names(value):
+        return (isinstance(value, list) and len(set(map(str, value))) == len(value)
+                and all(isinstance(v, str) and v for v in value))
+
+    def _check(self, values):
+        v, problems = values, []
+        if v["kind"] != self.KIND or v["average"] not in self.AVERAGES:
+            problems.append(f"kind {self.KIND} with an average in {self.AVERAGES}")
+        if (not self._seeds_ok(v["seeds"])
+                or any(type(v[k]) is not int or v[k] < 1 for k in ("hidden", "width", "epochs", "components"))
+                or not all(self._positive(v[k]) for k in ("learning_rate", "weight_decay", "local_multiplier"))
+                or type(v["dropout"]) is not float or not 0 <= v["dropout"] < 1
+                or any(type(v[k]) is not bool for k in ("fixed_location", "ticker_heads"))):
+            problems.append("invalid recipe value type")
+        problems += self._input_problems(v["inputs"]) + self._loss_problems(v) + self._block_problems(v)
+        if problems:
+            raise ValueError("invalid candidate recipe: "+"; ".join(problems))
+        self._check_encoder(v)
+        from dskit.pipeline.libs.predictive_cdf import mixture_family
+        mixture_family(v["family"])                     # dskit's owner refuses an unknown or invalid family
+
+    def _input_problems(self, inputs):
+        if not isinstance(inputs, dict) or set(inputs) != self.INPUT_KEYS:
+            return [f"inputs must be exactly {sorted(self.INPUT_KEYS)}"]
+        indices = inputs["sequence_indices"]
+        if (not self._names(inputs["features"]) or not inputs["features"]
+                or not all(self._names(inputs[k]) for k in ("observed_columns", "complete_columns"))
+                or not isinstance(indices, list) or not all(isinstance(r, list) and all(type(i) is int for i in r)
+                                                            for r in indices)
+                or not isinstance(inputs["context_indices"], list)
+                or any(type(i) is not int for i in inputs["context_indices"])):
+            return ["invalid inputs"]
+        return []
+
+    def _loss_problems(self, v):
+        from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+
+        losses, sources = v["losses"], v["context_sources"]
+        if (not isinstance(losses, list) or not losses
+                or any(not isinstance(t, dict) or set(t) != {"kind", "weight"} or not isinstance(t["kind"], str)
+                       or not self._positive(t["weight"]) for t in losses)
+                or len({t["kind"] for t in losses}) != len(losses)):
+            return ["losses must be unique {kind, weight} terms with float weights above zero"]
+        kinds = {t["kind"] for t in losses}
+        if (not isinstance(sources, dict) or not sources or set(sources)-kinds
+                or not all(isinstance(s, str) for s in sources.values())):
+            return ["context_sources must route local terms of losses: the multiplier scales the terms it names"]
+        declared, listed = v["decision_context"], kinds & set(CDFExperiment.LISTED_TERMS)
+        if declared is not None and not (isinstance(declared, str) and declared):
+            return ["decision_context must be a column name or null"]
+        if bool(listed) != (declared is not None) or ("declared" in sources.values()) != (declared is not None):
+            return [f"listed terms {sorted(CDFExperiment.LISTED_TERMS)} and a term routed to 'declared' need a "
+                    "decision_context, and a decision_context needs both (ADR-0335 R2)"]
+        digest = v["listed_context_sha256"]
+        if (digest is None) != (declared is None) or (digest is not None and not (
+                isinstance(digest, str) and self.SHA256.match(digest))):
+            return ["listed_context_sha256 is the declared context's sha256, exactly when one is declared"]
+        return []
+
+    def _block_problems(self, v):
+        import math
+
+        problems = []
+        pub, pool = v["publication"], v["market_pool"]
+        if (not isinstance(pub, dict) or set(pub) != self.PUBLICATION_KEYS
+                or type(pub["centre"]) not in (int, float) or not math.isfinite(pub["centre"])
+                or type(pub["probability"]) is not float or not 0 < pub["probability"] < 1
+                or not isinstance(pub["grid_sha256"], str) or not self.SHA256.match(pub["grid_sha256"])):
+            problems.append(f"publication must be exactly {sorted(self.PUBLICATION_KEYS)}: a finite centre, a "
+                            "probability strictly inside (0, 1) and the grid block's sha256")
+        if pool is not None and (not isinstance(pool, dict) or set(pool) != self.POOL_KEYS
+                                 or type(pool["market_weight"]) is not float or not 0 < pool["market_weight"] < 1):
+            problems.append("market_pool is null or {market_weight}, strictly inside (0, 1)")
+        encoder = v["encoder"]
+        if (not isinstance(encoder, dict) or set(encoder) != self.ENCODER_KEYS or not isinstance(encoder["arch"], str)
+                or not isinstance(encoder["arch_params"], dict)):
+            problems.append(f"encoder must be exactly {sorted(self.ENCODER_KEYS)}")
+        elif "hidden_size" in encoder["arch_params"]:
+            problems.append("encoder.arch_params must not set hidden_size: the recipe's hidden is its one owner")
+        if not isinstance(v["family"], dict):
+            problems.append("family must be a mixture_family block")
+        return problems
+
+    def _check_encoder(self, v):
+        from dskit.pipeline.libs.torch_ts import ArchSequenceEncoder
+
+        params = self._adapter(v)
+        ArchSequenceEncoder(params["arch"], params["width"], params["arch_params"])      # dskit refuses a bad block
+
+    @staticmethod
+    def _adapter(v):
+        """Return the encoder adapter's parameters the fit document holds."""
+        return {"arch": v["encoder"]["arch"], "arch_params": {**v["encoder"]["arch_params"], "hidden_size": v["hidden"]},
+                "width": v["width"]}
+
+    def _training(self):
+        """Return the training settings the fit document holds: each routed (local) term scaled by the multiplier."""
+        v = self.values
+        losses = [{"kind": t["kind"], "weight": t["weight"]*v["local_multiplier"] if t["kind"] in v["context_sources"]
+                   else t["weight"]} for t in v["losses"]]
+        return {"learning_rate": v["learning_rate"], "dropout": v["dropout"], "weight_decay": v["weight_decay"],
+                "epochs": v["epochs"], "seeds": list(v["seeds"]), "losses": losses,
+                "context_sources": copy.deepcopy(v["context_sources"]), "family": copy.deepcopy(v["family"]),
+                "components": v["components"], "fixed_location": v["fixed_location"]}
+
+    def apply(self, document):
+        """Write the candidate into a fit document; refuse a template that does not bind it (ADR-0335 R1, R2, R4)."""
+        from dskit.pipeline.libs.torch_ts import ArchSequenceEncoder
+
+        v = self.values
+        if document["training"].get("patience") is not None:
+            raise ValueError("the template must have no patience")
+        if "reference_population" not in document:
+            raise ValueError("a candidate's template needs reference_population: one reference population per "
+                             "refit (ADR-0335 R4)")
+        heads = document["capacity"]["pooled"].get("ticker_heads")
+        if heads is not v["ticker_heads"]:
+            raise ValueError(f"the template's capacity.pooled.ticker_heads ({heads!r}) must state the recipe's "
+                             f"({v['ticker_heads']!r}) (ADR-0335 R1)")
+        declared = document["study"].get("decision_context")
+        if declared != v["decision_context"]:
+            raise ValueError(f"the template's study.decision_context ({declared!r}) must be the recipe's "
+                             f"({v['decision_context']!r}): listed terms read it, and only they (ADR-0335 R2)")
+        if len(document["arms"]) != 1:
+            raise ValueError("the template must hold one arm")
+        document["training"].update(self._training())
+        next(iter(document["arms"].values())).update(copy.deepcopy(v["inputs"]))
+        adapter = {"class": f"{ArchSequenceEncoder.__module__}:{ArchSequenceEncoder.__qualname__}",
+                   "params": self._adapter(v)}
+        for regime in ("pooled", "unpooled"):
+            if len(document["candidates"][0]["adapters"][regime]) != 1:
+                raise ValueError("the template must hold one adapter per regime")
+            document["candidates"][0]["adapters"][regime] = [copy.deepcopy(adapter)]
+
+    def forecast_only(self, quarter):
+        """Every quarter: fit before its start, then forecast, so no quarter outcome is read (ADR-0335 R4, R9)."""
+        return True
+
+    def publisher(self, pipe):
+        """Return the centre-neutral publisher."""
+        return CentreNeutralPublisher(pipe)
+
+    def seed_average(self, grid):
+        """Return the linear pool of the recipe's own family."""
+        return FamilySeedAverage(self.average, len(self.seeds), grid, self.values["family"])
+
+    def settings_problems(self, settings, metadata):
+        """List the candidate fields the finished fit's settings or metadata do not hold."""
+        v = self.values
+        problems = [key for key, value in self._training().items() if settings.get(key) != value]
+        encoder = settings["encoder"]
+        if encoder["adapter"]["params"] != self._adapter(v):
+            problems.append("encoder")
+        if (encoder["sequence_indices"] != v["inputs"]["sequence_indices"]
+                or encoder["context_indices"] != v["inputs"]["context_indices"]
+                or metadata["features"] != v["inputs"]["features"]):
+            problems.append("inputs")
+        if ("head_features" in settings) is not v["ticker_heads"]:
+            problems.append("ticker_heads")
+        recorded = metadata.get("context_sources", {})
+        if any(recorded.get(term, {}).get("definition_sha256") != v["listed_context_sha256"]
+               for term, source in v["context_sources"].items() if source == "declared"):
+            problems.append("listed_context_sha256")
+        return problems
+
+
+#: The recipe kinds by their ``kind`` field.
+RECIPE_KINDS = {kind.KIND: kind for kind in (Recipe, CandidateRecipe)}
 
 
 class ForecastGrid:
@@ -310,6 +595,25 @@ class ForecastGrid:
     def score_identity(self):
         """Return the settings that change a score."""
         return {**self.forecast_identity, "score_weights": self.weights}
+
+    @property
+    def closed_knots(self):
+        """Return the grid with its two tail ends, where a published curve is 0 and 1."""
+        return [self.z[0]-self.tail, *self.z, self.z[-1]+self.tail]
+
+    def closed(self, cdf):
+        """Return ``(rows, points)`` grid probabilities with the tail ends' 0 and 1 columns added."""
+        import numpy as np
+
+        return np.column_stack([np.zeros(len(cdf)), cdf, np.ones(len(cdf))])
+
+    def curve(self, cdf):
+        """Return grid probabilities as dskit's closed piecewise-linear curve, the one the score integrates."""
+        import numpy as np
+        from dskit.pipeline.libs.predictive_cdf import GridCurve
+
+        knots = np.asarray(self.closed_knots, dtype=float)
+        return GridCurve(np.broadcast_to(knots, (len(cdf), len(knots))), self.closed(cdf))
 
     def finer(self, z_grid):
         """Return the output-only second grid over the same span, holding every point of this one; never scored."""
@@ -347,14 +651,18 @@ class SeedAverage:
         self.require_mixture()
         return w, m, s
 
-    def _members(self, w, m, s):
-        """Yield one seed's own mixture curve at a time."""
+    def _mixture(self, w, m, s):
+        """Return the curve of saved mixture arrays: Gaussian components, as ``fixed_loc`` fits them."""
         from dskit.pipeline.libs.predictive_cdf import MixtureCurve
 
+        return MixtureCurve(w, m, s)
+
+    def _members(self, w, m, s):
+        """Yield one seed's own mixture curve at a time."""
         width = w.shape[1]//self.seeds
         for j in range(self.seeds):
             part = slice(j*width, (j+1)*width)
-            yield MixtureCurve(w[:, part]*self.seeds, m[:, part], s[:, part])
+            yield self._mixture(w[:, part]*self.seeds, m[:, part], s[:, part])
 
     def _quantile(self, w, m, s):
         import numpy as np
@@ -366,10 +674,10 @@ class SeedAverage:
 
     def curve(self, w, m, s):
         """Return the averaged forecast as a curve, for a scorer."""
-        from dskit.pipeline.libs.predictive_cdf import GridCurve, MixtureCurve
+        from dskit.pipeline.libs.predictive_cdf import GridCurve
 
         if self.method == "linear_pool":
-            return MixtureCurve(w, m, s)
+            return self._mixture(w, m, s)
         knots, levels, _ = self._quantile(w, m, s)
         return GridCurve(knots, levels)
 
@@ -385,6 +693,355 @@ class SeedAverage:
             else:
                 parts.append(np.clip(self._quantile(w[rows], m[rows], s[rows])[2], 0., 1.))
         return np.concatenate(parts, axis=0)
+
+
+class FamilySeedAverage(SeedAverage):
+    """The seed average of a saved joint mixture of any component family (ADR-0335 Decision 1).
+
+    A score shard and a forecast file store each component's weight, location and scale, never its family;
+    the recipe's family (the fit document's ``training.family``) restores it through dskit's
+    ``mixture_family``, so a Student fit pools as Student. Free location, five components and per-name heads
+    need nothing more: their per-row arrays are stored whole, seed after seed.
+    """
+
+    def __init__(self, method, seeds, grid, family):
+        from dskit.pipeline.libs.predictive_cdf import mixture_family
+
+        super().__init__(method, seeds, grid)
+        self.family = mixture_family(family)
+
+    def _mixture(self, w, m, s):
+        return self.family.curve(w, m, s)
+
+
+class CentreNeutralCurves:
+    """The publication of ADR-0335 on the published grid: the centre-neutral map, then a fixed market pool.
+
+    Arrays in, arrays out, and nothing is learned. The map is dskit's ``GridCDFMethod.centre_neutral`` on the
+    closed curve (the grid and its two tail ends, whose 0 and 1 it keeps). The pool (R8b) is dskit's
+    ``ConvexCurve`` with the neutral candidate on the left and the neutral market on the right, the stated
+    weight the market's.
+    """
+
+    def __init__(self, grid, publication, pool):
+        if publication["centre"] not in grid.z:
+            raise ValueError(f"the centre {publication['centre']!r} must be a knot of the published grid {grid.z}")
+        self.grid, self.centre, self.probability = grid, publication["centre"], publication["probability"]
+        self.at = grid.z.index(self.centre)
+        self.weight = None if pool is None else pool["market_weight"]
+
+    def neutral(self, cdf):
+        """Return each row's curve with probability ``probability`` at the centre; undefined rows refuse."""
+        from dskit.pipeline.libs.cdf_grid_methods import GridCDFMethod
+
+        return GridCDFMethod.centre_neutral(self.grid.closed_knots, self.grid.closed(cdf), self.centre,
+                                            self.probability)[:, 1:-1]
+
+    def pool(self, candidate, market):
+        """Return the fixed pool of two neutral curves on the same rows, or the candidate when there is none."""
+        from dskit.pipeline.libs.predictive_cdf import ConvexCurve
+
+        if self.weight is None:
+            return candidate
+        return ConvexCurve(self.grid.curve(candidate), self.grid.curve(market), self.weight).cdf(self.grid.z)
+
+    def publish(self, candidate, market):
+        """Return ``(published, market_neutral)`` from the raw pooled candidate and the raw market, row-matched."""
+        reference = self.neutral(market)
+        return self.pool(self.neutral(candidate), reference), reference
+
+    def derived(self, published, grid):
+        """Return another grid's values of the closed published curve: interpolated, never evaluated again."""
+        return self.grid.curve(published).cdf(grid.z)
+
+
+class Publisher(ABC):
+    """How a recipe kind turns a quarter's restored forecasts into its published files and checks them."""
+
+    SCHEMA = None
+
+    def __init__(self, pipe):
+        self.pipe = pipe
+
+    @abstractmethod
+    def files(self, quarter, frame, mixture, document):
+        """Return the published payloads ``{name: bytes}``; refuse rather than publish a wrong file."""
+
+    @abstractmethod
+    def report(self, quarter, path, frame):
+        """Return the ``check`` verb's checks beyond ``Pipeline.structure``: ``{name: bool}``."""
+
+    @abstractmethod
+    def refuse_scoring(self, quarter):
+        """Refuse the legacy score path where it would not score what this kind publishes."""
+
+    @abstractmethod
+    def refuse_handoff(self):
+        """Refuse the MIO binding where this kind's files are not an MIO input."""
+
+    def _forecast_frame(self, quarter, frame, cdf, grid):
+        import pandas as pd
+
+        forecasts = frame[KEYS].copy()
+        forecasts["fold"], forecasts["band"], forecasts["fitted"] = quarter.fold, "val", True
+        return pd.concat([forecasts, pd.DataFrame(cdf, columns=grid.columns)], axis=1)
+
+    def _contexts(self, quarter, frame):
+        contexts = self.pipe._bounded(quarter, [*KEYS, *CONTEXT_COLUMNS])
+        contexts = contexts.merge(frame[KEYS], on=KEYS, validate="one_to_one").sort_values(KEYS).reset_index(drop=True)
+        contexts.insert(3, "fold", quarter.fold)
+        contexts.insert(4, "band", "val")
+        return contexts
+
+    @staticmethod
+    def _payloads(tables):
+        import io
+
+        files = {}
+        for name, table in tables:
+            buffer = io.BytesIO()
+            table.to_parquet(buffer, index=False, compression="zstd")
+            files[name] = buffer.getvalue()
+        return files
+
+    def _receipt(self, quarter, document, files, forecasts):
+        """Return the fields every receipt holds, ADR-0298's v1 receipt."""
+        import hashlib
+
+        pipe = self.pipe
+        named = set(forecasts["symbol"])
+        limit = METRIC_SEAL if not quarter.sealed else FOREVER_SEAL
+        return {"schema": self.SCHEMA, "quarter": quarter.name, "bridge_fold": quarter.fold,
+                "forecast_window": {"start": quarter.start, "end_before": quarter.end_before},
+                "label_cutoff": quarter.start, "recipe": pipe.recipe.values, "recipe_sha256": pipe.recipe.identity,
+                "fit_document_sha256": pipe._planned(quarter, "fit"), "panel_sha256": document["panel_sha256"],
+                "fold_table_sha256": document["study"]["fold_table"]["sha256"],
+                "fit_manifest_sha256": AtomicFitStore.file_hash(pipe.fit_root(quarter)/"fit"/"complete.json"),
+                "forecasts_sha256": hashlib.sha256(files["forecasts.parquet"]).hexdigest(),
+                "contexts_sha256": hashlib.sha256(files["contexts.parquet"]).hexdigest(),
+                "device": pipe.config["device"], "hardware": pipe._hardware(),
+                "code_commit": CodeTree(pipe.config["repo"]).require_clean(pipe.config),
+                "synthetic": bool(pipe.config.get("synthetic")),
+                "ticker_lock_sha256": AtomicFitStore.file_hash(pipe.config.get("ticker_lock", DEFAULT_LOCK)),
+                "rows": len(forecasts), "expected_names": sorted(named),
+                "missing_names": [t for t in document["tickers"] if t not in named],
+                "owner_name_exceptions": pipe.exceptions,
+                "coverage_note": f"rows expiring or settling at or after {limit} are absent, so the last weeks "
+                                 "before it hold short-dated rows only",
+                "seed_average_status": "open: the seeds and the average await the owner's A0008 decision",
+                "evaluation_computed": False, "z_grid": pipe.grid.z, "grid_labels": pipe.grid.labels}
+
+    @staticmethod
+    def _close(receipt, quarter, files):
+        if quarter.tuned:
+            receipt["tuning_disclosure"] = TUNING_DISCLOSURE
+        files["receipt.json"] = json.dumps(receipt, sort_keys=True, indent=1, allow_nan=False).encode()
+        return files
+
+
+class MixturePublisher(Publisher):
+    """ADR-0298's publication: the seed average of the recipe's Gaussian mixtures, as computed, and a fine grid."""
+
+    SCHEMA = "quarterly-forecast/v1"
+
+    def _fine_forecasts(self, forecasts, mixture):
+        """Return the second grid's rows as computed; ``structure`` holds them to the first grid's tolerance."""
+        import pandas as pd
+
+        pipe = self.pipe
+        cdf = SeedAverage(pipe.recipe.average, len(pipe.recipe.seeds), pipe.fine).cdf(*mixture)
+        return pd.concat([forecasts[[*IDENTITY, "fitted"]], pd.DataFrame(cdf, columns=pipe.fine.columns)], axis=1)
+
+    def files(self, quarter, frame, mixture, document):
+        """Return the published payloads: forecasts, contexts, the optional fine grid and the receipt."""
+        import hashlib
+
+        pipe = self.pipe
+        forecasts = self._forecast_frame(quarter, frame, pipe._averager().cdf(*mixture), pipe.grid)
+        contexts = self._contexts(quarter, frame)
+        CDFExperiment.check_pairing(forecasts, contexts, IDENTITY)
+        pipe._refuse_failed(quarter, pipe.structure(quarter, forecasts))
+        tables = [("forecasts.parquet", forecasts), ("contexts.parquet", contexts)]
+        if pipe.fine and not quarter.sealed:
+            fine = self._fine_forecasts(forecasts, mixture)
+            pipe._refuse_failed(quarter, pipe.structure(quarter, fine, pipe.fine))
+            tables.append((pipe.FINE_FILE, fine))
+        files = self._payloads(tables)
+        receipt = self._receipt(quarter, document, files, forecasts)
+        if pipe.FINE_FILE in files:
+            receipt["fine_grid"] = {"file": pipe.FINE_FILE, "sha256": hashlib.sha256(files[pipe.FINE_FILE]).hexdigest(),
+                                    "z_grid": pipe.fine.z, "grid_labels": pipe.fine.labels,
+                                    "seed_average": pipe.recipe.average, "scored": False}
+        return self._close(receipt, quarter, files)
+
+    def report(self, quarter, path, frame):
+        """Nothing beyond the structure."""
+        return {}
+
+    def refuse_scoring(self, quarter):
+        """Allow it: the legacy score path scores this publication."""
+
+    def refuse_handoff(self):
+        """Allow it: these files are ADR-0298's MIO input."""
+
+
+class CentreNeutralPublisher(Publisher):
+    """ADR-0335's publication of a candidate: seed pool, published grid, centre-neutral map, fixed market pool.
+
+    One owner of the order. The raw seed linear pool is rebuilt in the recipe's own family from the forecast
+    components ``CDFExperiment.forecast`` stored (refused unless it is that forecast's own model curve), closed by
+    the published tail, mapped and, with a ``market_pool``, pooled with the neutral market. The published file
+    holds that curve alone; the neutral market is a reference file beside it; the raw curves stay in the
+    components file, named in the receipt and never published. A finer grid is derived from the published curve.
+    """
+
+    SCHEMA = "quarterly-forecast/v2"
+    REFERENCE_FILE = "reference-market-neutral.parquet"
+    #: The dskit forecast components' column prefixes: the raw model curve and the raw market curve.
+    RAW, MARKET, ELIGIBLE = "model_cdf_", "market_cdf_", "market_eligible"
+    REFERENCE = "market_neutral_cdf_"
+    #: The largest difference between the restored seed pool and the forecast's own model curve, in probability.
+    RESTORE_TOLERANCE = 1e-12
+
+    def __init__(self, pipe):
+        super().__init__(pipe)
+        publication = pipe.recipe.values["publication"]
+        if value_hash(pipe.config["grid"]) != publication["grid_sha256"]:
+            raise ValueError("the run's grid block is not the grid the recipe pins by value hash (ADR-0335 R9)")
+        self.curves = CentreNeutralCurves(pipe.grid, publication, pipe.recipe.values["market_pool"])
+
+    def _columns(self, prefix):
+        return [prefix+label for label in self.pipe.grid.labels]
+
+    def _components(self, quarter):
+        import pandas as pd
+
+        output = Path(self.pipe._forecast_spec(quarter)["output"])
+        frame = pd.read_parquet(output/"forecasts.parquet").sort_values(KEYS).reset_index(drop=True)
+        return frame, json.loads((output/"receipt.json").read_text()), output/"forecasts.parquet"
+
+    def restored(self, quarter, components, mixture):
+        """Return the seed linear pool on the grid, refused unless it is the forecast's own model curve."""
+        import numpy as np
+
+        raw = self.pipe._averager().cdf(*mixture)
+        stored = components[self._columns(self.RAW)].to_numpy(float)
+        if raw.shape != stored.shape or not np.allclose(raw, stored, rtol=0, atol=self.RESTORE_TOLERANCE):
+            raise IntegrityError(f"{quarter.name}: the restored seed pool is not the checkpoint's own forecast: "
+                                 "the curve must be rebuilt in the fit's actual family")
+        return raw
+
+    def _pool_record(self):
+        from dskit.pipeline.libs.predictive_cdf import ConvexCurve
+
+        if self.curves.weight is None:
+            return None
+        return {"market_weight": self.curves.weight, "left": "candidate", "right": "market_neutral",
+                "owner": f"{ConvexCurve.__module__}:{ConvexCurve.__qualname__}", "learned": False}
+
+    def _publication(self):
+        from dskit.pipeline.libs.cdf_grid_methods import GridCDFMethod
+
+        order = ["seed_linear_pool", "published_grid", "centre_neutral"]
+        return {"order": order+(["fixed_market_pool"] if self.curves.weight is not None else []),
+                "centre": self.curves.centre, "probability": self.curves.probability,
+                "map_owner": f"{GridCDFMethod.__module__}:{GridCDFMethod.centre_neutral.__qualname__}",
+                "grid_sha256": value_hash(self.pipe.config["grid"]), "z_grid": self.pipe.grid.z,
+                "tail": self.pipe.grid.tail, "market_pool": self._pool_record()}
+
+    def _curves(self, quarter, frame, mixture):
+        """Return ``(published, eligible, market_neutral, components, receipt, path)`` for the quarter's rows."""
+        components, receipt, path = self._components(quarter)
+        if not components[KEYS].equals(frame[KEYS].reset_index(drop=True)):
+            raise IntegrityError(f"{quarter.name}: the forecast components and the restored mixtures hold other rows")
+        raw = self.restored(quarter, components, mixture)
+        eligible = components[self.ELIGIBLE].to_numpy(bool)
+        if self.curves.weight is not None and not eligible.all():
+            raise IntegrityError(f"{quarter.name}: {int((~eligible).sum())} rows have no market curve, so the "
+                                 "fixed market pool cannot publish them")
+        try:
+            candidate = self.curves.neutral(raw)
+            reference = self.curves.neutral(components.loc[eligible, self._columns(self.MARKET)].to_numpy(float))
+        except ValueError as error:
+            raise IntegrityError(f"{quarter.name}: the centre-neutral map refuses: {error}") from None
+        published = self.curves.pool(candidate, reference)
+        if not (published[:, self.curves.at] == self.curves.probability).all():
+            raise IntegrityError(f"{quarter.name}: the published curve is not exactly its probability at the centre")
+        return published, eligible, reference, components, receipt, path
+
+    def files(self, quarter, frame, mixture, document):
+        """Return the published payloads: forecasts, the neutral market reference, contexts, fine grid, receipt."""
+        import hashlib
+        import pandas as pd
+
+        pipe = self.pipe
+        published, eligible, reference, components, creceipt, path = self._curves(quarter, frame, mixture)
+        forecasts = self._forecast_frame(quarter, frame, published, pipe.grid)
+        market = forecasts.loc[eligible, IDENTITY].reset_index(drop=True)
+        market = pd.concat([market, pd.DataFrame(reference, columns=self._columns(self.REFERENCE))], axis=1)
+        contexts = self._contexts(quarter, frame)
+        CDFExperiment.check_pairing(forecasts, contexts, IDENTITY)
+        pipe._refuse_failed(quarter, pipe.structure(quarter, forecasts))
+        tables = [("forecasts.parquet", forecasts), ("contexts.parquet", contexts), (self.REFERENCE_FILE, market)]
+        if pipe.fine and not quarter.sealed:
+            fine = pd.concat([forecasts[[*IDENTITY, "fitted"]],
+                              pd.DataFrame(self.curves.derived(published, pipe.fine), columns=pipe.fine.columns)], axis=1)
+            pipe._refuse_failed(quarter, pipe.structure(quarter, fine, pipe.fine))
+            tables.append((pipe.FINE_FILE, fine))
+        files = self._payloads(tables)
+        receipt = self._receipt(quarter, document, files, forecasts)
+        try:
+            population = {**creceipt["calibration"]["reference"]}
+        except (KeyError, TypeError):
+            raise IntegrityError(f"{quarter.name}: the forecast components name no reference population") from None
+        receipt.update(
+            publication=self._publication(), family=pipe.recipe.values["family"], seed_average=pipe.recipe.average,
+            reference_population=population, consumer=CONSUMER_DISCLOSURE, selection_disclosure=SELECTION_DISCLOSURE,
+            market_neutral_reference={"file": self.REFERENCE_FILE, "rows": len(market),
+                                      "sha256": hashlib.sha256(files[self.REFERENCE_FILE]).hexdigest(),
+                                      "definition": "the raw market curve on the published grid, then the same map"},
+            raw_evidence={"components_sha256": AtomicFitStore.file_hash(path),
+                          "components_identity": value_hash(creceipt["identity"]),
+                          "raw_pool": self.RAW+"*: the seed linear pool before the map, never published",
+                          "seeds": "weights*, means*, scales*: every seed's mixture, seed after seed"})
+        if pipe.FINE_FILE in files:
+            receipt["fine_grid"] = {"file": pipe.FINE_FILE, "sha256": hashlib.sha256(files[pipe.FINE_FILE]).hexdigest(),
+                                    "z_grid": pipe.fine.z, "grid_labels": pipe.fine.labels, "derived": True,
+                                    "rule": "linear interpolation of the published curve closed by its tail; not an "
+                                            "independently evaluated curve", "scored": False}
+        return self._close(receipt, quarter, files)
+
+    def report(self, quarter, path, frame):
+        """Return the centre, reference, pool-record and derived-grid checks of a published quarter."""
+        import numpy as np
+        import pandas as pd
+
+        pipe, at, q = self.pipe, self.curves.at, self.curves.probability
+        receipt = json.loads((path/"receipt.json").read_text())
+        reference = pd.read_parquet(path/self.REFERENCE_FILE)
+        cdf = frame[pipe.grid.columns].to_numpy(float)
+        ref = reference[self._columns(self.REFERENCE)].to_numpy(float)
+        keys = set(map(tuple, frame[KEYS].to_numpy().tolist()))
+        out = {"receipt_schema": receipt.get("schema") == self.SCHEMA,
+               "centred": bool((cdf[:, at] == q).all()),
+               "reference_centred": bool((ref[:, at] == q).all()),
+               "reference_monotone": bool(np.isfinite(ref).all() and (np.diff(ref, axis=1) >= -MONOTONE_TOLERANCE).all()),
+               "reference_rows_in_forecast": set(map(tuple, reference[KEYS].to_numpy().tolist())) <= keys,
+               "pool_weight_recorded": receipt.get("publication", {}).get("market_pool") == self._pool_record()}
+        if pipe.fine and not quarter.sealed:
+            fine = pd.read_parquet(path/pipe.FINE_FILE)
+            out["fine_derived"] = bool(fine[KEYS].equals(frame[KEYS]) and np.array_equal(
+                fine[pipe.fine.columns].to_numpy(float), self.curves.derived(cdf, pipe.fine)))
+        return out
+
+    def refuse_scoring(self, quarter):
+        """Refuse: the legacy path scores raw mixtures; a candidate is scored by the zoo's GridCDFMetrics."""
+        raise IntegrityError(f"{quarter.name}: a zoo candidate is scored by GridCDFMetrics on its published curve "
+                             "(ADR-0335 Decision 2), never by the legacy mixture score path")
+
+    def refuse_handoff(self):
+        """Refuse: zoo and promotion artifacts are not intended for the MIO consumer (ADR-0335 R6)."""
+        raise IntegrityError(CONSUMER_DISCLOSURE)
 
 
 class Pipeline:
@@ -408,9 +1065,10 @@ class Pipeline:
             if config.get("c_floor_gb") is None or not config.get("c_vhdx"):
                 raise ValueError("a real run names c_floor_gb and c_vhdx, the WSL disk file while it is on C:")
         self.config = config
-        self.recipe = Recipe(json.loads(Path(config["recipe"]).read_text()))
+        self.recipe = RecipeKind.parse(json.loads(Path(config["recipe"]).read_text()))
         self.grid = ForecastGrid(config["grid"])
         self.fine = self.grid.finer(config["fine_z_grid"]) if "fine_z_grid" in config else None
+        self.publisher = self.recipe.publisher(self)
         self.plan_root = Path(config["plan_root"])
         self.quarters = [Quarter.parse(q) for q in config.get("quarters", [q.name for q in Quarter.all()])]
         self.exceptions = name_exceptions(config, self._lock().symbols)
@@ -540,9 +1198,9 @@ class Pipeline:
         document["source_hashes"] = self._relocated_pins(document["source_hashes"])
         table = document["study"]["fold_table"]
         table.update(path=str(folds), sha256=AtomicFitStore.file_hash(folds), roles=["scored"])
-        if quarter.sealed:
+        if self.recipe.forecast_only(quarter):
             # Fit only: this quarter's rows are never read, its fit stage scores nothing, no monitor loss.
-            table["holdout_start"] = FOREVER_SEAL
+            table["holdout_start"] = FOREVER_SEAL if quarter.sealed else METRIC_SEAL
             document["date_upper_exclusive"] = document["end_upper_exclusive"] = quarter.start
             document["training_telemetry"] = False
         else:
@@ -553,11 +1211,14 @@ class Pipeline:
 
     def _make_forecast(self, quarter, document):
         arm, candidate = next(iter(document["arms"])), document["candidates"][0]["name"]
-        return {"fold": quarter.fold, "arm": arm, "candidate": candidate, "start": quarter.start,
+        spec = {"fold": quarter.fold, "arm": arm, "candidate": candidate, "start": quarter.start,
                 "end_before": quarter.end_before, "z_grid": self.grid.z, "grid_labels": self.grid.labels,
                 "output": str(self._root(quarter)/"components"/self.recipe.training_identity[:12]/quarter.name),
                 "batch_rows": self.grid.batch_rows, "proxy": self.config["proxy"],
                 "calibration": self.config["calibration"]}
+        if "reference_population" in document:
+            spec["grid_tail"] = self.grid.tail      # its recalibration reads the published grid's closure (R4)
+        return spec
 
     def _make_score(self, quarter, template, document_path, panel):
         document = copy.deepcopy(template)
@@ -641,12 +1302,13 @@ class Pipeline:
                          & (frame.settlement_date < fit["end_upper_exclusive"])]
             ram = self._ram(len(read))
             basis = c["ram_model"]["basis"]+f"; {len(read)} rows loaded"
-            if quarter.sealed:
+            if self.recipe.forecast_only(quarter):
+                side = "sealed" if quarter.sealed else "open"
                 spec_path = self._doc_path(quarter, "forecast")
                 atomic_write(str(spec_path), json.dumps(self._make_forecast(quarter, fit), indent=1).encode())
                 entry["forecast"] = AtomicFitStore.file_hash(spec_path)
-                jobs["sealed"].append(self._job("forecast-"+quarter.name, "quarter", quarter, ram, basis, forecast_gb, 1))
-                writes.append((c["sealed_root"], forecast_gb))
+                jobs[side].append(self._job("forecast-"+quarter.name, "quarter", quarter, ram, basis, forecast_gb, 1))
+                writes.append((c[side+"_root"], forecast_gb))
             elif self.rerun:
                 jobs["open"].append(self._job("forecast-"+quarter.name, "quarter", quarter, ram, basis, forecast_gb, 1))
                 writes.append((c["open_root"], forecast_gb))
@@ -702,12 +1364,14 @@ class Pipeline:
         settings = summary["settings"]
         v = self.recipe.values
         adapter = settings["encoder"]["adapter"]["params"]
+        metadata = json.loads((root/"fit"/"metadata.json").read_text())
         if (any(settings[k] != v[k] for k in ("learning_rate", "dropout", "weight_decay", "epochs", "seeds"))
                 or adapter["arch_params"]["hidden_size"] != v["hidden"] or adapter["width"] != v["width"]
-                or summary["total_epochs"] != [v["epochs"]]*len(v["seeds"])):
+                or summary["total_epochs"] != [v["epochs"]]*len(v["seeds"])
+                or self.recipe.settings_problems(settings, metadata)):
             raise IntegrityError(f"{quarter.name}: the fit's settings differ from the recipe")
-        if quarter.sealed and (root/"scores").exists():
-            raise IntegrityError(f"{quarter.name}: a sealed fit may hold no scores")
+        if self.recipe.forecast_only(quarter) and (root/"scores").exists():
+            raise IntegrityError(f"{quarter.name}: a sealed or fit-only fit may hold no scores")
         return summary
 
     def _bounded(self, quarter, columns, panel=None):
@@ -728,7 +1392,7 @@ class Pipeline:
         """Return ``(frame, [weights, means, scales])`` of the quarter's rows, sorted by identity."""
         import pandas as pd
 
-        if quarter.sealed:
+        if self.recipe.forecast_only(quarter):
             frame = pd.read_parquet(Path(self._forecast_spec(quarter)["output"])/"forecasts.parquet")
         else:
             frame = pd.concat([pd.read_parquet(p) for p in self.score_files(quarter)], ignore_index=True)
@@ -743,7 +1407,7 @@ class Pipeline:
         return json.loads(self._doc_path(quarter, "forecast").read_text())
 
     def _averager(self):
-        return SeedAverage(self.recipe.average, len(self.recipe.seeds), self.grid)
+        return self.recipe.seed_average(self.grid)
 
     def _refuse_failed(self, quarter, report):
         failed = sorted(k for k, v in report.items() if k not in self.REPORT_INFO and v is not True)
@@ -767,67 +1431,9 @@ class Pipeline:
 
     FINE_FILE = "forecasts-fine.parquet"
 
-    def _fine_forecasts(self, quarter, forecasts, mixture):
-        """Return the second grid's rows as computed; ``structure`` holds them to the first grid's tolerance."""
-        import pandas as pd
-
-        cdf = SeedAverage(self.recipe.average, len(self.recipe.seeds), self.fine).cdf(*mixture)
-        return pd.concat([forecasts[[*IDENTITY, "fitted"]], pd.DataFrame(cdf, columns=self.fine.columns)], axis=1)
-
     def _forecast_files(self, quarter, frame, mixture, document):
-        """Return the published payloads: forecasts, contexts and the receipt."""
-        import hashlib
-        import io
-        import pandas as pd
-
-        forecasts = frame[KEYS].copy()
-        forecasts["fold"], forecasts["band"], forecasts["fitted"] = quarter.fold, "val", True
-        forecasts = pd.concat([forecasts, pd.DataFrame(self._averager().cdf(*mixture), columns=self.grid.columns)], axis=1)
-        contexts = self._bounded(quarter, [*KEYS, *CONTEXT_COLUMNS])
-        contexts = contexts.merge(frame[KEYS], on=KEYS, validate="one_to_one").sort_values(KEYS).reset_index(drop=True)
-        contexts.insert(3, "fold", quarter.fold)
-        contexts.insert(4, "band", "val")
-        CDFExperiment.check_pairing(forecasts, contexts, IDENTITY)
-        self._refuse_failed(quarter, self.structure(quarter, forecasts))
-        tables = [("forecasts.parquet", forecasts), ("contexts.parquet", contexts)]
-        if self.fine and not quarter.sealed:
-            fine = self._fine_forecasts(quarter, forecasts, mixture)
-            self._refuse_failed(quarter, self.structure(quarter, fine, self.fine))
-            tables.append((self.FINE_FILE, fine))
-        files = {}
-        for name, table in tables:
-            buffer = io.BytesIO()
-            table.to_parquet(buffer, index=False, compression="zstd")
-            files[name] = buffer.getvalue()
-        named = set(forecasts["symbol"])
-        limit = METRIC_SEAL if not quarter.sealed else FOREVER_SEAL
-        receipt = {"schema": "quarterly-forecast/v1", "quarter": quarter.name, "bridge_fold": quarter.fold,
-                   "forecast_window": {"start": quarter.start, "end_before": quarter.end_before},
-                   "label_cutoff": quarter.start, "recipe": self.recipe.values, "recipe_sha256": self.recipe.identity,
-                   "fit_document_sha256": self._planned(quarter, "fit"), "panel_sha256": document["panel_sha256"],
-                   "fold_table_sha256": document["study"]["fold_table"]["sha256"],
-                   "fit_manifest_sha256": AtomicFitStore.file_hash(self.fit_root(quarter)/"fit"/"complete.json"),
-                   "forecasts_sha256": hashlib.sha256(files["forecasts.parquet"]).hexdigest(),
-                   "contexts_sha256": hashlib.sha256(files["contexts.parquet"]).hexdigest(),
-                   "device": self.config["device"], "hardware": self._hardware(),
-                   "code_commit": CodeTree(self.config["repo"]).require_clean(self.config),
-                   "synthetic": bool(self.config.get("synthetic")),
-                   "ticker_lock_sha256": AtomicFitStore.file_hash(self.config.get("ticker_lock", DEFAULT_LOCK)),
-                   "rows": len(forecasts), "expected_names": sorted(named),
-                   "missing_names": [t for t in document["tickers"] if t not in named],
-                   "owner_name_exceptions": self.exceptions,
-                   "coverage_note": f"rows expiring or settling at or after {limit} are absent, so the last weeks "
-                                    "before it hold short-dated rows only",
-                   "seed_average_status": "open: the seeds and the average await the owner's A0008 decision",
-                   "evaluation_computed": False, "z_grid": self.grid.z, "grid_labels": self.grid.labels}
-        if self.FINE_FILE in files:
-            receipt["fine_grid"] = {"file": self.FINE_FILE, "sha256": hashlib.sha256(files[self.FINE_FILE]).hexdigest(),
-                                    "z_grid": self.fine.z, "grid_labels": self.fine.labels,
-                                    "seed_average": self.recipe.average, "scored": False}
-        if quarter.tuned:
-            receipt["tuning_disclosure"] = TUNING_DISCLOSURE
-        files["receipt.json"] = json.dumps(receipt, sort_keys=True, indent=1, allow_nan=False).encode()
-        return files
+        """Return the published payloads, by the recipe kind's publisher."""
+        return self.publisher.files(quarter, frame, mixture, document)
 
     def _fit_recording_failure(self, quarter, experiment):
         """Run the fit; a failure stays on record under the plan, publishes nothing and is free to retry.
@@ -861,7 +1467,7 @@ class Pipeline:
             self._fit_recording_failure(quarter, experiment)
             self._prove_fit(quarter)
             self._gates()
-            if quarter.sealed:
+            if self.recipe.forecast_only(quarter):
                 experiment.forecast(self._forecast_spec(quarter))
             frame, mixture = self.mixture_rows(quarter)
             store.publish(self._forecast_files(quarter, frame, mixture, document))
@@ -940,6 +1546,7 @@ class Pipeline:
             record = store.verify()
             frame = pd.read_parquet(store.path/"forecasts.parquet")
             report = self.structure(quarter, frame)
+            report.update(self.publisher.report(quarter, store.path, frame))
             if self.fine and not quarter.sealed:
                 fine = self.structure(quarter, pd.read_parquet(store.path/self.FINE_FILE), self.fine)
                 report.update({"fine_"+k: v for k, v in fine.items() if k not in self.REPORT_INFO})
@@ -972,6 +1579,7 @@ class Pipeline:
         import numpy as np
 
         ScoreGate.refuse_quarter(quarter)
+        self.publisher.refuse_scoring(quarter)
         target = self.method_score_path(quarter)
         if target.exists():
             return target
@@ -1005,6 +1613,7 @@ class Pipeline:
     def score_quarter(self, quarter):
         """The ``score`` job: the published forecast's own scores, then the comparators' from the full scorer."""
         ScoreGate.refuse_quarter(quarter)
+        self.publisher.refuse_scoring(quarter)
         self._gates()
         if self.rerun:
             raise IntegrityError("a rerun check compares forecast hashes and scores nothing")
@@ -1063,6 +1672,7 @@ class Pipeline:
     def run_full_scorer(self, quarter):
         """Run ``StrikeRegionScores`` for one through-2023 quarter; skipped once published."""
         ScoreGate.refuse_quarter(quarter)
+        self.publisher.refuse_scoring(quarter)
         self._gates()
         self.full_scorer_document(quarter)
         output = self.full_scorer_path(quarter)
@@ -1130,6 +1740,7 @@ class Pipeline:
         chosen = list(quarters) if quarters is not None else [q for q in self.quarters if not q.sealed]
         for quarter in chosen:
             ScoreGate.refuse_quarter(quarter)
+            self.publisher.refuse_scoring(quarter)
         params = self.full_scorer_document(chosen[0])["pipeline"]["scores"]["params"]
         frame = self._score_frame(chosen)
         frame["year"] = frame["quote_date"].str[:4]
@@ -1190,6 +1801,7 @@ class Pipeline:
         """Onboard the through-2023 forecast folder and write one MIO binding per quarter."""
         from dskit.onboarding.snapshot import read_manifest, snapshot_hash
 
+        self.publisher.refuse_handoff()
         folder = Path(self.config["open_root"])/f"forecasts-{self.recipe.identity[:12]}"
         self.refuse_sealed_path(folder)
         if self.rerun:

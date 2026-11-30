@@ -1,0 +1,166 @@
+{
+  "schema": "volatility-zoo-scores/v1",
+  "name": "stage0-quarterly-fl21-20261129",
+  "notes": "ADR-0335 Stage 0: the tuned fl21 quarterly expanding retrains of 29 November (QRT = /home/russell/data/index_options/runs/quarterly-fl21-tuned/v20261129; forecasts and StrikeRegionScores rows on /mnt/d/full-span-tails-20261128/quarterly-fl21-tuned), rescored with no fit through index_options.volatility_zoo_scores on the published centre-neutral curve. Run from children/index_options: python -m index_options.volatility_zoo_scores plan configs/volatility-correction-zoo/score-stage0-quarterly-fl21.json, then run (through storage_guard.py; see the lead's brief). The five-seed pooled forecast is the `model_cdf_` columns of each quarter's rows.parquet: StrikeRegionScores restores the five-seed joint mixture (TorchCDF.curve, the seeds' components concatenated with equal weight, which SeedAverage calls linear_pool, the recipe's average) and checks it against the stored shards to 1e-6; forecasts.parquet's method_cdf_ columns are the same mixture from those shards, clipped. Hand-authored on 2026-11-29 from the run folders' JSON (summary.json output pins, plan/folds/*.jsonl); never generated. Supersedes, for scoring only, the 2019 zoo's evaluate_zoo.py (sha256 87f6f6e5e86cfa6ff613915d25e1fde168aa8174460ae3976c866b3085b5eb6a, never imported or run).",
+  "diagnostic_only": false,
+  "authority": {
+    "notes": "R8(c): checked before any hash, open or plan step. Roots: the quarterly score rows, the fifth panel, the listed-strike store, this configs directory (the grid and regime pins) and the Stage 0 output tree. Denied: anything sealed, the locked full-span rerun of 5 November (A0008's locked quarterly evidence), score tables and gates, the pattern-search four-way table, quarter names 2024Q1 onward and archive year files 2024 onward.",
+    "allow_roots": [
+      "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores",
+      "/home/russell/data/index_options/derived/panel-quote-quality/v20261128",
+      "/mnt/d/full-span-tails-20261128/ob",
+      "..",
+      "/home/russell/data/index_options/runs/volatility-correction-zoo/stage0"
+    ],
+    "deny_fragments": ["sealed", "/full-span-rerun-20261105", "score-table-", "score-gate-", "ps_fourway", "/analysis/"],
+    "deny_patterns": ["(?<![0-9])20(2[4-9]|[3-9][0-9])Q[1-4]", "options_20(2[4-9]|[3-9][0-9])\\.parquet"]
+  },
+  "grid": {
+    "notes": "R9 and Minor disposition 4: the published grid is the `grid` block of configs/quarterly-forecasts-run.json, pinned by dskit's value_hash; the block is restated here and must hash to the pin, and the source block is re-read at run time. labels are the rows files' column suffixes, one per knot.",
+    "source": {"path": "../quarterly-forecasts-run.json", "block": "grid"},
+    "value_hash": "cb86e426816d424ee7a0976c8590736ad20a2a7b8967e067304aa2d67f961bc8",
+    "block": {"z_grid": [-3, -2.5, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3], "score_weights": [0.25, 1, 1, 1, 1, 1, 0.25, 1, 1, 1, 1, 1, 0.25], "tail": 4.0, "levels": 199, "batch_rows": 4096},
+    "labels": ["zm3", "zm2.5", "zm2", "zm1.5", "zm1", "zm0.5", "zp0", "zp0.5", "zp1", "zp1.5", "zp2", "zp2.5", "zp3"]
+  },
+  "publication": {
+    "notes": "Plan section 2: F°(z) = 0.5 F(z)/F(0) below zero, 0.5 + 0.5 (F(z) - F(0))/(1 - F(0)) at and above it; the centre and the probability are this document's values. raw_suffix names the raw candidate in the before/after diagnostic table.",
+    "centre": 0,
+    "probability": 0.5,
+    "raw_suffix": "__raw"
+  },
+  "roster": {
+    "notes": "R8(c) and Revision 3 'Stage 0 path': the roster comes from the panel every quarterly fit document pins (panel_sha256 3a099c9c...), read with both clocks bounded before 2024-01-01 and the 32 authorized names (ADR-0335 owner decision 4; symbols.json, sorted compact JSON hash) in the read call; identity, settlement, sessions to expiry and eligibility only, never an outcome. min_share_of_base_rows 0.5 (R7, as the 2019 zoo did); below min_roster_share 0.5 the stage stops for the owner.",
+    "panel": {
+      "path": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet",
+      "sha256": "3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b",
+      "sha256_file": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.sha256"
+    },
+    "symbols": ["AAPL", "AMZN", "AVGO", "BA", "BBY", "BIDU", "C", "CAT", "CHTR", "CMG", "CRM", "DVN", "EOG", "EXPE", "FDX", "GILD", "GM", "GOOGL", "GS", "ISRG", "MU", "NEM", "NFLX", "NOW", "NVDA", "PANW", "PYPL", "REGN", "TSLA", "UAL", "WDC", "WYNN"],
+    "symbols_sha256": "9bef86e1dccea56209fddf3abcad0e3a0e30f86af300a018afeca4502db6ef01",
+    "quote_end_before": "2024-01-01",
+    "settlement_end_before": "2024-01-01",
+    "columns": {"symbol": "symbol", "quote_date": "quote_date", "expiry": "expiry", "settlement_date": "settlement_date", "horizon": "sessions_to_expiry", "eligible": "rn_proxy_eligible"},
+    "min_share_of_base_rows": 0.5,
+    "min_roster_share": 0.5
+  },
+  "rows": {
+    "notes": "The StrikeRegionScores rows.parquet schema: validation band only (band 'val'), the quarter's fold id in the read call; y is the standardized outcome; market_eligible must agree with the panel's rn_proxy_eligible row by row.",
+    "columns": {"symbol": "symbol", "quote_date": "quote_date", "expiry": "expiry", "settlement_date": "settlement_date", "fold": "fold", "band": "band", "outcome": "y", "market_eligible": "market_eligible"},
+    "band_value": "val",
+    "outcome_tolerance": 1e-12,
+    "cdf_bound_tolerance": 1e-6
+  },
+  "units": {
+    "notes": "Minor disposition 9 allows quarters for quarterly evidence; this document counts A0005 and A0007 in YEARS (3 of 4, the locked Path wording) while a reference exists in a year only if it is stored on every base row of all its quarters, which is the same completeness as every one of the 16 quarters. Regimes are the five pinned in configs/run-strike-region-scores-wf-l3.json (Revision 3 Nit).",
+    "unit_table": [
+      {"name": "2020", "first": "2020-01-01", "last": "2020-12-31"},
+      {"name": "2021", "first": "2021-01-01", "last": "2021-12-31"},
+      {"name": "2022", "first": "2022-01-01", "last": "2022-12-31"},
+      {"name": "2023", "first": "2023-01-01", "last": "2023-12-31"}
+    ],
+    "regime_table": [
+      {"name": "S0_pre_crash", "first": "2020-01-02", "last": "2020-02-14"},
+      {"name": "S1_covid_crash", "first": "2020-02-15", "last": "2020-06-30"},
+      {"name": "S2_recovery", "first": "2020-07-01", "last": "2021-12-31"},
+      {"name": "S3_rate_shock", "first": "2022-01-03", "last": "2022-12-30"},
+      {"name": "S4_2023", "first": "2023-01-03", "last": "2023-12-29"}
+    ],
+    "regime_pin": {"path": "../run-strike-region-scores-wf-l3.json", "pointer": ["pipeline", "scores", "params", "sub_periods"], "value_hash": "8829e5716ba07e1d9e6f8130c4a7e3df61d9e79822fb5feb71ad6f45f1ca7da8"}
+  },
+  "candidates": [
+    {
+      "name": "fl21",
+      "notes": "The control: the tuned fl21 recipe (lr 2e-4, dropout 0.10, wd 0.05, hidden 64, width 64, 5 epochs, seeds 11/29/47/53/71 linearly pooled), 21 inputs (19 rn_q_*, log_sessions_to_expiry, calendar_days_per_session). 2019Q4 is the tuned year: a warm-up part, scored apart and never ranked. sha256 pins are each rows.parquet's own hash as its StrikeRegionScores summary.json records it.",
+      "identifier": 1,
+      "inputs": 21,
+      "source": {
+        "kind": "rows",
+        "prefix": "model_cdf_",
+        "filters": {"arm": "context_chain", "candidate": "fixed_loc_market_only_mlp64"},
+        "parts": [
+          {"label": "2019Q4", "role": "warmup", "fold": 29, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/53cb9e45e31e-cf8a33c41b7b/2019Q4/rows.parquet", "sha256": "aae04100a046d103f860645c3a255fbb71122b8fc1bcb4cecb6853970436a65d"},
+          {"label": "2020Q1", "role": "scored", "fold": 2, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/2fdf4968dbf7-cf8a33c41b7b/2020Q1/rows.parquet", "sha256": "05532171c5e05c692dd200c7e553fec09d0dc9ca4c6d11f2c5a55fb03e8b8af3"},
+          {"label": "2020Q2", "role": "scored", "fold": 3, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/0b7b59820e00-cf8a33c41b7b/2020Q2/rows.parquet", "sha256": "0190c5e494d4e3d1e8dff54260baceb293a34e0e976e12e37aa32f4b5ad20bc1"},
+          {"label": "2020Q3", "role": "scored", "fold": 4, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/b67fdbe0581c-cf8a33c41b7b/2020Q3/rows.parquet", "sha256": "0aa8b587bfc6adabd522b7a30e7742f618aa889b6534625eab13b48697c5f3ce"},
+          {"label": "2020Q4", "role": "scored", "fold": 5, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/30ddb76ba521-cf8a33c41b7b/2020Q4/rows.parquet", "sha256": "804eb8c436e2105f30ae21c539dfc21024bfaba43924c1c6453744ed9cbacc17"},
+          {"label": "2021Q1", "role": "scored", "fold": 6, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/61f9f1129467-cf8a33c41b7b/2021Q1/rows.parquet", "sha256": "92da8385a487e955c02336a64b79b7f39e2382d67f7dff2c4882a5423d56539c"},
+          {"label": "2021Q2", "role": "scored", "fold": 7, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/7a9492f2ea16-cf8a33c41b7b/2021Q2/rows.parquet", "sha256": "5039c1773ea836af08b84b424b6accdab5215357d13f31e5aa5cfaecdc780a73"},
+          {"label": "2021Q3", "role": "scored", "fold": 8, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/4b1ae04849bc-cf8a33c41b7b/2021Q3/rows.parquet", "sha256": "5788edd07d6ad7511d42421c4e267d90ecb3b94cf37364b230b05818fd3808e6"},
+          {"label": "2021Q4", "role": "scored", "fold": 9, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/769768e6aec0-cf8a33c41b7b/2021Q4/rows.parquet", "sha256": "95bea9c1a8a540b771c9643394731b375bd1457210ef8f568dd57ad2ef7fc2a3"},
+          {"label": "2022Q1", "role": "scored", "fold": 10, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/d19bd0c2baeb-cf8a33c41b7b/2022Q1/rows.parquet", "sha256": "ac489e18794bfcfde3f36cc70777af6427a9dd0bfb994b1756715c932d1abc47"},
+          {"label": "2022Q2", "role": "scored", "fold": 11, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/5092b835fd04-cf8a33c41b7b/2022Q2/rows.parquet", "sha256": "92a2d14db6e5c79469fe767170061449cf5e037990ed14d8dbe2c2d0eeb87ad9"},
+          {"label": "2022Q3", "role": "scored", "fold": 12, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/52c666b277ed-cf8a33c41b7b/2022Q3/rows.parquet", "sha256": "a15a7827f4a40eb913a00b58961b9971493ba7e03bcbf8fb51829e04656dafb2"},
+          {"label": "2022Q4", "role": "scored", "fold": 13, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/67c1f6219629-cf8a33c41b7b/2022Q4/rows.parquet", "sha256": "7f7bf3114f57b05f9c81a683bc19007b1e6b477d4e4e2532aa5bd8123cd48702"},
+          {"label": "2023Q1", "role": "scored", "fold": 14, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/7aa9534cb3c8-cf8a33c41b7b/2023Q1/rows.parquet", "sha256": "63722b8c381a4fba11cdefbb47969f9e75e0b4941e2e1528ac899e3014946006"},
+          {"label": "2023Q2", "role": "scored", "fold": 15, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/45e6f4dbce03-cf8a33c41b7b/2023Q2/rows.parquet", "sha256": "266bf620787a5198e19ebc589544dc4e85483c9df9ccbea1c4f148fb42635b96"},
+          {"label": "2023Q3", "role": "scored", "fold": 16, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/d370897d7fe0-cf8a33c41b7b/2023Q3/rows.parquet", "sha256": "b92983c08b75625c9f121f476d7d6f4d346adee15b7c6c547eb346f3df3c76b4"},
+          {"label": "2023Q4", "role": "scored", "fold": 17, "path": "/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/e9ec4b3850e2-cf8a33c41b7b/2023Q4/rows.parquet", "sha256": "47408aa49d6724a800c666edcadd1c7831188ce016ede55e91fdc05ce273974a"}
+        ]
+      }
+    },
+    {
+      "name": "market_only",
+      "notes": "market° as a candidate (plan Stage 3): the neutral market itself, no fit; inputs 0 because nothing is learned from any input (a document choice: within one SE it is the simplest candidate).",
+      "identifier": 2,
+      "inputs": 0,
+      "source": {"kind": "market_only"}
+    }
+  ],
+  "references": {
+    "notes": "R3 and Revision 3: market°, the raw market and the per-name baseline are required (missing in a scored year, A0005 and A0007 are unavailable); the pooled baseline is the stored `pooled` forecaster (one HorizonEmpiricalCDF per fold on all admitted symbols' fit rows); the recalibrated market is not stored with this evidence and is indeterminate (Stage 0 fits nothing). market° is derived from the raw market by the publication map, never read. The references come from fl21's own rows (R4: Stage 0 uses the stored baselines).",
+    "source": "fl21",
+    "compare_across_candidates": true,
+    "required": {"market_neutral": {"neutral_of": "market"}, "market": {"prefix": "market_cdf_"}, "baseline": {"prefix": "baseline_cdf_"}},
+    "optional": {"pooled_baseline": {"prefix": "pooled_cdf_"}, "recalibrated_market": {"absent": "not stored with the 29 November quarterly evidence; Stage 0 fits nothing (ADR-0335 R4, Stage 0), so it is indeterminate for the window and does not gate"}}
+  },
+  "contexts": {
+    "notes": "B and G2: listed strikes from the chain archive through the onboarding store, exactly the quarterly score documents' listed_strikes block (manifest 9d0df128...), via StrikeRegionScores' archive adapter (LISTED_SOURCES['archive']). The spot and reference scale come from fl21's rows.",
+    "source": "archive",
+    "listed_strikes": {"source": "archive", "archive_root": {"source": "theta-exact-expiry-archive", "stream": "files", "manifest_sha256": "9d0df128745c04168d82649622325cdc982c35732b7bb164ce03b15daac08a86"}, "data_root": "/mnt/d/full-span-tails-20261128/ob", "min_valid_strikes": 2},
+    "columns": {"spot": "spot", "reference_scale": "reference_scale"}
+  },
+  "metrics": {
+    "notes": "Plan section 3 and ADR-0335 Decision 2: T at 1, 2.5, 5, 10 / 90, 95, 97.5, 99%; mass beyond +-3; coverage 50/80/90; PIT tenths; 95% intervals; the month bootstrap 2,000 draws, seed 11, 1,900 finite required. R1's partial and R2 control on the raw market's variance. Strata are the D summaries by year, quarter and regime (DTE and stock are left out: their cost is unmeasured).",
+    "market_reference": "market",
+    "tail_levels": {"lower": [0.01, 0.025, 0.05, 0.1], "upper": [0.9, 0.95, 0.975, 0.99]},
+    "mass_beyond": 3.0,
+    "coverage_levels": [0.5, 0.8, 0.9],
+    "pit_bins": 10,
+    "level": 0.95,
+    "max_condition_number": 10000000000.0,
+    "bootstrap": {"replicates": 2000, "level": 0.95, "seed": 11, "min_finite_share": 0.95},
+    "strata": ["year", "quarter", "regime"]
+  },
+  "gates": [
+    {"name": "G1", "notes": "lower-half gain over market° at or above zero", "conditions": [{"metric": "W_lower_gain", "reference": "market_neutral", "at_least": 0.0}]},
+    {"name": "G2", "notes": "listed-strike Brier at or below market°'s", "conditions": [{"metric": "B_brier_mean", "at_most_reference": "market_neutral"}]},
+    {"name": "G3", "notes": "tail rates, endpoints inclusive", "conditions": [{"metric": "T_below_0.05", "between": [0.035, 0.065]}, {"metric": "T_below_0.01", "between": [0.005, 0.02]}, {"metric": "T_above_0.95", "between": [0.035, 0.065]}]},
+    {"name": "G4", "notes": "central coverage", "conditions": [{"metric": "C_coverage_0.5", "between": [0.47, 0.53]}, {"metric": "C_coverage_0.8", "between": [0.77, 0.83]}]},
+    {"name": "G5", "notes": "variance level", "conditions": [{"metric": "V1", "between": [0.85, 1.2]}]}
+  ],
+  "skill_gate": {"notes": "A0005 with market° added: full-curve CRPS skill strictly above zero pooled and in at least 3 of the 4 years, for each reference", "score": "D_crps", "references": ["market_neutral", "market", "baseline"], "min_units": 3},
+  "eligibility_gate": {"notes": "A0007 on the stricter joint reading (Minor disposition 7): a year or regime counts only when every gating reference is beaten in it; 3 of 4 years and 3 of 5 regimes", "score": "P", "references": ["market_neutral", "market", "baseline", "pooled_baseline", "recalibrated_market"], "min_units": 3, "min_regimes": 3, "reading": "joint"},
+  "primary": {"notes": "P: the A0002 twCRPS gain over market° on the frozen roster", "metric": "P_gain", "reference": "market_neutral"},
+  "selection": {"notes": "Best P, then the fewest inputs within one clustered ratio-delta SE (R7, Minor disposition 1)", "rule": "one_standard_error", "min_eligible": 1},
+  "null": {"notes": "R8(d): 2,000 month sign-flip draws, seed 11", "draws": 2000, "seed": 11},
+  "restatement": {
+    "notes": "Minor disposition 6: V1, the share below the 1% point and the forecast mass beyond +-3 of the control on the closed published curve, beside the plan's quoted values (1.30 for V1, 0.95% below z = -3; measured on unclosed raw mixtures). A restated value on the other side of a gate bound from the quoted one stops the stage for the owner. The plan quotes no 1% rate and no upper mass: those are reported, not compared.",
+    "control": "fl21",
+    "stop_on_cross": true,
+    "items": [
+      {"metric": "V1", "quoted": 1.3, "gate": "G5"},
+      {"metric": "T_below_0.01", "quoted": null, "gate": "G3"},
+      {"metric": "T_mass_below_-3", "quoted": 0.0095, "gate": null},
+      {"metric": "T_mass_above_3", "quoted": null, "gate": null}
+    ]
+  },
+  "disclosures": [
+    "2020 to 2023 is a selection sample, not a test: it has been studied closely and, under the owner's annual walk-forward decision, is the selection sample; the only test is 2024 to 2025, sealed and opened once for the promoted recipe (A0003, ADR-0335).",
+    "2019Q4 is the year this recipe was tuned on: it is a labelled warm-up diagnostic, never ranked.",
+    "These are quarterly expanding retrains, not the annual folds Stage 1 will use: no annual-fold parity is claimed (ADR-0335 Stage 0).",
+    "Stored forecasts are scored at the published knots with the published closure; no network or reference is fit (ADR-0335 Revision 3, Stage 0 path).",
+    "This output is not an MIO handoff and no MIO consumer admits it (ADR-0335 R6)."
+  ],
+  "input_hashing": {"notes": "Every quarter's rows.parquet (100 to 155 MB each, 2.1 GB in all) is hashed in full and compared with its pin; the 253 MB panel is checked against its recorded frame.sha256 (the verify-inputs verb hashes it in full).", "forecast_files": "full", "panel": "pinned"},
+  "output": {"notes": "A fresh root under the planned Stage 0 tree (not created by the author); register it in the storage catalog before the run.", "root": "/home/russell/data/index_options/runs/volatility-correction-zoo/stage0/quarterly-fl21/v20261129"}
+}
