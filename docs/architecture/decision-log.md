@@ -38305,7 +38305,7 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 
 **Sweep (2026-11-29).** git grep in the worktree: DskitChain, formulation_build, load_declaration, ScenarioBook, read_bound, bounded_date_fields: none outside the decision log and the tex. no_inputs, settles_past_seal: none in dskit or the child package.
 
-**Build status and choices (U2, 29 Nov 2026; owner delegated, recommended option taken).** Built: the version 2 validator and `Declaration` (`dskit/pipeline/formulation.py`), the builder (`dskit/pipeline/formulation_build.py`), `julia/DskitChain/src/declared.jl`, the neutral example `examples/pipeline/formulation-chain-tiny.json` with its generated goldens (`tests/pipeline/fixtures/formulation-chain-tiny/tex`, `julia/DskitChain/test/generated`) and the Julia load test. Not yet built: the runtime, the launcher and kernels (U3), ADR-0331 amendment 1 (planned in build unit U4 and not in this log until that unit lands), the child's chain, writers and document (U5a to U5d) and the copula procedure (U6). Choices the build made:
+**Build status and choices (U2, 29 Nov 2026; owner delegated, recommended option taken).** Built: the version 2 validator and `Declaration` (`dskit/pipeline/formulation.py`), the builder (`dskit/pipeline/formulation_build.py`), `julia/DskitChain/src/declared.jl`, the neutral example `examples/pipeline/formulation-chain-tiny.json` with its generated goldens (`tests/pipeline/fixtures/formulation-chain-tiny/tex`, `julia/DskitChain/test/generated`) and the Julia load test. Not yet built: the runtime, the launcher and kernels (U3), ADR-0331 amendment 1 (unit U4), the child's chain, writers and document (U5a to U5d) and the copula procedure (U6). Choices the build made:
 - `count` is `{count: COND, over, where?}`, the twin of `sum` (the body is the condition). An index id used as a value is a `ref` node without `at`.
 - The example's sets are G, Q, K, O, J (the chain) and contract, scenario, knot (the program, the wire names of ADR-0333); `map` is stage 5 (update-5.tex), the solve is stage 11 under a JuMP heading beside the Python and Julia headings; the example constraint `wealth` is `wealth_balance` because a constraint and a decision cannot share an id.
 - A generated guard is a plain comparison and refuses with `solve_failed` naming the guard id; it has no binding tolerance (the hand-written `check_outcome` has one). The generated program does not check w0 > 0 (the hand-written one does); both are declared work for the first real child.
@@ -38418,3 +38418,28 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 - A manifest needs `seal` and `date_range.max` as dates; an absent or null `date_range.max` refuses (an empty table needs a later amendment).
 - Exit codes are imported (`EXIT_OK`, `EXIT_ERROR` from workflow.py, `EXIT_HALTED` from workflow_batch.py). After any exit the launcher kills Julia's process group, so a wrapper's children never outlive the run. `LAUNCH_RECEIPT` is defined in both languages, pinned by the real-Julia test.
 - Refusal kinds on the Julia side: `bad_config`, `launch`, `unknown_task`. Registering a different task under a taken name refuses.
+
+## ADR-0331 amendment 1 — A declared family, an overlap pseudocount, per-origin log densities and exceedance diagnostics (2026-11-29; owner delegated, 29 Nov 2026; recommended option taken)
+
+**Problem.** A settings procedure needs to hold a family fixed across refits, to shrink thin pairs by their own support, and to bootstrap blocks of origins. Today the fit always picks the degrees of freedom in sample and the scorer returns means only.
+
+**Decision.**
+1. `fit_copula` gains two required keywords.
+   - `family`: `SelectedDf()` (today's rule), `FixedDf(nu)` (nu in [1, 200], or Inf for the Gaussian; never replaced by a better-scoring candidate) or `Independence()` (identity dispersion). The family is a type with hooks; the fit does not branch on a name.
+   - `overlap_pseudocount` kappa >= 0: each pair's raw estimate is multiplied by cnt/(cnt + kappa) before the common shrinkage.
+   - `SelectedDf()` with kappa = 0 reproduces the present fit exactly.
+2. `score_copula(model, records, cutoff; origin_terms = false, cells = nothing)`. With `origin_terms = true` it also returns, per scored origin: the full-dimension log copula density over the observed cells of `cells` (0 when fewer than two are observed), the cell count, and the pairwise sum with its term count. Their totals reproduce the reported means.
+3. `exceedance_diagnostics(rng, model, records, cutoff; levels, draws)` reports, per scoring pair and level q, the observed joint-low and joint-high shares beside the model's simulated share. Report only.
+4. Two DskitChain tasks, started by the ADR-0328 amendment 2 launcher.
+   - `copula_terms` reads the joint record as the chain writes it (one segment per appending cutoff; the segment's cutoff is known_at), refits per fold and candidate, and writes one terms file with a manifest.
+   - `copula_study` does the same on a seeded synthetic panel of a declared geometry and also reports the refit share of block-sum variance. It reads no record.
+   - No worker `call` verb is added.
+5. The record's bound. `copula_terms` reads a record only through `read_record` with the config's `boundary.read_bound` (ADR-0334 D9). So it refuses a record whose index was written under a later read_bound, a record with any opened session dated at or past the bound, and a row whose session has no date in the index. The record's index must also be listed under `boundary.files` with the same sha256 as `settings.record`, so the launcher applies its manifest rules to it before Julia starts; a record that is not listed refuses. The session bound `known_through` only chooses folds; it is never the seal check.
+6. The terms file carries dates. Each row holds the origin's date, looked up in the record's session table. The terms manifest holds the record index sha256, `read_bound`, the seal and the date range, so a Python reader can apply the same rules without the record.
+7. Every existing caller of `fit_copula` (README, benchmark, tests) passes the two keywords in the same commit.
+
+**Acceptance.** Kappa 0 with SelectedDf equals the current fit exactly. A pair with raw 0.5 and overlap 3 becomes 0.25 at kappa 3. FixedDf(8) keeps 8 where 4 scores higher. Independence scores 0. At dispersion 0.4 and PITs (.5, .5) the Gaussian term is 0.0871767. A two-cell origin's full term equals the pairwise formula. Terms sum to the means. A segment past the session bound is never opened. A record written under a later read_bound refuses under an earlier one, at the launcher and again in the task.
+
+**Limits.** Synthetic panels only. The full-dimension term is a log density of the fitted family, not a validation of it. Draws repeat only under the same Julia and Distributions versions (ADR-0331).
+
+**Sweep (2026-11-29).** `tools/sweep/sweep` names pass over 44 refs and 99 worktrees for origin_terms, overlap_pseudocount, exceedance_diagnostics, FixedDf, SelectedDf, Independence, copula_terms, copula_study, CopulaFamily, CopulaTerms, CopulaStudy, records_from, family_from, write_terms: no near match but unrelated ones (`_selected` helpers in onboarding and sklearn tests, `records_from_pit_rows` in children/pmquant, a vendored sklearn file). The mentions pass timed out, so `git grep` ran over all 43 local and remote refs for the same names: no match.
