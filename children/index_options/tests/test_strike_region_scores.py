@@ -51,6 +51,8 @@ SPARSE = ("BBB", VAL_DATES[0], 1)
 #: two, so ``terminal_return / reference_scale`` returns the grid point bit for bit.
 EDGE = {("AAA", VAL_DATES[1], 1): 0.5, ("BBB", VAL_DATES[1], 1): 0.0}
 EDGE_SCALE = 0.0625
+#: The reference-population worlds' columns: one an arm's complete_columns filters on, one the eligibility role.
+SPARSE_COLUMN, ELIGIBLE_COLUMN = "sparse_feature", "reference_ok"
 
 
 def zlabel(z):
@@ -86,7 +88,9 @@ def _context(row):
                        "weights": [.25] * 4, "intervals": [[-1.6, -0.7], [0.4, 1.3]], "status": "eligible"})
 
 
-def _build_world(tmp, with_context=False, training=None, pooled_capacity=None):
+def _build_world(tmp, with_context=False, training=None, pooled_capacity=None, reference=None):
+    """``reference`` (None, "declared" or "absent") adds a ``dropper`` arm whose complete_columns drop fit rows,
+    and with "declared" the document's ``reference_population`` over an eligibility column."""
     cfg = json.loads((CONFIGS / "advanced-cdf-zoo.json").read_text())
     cfg["source_hashes"], cfg["dependencies"] = {}, {}
     cfg["tickers"] = list(TICKERS)
@@ -133,6 +137,15 @@ def _build_world(tmp, with_context=False, training=None, pooled_capacity=None):
     panel = pd.DataFrame(rows)
     if with_context:
         panel["decision_context"] = [_context(r) for r in panel.itertuples()]
+    if reference is not None:
+        extra = np.random.default_rng(7)
+        panel[SPARSE_COLUMN] = np.where(extra.random(len(panel)) < 0.3, np.nan, 1.0)
+        # Every fit-date row is eligible (an arm fit row outside the population refuses); some validation rows are not.
+        fit_date = panel.quote_date.isin(FIT_DATES).to_numpy()
+        panel[ELIGIBLE_COLUMN] = np.where(fit_date | (extra.random(len(panel)) > 0.3), 1, 0)
+        cfg["arms"]["dropper"] = {**copy.deepcopy(cfg["arms"]["base"]), "complete_columns": [SPARSE_COLUMN]}
+        if reference == "declared":
+            cfg["reference_population"] = {"eligible": ELIGIBLE_COLUMN}
     panel.to_parquet(cfg["panel"])
     cfg["panel_sha256"] = AtomicFitStore.file_hash(cfg["panel"])
     archive = tmp / "archive"
@@ -1153,3 +1166,99 @@ def test_score_collector_preserves_fits_when_validation_group_is_empty(world, mi
         assert not (score_root / "BBB").exists()
     else:
         assert not score_root.exists()
+
+
+# -- the reference population (ADR-0335 R4): baselines and pooled from the experiment's one fold population -----
+
+ARMS = ("base", "dropper")
+
+
+def _arm_stored(world, arm):
+    root = Path(world.cfg["output"]) / "pooled" / arm / "PatchTST" / "1" / "pooled" / "scores"
+    return pd.concat([pd.read_parquet(root / t / "scores.parquet") for t in TICKERS], ignore_index=True)
+
+
+def _reference_result(world):
+    out, params = run_node(world)
+    rows = pd.read_parquet(Path(params["output"]) / "rows.parquet")
+    return out, rows[rows.band == "val"].reset_index(drop=True)
+
+
+@pytest.fixture(scope="module")
+def reference_world(tmp_path_factory):
+    return _build_world(tmp_path_factory.mktemp("strike-region-reference"), reference="declared")
+
+
+@pytest.fixture(scope="module")
+def absent_world(tmp_path_factory):
+    return _build_world(tmp_path_factory.mktemp("strike-region-no-reference"), reference="absent")
+
+
+@pytest.fixture(scope="module")
+def reference_result(reference_world):
+    return _reference_result(reference_world)
+
+
+@pytest.fixture(scope="module")
+def absent_result(absent_world):
+    return _reference_result(absent_world)
+
+
+def _by_arm(val, arm, column):
+    return val[val.arm == arm][[*KEY, column]].rename(columns={column: arm})
+
+
+def test_with_a_reference_population_every_arm_rescores_to_its_shards_against_one_fold_baseline(
+        reference_world, reference_result):
+    out, val = reference_result
+    assert out["summary"]["scored_cells"] == len(ARMS)
+    for arm in ARMS:
+        mine = val[val.arm == arm].merge(_arm_stored(reference_world, arm), on=KEY, suffixes=("", "_stored"),
+                                         validate="one_to_one")
+        assert len(mine) == int((val.arm == arm).sum())
+        for metric in ("crps", "tail_crps", "weighted_crps"):
+            assert np.allclose(mine[f"baseline_{metric}"], mine[f"baseline_{metric}_stored"], rtol=1e-5, atol=1e-7)
+    both = _by_arm(val, "base", "baseline_crps").merge(_by_arm(val, "dropper", "baseline_crps"), on=KEY)
+    assert len(both) and np.allclose(both["base"], both["dropper"], rtol=0, atol=1e-9)
+
+
+def test_ineligible_validation_rows_are_neither_stored_nor_rescored(reference_world, reference_result):
+    _, val = reference_result
+    panel = reference_world.panel
+    base = val[val.arm == "base"]
+    eligible_val = panel[panel.quote_date.isin(VAL_DATES) & (panel[ELIGIBLE_COLUMN] == 1)]
+    assert len(base) == len(eligible_val) < int(panel.quote_date.isin(VAL_DATES).sum())
+    assert len(base) == len(_arm_stored(reference_world, "base"))
+    assert (base.band_rows_population == len(eligible_val)).all()
+
+
+def test_without_a_reference_population_each_arm_keeps_its_own_baseline(absent_world, absent_result):
+    out, val = absent_result
+    assert out["summary"]["scored_cells"] == len(ARMS)
+    panel = absent_world.panel
+    assert int((val.arm == "base").sum()) == int(panel.quote_date.isin(VAL_DATES).sum())
+    for arm in ARMS:
+        mine = val[val.arm == arm].merge(_arm_stored(absent_world, arm), on=KEY, suffixes=("", "_stored"))
+        assert np.allclose(mine.baseline_crps, mine.baseline_crps_stored, rtol=1e-5, atol=1e-7)
+    both = _by_arm(val, "base", "baseline_crps").merge(_by_arm(val, "dropper", "baseline_crps"), on=KEY)
+    assert not np.allclose(both["base"], both["dropper"])
+    pooled = _by_arm(val, "base", "pooled_crps").merge(_by_arm(val, "dropper", "pooled_crps"), on=KEY)
+    assert not np.allclose(pooled["base"], pooled["dropper"])
+
+
+def test_with_a_reference_population_the_pooled_forecaster_is_fit_on_the_experiments_population(
+        reference_world, reference_result):
+    _, val = reference_result
+    exp = CDFExperiment(reference_world.cfg)
+    frame = exp.load_panel()
+    fit = exp._reference_population(frame, exp.study.plan.calendar(frame), 1).fit
+    knots = reference_world.cfg["study"]["models"]["horizon_empirical"]["params"]["knots"]
+    p = np.linspace(0, 1, knots)
+    rows = val[val.arm == "dropper"]
+    for dte in HORIZONS:
+        part = fit[fit.actual_calendar_dte == dte]
+        q = np.quantile((part.terminal_return / part.reference_scale).to_numpy(), p)
+        at = rows[rows.actual_calendar_dte == dte]
+        assert len(at) and np.allclose(at.pooled_pit, np.interp(at.y, q, p, left=0, right=1), atol=1e-9)
+    pooled = _by_arm(val, "base", "pooled_crps").merge(_by_arm(val, "dropper", "pooled_crps"), on=KEY)
+    assert len(pooled) and np.allclose(pooled["base"], pooled["dropper"], rtol=0, atol=1e-9)
