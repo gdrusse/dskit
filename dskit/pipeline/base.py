@@ -282,16 +282,20 @@ class _Value:
         return self.value
 
 
-def value_hash(value):
+def value_hash(value, exclude=()):
     """Return :func:`config_hash` of a plain JSON value, nothing excluded but ``notes``.
 
     The one way to digest a dict, list or scalar by its canonical JSON (a
-    stage identity, a memo key) without wrapping it in a config object.
+    stage identity, a memo key, a plain run config) without wrapping it in a
+    config object.
 
     Parameters
     ----------
     value : object
         JSON-serializable.
+    exclude : tuple of str
+        Top-level sections left out of the identity, as :func:`config_hash`
+        takes them (default none; a run config passes its grammar's list).
 
     Returns
     -------
@@ -303,7 +307,7 @@ def value_hash(value):
     ConfigError
         When ``value`` holds NaN or infinity.
     """
-    return config_hash(_Value(value), exclude=())
+    return config_hash(_Value(value), exclude=exclude)
 
 
 #: Exact scalar types a JSON tree holds. Hot-path walkers skip a value of

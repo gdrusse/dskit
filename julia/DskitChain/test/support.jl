@@ -105,3 +105,6 @@ end
 end
 
 # --- mutants (end)
+
+"""A task type no one registers under `describe` (the registry refuses a second task under one name)."""
+struct OtherTask <: DskitChain.RunTask end

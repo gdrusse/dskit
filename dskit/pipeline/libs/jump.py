@@ -134,6 +134,7 @@ from __future__ import annotations
 import atexit
 import collections
 import contextlib
+import datetime
 import hashlib
 import json
 import math
@@ -145,6 +146,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -152,9 +154,14 @@ import weakref
 from abc import abstractmethod
 from dataclasses import dataclass, fields
 
+from dskit.pipeline.base import value_hash
+from dskit.pipeline.document import DOC_NON_IDENTITY_SECTIONS
 from dskit.pipeline.libs.pyomo import BudgetedSelect, PyomoSolve, SolveRecord
-from dskit.pipeline.node import DEFAULT_NODE_KINDS, Node
+from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
+from dskit.pipeline.node import DEFAULT_NODE_KINDS, Node, atomic_write
 from dskit.pipeline.records import number_ok
+from dskit.pipeline.workflow import EXIT_ERROR, EXIT_OK
+from dskit.pipeline.workflow_batch import EXIT_HALTED
 
 __all__ = [
     "ARROW_EXTRA",
@@ -169,6 +176,7 @@ __all__ = [
     "FLOAT64_EXACT",
     "JULIA_EXECUTABLE",
     "JULIA_PACKAGE",
+    "LAUNCH_RECEIPT",
     "LIMIT_KEYS",
     "MAX_JSON_DEPTH",
     "NODE_KINDS",
@@ -176,6 +184,7 @@ __all__ = [
     "OPTIMAL_TERMINATION",
     "PATHS",
     "PROTOCOL_VERSION",
+    "RUN_ENTRY",
     "SCRATCH_PREFIX",
     "SEARCH_LIMIT_KEYS",
     "SEARCH_STATUSES",
@@ -184,6 +193,7 @@ __all__ = [
     "START_SOURCES",
     "WORKER_ENTRY",
     "DataContract",
+    "JuliaRun",
     "JuliaWorker",
     "JumpBudgetedSelect",
     "JumpSolve",
@@ -281,6 +291,16 @@ JULIA_PACKAGE = ("julia", "DskitJuMP")
 
 #: The Julia expression that starts the worker loop of that package.
 WORKER_ENTRY = "using DskitJuMP; DskitJuMP.serve()"
+
+#: The batch entry expression (ADR-0328 amendment 2); ``{module}`` is the config's
+#: ``julia.module``, a plain identifier, and nothing else is interpolated. ``main`` returns
+#: the exit code, so a test can call it without ending its own process.
+RUN_ENTRY = "using {module}; exit({module}.main())"
+
+#: The launch receipt :meth:`JuliaRun.run` writes under the output root and Julia's
+#: ``main`` refuses to start without (``LAUNCH_RECEIPT`` in DskitChain's config.jl; the
+#: real-Julia test of ``test_jump_run.py`` fails if the two names differ).
+LAUNCH_RECEIPT = "launch.json"
 
 #: The exact key set of each ``ok: true`` reply, by request op (``handle-solve`` is a
 #: ``solve`` that names a handle).
@@ -1294,6 +1314,21 @@ def _kill_group(process):
             process.kill()
 
 
+def _repository_root():
+    """Return the repository this module lives in (``dskit/pipeline/libs`` is three deep)."""
+    return pathlib.Path(__file__).resolve().parents[3]
+
+
+def _julia_command(executable, project, entry):
+    """Return ``executable --startup-file=no --project=<project> -e <entry>``.
+
+    The one builder of a Julia launch line, shared by :meth:`JuliaWorker.default_command`
+    and :meth:`JuliaRun.command`: no user ``startup.jl`` runs, so none can write to a reply
+    channel or change a run.
+    """
+    return [str(executable), "--startup-file=no", f"--project={project}", "-e", entry]
+
+
 def _default_transport():
     """Return the data handoff settings when none are given (the named defaults)."""
     return {"arrow_threshold": DEFAULT_ARROW_THRESHOLD, "scratch_root": DEFAULT_SCRATCH_ROOT}
@@ -1396,10 +1431,8 @@ class JuliaWorker:
             ``julia --startup-file=no --project=<repo>/julia/DskitJuMP -e "<worker entry>"``:
             no user ``startup.jl`` runs, so none can write to the reply channel.
         """
-        root = pathlib.Path(__file__).resolve().parents[3]
-        package = root.joinpath(*JULIA_PACKAGE)
-        return [JULIA_EXECUTABLE, "--startup-file=no", f"--project={package}", "-e",
-                WORKER_ENTRY]
+        return _julia_command(JULIA_EXECUTABLE, _repository_root().joinpath(*JULIA_PACKAGE),
+                              WORKER_ENTRY)
 
     @property
     def pid(self):
@@ -2747,6 +2780,367 @@ class JumpBudgetedSelect(JumpSolve):
                                         len(meta["ids"]), meta["n_candidates"])
 
 
+# --- the batch launcher (ADR-0328 amendment 2) -----------------------------------------
+
+#: A run config's top-level sections: every required one, then every optional one. Any
+#: other top-level key refuses.
+_RUN_REQUIRED = ("julia", "task", "boundary", "outputs")
+_RUN_OPTIONAL = ("declaration", "chain", "settings", "env", "notes")
+
+#: The sections the launcher owns outright (default deny; ``notes`` is always allowed).
+#: ``boundary`` is not among them: the launcher reads ``read_bound`` and ``files`` there and
+#: a task owns the rest (its ``owned_section``).
+_OWNED_BY_LAUNCHER = {"julia": ("project", "module"), "outputs": ("root",)}
+
+#: The note key every grammar of the toolkit allows and the identity strips.
+_NOTES = "notes"
+
+#: The exact keys of a file reference, anywhere in a config.
+_REFERENCE_KEYS = frozenset({"path", "sha256"})
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _is_reference(value):
+    """Return True when ``value`` is a file reference: exactly ``path`` and ``sha256``."""
+    return isinstance(value, dict) and set(value) == _REFERENCE_KEYS
+
+
+def _is_date(value):
+    """Return True when ``value`` is a ``YYYY-MM-DD`` text naming a real calendar day."""
+    if not isinstance(value, str) or not _ISO_DATE.fullmatch(value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _resolve(base, text):
+    """Return ``text`` as an absolute path; a relative one is taken from ``base``."""
+    path = pathlib.Path(text)
+    return (path if path.is_absolute() else base / path).resolve()
+
+
+def _references(value, where=""):
+    """Yield ``(dotted location, reference)`` for every file reference in ``value``.
+
+    ``notes`` are skipped at every level: documentation is never a reference.
+    """
+    if _is_reference(value):
+        yield where, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key != _NOTES:
+                yield from _references(item, f"{where}.{key}" if where else key)
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            yield from _references(item, f"{where}[{i}]")
+
+
+def _file_reference_problems(config, base):
+    """Return one line per file reference whose file is absent or whose bytes differ.
+
+    Parameters
+    ----------
+    config : dict
+        The run config.
+    base : pathlib.Path
+        The directory relative paths are taken from (the config's own).
+    """
+    problems = []
+    for where, ref in _references(config):
+        path, digest = ref["path"], ref["sha256"]
+        if not isinstance(path, str) or not path:
+            problems.append(f"{where}.path must be a non-empty path")
+            continue
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            problems.append(f"{where}.sha256 must be 64 lowercase hex characters")
+            continue
+        target = _resolve(base, path)
+        if not target.is_file():
+            problems.append(f"{where}: no file at {target}")
+            continue
+        with open(target, "rb") as handle:
+            actual = hashlib.file_digest(handle, "sha256").hexdigest()
+        if actual != digest:
+            problems.append(f"{where}: the sha256 of {target} is {actual}, not {digest}")
+    return problems
+
+
+def _manifest_problems(name, manifest, read_bound):
+    """Return the bound problems of one manifest under ``read_bound`` (None when invalid).
+
+    A manifest's ``seal`` is at most DEVELOPMENT_SEAL and at least the read bound; its
+    largest bounded date (``date_range.max``) lies before the read bound; a ``read_bound``
+    of its own (the bound it was written under) is not later than the config's.
+    """
+    where = f"boundary.files.{name}"
+    problems = []
+    seal = manifest.get("seal")
+    if not _is_date(seal):
+        problems.append(f"{where}: the manifest's seal must be a YYYY-MM-DD date")
+    elif seal > DEVELOPMENT_SEAL:
+        problems.append(f"{where}: the manifest's seal {seal} is past DEVELOPMENT_SEAL "
+                        f"{DEVELOPMENT_SEAL}")
+    elif read_bound is not None and seal < read_bound:
+        problems.append(f"{where}: the manifest's seal {seal} is below read_bound {read_bound}")
+    span = manifest.get("date_range")
+    largest = span.get("max") if isinstance(span, dict) else None
+    if not _is_date(largest):
+        problems.append(f"{where}: the manifest's date_range.max must be a YYYY-MM-DD date")
+    elif read_bound is not None and largest >= read_bound:
+        problems.append(f"{where}: the manifest's largest bounded date {largest} is at or "
+                        f"past read_bound {read_bound}")
+    if "read_bound" in manifest:
+        own = manifest["read_bound"]
+        if not _is_date(own):
+            problems.append(f"{where}: the manifest's read_bound must be a YYYY-MM-DD date")
+        elif read_bound is not None and own > read_bound:
+            problems.append(f"{where}: the file was written under read_bound {own}, later "
+                            f"than this run's {read_bound}")
+    return problems
+
+
+def _read_bound_problems(config, base):
+    """Return the problems of ``boundary`` (ADR-0328 amendment 2, decision 5).
+
+    ``boundary.read_bound`` is a date at most DEVELOPMENT_SEAL; every entry of the optional
+    ``boundary.files`` object is a file reference to a JSON manifest, checked by
+    :func:`_manifest_problems`.
+    """
+    boundary = config.get("boundary")
+    if not isinstance(boundary, dict):
+        return ["boundary must be an object"]
+    problems = []
+    read_bound = boundary.get("read_bound")
+    if "read_bound" not in boundary:
+        problems.append("boundary.read_bound is required")
+        read_bound = None
+    elif not _is_date(read_bound):
+        problems.append("boundary.read_bound must be a YYYY-MM-DD date")
+        read_bound = None
+    elif read_bound > DEVELOPMENT_SEAL:
+        problems.append(f"boundary.read_bound {read_bound} is past DEVELOPMENT_SEAL "
+                        f"{DEVELOPMENT_SEAL}")
+        read_bound = None
+    files = boundary.get("files", {})
+    if not isinstance(files, dict):
+        return problems + ["boundary.files must be an object of file references"]
+    for name, ref in files.items():
+        if not _is_reference(ref):
+            problems.append(f"boundary.files.{name} must be a file reference {{path, sha256}}")
+            continue
+        if not isinstance(ref["path"], str) or not ref["path"]:
+            continue  # named by the reference check
+        target = _resolve(base, ref["path"])
+        try:
+            manifest = _strict_loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            problems.append(f"boundary.files.{name}: the manifest {target} is not strict "
+                            f"JSON ({exc})")
+            continue
+        if not isinstance(manifest, dict):
+            problems.append(f"boundary.files.{name}: the manifest {target} is not an object")
+            continue
+        problems.extend(_manifest_problems(name, manifest, read_bound))
+    return problems
+
+
+class JuliaRun:
+    """One batch run of a Julia task from a JSON config (ADR-0328 amendment 2).
+
+    The launcher is the only side that computes the config's identity hash, checks the
+    read bound and every file reference, and starts Julia. ``plan`` needs no Julia; ``run``
+    writes the launch receipt and starts ``julia ... -- <config> <hash>`` in its own process
+    group. Julia refuses to run without that receipt.
+
+    Relative paths in the config (``julia.project``, ``outputs.root``, every reference's
+    ``path``) are taken from the config file's directory.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        The run config.
+    executable : str
+        The Julia executable (a test passes a fake one).
+    """
+
+    def __init__(self, path, executable=JULIA_EXECUTABLE):
+        self.path = pathlib.Path(path).resolve()
+        self.base = self.path.parent
+        self.executable = executable
+        self._load_problem = None
+        try:
+            self.config = _strict_loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            self.config = None
+            self._load_problem = f"{self.path} is not strict JSON: {exc}"
+            return
+        if not isinstance(self.config, dict):
+            self.config = None
+            self._load_problem = f"{self.path} is not a JSON object"
+
+    def identity(self):
+        """Return the config's identity hash, or None when it did not load.
+
+        ``config_hash`` of the plain document with ``DOC_NON_IDENTITY_SECTIONS`` left out
+        and ``notes`` stripped at every level.
+        """
+        if self.config is None:
+            return None
+        return value_hash(self.config, exclude=DOC_NON_IDENTITY_SECTIONS)
+
+    def output_root(self):
+        """Return the resolved ``outputs.root`` (``ValueError`` when the config lacks one)."""
+        root = (self.config or {}).get("outputs", {})
+        root = root.get("root") if isinstance(root, dict) else None
+        if not isinstance(root, str) or not root:
+            raise ValueError("outputs.root must be a non-empty path")
+        return _resolve(self.base, root)
+
+    def problems(self):
+        """Return every reason the run refuses, one line each; empty when it may start."""
+        if self.config is None:
+            return [self._load_problem]
+        return (self._shape_problems() + _file_reference_problems(self.config, self.base)
+                + _read_bound_problems(self.config, self.base) + self._root_problems())
+
+    def _shape_problems(self):
+        """Check the top-level keys, the launcher's own sections and the optional ones."""
+        config = self.config
+        problems = [f"the required section {key!r} is missing"
+                    for key in _RUN_REQUIRED if key not in config]
+        problems += [f"unknown top-level key {key!r}"
+                     for key in config if key not in _RUN_REQUIRED + _RUN_OPTIONAL]
+        for section, keys in _OWNED_BY_LAUNCHER.items():
+            body = config.get(section)
+            if section not in config:
+                continue
+            if not isinstance(body, dict):
+                problems.append(f"{section} must be an object")
+                continue
+            problems += [f"{section}.{key} is required" for key in keys if key not in body]
+            problems += [f"unknown key {section}.{key}" for key in body
+                         if key not in keys and key != _NOTES]
+        julia = config.get("julia") if isinstance(config.get("julia"), dict) else {}
+        module = julia.get("module")
+        if "module" in julia and not (isinstance(module, str) and _IDENTIFIER.fullmatch(module)):
+            problems.append(f"julia.module {module!r} is not a plain identifier")
+        project = julia.get("project")
+        if "project" in julia:
+            if not isinstance(project, str) or not project:
+                problems.append("julia.project must be a non-empty path")
+            elif not _resolve(self.base, project).is_dir():
+                problems.append(f"julia.project: no directory at {_resolve(self.base, project)}")
+        task = config.get("task")
+        if "task" in config and not (isinstance(task, str) and task):
+            problems.append("task must be a non-empty name")
+        for section in ("chain", "settings", "env"):
+            if section in config and not isinstance(config[section], dict):
+                problems.append(f"{section} must be an object")
+        if "declaration" in config and not _is_reference(config["declaration"]):
+            problems.append("declaration must be a file reference {path, sha256}")
+        return problems
+
+    def _root_problems(self):
+        """Refuse an output root inside the repository (bulk output stays outside Git)."""
+        try:
+            root = self.output_root()
+        except ValueError:
+            return []  # named by the shape check
+        repository = _repository_root()
+        if root == repository or repository in root.parents:
+            return [f"outputs.root {root} is inside the repository {repository}"]
+        return []
+
+    def command(self):
+        """Return the Julia command (``ValueError`` when ``julia`` is malformed).
+
+        ``julia --startup-file=no --project=<project> -e "<RUN_ENTRY>" -- <config> <hash>``.
+        """
+        julia = (self.config or {}).get("julia")
+        if not isinstance(julia, dict):
+            raise ValueError("julia must be an object")
+        module, project = julia.get("module"), julia.get("project")
+        if not (isinstance(module, str) and _IDENTIFIER.fullmatch(module)):
+            raise ValueError(f"julia.module {module!r} is not a plain identifier")
+        if not isinstance(project, str) or not project:
+            raise ValueError("julia.project must be a non-empty path")
+        entry = RUN_ENTRY.format(module=module)
+        return _julia_command(self.executable, _resolve(self.base, project), entry) + [
+            "--", str(self.path), self.identity()]
+
+    def plan(self):
+        """Return ``{hash, problems, command}``; starts nothing and needs no Julia."""
+        try:
+            command = self.command()
+        except ValueError:
+            command = None
+        return {"hash": self.identity(), "problems": self.problems(), "command": command}
+
+    def run(self, timeout=None):
+        """Check, write the launch receipt, start Julia and wait; return the exit code.
+
+        A refused config returns 3 (:data:`~dskit.pipeline.workflow_batch.EXIT_HALTED`)
+        without starting anything. Julia's own 0 and 3 pass through; any other code, and a
+        timeout, return 1. On a timeout, an interrupt or any exit the whole process group is
+        killed, so a wrapper's children never outlive the run.
+
+        Parameters
+        ----------
+        timeout : float or None
+            Seconds to wait for Julia; None waits until it exits.
+        """
+        problems = self.problems()
+        if problems:
+            for line in problems:
+                print(f"refused: {line}", file=sys.stderr)
+            return EXIT_HALTED
+        root = self.output_root()
+        root.mkdir(parents=True, exist_ok=True)
+        command = self.command()
+        receipt = {"hash": self.identity(), "config": str(self.path),
+                   "read_bound": self.config["boundary"]["read_bound"],
+                   "seal": DEVELOPMENT_SEAL, "command": command}
+        atomic_write(str(root / LAUNCH_RECEIPT),
+                     (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)
+        code = None
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            print(f"error: julia did not finish within {timeout} s; its group was killed",
+                  file=sys.stderr)
+        finally:
+            _kill_group(process)
+            process.wait()
+        if code in (EXIT_OK, EXIT_HALTED):
+            return code
+        return EXIT_ERROR
+
+
+def _main(argv=None):
+    """``python -m dskit.pipeline.libs.jump plan|run CONFIG [--timeout S]``; returns the code."""
+    import argparse
+    parser = argparse.ArgumentParser(prog="python -m dskit.pipeline.libs.jump",
+                                     description="Plan or start one Julia batch run.")
+    parser.add_argument("verb", choices=("plan", "run"))
+    parser.add_argument("config")
+    parser.add_argument("--timeout", type=float, default=None,
+                        help="seconds to wait for Julia (run only; default no limit)")
+    args = parser.parse_args(argv)
+    launcher = JuliaRun(args.config)
+    if args.verb == "plan":
+        plan = launcher.plan()
+        print(json.dumps(plan, indent=2))
+        return EXIT_HALTED if plan["problems"] else EXIT_OK
+    return launcher.run(timeout=args.timeout)
+
+
 #: The pack's kinds, concrete classes only (the abstract base never registers; documents
 #: subclassing JumpSolve themselves reference it by import path).
 NODE_KINDS = (("jump-budgeted-select", JumpBudgetedSelect),)
@@ -2767,3 +3161,7 @@ def register(registry=None) -> None:
     for name, cls in NODE_KINDS:
         if name not in registry:
             registry.register(name, cls)
+
+
+if __name__ == "__main__":
+    sys.exit(_main())

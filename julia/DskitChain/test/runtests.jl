@@ -309,3 +309,96 @@ end
     @test g isa DskitJuMP.Refusal && g.kind == "bad_data" && occursin("w0", g.message)
     @test w isa DskitJuMP.Refusal && w.kind == "bad_data"
 end
+
+# --- the run config, the launch receipt and the task registry (ADR-0328 amendment 2) ---------
+
+"""Write a run config under a fresh directory; returns (path, output root)."""
+function write_run_config(; task="describe", settings=Dict{String,Any}("zeta" => 2), extra=Dict{String,Any}())
+    dir = mktempdir()
+    out = joinpath(dir, "out")
+    mkpath(out)
+    doc = Dict{String,Any}("julia" => Dict("project" => "julia/DskitChain", "module" => "DskitChain"),
+                           "task" => task, "boundary" => Dict("read_bound" => "2020-01-01"),
+                           "outputs" => Dict("root" => "out"), "settings" => settings)
+    merge!(doc, extra)
+    path = joinpath(dir, "run.json")
+    write(path, DskitJuMP.JSON.json(doc))
+    return path, out
+end
+
+write_launch(out; hash="a"^64, read_bound="2020-01-01") =
+    write(joinpath(out, DskitChain.LAUNCH_RECEIPT),
+          DskitJuMP.JSON.json(Dict("hash" => hash, "read_bound" => read_bound, "seal" => "2024-01-01")))
+
+"""The Refusal `f()` throws, or `nothing`."""
+refusal_of(f) = try f(); nothing catch err; err isa DskitJuMP.Refusal ? err : rethrow() end
+
+quiet_main(args) = redirect_stderr(() -> DskitChain.main(args), devnull)
+
+@testset "launch receipt: a run that did not come through the launcher refuses" begin
+    path, out = write_run_config()
+    config = RunConfig(path)
+    @test DskitChain.output_root(config) == out
+    r = refusal_of(() -> check_launch(config, "a"^64))
+    @test r !== nothing && occursin("launch receipt", r.message)
+    @test quiet_main([path, "a"^64]) == 3
+    write_launch(out; hash="b"^64)
+    r = refusal_of(() -> check_launch(config, "a"^64))
+    @test r !== nothing && occursin("hash", r.message)
+    @test quiet_main([path, "a"^64]) == 3
+    write_launch(out; read_bound="2020-04-01")
+    r = refusal_of(() -> check_launch(config, "a"^64))
+    @test r !== nothing && occursin("read_bound", r.message)
+    @test quiet_main([path, "a"^64]) == 3
+    write_launch(out)
+    @test check_launch(config, "a"^64)["seal"] == "2024-01-01"
+    @test !isfile(joinpath(out, DskitChain.RUN_RECEIPT))
+    @test quiet_main([path]) == 3
+end
+
+@testset "settings: a null value and an unknown owned key refuse" begin
+    path, _ = write_run_config(settings=Dict{String,Any}("zeta" => nothing, "kappa" => 1, "notes" => "why"))
+    config = RunConfig(path)
+    r = refusal_of(() -> setting(config, "settings", "zeta"))
+    @test r !== nothing && occursin("settings.zeta", r.message)
+    r = refusal_of(() -> setting(config, "settings", "absent"))
+    @test r !== nothing && occursin("settings.absent", r.message)
+    @test setting(config, "settings", "kappa") == 1
+    r = refusal_of(() -> owned_section(config, "settings", ("zeta",)))
+    @test r !== nothing && occursin("settings.kappa", r.message)
+    @test owned_section(config, "settings", ("zeta", "kappa")) isa Dict{String,Any}
+end
+
+@testset "references: a sha256 is verified when Julia reads the file" begin
+    path, _ = write_run_config()
+    config = RunConfig(path)
+    file = joinpath(config.dir, "data.bin")
+    write(file, "one")
+    good = Dict{String,Any}("path" => "data.bin", "sha256" => bytes2hex(DskitChain.SHA.sha256("one")))
+    @test DskitChain.verified_path(config, good) == file
+    write(file, "two")
+    r = refusal_of(() -> DskitChain.verified_path(config, good))
+    @test r !== nothing && occursin("sha256", r.message)
+end
+
+@testset "tasks: an unregistered name refuses and names it; describe is registered" begin
+    path, out = write_run_config(task="no_such_task")
+    write_launch(out)
+    r = refusal_of(() -> DskitChain.registered_task("no_such_task"))
+    @test r !== nothing && occursin("no_such_task", r.message)
+    @test quiet_main([path, "a"^64]) == 3
+    @test DskitChain.registered_task("describe") isa DskitChain.Describe
+    r = refusal_of(() -> register_task!("describe", OtherTask()))
+    @test r !== nothing && occursin("describe", r.message)
+    @test register_task!("describe", DskitChain.Describe()) isa DskitChain.Describe
+    path, out = write_run_config()
+    write_launch(out)
+    @test quiet_main([path, "a"^64]) == 0
+    receipt = DskitJuMP.parse_json(read(joinpath(out, DskitChain.RUN_RECEIPT), String))
+    @test receipt["hash"] == "a"^64 && receipt["task"] == "describe"
+    @test receipt["julia"] == string(VERSION)
+    @test receipt["packages"]["DskitChain"] == string(pkgversion(DskitChain))
+    @test receipt["result"]["packages"] == receipt["packages"]
+    @test receipt["declaration_sha256"] === nothing
+    @test receipt["read_bound"] == "2020-01-01" && receipt["seal"] == "2024-01-01"
+end

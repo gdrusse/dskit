@@ -6,10 +6,14 @@ boundary files; this package owns the period-to-period updates (settle, count, m
 and at solve cutoffs the solve) and all carried state. The shapes it runs (state, steps,
 boundary) are generated from one declaration and target the types in `declared.jl`; the run
 loop here is final, and the kernels the steps name are the only seam.
+
+A batch run starts from a JSON config through the Python launcher (ADR-0328 amendment 2):
+`main` checks the launch receipt and runs the task registered under the config's `task`.
 """
 module DskitChain
 
 using Dates
+import DskitJuMP
 using DskitJuMP: Refusal, refuse
 using SHA
 using SpecialFunctions: erfc, erfcinv
@@ -21,6 +25,8 @@ include("view.jl")
 include("steps_update.jl")
 include("run.jl")
 include("conformance.jl")
+include("config.jl")
+include("tasks.jl")
 
 export MixtureForecast, mixture_cdf, mixture_quantile, forecast_cdf, forecast_quantile
 export ThresholdMap, map_apply, map_invert
@@ -32,5 +38,10 @@ export CarriedRetention, AppendOnlyRetention, VersionedRetention, KeyedRetention
 export version, retire!, Disposition, Trigger, Owner, Retention
 export RetireRule, Never, WhenSettled, WhenNoKey, mark_settled!
 export ConformanceTrace, trace_start!, trace_steps!, callbacks, check_references, appended_rows
+export RunConfig, setting, owned_section, check_launch, RunTask, register_task!, run_task, write_receipt
+
+function __init__()
+    register_task!("describe", Describe())
+end
 
 end # module

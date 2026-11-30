@@ -828,7 +828,11 @@ directory, pyarrow imported only then; `LiveModel.search` runs a search register
 the worker, Python holding none; the worker is `julia/DskitJuMP`: every op, Arrow
 references read and sha256-checked, the `Search` seam with `fix_and_reoptimise`; one
 conformance class runs the same scenarios on the fake and the real worker, and
-`tools/jump/benchmark.py` times build, update and solve against pyomo); **numpy** registers no kinds — subclass `ArrayMap`/`ArrayFeatures`
+`tools/jump/benchmark.py` times build, update and solve against pyomo; batch entry
+(ADR-0328 amendment 2): `JuliaRun` and `python -m dskit.pipeline.libs.jump plan|run
+CONFIG` hash a JSON run config, check `boundary.read_bound` and every manifest against
+`DEVELOPMENT_SEAL` and every `{path, sha256}`, write `launch.json` and start one Julia
+task, which refuses without it); **numpy** registers no kinds — subclass `ArrayMap`/`ArrayFeatures`
 (or the concrete `ReturnWindows`) and wire by import path. Heavy imports live
 inside `run()` — the tier rule.
 
