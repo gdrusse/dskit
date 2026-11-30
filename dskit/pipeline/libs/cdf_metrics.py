@@ -23,9 +23,16 @@ estimator after each deletion. The bootstrap resamples whole quote-calendar mont
 recomputing the estimator in each draw from row-level sums, so unequal months weigh by their rows and every
 curve is resampled on the same draws (pairing). Either is ``unavailable`` with its reason, never zero.
 
-Gates, eligibility, rosters, selection and leaderboards are a later layer: :class:`GridCDFMetrics` exposes
-its metric families as objects (:meth:`GridCDFMetrics.families`) so that layer composes or subclasses rather
-than rewrites.
+Gates, eligibility, rosters, selection and leaderboards are the second layer, composed over the scorer
+rather than written into it. A :class:`ComparisonRoster` decides from row identities alone, before any score
+exists, which candidates cover enough of the base rows and which rows they all forecast; it freezes that
+roster with a :class:`ReferenceInventory` (which reference exists in which scored unit) into one hashed
+:class:`FrozenRoster`. :class:`StageEvaluation` scores only on a frozen roster whose hash the caller recorded,
+evaluates the declarative point-estimate :class:`GateSet` and the two sign gates (pooled-and-per-unit skill,
+and the unit/regime count read jointly or per reference), selects through the existing
+:class:`~dskit.pipeline.kinds_search.OneStandardErrorSelector`, reports a month sign-flip null count beside
+the observed pass count, and tabulates one leaderboard. It takes per-row forecasts only, never a rank or a
+standard error computed elsewhere, so candidates from different rosters meet by being rescored together.
 """
 
 from __future__ import annotations
@@ -36,7 +43,8 @@ from abc import ABC, abstractmethod
 from dskit.pipeline.node import reject_unknown_params
 from dskit.pipeline.records import number_ok
 
-__all__ = ["GridCDFMetrics", "GridCDFMetricsResult"]
+__all__ = ["ComparisonRoster", "FrozenRoster", "GateSet", "GridCDFMetrics", "GridCDFMetricsResult",
+           "ReferenceInventory", "StageEvaluation", "StageResult"]
 
 
 def _is_name(value):
@@ -418,6 +426,7 @@ class _CrossSectionEstimator(_DeletionEstimator):
         self.cell_month[self.cell] = state.codes["month"][rows]
         self.members = [np.flatnonzero(self.cell == c) for c in range(cells)]
         self.dates = int(self.cell_date.max() + 1) if cells else 0
+        self._memo = {}
         self.rho = self._rhos(self.members)
 
     def _rhos(self, tasks):
@@ -468,24 +477,38 @@ class _CrossSectionEstimator(_DeletionEstimator):
         return self.deletions([rows])[0]
 
     def deletions(self, groups):
-        """Return the estimate after each deletion, recomputing only the cross-sections a deletion touches."""
+        """Return the estimate after each deletion, recomputing only the cross-sections a deletion touches.
+
+        A cross-section minus the same rows is one owner call for the estimator's lifetime, however many
+        deletions ask for it: a symbol's deletion and each (expiry, symbol) deletion remove the same row
+        from a cell, and the jackknife asks once per dimension.
+        """
         import numpy as np
 
         mask = np.zeros(len(self.rows), dtype=bool)
-        tasks, touched = [], []
+        keys, tasks, touched = [], [], []
         for rows in groups:
             drop = np.searchsorted(self.rows, rows)
             mask[drop] = True
             cells = np.unique(self.cell[drop])
-            tasks.extend(self.members[c][~mask[self.members[c]]] for c in cells)
-            touched.append(cells)
+            wanted = []
+            for c in cells:
+                members = self.members[c]
+                gone = mask[members]
+                key = (int(c), members[gone].tobytes())
+                if key not in self._memo:
+                    self._memo[key] = None
+                    keys.append(key)
+                    tasks.append(members[~gone])
+                wanted.append(key)
+            touched.append((cells, wanted))
             mask[drop] = False
-        rhos = self._rhos(tasks)
-        out, at = [], 0
-        for cells in touched:
+        for key, rho in zip(keys, self._rhos(tasks).tolist()):
+            self._memo[key] = rho
+        out = []
+        for cells, wanted in touched:
             rho = self.rho.copy()
-            rho[cells] = rhos[at:at + len(cells)]
-            at += len(cells)
+            rho[cells] = [self._memo[key] for key in wanted]
             out.append(self._aggregate(rho))
         return out
 
@@ -783,7 +806,8 @@ class _CalibrationFamily(_MetricFamily):
                     component=str(b)))
             estimator = _BerkowitzEstimator(state, scope, pit)
             cluster = _Jackknife.interval(estimator, scope, state.config["level"])
-            boot = _MonthBootstrap.unavailable("month resampling would break the chronological lag pairs")
+            boot = _MonthBootstrap.unavailable("unavailable by construction: whole-month resampling would "
+                                               "break the chronological lag pairs the statistic is built on")
             out.append(_Entry.make(scope, "C_berkowitz_mean_lr", curve, None, estimator.value(),
                                    "chi-squared(3) statistic", cluster, boot, scope.counts(),
                                    estimator.details(), reason="no defined sequence"))
@@ -1378,3 +1402,1471 @@ class GridCDFMetrics:
             values = state.frame[column].astype(str).to_numpy()
             for value in sorted(set(values.tolist())):
                 yield _Scope(state, np.flatnonzero(values == value), column, value)
+
+
+# =========================================================================================== eligibility layer
+
+#: Result status of a stage, a roster or a selection that a person must look at before anything proceeds.
+STOPPED = "stopped_for_owner"
+
+
+def _identity_key(value):
+    """Return one identity key as a tuple of strings (a non-empty list or tuple of values)."""
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ValueError("an identity key must be a non-empty list or tuple of values")
+    return tuple(str(v) for v in value)
+
+
+def _identity_keys(values, label):
+    """Return the set of identity keys in ``values``, refusing a repeated key."""
+    keys = [_identity_key(v) for v in values]
+    found = set(keys)
+    if len(found) != len(keys):
+        raise ValueError(f"{label} repeat an identity key")
+    return found
+
+
+def _names(value, label, allow_empty=False):
+    """Return ``value`` as a list of distinct non-empty strings, or raise naming ``label``."""
+    if (not isinstance(value, (list, tuple)) or (not value and not allow_empty)
+            or not all(_is_name(v) for v in value) or len(set(value)) != len(value)):
+        raise ValueError(f"{label} must be a {'' if allow_empty else 'non-empty '}list of distinct names")
+    return list(value)
+
+
+def _count(value):
+    """Whether ``value`` is an exact builtin integer of at least one."""
+    return type(value) is int and value >= 1
+
+
+def _exact_keys(problems, spec, label, params, optional=()):
+    """Append the problems of a mapping whose keys must be ``params`` (``optional`` may be absent)."""
+    if not isinstance(spec, dict):
+        problems.append(f"{label} must be a mapping")
+        return False
+    unknown = sorted(set(spec) - set(params))
+    missing = sorted(set(params) - set(optional) - set(spec))
+    if unknown:
+        problems.append(f"{label}: unknown parameter(s) {unknown}")
+    if missing:
+        problems.append(f"{label}: missing parameter(s) {missing}")
+    return not unknown and not missing
+
+
+class ReferenceInventory:
+    """Which declared references exist in which scored units of one window, frozen and hashed.
+
+    A required reference is never indeterminate: missing in any scored unit, it makes the sign gates
+    ``unavailable``. An optional reference gates only if it exists in EVERY scored unit; otherwise it is
+    ``indeterminate`` for the whole window, with the units it lacks as the reason, and does not gate.
+
+    Parameters
+    ----------
+    units : list of str
+        The window's scored units (each a value of the stage's unit column: years, quarters).
+    regimes : list of str
+        The declared regimes (each a value of the stage's regime column).
+    required, optional : list of str
+        The declared reference curve names; disjoint.
+    available : dict
+        Every declared reference to the list of scored units in which its pinned, causal artifact exists.
+
+    Examples
+    --------
+    An optional reference built in three of four years is indeterminate::
+
+        inventory = ReferenceInventory(units=["2020", "2021", "2022", "2023"], regimes=["s0", "s1"],
+                                       required=["market"], optional=["recalibrated"],
+                                       available={"market": ["2020", "2021", "2022", "2023"],
+                                                  "recalibrated": ["2021", "2022", "2023"]})
+        inventory.complete
+        # -> ('market',)
+    """
+
+    __slots__ = ("_obj", "_digest", "_sealed")
+
+    def __setattr__(self, name, value):
+        """Set construction state once and refuse later mutation."""
+        if getattr(self, "_sealed", False):
+            raise AttributeError("ReferenceInventory is immutable")
+        object.__setattr__(self, name, value)
+
+    def __init__(self, *, units, regimes, required, optional, available):
+        from dskit.pipeline.base import value_hash
+
+        strings = lambda v: [str(x) for x in v] if isinstance(v, (list, tuple)) else v  # noqa: E731
+        units = sorted(_names(strings(units), "units"))
+        regimes = sorted(_names(strings(regimes), "regimes"))
+        required = _names(required, "required references")
+        optional = _names(optional, "optional references", allow_empty=True)
+        if set(required) & set(optional):
+            raise ValueError("required and optional references must be disjoint")
+        if not isinstance(available, dict) or set(available) != set(required + optional):
+            raise ValueError("available must list every declared reference (and nothing else) with its units")
+        present = {}
+        for name in required + optional:
+            where = [str(u) for u in available[name]] if isinstance(available[name], (list, tuple)) else None
+            if where is None or len(set(where)) != len(where) or not set(where) <= set(units):
+                raise ValueError(f"available[{name!r}] must be distinct scored units")
+            present[name] = sorted(where)
+        self._obj = {"units": units, "regimes": regimes, "required": required, "optional": optional,
+                     "available": present}
+        self._digest = value_hash(self._obj)
+        self._sealed = True
+
+    @property
+    def units(self):
+        """Return the scored units, sorted."""
+        return tuple(self._obj["units"])
+
+    @property
+    def regimes(self):
+        """Return the declared regimes, sorted."""
+        return tuple(self._obj["regimes"])
+
+    @property
+    def required(self):
+        """Return the required references, in declared order."""
+        return tuple(self._obj["required"])
+
+    @property
+    def optional(self):
+        """Return the optional references, in declared order."""
+        return tuple(self._obj["optional"])
+
+    def _absent(self, name):
+        """Return the scored units in which ``name`` does not exist."""
+        return sorted(set(self._obj["units"]) - set(self._obj["available"][name]))
+
+    @property
+    def complete(self):
+        """Return the references that exist in every scored unit: required first, declared order."""
+        return tuple(n for n in self.required + self.optional if not self._absent(n))
+
+    @property
+    def missing_required(self):
+        """Return ``{required reference: units it lacks}`` for every required reference with a gap."""
+        return {n: self._absent(n) for n in self.required if self._absent(n)}
+
+    @property
+    def indeterminate(self):
+        """Return ``{optional reference: reason}`` for every optional reference absent in some unit."""
+        return {n: f"absent in scored unit(s) {self._absent(n)}: indeterminate for the window, does not gate"
+                for n in self.optional if self._absent(n)}
+
+    @property
+    def digest(self):
+        """Return the canonical value hash of the inventory."""
+        return self._digest
+
+    def to_obj(self):
+        """Return the inventory as plain JSON data."""
+        import copy
+
+        return copy.deepcopy(self._obj)
+
+
+class FrozenRoster:
+    """The comparison roster of one stage, frozen with its reference inventory before any score is read.
+
+    Built by :meth:`ComparisonRoster.freeze`; immutable. ``digest`` binds the roster's identity keys, the
+    coverage decision and the reference inventory; :meth:`StageEvaluation.evaluate` refuses a roster whose
+    digest is not the one the caller recorded, or whose contents no longer hash to it.
+
+    Parameters
+    ----------
+    keys : iterable of tuple
+        The roster's identity keys (tuples of strings).
+    base_rows : int
+        How many base rows the coverage shares are taken of.
+    coverage : list of dict
+        Per candidate: ``candidate``, ``base_rows_forecast``, ``share``, ``eligible``.
+    floors : dict
+        The roster configuration that decided coverage and the stop.
+    inventory : ReferenceInventory
+        The window's reference inventory.
+    status, reason : str, str or None
+        ``"ok"``, or ``"stopped_for_owner"`` with the reason.
+
+    Examples
+    --------
+    A roster always comes from a freeze::
+
+        roster = ComparisonRoster({"min_share_of_base_rows": 0.5, "min_roster_share": 0.5}).freeze(
+            [("k1",), ("k2",)], {"cand": [("k1",), ("k2",)]}, inventory)
+        roster.share
+        # -> 1.0
+    """
+
+    __slots__ = ("_keys", "_key_set", "_base_rows", "_coverage", "_floors", "_inventory", "_status",
+                 "_reason", "_roster_hash", "_digest", "_sealed")
+
+    def __setattr__(self, name, value):
+        """Set construction state once and refuse later mutation."""
+        if getattr(self, "_sealed", False):
+            raise AttributeError("FrozenRoster is immutable")
+        object.__setattr__(self, name, value)
+
+    def __init__(self, *, keys, base_rows, coverage, floors, inventory, status, reason):
+        import copy
+
+        if type(inventory) is not ReferenceInventory:
+            raise TypeError("inventory must be an exact ReferenceInventory")
+        self._keys = tuple(sorted(_identity_key(k) for k in keys))
+        self._key_set = frozenset(self._keys)
+        self._base_rows = int(base_rows)
+        self._coverage = tuple(dict(c) for c in coverage)
+        self._floors = copy.deepcopy(floors)
+        self._inventory = inventory
+        self._status, self._reason = status, reason
+        self._roster_hash = self._hash_keys()
+        self._digest = self._hash_all()
+        self._sealed = True
+
+    def _hash_keys(self):
+        """Return the canonical hash of the sorted identity keys."""
+        from dskit.pipeline.base import value_hash
+
+        return value_hash({"identity_keys": [list(k) for k in self._keys]})
+
+    def _hash_all(self):
+        """Return the canonical hash binding keys, coverage, floors, status and inventory."""
+        from dskit.pipeline.base import value_hash
+
+        return value_hash({"roster_hash": self._roster_hash, "inventory_hash": self._inventory.digest,
+                           "coverage": [dict(c) for c in self._coverage], "floors": self._floors,
+                           "base_rows": self._base_rows, "status": self._status, "reason": self._reason})
+
+    def verify(self, digest):
+        """Refuse unless the roster still hashes to itself and to the ``digest`` the caller recorded.
+
+        Parameters
+        ----------
+        digest : str
+            The roster digest recorded when the roster was frozen.
+
+        Raises
+        ------
+        ValueError
+            When the contents no longer hash to the stored digests, or ``digest`` differs.
+        """
+        if self._hash_keys() != self._roster_hash or self._hash_all() != self._digest:
+            raise ValueError("frozen roster contents no longer match their digest")
+        if digest != self._digest:
+            raise ValueError("roster digest does not match the recorded digest: re-freeze, never re-use")
+
+    keys = property(lambda self: self._keys, doc="The sorted identity keys.")
+    key_set = property(lambda self: self._key_set, doc="The identity keys as a frozenset.")
+    base_rows = property(lambda self: self._base_rows, doc="How many base rows the shares are of.")
+    coverage = property(lambda self: tuple(dict(c) for c in self._coverage), doc="Per-candidate coverage.")
+    inventory = property(lambda self: self._inventory, doc="The frozen ReferenceInventory.")
+    status = property(lambda self: self._status, doc="'ok' or 'stopped_for_owner'.")
+    reason = property(lambda self: self._reason, doc="Why the roster stopped, or None.")
+    roster_hash = property(lambda self: self._roster_hash, doc="Hash of the sorted identity keys.")
+    inventory_hash = property(lambda self: self._inventory.digest, doc="Hash of the reference inventory.")
+    digest = property(lambda self: self._digest, doc="Hash binding roster, coverage and inventory.")
+
+    @property
+    def eligible(self):
+        """Return the coverage-eligible candidates, sorted."""
+        return tuple(c["candidate"] for c in self._coverage if c["eligible"])
+
+    @property
+    def share(self):
+        """Return the roster's share of the base rows."""
+        return len(self._keys) / self._base_rows
+
+    def to_obj(self):
+        """Return the roster's identity as plain data (hashes, counts, coverage; not the keys)."""
+        return {"roster_hash": self._roster_hash, "inventory_hash": self.inventory_hash, "digest": self._digest,
+                "rows": len(self._keys), "base_rows": self._base_rows, "share": self.share,
+                "coverage": [dict(c) for c in self._coverage], "floors": dict(self._floors),
+                "status": self._status, "reason": self._reason}
+
+
+class ComparisonRoster:
+    """Coverage eligibility and the comparison roster of one stage, decided from row identities alone.
+
+    A candidate is coverage-eligible when it forecasts at least ``min_share_of_base_rows`` of the base rows
+    (inclusive); an ineligible one is listed with its share and leaves the intersection, never shrinking it.
+    The roster is the intersection of the eligible candidates' base rows. Its share of the base rows below
+    ``min_roster_share`` stops the stage for the owner. When candidates from different rosters meet, freeze
+    again on the union of their candidates: everything downstream is recomputed from per-row forecasts.
+
+    Parameters
+    ----------
+    config : dict
+        ``min_share_of_base_rows`` and ``min_roster_share`` (numbers in (0, 1]); optional ``notes``.
+        Unknown keys refuse.
+
+    Examples
+    --------
+    Freeze the roster of two candidates over four base rows::
+
+        roster = ComparisonRoster({"min_share_of_base_rows": 0.5, "min_roster_share": 0.5}).freeze(
+            [("k1",), ("k2",), ("k3",), ("k4",)],
+            {"a": [("k1",), ("k2",), ("k3",)], "b": [("k2",), ("k3",), ("k4",)]}, inventory)
+        roster.keys
+        # -> (('k2',), ('k3',))
+    """
+
+    _PARAMS = ("min_roster_share", "min_share_of_base_rows", "notes")
+    _OPTIONAL = ("notes",)
+
+    def __init__(self, config):
+        problems = self.validate_params(config)
+        if problems:
+            raise ValueError("; ".join(problems))
+        self.config = {k: config[k] for k in self._PARAMS if k in config and k != "notes"}
+
+    @classmethod
+    def validate_params(cls, params):
+        """List the problems with ``params``, empty when none.
+
+        Parameters
+        ----------
+        params : dict
+            The roster configuration.
+
+        Returns
+        -------
+        list of str
+            One message per problem.
+        """
+        problems = []
+        if not _exact_keys(problems, params, "roster", cls._PARAMS, cls._OPTIONAL):
+            return problems
+        for key in ("min_roster_share", "min_share_of_base_rows"):
+            if not (number_ok(params[key]) and 0.0 < params[key] <= 1.0):
+                problems.append(f"{key} must be a number in (0, 1]")
+        return problems
+
+    def freeze(self, base_keys, candidate_keys, inventory):
+        """Decide coverage, intersect, and freeze the roster with ``inventory``.
+
+        Parameters
+        ----------
+        base_keys : iterable
+            Identity keys (lists or tuples of values) of the stage's base rows.
+        candidate_keys : dict
+            Candidate name to the identity keys it forecasts (keys outside the base rows are not counted).
+        inventory : ReferenceInventory
+            The window's reference inventory, frozen into the roster.
+
+        Returns
+        -------
+        FrozenRoster
+            Status ``"ok"``, or ``"stopped_for_owner"`` when no candidate covers the floor or the roster's
+            share of the base rows is below ``min_roster_share``.
+
+        Raises
+        ------
+        ValueError
+            On an empty base, a repeated key, or a malformed candidate mapping.
+        """
+        base = _identity_keys(base_keys, "base rows")
+        if not base:
+            raise ValueError("the stage has no base rows")
+        if not isinstance(candidate_keys, dict) or not candidate_keys:
+            raise ValueError("candidate_keys must map at least one candidate name to its identity keys")
+        floor = self.config["min_share_of_base_rows"]
+        coverage, roster = [], set(base)
+        for name in sorted(candidate_keys):
+            if not _is_name(name):
+                raise ValueError("candidate names must be non-empty strings")
+            rows = _identity_keys(candidate_keys[name], f"candidate {name!r} keys") & base
+            share = len(rows) / len(base)
+            eligible = share >= floor
+            coverage.append({"candidate": name, "base_rows_forecast": len(rows), "share": share,
+                             "eligible": eligible})
+            if eligible:
+                roster &= rows
+        status, reason = "ok", None
+        if not any(c["eligible"] for c in coverage):
+            roster = set()
+            status, reason = STOPPED, f"no candidate forecasts min_share_of_base_rows {floor} of the base rows"
+        elif len(roster) / len(base) < self.config["min_roster_share"]:
+            status = STOPPED
+            reason = (f"roster share {len(roster) / len(base)} of the base rows is below min_roster_share "
+                      f"{self.config['min_roster_share']}")
+        return FrozenRoster(keys=roster, base_rows=len(base), coverage=coverage, floors=self.config,
+                            inventory=inventory, status=status, reason=reason)
+
+
+# ------------------------------------------------------------------------------------------- D2 gates
+
+
+class _TableIndex:
+    """The ``all``-scope rows of a GridCDFMetrics table, keyed by (metric, curve, reference, component)."""
+
+    def __init__(self, table):
+        self.rows = {}
+        for row in table[table["stratum"] == "all"].to_dict("records"):
+            key = (row["metric"], self._plain(row["curve"]), self._plain(row["reference"]),
+                   self._plain(row.get("component")))
+            if key in self.rows:
+                raise ValueError(f"the metric table holds two all-scope rows for {key}")
+            self.rows[key] = row
+
+    @staticmethod
+    def _plain(value):
+        """Return ``value`` with pandas' missing markers as None."""
+        return None if value is None or (isinstance(value, float) and math.isnan(value)) else value
+
+    def get(self, metric, curve, reference=None, component=None):
+        """Return the row, or None."""
+        return self.rows.get((metric, curve, reference, component))
+
+    def value(self, metric, curve, reference=None, component=None):
+        """Return the row's finite point estimate, or None when absent or unavailable."""
+        row = self.get(metric, curve, reference, component)
+        if row is None or row.get("status") != "ok":
+            return None
+        value = self._plain(row.get("value"))
+        return float(value) if value is not None and math.isfinite(value) else None
+
+
+class _Comparison(ABC):
+    """One gate condition's test of a point estimate."""
+
+    @classmethod
+    @abstractmethod
+    def problems(cls, argument):
+        """Return the problems with the condition's argument."""
+
+    def __init__(self, argument):
+        self.argument = argument
+
+    @abstractmethod
+    def judge(self, value, index, condition):
+        """Return ``(status, bound)`` of ``value`` (finite) for the condition."""
+
+
+class _Between(_Comparison):
+    """``low <= value <= high``, both end points inclusive."""
+
+    @classmethod
+    def problems(cls, argument):
+        ok = (isinstance(argument, list) and len(argument) == 2 and all(number_ok(v) for v in argument)
+              and argument[0] <= argument[1])
+        return [] if ok else ["between must be [low, high] with finite low <= high"]
+
+    def judge(self, value, index, condition):
+        low, high = self.argument
+        return ("pass" if low <= value <= high else "fail"), [low, high]
+
+
+class _AtLeast(_Comparison):
+    """``value >= bound``."""
+
+    @classmethod
+    def problems(cls, argument):
+        return [] if number_ok(argument) else ["at_least must be a finite number"]
+
+    def judge(self, value, index, condition):
+        return ("pass" if value >= self.argument else "fail"), self.argument
+
+
+class _AtMostReference(_Comparison):
+    """``value <= the named reference curve's value of the same metric and component``."""
+
+    @classmethod
+    def problems(cls, argument):
+        return [] if _is_name(argument) else ["at_most_reference must name a reference curve"]
+
+    def judge(self, value, index, condition):
+        bound = index.value(condition["metric"], self.argument, None, condition.get("component"))
+        if bound is None:
+            return "unavailable", None
+        return ("pass" if value <= bound else "fail"), bound
+
+
+#: The gate language: one comparison key per condition.
+_COMPARISONS = {"at_least": _AtLeast, "at_most_reference": _AtMostReference, "between": _Between}
+
+
+class GateSet:
+    """Declarative point-estimate screening gates over a :class:`GridCDFMetrics` table.
+
+    A gate passes when every one of its conditions passes. A condition selects one ``all``-scope table row
+    of the gated curve by ``metric`` and optional ``reference`` and ``component``, and compares its point
+    estimate by exactly one of ``between`` ([low, high], inclusive), ``at_least`` (>=) or
+    ``at_most_reference`` (<= the named reference curve's value of the same metric and component). A
+    missing or unavailable value is ``unavailable`` and can never pass; a gate with any failing condition
+    is ``fail``, else with any unavailable one ``unavailable``.
+
+    Parameters
+    ----------
+    gates : list of dict
+        Each ``{"name", "conditions": [...], optional "notes"}``; names distinct. Unknown keys refuse.
+
+    Examples
+    --------
+    A variance-level gate::
+
+        gates = GateSet([{"name": "G5", "conditions": [{"metric": "V1", "between": [0.85, 1.2]}]}])
+        gates.evaluate(result.table, "candidate")[0]["status"]
+        # -> 'pass'
+    """
+
+    _GATE_KEYS = ("conditions", "name", "notes")
+    _CONDITION_KEYS = ("component", "metric", "reference") + tuple(_COMPARISONS)
+
+    def __init__(self, gates):
+        problems = self.validate_params(gates)
+        if problems:
+            raise ValueError("; ".join(problems))
+        self.gates = gates
+
+    @classmethod
+    def validate_params(cls, params):
+        """List the problems with the gate list, empty when none.
+
+        Parameters
+        ----------
+        params : list of dict
+            The gates.
+
+        Returns
+        -------
+        list of str
+            One message per problem.
+        """
+        if not isinstance(params, list):
+            return ["gates must be a list"]
+        problems, names = [], []
+        for gate in params:
+            if not _exact_keys(problems, gate, "gate", cls._GATE_KEYS, ("notes",)):
+                continue
+            names.append(gate["name"])
+            if not _is_name(gate["name"]):
+                problems.append("gate name must be a non-empty string")
+            if not isinstance(gate["conditions"], list) or not gate["conditions"]:
+                problems.append(f"gate {gate['name']!r} needs a non-empty list of conditions")
+                continue
+            for condition in gate["conditions"]:
+                cls._condition_problems(problems, condition, gate["name"])
+        if len(set(names)) != len(names):
+            problems.append("gate names must be distinct")
+        return problems
+
+    @classmethod
+    def _condition_problems(cls, problems, condition, gate):
+        """Append the problems of one condition."""
+        label = f"gate {gate!r} condition"
+        if not isinstance(condition, dict):
+            problems.append(f"{label} must be a mapping")
+            return
+        unknown = sorted(set(condition) - set(cls._CONDITION_KEYS))
+        if unknown:
+            problems.append(f"{label}: unknown parameter(s) {unknown}")
+        if not _is_name(condition.get("metric")):
+            problems.append(f"{label} must name a metric")
+        for key in ("reference", "component"):
+            if condition.get(key) is not None and not _is_name(condition[key]):
+                problems.append(f"{label} {key} must be a name or absent")
+        tests = [k for k in _COMPARISONS if k in condition]
+        if len(tests) != 1:
+            problems.append(f"{label} must carry exactly one of {sorted(_COMPARISONS)}")
+            return
+        problems.extend(f"{label}: {p}" for p in _COMPARISONS[tests[0]].problems(condition[tests[0]]))
+
+    def references(self):
+        """Return the reference curve names the gates select or compare with.
+
+        Returns
+        -------
+        set of str
+            Every ``reference`` and ``at_most_reference`` named.
+        """
+        out = set()
+        for gate in self.gates:
+            for condition in gate["conditions"]:
+                out.update(v for k, v in condition.items()
+                           if k in ("reference", "at_most_reference") and v is not None)
+        return out
+
+    def evaluate(self, table, curve):
+        """Return every gate's result for ``curve`` on the table's ``all`` scope.
+
+        Parameters
+        ----------
+        table : pandas.DataFrame
+            A :class:`GridCDFMetrics` metric table (``metric``, ``curve``, ``reference``, ``component``,
+            ``stratum``, ``value``, ``status``).
+        curve : str
+            The gated curve.
+
+        Returns
+        -------
+        list of dict
+            Per gate: ``name``, ``status`` and per-condition ``conditions`` (selector, value, bound, status).
+        """
+        return self.judge(_TableIndex(table), curve)
+
+    def judge(self, index, curve):
+        """Return every gate's result for ``curve`` from a prepared table index."""
+        out = []
+        for gate in self.gates:
+            conditions = [self._condition(index, curve, c) for c in gate["conditions"]]
+            found = {c["status"] for c in conditions}
+            status = "fail" if "fail" in found else "unavailable" if "unavailable" in found else "pass"
+            out.append({"name": gate["name"], "status": status, "conditions": conditions})
+        return out
+
+    @staticmethod
+    def _condition(index, curve, condition):
+        """Return one condition's result."""
+        key = next(k for k in _COMPARISONS if k in condition)
+        value = index.value(condition["metric"], curve, condition.get("reference"), condition.get("component"))
+        selector = {"metric": condition["metric"], "reference": condition.get("reference"),
+                    "component": condition.get("component"), "test": key}
+        if value is None:
+            return {**selector, "value": None, "bound": None, "status": "unavailable"}
+        status, bound = _COMPARISONS[key](condition[key]).judge(value, index, condition)
+        return {**selector, "value": value, "bound": bound, "status": status}
+
+
+# ------------------------------------------------------------------------------------------- D3 sign gates
+
+
+class _Layout:
+    """The roster rows' unit, regime and quote-month codes: the cells every paired sum is taken over."""
+
+    def __init__(self, units, regimes, months, labels):
+        import numpy as np
+
+        self.labels = labels
+        self.months = np.asarray(months, dtype=int)
+        self.n_months = int(self.months.max() + 1) if len(self.months) else 0
+        self.groups = {"unit": units, "regime": regimes, "pooled": (np.zeros(len(self.months), dtype=int), 1)}
+
+    def sums(self, values, group):
+        """Return the ``(cells, months)`` sums of per-row ``values`` over ``group``."""
+        import numpy as np
+
+        codes, size = self.groups[group]
+        flat = np.bincount(np.asarray(codes) * self.n_months + self.months, weights=values,
+                           minlength=size * self.n_months)
+        return flat.reshape(size, self.n_months)
+
+    def observed(self):
+        """Return the ``(1, months)`` sign pattern of the data as observed (no month flipped)."""
+        import numpy as np
+
+        return np.ones((1, self.n_months), dtype=bool)
+
+
+class _PairedSums:
+    """One candidate's and one reference's per-row losses summed by (unit, month), (regime, month), month.
+
+    A month whose sign is flipped swaps candidate and reference in it, which negates its paired loss
+    differences. A cell passes when the candidate's flipped sum is strictly below the reference's: the gain
+    ``100 (1 - sum candidate / sum reference)`` strictly above zero.
+    """
+
+    def __init__(self, candidate, reference, layout):
+        self.c = {g: layout.sums(candidate, g) for g in layout.groups}
+        self.r = {g: layout.sums(reference, g) for g in layout.groups}
+
+    def totals(self, group, keep):
+        """Return the ``(draws, cells)`` candidate and reference sums under month signs ``keep``."""
+        w = keep.astype(float)
+        v = 1.0 - w
+        c, r = self.c[group], self.r[group]
+        return w @ c.T + v @ r.T, w @ r.T + v @ c.T
+
+    def beats(self, group, keep):
+        """Return the ``(draws, cells)`` strict pass flags."""
+        c, r = self.totals(group, keep)
+        return c < r
+
+    def gains(self, group, keep):
+        """Return the observed gain of every cell in percent (None where the reference sums to zero)."""
+        c, r = self.totals(group, keep)
+        return [100.0 * (1.0 - a / b) if b > 0 else None for a, b in zip(c[0].tolist(), r[0].tolist())]
+
+
+class _Reading(ABC):
+    """How a unit/regime count combines several gating references."""
+
+    @abstractmethod
+    def passes(self, units, regimes, min_units, min_regimes):
+        """Return the ``(draws,)`` pass flags from per-reference ``(draws, cells)`` cell flags."""
+
+
+class _JointReading(_Reading):
+    """A unit or regime counts only when the candidate beats every gating reference in it."""
+
+    def passes(self, units, regimes, min_units, min_regimes):
+        import numpy as np
+
+        u = np.logical_and.reduce(list(units.values()))
+        g = np.logical_and.reduce(list(regimes.values()))
+        return (u.sum(axis=1) >= min_units) & (g.sum(axis=1) >= min_regimes)
+
+
+class _PerReferenceReading(_Reading):
+    """Each gating reference must be beaten in enough units and regimes, counted separately."""
+
+    def passes(self, units, regimes, min_units, min_regimes):
+        import numpy as np
+
+        return np.logical_and.reduce([(units[r].sum(axis=1) >= min_units)
+                                      & (regimes[r].sum(axis=1) >= min_regimes) for r in units])
+
+
+#: The configurable readings of the unit/regime gate (``joint`` is the ADR's default).
+_READINGS = {"joint": _JointReading, "per_reference": _PerReferenceReading}
+
+
+class _SignGate(ABC):
+    """A gain-sign gate over units: its configuration, its gating references and its pass rule."""
+
+    _PARAMS = ()
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.score, self.references, self.min_units = spec["score"], list(spec["references"]), spec["min_units"]
+
+    @classmethod
+    def problems(cls, spec, label, required, declared):
+        """Return the problems of the gate's configuration."""
+        problems = []
+        if not _exact_keys(problems, spec, label, cls._PARAMS):
+            return problems
+        if not _is_name(spec["score"]):
+            problems.append(f"{label} score must name a per-row score")
+        refs = spec["references"]
+        if (not isinstance(refs, list) or not refs or len(set(refs)) != len(refs)
+                or not set(refs) <= set(cls._allowed(required, declared))):
+            problems.append(f"{label} references must be distinct names among {cls._allowed(required, declared)}")
+        elif not set(refs) & set(required):
+            problems.append(f"{label} references must include at least one required reference")
+        if not _count(spec["min_units"]):
+            problems.append(f"{label} min_units must be an integer >= 1")
+        return problems + cls._extra_problems(spec, label)
+
+    @staticmethod
+    def _allowed(required, declared):
+        """Return the references this gate may name."""
+        return list(declared)
+
+    @classmethod
+    def _extra_problems(cls, spec, label):
+        """Return the problems of a subclass's own keys."""
+        return []
+
+    def gating(self, inventory):
+        """Return the configured references that gate in this window (complete in every scored unit)."""
+        return [r for r in self.references if r in inventory.complete]
+
+    @abstractmethod
+    def passes(self, pairs, keep):
+        """Return the ``(draws,)`` pass flags under month signs ``keep``."""
+
+    @abstractmethod
+    def counts(self, pairs, keep, layout):
+        """Return the observed per-reference counts and gains for the report."""
+
+    def judge(self, pairs, layout, inventory):
+        """Return the observed gate result for one candidate (``pairs``: gating reference to sums)."""
+        base = {"score": self.score, "min_units": self.min_units, "references_configured": self.references}
+        missing = inventory.missing_required
+        if missing:
+            return {**base, "status": "unavailable", "references": {},
+                    "reason": f"required reference(s) missing in scored unit(s): {missing}"}
+        keep = layout.observed()
+        status = "pass" if bool(self.passes(pairs, keep)[0]) else "fail"
+        return {**base, "status": status, "reason": None, **self.counts(pairs, keep, layout)}
+
+
+class _SkillGate(_SignGate):
+    """Pooled gain strictly above zero AND in at least ``min_units`` units, for each declared reference."""
+
+    _PARAMS = ("min_units", "references", "score")
+
+    @staticmethod
+    def _allowed(required, declared):
+        return list(required)
+
+    def passes(self, pairs, keep):
+        import numpy as np
+
+        out = np.ones(len(keep), dtype=bool)
+        for p in pairs.values():
+            out &= p.beats("pooled", keep)[:, 0] & (p.beats("unit", keep).sum(axis=1) >= self.min_units)
+        return out
+
+    def counts(self, pairs, keep, layout):
+        refs = {}
+        units = layout.labels["unit"]
+        for name, p in pairs.items():
+            refs[name] = {"pooled_gain": p.gains("pooled", keep)[0],
+                          "unit_gains": dict(zip(units, p.gains("unit", keep))),
+                          "units_passed": int(p.beats("unit", keep)[0].sum())}
+        return {"references": refs}
+
+
+class _EligibilityGate(_SignGate):
+    """Gain strictly above zero in at least ``min_units`` units and ``min_regimes`` regimes, by a reading."""
+
+    _PARAMS = ("min_regimes", "min_units", "reading", "references", "score")
+
+    def __init__(self, spec):
+        super().__init__(spec)
+        self.min_regimes = spec["min_regimes"]
+        self.reading = _READINGS[spec["reading"]]()
+
+    @classmethod
+    def _extra_problems(cls, spec, label):
+        problems = []
+        if not _count(spec["min_regimes"]):
+            problems.append(f"{label} min_regimes must be an integer >= 1")
+        if spec["reading"] not in _READINGS:
+            problems.append(f"{label} reading must be one of {sorted(_READINGS)}")
+        return problems
+
+    def passes(self, pairs, keep):
+        units = {r: p.beats("unit", keep) for r, p in pairs.items()}
+        regimes = {r: p.beats("regime", keep) for r, p in pairs.items()}
+        return self.reading.passes(units, regimes, self.min_units, self.min_regimes)
+
+    def counts(self, pairs, keep, layout):
+        import numpy as np
+
+        refs = {}
+        for name, p in pairs.items():
+            refs[name] = {"unit_gains": dict(zip(layout.labels["unit"], p.gains("unit", keep))),
+                          "regime_gains": dict(zip(layout.labels["regime"], p.gains("regime", keep))),
+                          "units_passed": int(p.beats("unit", keep)[0].sum()),
+                          "regimes_passed": int(p.beats("regime", keep)[0].sum())}
+        joint_u = np.logical_and.reduce([p.beats("unit", keep)[0] for p in pairs.values()])
+        joint_g = np.logical_and.reduce([p.beats("regime", keep)[0] for p in pairs.values()])
+        return {"references": refs, "reading": self.spec["reading"], "min_regimes": self.min_regimes,
+                "gating_references": list(pairs), "units_passed_joint": int(joint_u.sum()),
+                "regimes_passed_joint": int(joint_g.sum())}
+
+    def judge(self, pairs, layout, inventory):
+        out = super().judge(pairs, layout, inventory)
+        out["indeterminate"] = {r: why for r, why in inventory.indeterminate.items() if r in self.references}
+        out.setdefault("reading", self.spec["reading"])
+        return out
+
+
+# ------------------------------------------------------------------------------------------- D5 null count
+
+
+class _SignFlipNull:
+    """The expected eligibility-gate pass count under a zero-paired-skill month-block sign-flip null."""
+
+    DISCLOSURE = ("Expected pass count under a zero-paired-skill null: one random sign per quote month, shared "
+                  "across all candidates and references, flips that month's paired loss differences and the "
+                  "unit/regime sign gate is recomputed in every draw. It is conditional on the candidate "
+                  "inventory tested and on exchangeability of the month sign vectors; it is not a "
+                  "multiplicity correction and not a probability of passing the point-estimate gates; "
+                  "selection used these same outcomes.")
+
+    def __init__(self, spec):
+        self.draws, self.seed = spec["draws"], spec["seed"]
+
+    @classmethod
+    def problems(cls, spec):
+        """Return the problems of the null's configuration."""
+        problems = []
+        if not _exact_keys(problems, spec, "null", ("draws", "seed")):
+            return problems
+        if not _count(spec["draws"]):
+            problems.append("null draws must be an integer >= 1")
+        if not (type(spec["seed"]) is int and spec["seed"] >= 0):
+            problems.append("null seed must be a nonnegative integer")
+        return problems
+
+    def count(self, gate, pairs_by_candidate, layout, observed):
+        """Return the null count beside the ``observed`` count (``pairs_by_candidate``: name to pairs)."""
+        import numpy as np
+
+        base = {"observed_pass_count": observed, "draws": self.draws, "seed": self.seed,
+                "candidates_tested": len(pairs_by_candidate), "disclosure": self.DISCLOSURE}
+        rng = np.random.default_rng(self.seed)
+        keep = rng.integers(0, 2, size=(self.draws, layout.n_months)).astype(bool)
+        counts = np.zeros(self.draws, dtype=int)
+        for pairs in pairs_by_candidate.values():
+            counts += gate.passes(pairs, keep)
+        return {**base, "status": "ok", "reason": None, "mean_pass_count": float(counts.mean()),
+                "count_frequencies": np.bincount(counts, minlength=len(pairs_by_candidate) + 1).tolist()}
+
+    def unavailable(self, reason, observed, tested):
+        """Return the null result when the gate itself is unavailable."""
+        return {"observed_pass_count": observed, "draws": self.draws, "seed": self.seed,
+                "candidates_tested": tested, "disclosure": self.DISCLOSURE, "status": "unavailable",
+                "reason": reason, "mean_pass_count": None, "count_frequencies": None}
+
+
+# ------------------------------------------------------------------------------------------- D4 selection
+
+
+class _SelectionRule(ABC):
+    """How a stage picks its winner among gate-eligible candidates; stops for the owner rather than relax."""
+
+    NAME = None
+    _PARAMS = ("rule",)
+
+    def __init__(self, spec):
+        problems = self.problems(spec)
+        if problems:
+            raise ValueError("; ".join(problems))
+        self.spec = spec
+
+    @classmethod
+    def problems(cls, spec):
+        """Return the problems of the rule's configuration."""
+        problems = []
+        _exact_keys(problems, spec, "selection", cls._PARAMS)
+        return problems
+
+    @abstractmethod
+    def admit(self, roster, names):
+        """Refuse a candidate set this rule may not score on ``roster``."""
+
+    @abstractmethod
+    def select(self, rows):
+        """Return the selection from per-candidate rows (candidate, identifier, inputs, eligible, P, SE)."""
+
+    def stopped(self, reason, **extra):
+        """Return a stop for the owner with its reason."""
+        return {"rule": self.NAME, "status": STOPPED, "reason": reason, "selected": None, **extra}
+
+
+class _OneStandardErrorRule(_SelectionRule):
+    """Best primary P, then the fewest inputs within one SE of it, through ``OneStandardErrorSelector``.
+
+    The selector's inventory lists only gate-eligible candidates, ordered by P then identifier (the
+    selector breaks ties by position); its simplicity key is ``(inputs, -P, identifier)``; the SE that
+    widens the best is the best candidate's own cluster SE. Every eligible row needs a finite SE.
+    """
+
+    NAME = "one_standard_error"
+    _PARAMS = ("min_eligible", "rule")
+
+    @classmethod
+    def problems(cls, spec):
+        problems = super().problems(spec)
+        if not problems and not _count(spec["min_eligible"]):
+            problems.append("selection min_eligible must be an integer >= 1")
+        return problems
+
+    def admit(self, roster, names):
+        if sorted(names) != list(roster.eligible):
+            raise ValueError(f"the one-standard-error rule scores exactly the roster's coverage-eligible "
+                             f"candidates {list(roster.eligible)}, got {sorted(names)}")
+
+    def select(self, rows):
+        from dskit.pipeline.kinds_search import CandidateInventory, OneStandardErrorSelector, TrialLedger
+
+        eligible = [r for r in rows if r["eligible"]]
+        if not eligible:
+            return self.stopped("no candidate is eligible")
+        if len(eligible) < self.spec["min_eligible"]:
+            return self.stopped(f"{len(eligible)} eligible candidate(s), fewer than min_eligible "
+                                f"{self.spec['min_eligible']}")
+        unranked = [r["candidate"] for r in eligible if r["primary"] is None]
+        if unranked:
+            return self.stopped(f"eligible candidate(s) {unranked} have no primary score")
+        no_se = [r["candidate"] for r in eligible
+                 if r["se"] is None or not math.isfinite(r["se"]) or r["se"] < 0]
+        if no_se:
+            return self.stopped(f"eligible candidate(s) {no_se} have no finite standard error")
+        order = sorted(eligible, key=lambda r: (-r["primary"], r["identifier"]))
+        inventory = CandidateInventory({"candidate": [r["candidate"] for r in order]}, max_candidates=len(order))
+        ledger = TrialLedger(inventory, evidence_fields=("identifier", "inputs", "se"))
+        for r in order:
+            ledger.record({"candidate": r["candidate"]}, score=float(r["primary"]), se=float(r["se"]),
+                          inputs=int(r["inputs"]), identifier=r["identifier"])
+        selector = OneStandardErrorSelector(
+            select="max", simplicity_key=lambda row: (row["inputs"], -row["score"], row["identifier"]))
+        record = selector.select(ledger)
+        best = order[0]
+        return {"rule": self.NAME, "status": "selected", "reason": None,
+                "selected": record.selected_candidate["candidate"], "best": best["candidate"],
+                "best_primary": best["primary"], "se": best["se"], "se_units": best["se_units"],
+                "threshold": record.threshold,
+                "within_one_se": [c["candidate"] for c in record.to_obj()["eligible_candidates"]],
+                "month_interval": best["month_interval"], "record": record.to_obj()}
+
+
+class _HighestPrimaryRule(_SelectionRule):
+    """The tuning winner: among trials of one candidate on its frozen roster, the highest-P eligible trial.
+
+    Ties go to the lower trial identifier. The roster must belong to exactly one coverage-eligible
+    candidate (the untuned one it was frozen from before the first suggestion).
+    """
+
+    NAME = "highest_primary"
+
+    def admit(self, roster, names):
+        if len(roster.eligible) != 1:
+            raise ValueError("the highest-primary rule tunes one candidate: its roster must have exactly one "
+                             f"coverage-eligible candidate, got {list(roster.eligible)}")
+        if not names:
+            raise ValueError("no trial to score")
+
+    def select(self, rows):
+        eligible = [r for r in rows if r["eligible"]]
+        if not eligible:
+            return self.stopped("no trial is eligible")
+        unranked = [r["candidate"] for r in eligible if r["primary"] is None]
+        if unranked:
+            return self.stopped(f"eligible trial(s) {unranked} have no primary score")
+        order = sorted(eligible, key=lambda r: (-r["primary"], r["identifier"]))
+        return {"rule": self.NAME, "status": "selected", "reason": None, "selected": order[0]["candidate"],
+                "best_primary": order[0]["primary"], "eligible": [r["candidate"] for r in order]}
+
+
+#: The configurable selection rules.
+_RULES = {rule.NAME: rule for rule in (_OneStandardErrorRule, _HighestPrimaryRule)}
+
+
+# ------------------------------------------------------------------------------------------- D6 stage
+
+
+class StageResult:
+    """Everything one stage evaluation decided, in one object.
+
+    Parameters
+    ----------
+    status : str
+        ``"selected"`` or ``"stopped_for_owner"``.
+    reason : str or None
+        Why the stage stopped.
+    roster : FrozenRoster
+        The roster the stage was scored on (with its inventory and hashes).
+    metrics : GridCDFMetricsResult or None
+        The scorer's per-row frame and table (None when the roster stopped the stage).
+    candidates : dict
+        Per candidate: ``status`` (``scored``, ``failed``), ``reason``, ``identifier``, ``inputs``,
+        ``gates``, ``gates_pass``, ``skill_gate``, ``eligibility_gate``, ``eligible``, ``primary``, ``se``.
+    selection : dict or None
+        The selection rule's outcome.
+    null : dict or None
+        The observed and the sign-flip null pass counts, with the disclosure.
+    leaderboard : pandas.DataFrame
+        One row per candidate (scored, failed and coverage-ineligible).
+
+    Examples
+    --------
+    Read the winner::
+
+        result = StageEvaluation(config).evaluate(roster, recorded_digest, frame, curves, candidates)
+        result.selection["selected"] if result.status == "selected" else result.reason
+    """
+
+    def __init__(self, *, status, reason, roster, metrics, candidates, selection, null, leaderboard):
+        self.status, self.reason, self.roster, self.metrics = status, reason, roster, metrics
+        self.candidates, self.selection, self.null, self.leaderboard = candidates, selection, null, leaderboard
+
+
+class StageEvaluation:
+    """Score one stage on a frozen roster: gates, sign gates, eligibility, selection, null count, leaderboard.
+
+    Parameters
+    ----------
+    config : dict
+        ``metrics`` (a :class:`GridCDFMetrics` configuration without ``candidates`` and ``references``,
+        which come from the roster and the inventory; its ``market_reference`` must be required);
+        ``references`` ({``required``, ``optional``}); ``units`` ({``unit_column``, ``regime_column``});
+        ``gates`` (a :class:`GateSet` list); ``skill_gate`` ({``score``, ``references`` (required only),
+        ``min_units``}: pooled and per-unit gain strictly above zero for each reference);
+        ``eligibility_gate`` ({``score``, ``references``, ``min_units``, ``min_regimes``, ``reading``:
+        ``joint`` or ``per_reference``}); ``primary`` ({``metric``, ``reference``}: the table row that
+        ranks, e.g. the P gain over the neutral reference); ``selection`` ({``rule``:
+        ``one_standard_error`` with ``min_eligible``, or ``highest_primary``}); ``null`` ({``draws``,
+        ``seed``}); optional ``notes``. A sign gate's ``score`` names the scorer's per-row column suffix
+        (``<curve>.<score>``). Unknown keys refuse.
+
+    Examples
+    --------
+    Freeze, record the digest, then score::
+
+        roster = ComparisonRoster(floors).freeze(base_keys, candidate_keys, inventory)
+        recorded = roster.digest
+        result = StageEvaluation(config).evaluate(roster, recorded, frame, curves,
+                                                  {"cand": {"inputs": 21, "identifier": 1}})
+        result.leaderboard
+    """
+
+    _PARAMS = ("eligibility_gate", "gates", "metrics", "notes", "null", "primary", "references", "selection",
+               "skill_gate", "units")
+    _OPTIONAL = ("notes",)
+    _METRIC_STATS = ("value", "cluster_se", "cluster_low", "cluster_high", "boot_low", "boot_high")
+
+    def __init__(self, config):
+        problems = self.validate_params(config)
+        if problems:
+            raise ValueError("; ".join(problems))
+        self.config = config
+        self._gates = GateSet(config["gates"])
+        self._skill = _SkillGate(config["skill_gate"])
+        self._eligibility = _EligibilityGate(config["eligibility_gate"])
+        self._rule = _RULES[config["selection"]["rule"]](config["selection"])
+        self._null = _SignFlipNull(config["null"])
+
+    @classmethod
+    def validate_params(cls, params):
+        """List the problems with ``params``, empty when none.
+
+        Parameters
+        ----------
+        params : dict
+            The stage configuration.
+
+        Returns
+        -------
+        list of str
+            One message per problem.
+        """
+        problems = []
+        if not _exact_keys(problems, params, "stage", cls._PARAMS, cls._OPTIONAL):
+            return problems
+        refs = params["references"]
+        if not _exact_keys(problems, refs, "references", ("optional", "required")):
+            return problems
+        try:
+            required = _names(refs["required"], "references.required")
+            optional = _names(refs["optional"], "references.optional", allow_empty=True)
+        except ValueError as exc:
+            return problems + [str(exc)]
+        declared = required + optional
+        if set(required) & set(optional):
+            problems.append("required and optional references must be disjoint")
+        cls._metric_problems(problems, params["metrics"], required, declared)
+        if _exact_keys(problems, params["units"], "units", ("regime_column", "unit_column")):
+            if not all(_is_name(params["units"][k]) for k in ("regime_column", "unit_column")):
+                problems.append("units must name the unit and regime columns")
+        problems.extend(GateSet.validate_params(params["gates"]))
+        if isinstance(params["gates"], list) and not GateSet.validate_params(params["gates"]):
+            unknown = sorted(GateSet(params["gates"]).references() - set(declared))
+            if unknown:
+                problems.append(f"gates name undeclared reference(s) {unknown}")
+        problems.extend(_SkillGate.problems(params["skill_gate"], "skill_gate", required, declared))
+        problems.extend(_EligibilityGate.problems(params["eligibility_gate"], "eligibility_gate", required,
+                                                  declared))
+        primary = params["primary"]
+        if _exact_keys(problems, primary, "primary", ("metric", "reference")):
+            if not _is_name(primary["metric"]) or primary["reference"] not in required:
+                problems.append("primary must name a metric and a required reference")
+        selection = params["selection"]
+        if not isinstance(selection, dict) or selection.get("rule") not in _RULES:
+            problems.append(f"selection rule must be one of {sorted(_RULES)}")
+        else:
+            problems.extend(_RULES[selection["rule"]].problems(selection))
+        problems.extend(_SignFlipNull.problems(params["null"]))
+        return problems
+
+    @staticmethod
+    def _metric_problems(problems, metrics, required, declared):
+        """Check the scorer block: no curve lists of its own, a valid scorer once they are injected."""
+        if not isinstance(metrics, dict):
+            problems.append("metrics must be a GridCDFMetrics configuration mapping")
+            return
+        own = sorted({"candidates", "references"} & set(metrics))
+        if own:
+            problems.append(f"metrics must not carry {own}: candidates come from the roster, references "
+                            "from the inventory")
+            return
+        problems.extend(GridCDFMetrics.validate_params({**metrics, "candidates": [], "references": declared}))
+        if metrics.get("market_reference") not in required:
+            problems.append("metrics market_reference must be a required reference")
+
+    # ----------------------------------------------------------------------------------- evaluation
+
+    def evaluate(self, roster, roster_digest, frame, curves, candidates, contexts=None):
+        """Score the candidates on the frozen roster and decide eligibility and selection.
+
+        Parameters
+        ----------
+        roster : FrozenRoster
+            The roster, frozen before any score was read.
+        roster_digest : str
+            The digest recorded when the roster was frozen.
+        frame : pandas.DataFrame
+            Exactly the roster's rows (any order): the scorer's role columns plus the unit and regime
+            columns.
+        curves : dict
+            Every scored candidate and every reference complete in the inventory, each a ``(rows, knots)``
+            array aligned with ``frame``. A candidate that misses any roster row is recorded as failed and
+            never scored on fewer rows.
+        candidates : dict
+            Candidate name to ``{"inputs": int >= 0, "identifier": int or str}`` (one type for all).
+        contexts : list of dict or None
+            Listed-threshold records, as :meth:`GridCDFMetrics.score` takes them.
+
+        Returns
+        -------
+        StageResult
+            The stage's decisions; ``stopped_for_owner`` with the reason when it cannot select.
+
+        Raises
+        ------
+        ValueError
+            On a roster digest mismatch, a frame row outside the roster or a roster row missing, an
+            undeclared unit or regime, a curve set that disagrees with the candidates and the inventory,
+            malformed candidate records, or anything :meth:`GridCDFMetrics.score` refuses.
+        """
+        if type(roster) is not FrozenRoster:
+            raise TypeError("roster must be an exact FrozenRoster")
+        roster.verify(roster_digest)
+        inventory = roster.inventory
+        if inventory.required != tuple(self.config["references"]["required"]) or \
+                inventory.optional != tuple(self.config["references"]["optional"]):
+            raise ValueError("the roster's inventory declares other references than this stage's configuration")
+        if roster.status != "ok":
+            return self._stopped(roster, roster.reason)
+        info = self._checked_candidates(candidates)
+        self._rule.admit(roster, list(info))
+        if self.config["metrics"]["market_reference"] not in inventory.complete:
+            raise ValueError("the market reference controls R1 and R2 and must exist in every scored unit")
+        frame = self._checked_frame(frame, roster)
+        references = list(inventory.complete)
+        complete, failed = self._split_curves(curves, list(info), references, len(frame))
+        records = {name: {"status": "failed", "reason": why, **info[name]} for name, why in failed.items()}
+        if not complete:
+            return self._stopped(roster, "no candidate forecasts every roster row", records, info)
+        metrics = GridCDFMetrics({**self.config["metrics"], "candidates": complete, "references": references})
+        scored = metrics.score(frame, {n: curves[n] for n in complete + references}, contexts)
+        index = _TableIndex(scored.table)
+        layout = self._layout(frame, inventory)
+        pairs = {}
+        for name in complete:
+            records[name], pairs[name] = self._judge(name, info[name], index, scored.rows, layout, inventory)
+        selection = self._rule.select([self._ranked(name, records[name], index) for name in complete])
+        null = self._null_count(records, pairs, layout, inventory)
+        status = "selected" if selection["status"] == "selected" else STOPPED
+        board = self._leaderboard(roster, records, info, selection, null, index, len(frame))
+        return StageResult(status=status, reason=selection["reason"], roster=roster, metrics=scored,
+                           candidates=records, selection=selection, null=null, leaderboard=board)
+
+    def _stopped(self, roster, reason, records=None, info=None):
+        """Return the result of a stage that stops before ranking."""
+        board = self._leaderboard(roster, records or {}, info or {}, None, None, None, 0)
+        return StageResult(status=STOPPED, reason=reason, roster=roster, metrics=None,
+                           candidates=records or {}, selection=None, null=None, leaderboard=board)
+
+    @staticmethod
+    def _checked_candidates(candidates):
+        """Return the candidate records after their refusals."""
+        if not isinstance(candidates, dict) or not candidates:
+            raise ValueError("candidates must map at least one candidate name to its inputs and identifier")
+        kinds = set()
+        for name, record in candidates.items():
+            if not _is_name(name) or not isinstance(record, dict) or set(record) != {"identifier", "inputs"}:
+                raise ValueError(f"candidate {name!r} must carry exactly 'inputs' and 'identifier'")
+            if type(record["inputs"]) is not int or record["inputs"] < 0:
+                raise ValueError(f"candidate {name!r} inputs must be a nonnegative integer")
+            if type(record["identifier"]) not in (int, str):
+                raise ValueError(f"candidate {name!r} identifier must be an int or a str")
+            kinds.add(type(record["identifier"]))
+        if len(kinds) != 1:
+            raise ValueError("candidate identifiers must all be ints or all be strs")
+        identifiers = [r["identifier"] for r in candidates.values()]
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("candidate identifiers must be distinct")
+        return {name: dict(candidates[name]) for name in sorted(candidates)}
+
+    def _checked_frame(self, frame, roster):
+        """Return ``frame`` (reset index) after the roster and unit refusals."""
+        import pandas as pd
+
+        if not isinstance(frame, pd.DataFrame):
+            raise ValueError("frame must be a pandas DataFrame")
+        identity = self.config["metrics"]["columns"]["identity"]
+        units = self.config["units"]
+        absent = sorted(set(identity + [units["unit_column"], units["regime_column"]]) - set(frame.columns))
+        if absent:
+            raise ValueError(f"missing required column(s) {absent}")
+        frame = frame.reset_index(drop=True)
+        keys = [tuple(k) for k in frame[identity].astype(str).itertuples(index=False, name=None)]
+        found = set(keys)
+        if len(found) != len(keys):
+            raise ValueError("duplicate identity keys")
+        outside = len(found - roster.key_set)
+        if outside:
+            raise ValueError(f"{outside} frame row(s) outside the frozen roster")
+        lacking = len(roster.key_set - found)
+        if lacking:
+            raise ValueError(f"frame lacks {lacking} roster row(s)")
+        for column, declared in ((units["unit_column"], roster.inventory.units),
+                                 (units["regime_column"], roster.inventory.regimes)):
+            values = frame[column]
+            if values.isna().any():
+                raise ValueError(f"missing values in column {column!r}")
+            stray = sorted(set(values.astype(str)) - set(declared))
+            if stray:
+                raise ValueError(f"column {column!r} holds undeclared value(s) {stray}")
+        return frame
+
+    @staticmethod
+    def _split_curves(curves, names, references, n):
+        """Return the candidates that forecast every roster row, and the failed ones with their reason."""
+        import numpy as np
+
+        if not isinstance(curves, dict):
+            raise ValueError("curves must be a mapping of curve name to (rows, knots) array")
+        expected = set(names) | set(references)
+        extra, absent = sorted(set(curves) - expected), sorted(expected - set(curves))
+        if extra or absent:
+            raise ValueError(f"missing curve(s) {absent}; curve(s) not scored on this roster {extra} (a "
+                             "reference absent from a scored unit is not scored)")
+        complete, failed = [], {}
+        for name in names:
+            cdf = np.asarray(curves[name], dtype=float)
+            if cdf.ndim != 2 or cdf.shape[0] != n:
+                raise ValueError(f"curve {name!r} has shape {cdf.shape}, expected {n} rows")
+            missing = int((~np.isfinite(cdf).all(axis=1)).sum())
+            if missing:
+                failed[name] = f"does not forecast {missing} of {n} roster rows: never scored on fewer rows"
+            else:
+                complete.append(name)
+        return complete, failed
+
+    def _layout(self, frame, inventory):
+        """Return the unit, regime and quote-month codes of the roster rows."""
+        import numpy as np
+        import pandas as pd
+
+        units = self.config["units"]
+        codes = [(np.searchsorted(np.asarray(labels), frame[col].astype(str).to_numpy()), len(labels))
+                 for col, labels in ((units["unit_column"], inventory.units),
+                                     (units["regime_column"], inventory.regimes))]
+        months = pd.factorize(frame[self.config["metrics"]["columns"]["quote_month"]].astype(str), sort=True)[0]
+        return _Layout(*codes, months, {"unit": list(inventory.units), "regime": list(inventory.regimes)})
+
+    def _pairs(self, gate, name, rows, layout, inventory):
+        """Return ``{gating reference: _PairedSums}`` of one candidate for ``gate``'s score."""
+        import numpy as np
+
+        if inventory.missing_required:
+            return {}
+        out = {}
+        for ref in gate.gating(inventory):
+            columns = [f"{name}.{gate.score}", f"{ref}.{gate.score}"]
+            if not set(columns) <= set(rows.columns):
+                raise ValueError(f"sign gate score {gate.score!r} has no per-row column {columns}")
+            c, r = (rows[col].to_numpy(float) for col in columns)
+            if not (np.isfinite(c).all() and np.isfinite(r).all()):
+                raise ValueError(f"sign gate score {gate.score!r} must be defined on every roster row")
+            out[ref] = _PairedSums(c, r, layout)
+        return out
+
+    def _judge(self, name, info, index, rows, layout, inventory):
+        """Return one scored candidate's record and its eligibility-gate paired sums."""
+        gates = self._gates.judge(index, name)
+        gates_pass = all(g["status"] == "pass" for g in gates)
+        skill = self._skill.judge(self._pairs(self._skill, name, rows, layout, inventory), layout, inventory)
+        pairs = self._pairs(self._eligibility, name, rows, layout, inventory)
+        eligibility = self._eligibility.judge(pairs, layout, inventory)
+        primary = self.config["primary"]
+        row = index.get(primary["metric"], name, primary["reference"]) or {}
+        se = row.get("cluster_se") if row.get("cluster_status") == "ok" else None
+        record = {"status": "scored", "reason": None, **info, "gates": gates, "gates_pass": gates_pass,
+                  "skill_gate": skill, "eligibility_gate": eligibility,
+                  "eligible": gates_pass and skill["status"] == "pass" and eligibility["status"] == "pass",
+                  "primary": index.value(primary["metric"], name, primary["reference"]),
+                  "se": None if se is None or not math.isfinite(se) else float(se),
+                  "se_units": row.get("se_units"),
+                  "month_interval": {k: row.get(f"boot_{k}") for k in ("low", "high", "status", "reason")}}
+        return record, pairs
+
+    @staticmethod
+    def _ranked(name, record, index):
+        """Return the selection rule's view of one scored candidate."""
+        return {"candidate": name, **{k: record[k] for k in ("identifier", "inputs", "eligible", "primary", "se",
+                                                             "se_units", "month_interval")}}
+
+    def _null_count(self, records, pairs, layout, inventory):
+        """Return the observed eligibility-gate pass count beside its sign-flip null count."""
+        scored = [n for n, r in records.items() if r["status"] == "scored"]
+        observed = sum(records[n]["eligibility_gate"]["status"] == "pass" for n in scored)
+        if inventory.missing_required:
+            return self._null.unavailable(f"required reference(s) missing in scored unit(s): "
+                                          f"{inventory.missing_required}", observed, len(scored))
+        return self._null.count(self._eligibility, {n: pairs[n] for n in scored}, layout, observed)
+
+    # ----------------------------------------------------------------------------------- leaderboard
+
+    def _leaderboard(self, roster, records, info, selection, null, index, rows_used):
+        """Return the stage table: one row per candidate, deterministic order (P descending, identifier)."""
+        import pandas as pd
+
+        coverage = {c["candidate"]: c for c in roster.coverage}
+        within = set((selection or {}).get("within_one_se", []))
+        chosen = (selection or {}).get("selected")
+        out = []
+        for name, record in records.items():
+            row = self._board_identity(roster, name, coverage, record["identifier"], record["inputs"], null)
+            if record["status"] == "failed":
+                row.update({"status": "failed", "status_reason": record["reason"], "rows_used": 0,
+                            "selection": "failed"})
+            else:
+                row.update(self._board_scored(name, record, index, rows_used))
+                row["selection"] = ("selected" if name == chosen else "within_one_se" if name in within
+                                    else "eligible_not_selected" if record["eligible"] else "ineligible")
+            out.append(row)
+        for name, c in coverage.items():
+            if name in records:
+                continue
+            # Coverage-eligible but unscored: the roster stopped the stage, or it is the untuned candidate
+            # whose roster a tuning stage borrows.
+            label = "not_scored" if c["eligible"] else "coverage_ineligible"
+            row = self._board_identity(roster, name, coverage, None, None, null)
+            row.update({"status": label, "status_reason": None, "rows_used": 0, "selection": label})
+            out.append(row)
+        out.sort(key=self._board_order)
+        board = pd.DataFrame(out)
+        for column in ("identifier", "inputs"):  # keep ints and strings as given beside missing ones
+            if column in board:
+                board[column] = pd.Series([row[column] for row in out], dtype=object)
+        return board
+
+    @staticmethod
+    def _board_order(row):
+        """Return the deterministic sort key: scored by P descending, then identifier, then the rest."""
+        primary = row.get("primary")
+        if row["identifier"] is None:
+            return (2, 0.0, 0, row["candidate"])
+        if primary is None:
+            return (1, 0.0, row["identifier"], row["candidate"])
+        return (0, -primary, row["identifier"], row["candidate"])
+
+    @staticmethod
+    def _board_identity(roster, name, coverage, identifier, inputs, null):
+        """Return the identity columns every leaderboard row carries."""
+        c = coverage.get(name, {})
+        return {"candidate": name, "identifier": identifier, "inputs": inputs, "coverage_share": c.get("share"),
+                "coverage_eligible": c.get("eligible"), "roster_hash": roster.roster_hash,
+                "inventory_hash": roster.inventory_hash, "roster_digest": roster.digest,
+                "observed_pass_count": (null or {}).get("observed_pass_count"),
+                "null_mean_pass_count": (null or {}).get("mean_pass_count")}
+
+    def _board_scored(self, name, record, index, rows_used):
+        """Return a scored candidate's gate, sign-gate, eligibility and metric columns."""
+        row = {"status": "scored", "status_reason": None, "rows_used": rows_used, "primary": record["primary"],
+               "primary_se": record["se"]}
+        row.update({f"gate.{g['name']}": g["status"] for g in record["gates"]})
+        row["gates_pass"] = record["gates_pass"]
+        skill, elig = record["skill_gate"], record["eligibility_gate"]
+        row["skill_gate"] = skill["status"]
+        row.update({f"skill_gate.units.{r}": v["units_passed"] for r, v in skill["references"].items()})
+        row["eligibility_gate"] = elig["status"]
+        row["eligibility_gate.units_joint"] = elig.get("units_passed_joint")
+        row["eligibility_gate.regimes_joint"] = elig.get("regimes_passed_joint")
+        for r, v in elig["references"].items():
+            row[f"eligibility_gate.units.{r}"] = v["units_passed"]
+            row[f"eligibility_gate.regimes.{r}"] = v["regimes_passed"]
+        row["eligible"] = record["eligible"]
+        for (metric, curve, reference, component), entry in index.rows.items():
+            if curve != name:
+                continue
+            label = metric + (f"@{reference}" if reference else "") + (f"#{component}" if component else "")
+            row.update({f"{label}.{stat}": entry.get(stat) for stat in self._METRIC_STATS})
+        return row
