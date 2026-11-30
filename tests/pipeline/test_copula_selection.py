@@ -243,3 +243,28 @@ def test_a_verdict_with_another_lineage_than_the_ledger_refuses(tmp_path):
     results = ladder.run(lambda key: 0.5)
     with pytest.raises(ValueError, match="ledger"):
         ladder.verdict(results, {**LINEAGE, "quarters": ["2020Q1"]}, "full", tmp_path / "v.json")
+
+
+def _verdict_for(tmp_path, ps):
+    ladder = _ladder(tmp_path)
+    results = ladder.run(lambda key: ps[key])
+    return results, ladder.verdict(results, LINEAGE, "full", tmp_path / "verdict.json")
+
+
+def test_when_only_the_gate_passes_the_gate_candidate_is_promoted_against_independence(tmp_path):
+    results, record = _verdict_for(tmp_path, {"gaussian": 0.004, "t30": 0.5, "t10": 0.5, "t5": 0.5})
+    assert [k for k, r in results.items() if r["passes"]] == ["gaussian"]
+    assert record["outcome"] == "promotion on development evidence"
+    assert record["family"] == "gaussian" and record["control"] == "independence"
+
+
+def test_with_two_passing_t_keys_the_smaller_p_is_promoted_not_the_first(tmp_path):
+    results, record = _verdict_for(tmp_path, {"gaussian": 0.004, "t30": 0.01, "t10": 0.001, "t5": 0.5})
+    assert [k for k, r in results.items() if r["passes"]] == ["gaussian", "t30", "t10"]
+    assert record["family"] == "t10" and record["control"] == "gaussian"
+
+
+def test_a_tie_in_p_between_passing_t_keys_is_resolved_by_key_order(tmp_path):
+    results, record = _verdict_for(tmp_path, {"gaussian": 0.004, "t30": 0.001, "t10": 0.001, "t5": 0.5})
+    assert results["t30"]["passes"] and results["t10"]["passes"]
+    assert record["family"] == "t30"
