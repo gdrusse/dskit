@@ -875,13 +875,34 @@ class Pipeline:
 
     REPORT_INFO = {"rows", "symbols", "first_quote", "last_quote", "names_missing"}
 
+    def _expected(self, quarter):
+        """Return the quarter's panel identities and the mask of the rows the fit document's arm forecasts.
+
+        The mask repeats the experiment's two row filters: some ``observed_columns`` input present, and every
+        ``complete_columns`` input present. A row outside it is neither trained on nor forecast (no input is filled).
+        """
+        import pandas as pd
+
+        arms = list(self.fit_document(quarter).get("arms", {}).values())
+        observed = sorted({name for arm in arms for name in arm.get("observed_columns", [])})
+        complete = sorted({name for arm in arms for name in CDFExperiment._complete_columns(arm)})
+        panel = self._bounded(quarter, [*KEYS, *sorted({*observed, *complete}-set(KEYS))])
+        kept = pd.Series(True, index=panel.index)
+        if observed:
+            kept &= panel[observed].notna().any(axis=1)
+        if complete:
+            kept &= panel[complete].notna().all(axis=1)
+        return panel[KEYS], kept
+
     def structure(self, quarter, frame, grid=None):
         """Return the structural facts of one quarter's forecasts; no value is returned or shown."""
         import numpy as np
 
-        panel = self._bounded(quarter, KEYS)
-        panel = panel[~panel["symbol"].isin(self.exceptions)].sort_values(KEYS).reset_index(drop=True)
-        missing = sorted(set(panel["symbol"])-set(frame["symbol"]))
+        panel, kept = self._expected(quarter)
+        excused = panel["symbol"].isin(self.exceptions)
+        # a name is owed a forecast whatever its inputs: only an owner exception excuses a whole name
+        missing = sorted(set(panel.loc[~excused, "symbol"])-set(frame["symbol"]))
+        panel = panel[kept & ~excused].sort_values(KEYS).reset_index(drop=True)
         grid = grid or self.grid
         cdf = frame[grid.columns].to_numpy(float)
         ordered = frame[KEYS].sort_values(KEYS).reset_index(drop=True)

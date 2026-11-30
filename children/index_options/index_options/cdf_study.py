@@ -2299,6 +2299,10 @@ class RawChainFeatureBuilder:
         proxy curve (ADR-0330). Distinct members of ``QUOTE_FIELDS``, stored in that
         order. Price validity is never optional, and the node tensors and flow
         aggregates always use every field.
+    max_proxy_relative_spread : float or None, default None
+        Largest ``(ask - bid) / mark`` admitted to the proxy curve, inclusive.
+        A positive finite limit affects only the curve; nodes, flows and spread inputs
+        retain their quotes. ``None`` preserves the existing build and sidecar.
     proxy_estimator : str, default ``PROXY_ESTIMATOR``
         A ``module:Class`` reference to the class that builds the proxy curve; it
         must be ``OptionPriceCDF`` or a subclass (ADR-0330).
@@ -2360,7 +2364,8 @@ class RawChainFeatureBuilder:
     def __init__(self, nodes, moneyness_bounds, max_node_gap, proxy_probabilities,
                  min_wing_nodes, max_inner_gap, max_outer_gap,
                  proxy_quote_fields=QUOTE_FIELDS, proxy_estimator=PROXY_ESTIMATOR,
-                 proxy_diagnostics=PROXY_DIAGNOSTICS, null_open_interest=NULL_OPEN_INTEREST):
+                 proxy_diagnostics=PROXY_DIAGNOSTICS, null_open_interest=NULL_OPEN_INTEREST,
+                 max_proxy_relative_spread=None):
         import math
         if (type(nodes) is not int or nodes < 3 or len(moneyness_bounds) != 2
                 or moneyness_bounds[0] >= 0 or moneyness_bounds[1] <= 0
@@ -2394,6 +2399,12 @@ class RawChainFeatureBuilder:
             raise ValueError(f"null_open_interest must be one of "
                              f"{list(self.NULL_OPEN_INTEREST_CHOICES)}, got {null_open_interest!r}")
         self.null_open_interest = null_open_interest
+        if max_proxy_relative_spread is not None and (
+                isinstance(max_proxy_relative_spread, bool)
+                or not isinstance(max_proxy_relative_spread, (int, float))
+                or not math.isfinite(max_proxy_relative_spread) or max_proxy_relative_spread <= 0):
+            raise ValueError("max_proxy_relative_spread must be a positive finite number or None")
+        self.max_proxy_relative_spread = max_proxy_relative_spread
 
     @classmethod
     def _checked_fields(cls, fields):
@@ -2432,13 +2443,15 @@ class RawChainFeatureBuilder:
     def _proxy_options(self):
         """Return the proxy options as the JSON-ready mapping the sidecar records.
 
-        ``null_open_interest`` is a member only when it is not its default, so a build
-        without it records and hashes what it did before the option existed.
+        Optional limits are members only when declared; ``null_open_interest`` only
+        when non-default. An unchanged build keeps its prior sidecar options.
         """
         options = {"quote_fields": list(self.proxy_quote_fields),
                    "estimator": self.proxy_estimator, "diagnostics": self.proxy_diagnostics}
         if self.null_open_interest != self.NULL_OPEN_INTEREST:
             options["null_open_interest"] = self.null_open_interest
+        if self.max_proxy_relative_spread is not None:
+            options["max_proxy_relative_spread"] = self.max_proxy_relative_spread
         return options
 
     @classmethod
@@ -2625,11 +2638,16 @@ class RawChainFeatureBuilder:
         """Return the proxy columns, one ``estimate`` call per group on its cleaned rows.
 
         ``quotes`` holds rows cleaned with ``proxy_quote_fields``, not necessarily the rows
-        of the node tensors. With ``proxy_diagnostics`` the text ``rn_proxy_reason`` and the
-        float ``rn_strikes_cut`` follow the quantile columns (ADR-0330).
+        of the node tensors. The optional spread limit filters only these arrays.
+        With ``proxy_diagnostics`` the text ``rn_proxy_reason`` and the float
+        ``rn_strikes_cut`` follow the quantile columns (ADR-0330).
         """
         import numpy as np
         import pandas as pd
+        if self.max_proxy_relative_spread is not None:
+            keep = quotes["rel_spread"] <= self.max_proxy_relative_spread
+            group, kind = group[keep], kind[keep]
+            quotes = {name: values[keep] for name, values in quotes.items()}
         estimator = self._estimator()
         eligible = np.zeros(count, dtype=int)
         scalars = {name: np.full(count, np.nan) for name in
@@ -2822,7 +2840,8 @@ class RawChainFeatureBuilder:
         the cache identity.
 
         The cache identity also binds ``proxy_quote_fields``, ``proxy_estimator``,
-        ``proxy_diagnostics``, ``null_open_interest`` when it is not its default, and one sha256 over the source files of every module in the
+        ``proxy_diagnostics``, ``null_open_interest`` when non-default,
+        ``max_proxy_relative_spread`` when declared, and one sha256 over the source files of every module in the
         estimator's class lineage (:meth:`_estimator_files`), so a change made only in the
         estimator's module, or in a base of a subclass defined elsewhere, never reuses stale
         parts (ADR-0330). The ``.sources.json``
@@ -2856,7 +2875,8 @@ class RawChainFeatureBuilder:
             "proxy_quote_fields": options["quote_fields"], "proxy_estimator": options["estimator"],
             "proxy_diagnostics": options["diagnostics"],
             "estimator_implementation": self._estimator_implementation(),
-            **{name: options[name] for name in ("null_open_interest",) if name in options},
+            **{name: options[name] for name in ("null_open_interest", "max_proxy_relative_spread")
+               if name in options},
         }, sort_keys=True).encode()).hexdigest()[:16]
         cache = Path(str(output)+".parts")/identity
         cache.mkdir(parents=True, exist_ok=True)

@@ -2468,3 +2468,163 @@ outputs: the session scratchpad, `audit-labels/` and `audit-inputs/` (not durabl
   the 10% rule, or a limit of 1.5 keeps them with weaker curves). The relative-spread input stays unless the owner
   says otherwise. Nothing is rebuilt and no code is written until then.
 
+
+## 28 November: Codex continuation after Claude's usage limit
+
+- **Authority.** The owner's messages after ff60c753 approve Amendment 5 implementation and skeptic review,
+  followed by a zoo ending in 2019 under the established warmup assumptions. Current request: finish Claude's
+  work and explain the delay. The earlier "not approved" status is superseded for the stated corrections.
+- **Base and isolation.** ff60c753; branch codex/claude-data-finish-20261128 in
+  /home/russell/wt/codex-claude-data-finish-20261128. Claude's checkout remains unchanged.
+- **Bounded acceptance.** Curve-only quote cap, separate median-tail estimator, unchanged legacy defaults;
+  fifth-panel curve matches the prior s100n3/median study, other shared columns match panel four; coverage,
+  complete-input and timing checks; two independent final reviews with no unresolved Critical/Major.
+- **Scope.** Existing builder/estimator seams and their tests, one derived panel configuration and its pins,
+  this decision record, and cataloged build/run artifacts. No new architecture, holdout access or Path edits.
+- **Run bound.** Model work ends before 2020-01-01, including label settlement. Reuse the established earlier
+  training windows. Do not represent a 2019 development comparison as untouched validation or promotion.
+- **Cause of delay.** The preceding session repeatedly rebuilt and audited the panel after discovering
+  quote/tail construction defects. Its earlier 99-candidate zoo ran sequentially (9.5 hours elapsed);
+  the latest requested correction did not start because Claude reached its five-hour usage limit.
+
+- **Windows recovered.** The original 2019 HPO file is
+  /home/russell/wt/theta-2019-gate-20261026/children/index_options/configs/theta-broad-2019-20261027/fold-2019-chronological.jsonl:
+  fold 1 trains 2017–2018 and observes January–June 2019 as warmup; fold 2 expands through June 2019 and
+  scores July–December 2019. The owner recalled selecting on 2019; this continuation preserves those dates,
+  reports warmup separately, and limits selection to the second fold as development evidence.
+- **Focused config validation.** New document tests: RED 2 expected missing-document assertions, GREEN
+  18 passed. Config file: 650 passed after setting absolute PYTHONPATH for subprocesses; the sole manifest
+  inventory failure reproduces unchanged on ff60c753 (existing unlisted files). No manifest gate weakened.
+- **Sweep.** The repository sweep inventoried 42 refs and 96 worktrees without an equivalent option/config;
+  its final mention scan hit its existing 0.05-second timeout. Focused current-tree searches supplement it.
+
+### Continuation results before model fitting
+
+- **Repository candidate locked:** 1d52b7ba. Fresh correctness and integration reviewers both returned zero
+  Critical/Major/Minor/Nit. Reports: fifth-panel asset/review-correctness.txt and review-integration.txt, including
+  exact reviewed blob IDs. 812 estimator tests, 129 builder checks and 18 config checks pass. No full suite.
+- **Fifth panel:** /home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet,
+  342,815 rows, 32 symbols, 235 columns; SHA256
+  3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b. Original35 coverage recount removes HUM/VRTX;
+  explicit owner decision removes GOOG. Smallest kept stock-year coverage in 2017–2019:93.8789%.
+- **Acceptance:** all440,212 raw curve records exactly reproduce the approved s100n3/median study. Every shared
+  noncurve raw/panel column equals the fourth panel. Labels, rows and reference scales unchanged on kept names.
+  Both independent data audits pass: all342,815 labels recomputed from source prices with zero differences;
+  separate281-check input audit reconstructs every model band, compares every noncurve input and verifies curves.
+- **Fill report:** shipped parquet-rows/family-availability pipeline repeated for all2017–2023 years.
+  334,769 rows have a curve. Every family (21/62/63/72/85 inputs) agrees with the independent acceptance counts;
+  no stock-year fails the established2017–2019 coverage gate. Five onboarding snapshots verify without problems.
+- **Model preflight:**27 generated fit documents and11 method feature sets pass. Exact2019H1 warmup/H2 scored
+  folds; both quote and settlement upper bounds2020-01-01. No missing/infinite input in selected fit, monitor or
+  validation rows. Independent recomputation agrees with every band count. Latest selected quote2019-12-19,
+  settlement2019-12-27.
+- **Placement authority:** owner explicitly approved one-run D output exception after C capacity failed the
+  complete output estimate. Registered output asset index_options:runs:zoo-development-2019-outputs:v20261128
+  under the existing D-backed WSL volume, up to32GiB; canonical inputs remain in place. Mount verification and
+ 32GiB admission probe pass. Every actual writer retains its own disk/RAM guard; no cleanup or job interruption.
+- **Run adapter review:** candidate 2 fixes RI-1 by restricting to exact scored identities before finite-input
+  checks; selected missing, nonfinite or duplicate rows still refuse. Sixteen focused tests pass. Fresh independent
+  correctness and integration reviews both report zero findings, pinning all 21 adapter files. Reports are
+  review-run-correctness-candidate2.txt and review-run-integration-candidate2.txt in the run-control asset.
+- **Execution gate opened 2026-11-28 21:46 UTC:** gate.json records exact panel/code/settings identities and
+  hashes of the panel, input, fill, preflight and review evidence. Guarded pilot fit-fl21, fit-wide-mlp64 and
+  score-fl21 launched; their outputs are reused by the full dependency plan. Results remain pending.
+
+- **Historical selection distinction:** A0008 explicitly says the family was chosen by the full-span 2020–2023
+  zoo, then tuned on 2019 with 135 Bayesian trials plus the 15-cell follow-up; it supersedes A0004's screen rung.
+  Historical HPO pooled folds 1 and 2 (all 2019). The present H2 ranking is a bounded corrected-input development
+  comparison with H1 diagnostics, not a reproduction of that pooled HPO and not a replacement of the locked
+  five-seed recipe. locked-s11 is its one-seed analogue, not the exact five-seed incumbent. No locked Path changes.
+
+- **Pilot/runtime evidence:** fit-fl21 and fit-wide-mlp64 complete in 28.83/29.50 seconds; score-fl21 in
+  3m11.64s (194,979 scored rows including fit bands), peak RSS 3,417,536 KiB. Four main units completed.
+  One attempted locked-s11 fit hit a wrongly low inherited cap: its prior receipt measured resumed/cache work.
+  No failed output accepted. New-start HALT preserved active/completed work; candidate3 fixes whole-run RAM/cap
+  floors and rejects failed/incomplete prior receipts. HALT is now checked before every guard attempt.
+  Twenty-eight focused tests and two independent bounded reviews pass with zero findings; manifest
+  88c3b0279ccb0fae0564bcb6da53115660cb0a309e1d971ad1d358ffa385a802. Gate updated and remaining118 main units
+  resumed at 21:57 UTC, preserving four completed outputs. No model/data/fold recipe changed.
+
+- **Parallelism diagnosis (no runtime change):** current Windows baseline available RAM is about10.5–11GiB.
+  Even accurate accounting requires12.64GiB for two3.6GiB fits and16GiB for two5GiB scorers, including1.2 guard
+  margin and4GiB host reserve. The external systemd service has a different SID from the guard's systemd-run
+  client, so resident accounting is additionally conservative (service RSS is not credited against its held
+  reservation). Changing wrapper order would affect timeout/OOM cleanup and would not make a pair admissible
+  at current baseline; preserve the reviewed wrapper for this run. This is an explicit future improvement,
+  not a reason to lower reserves or interrupt current work. Scoring has no existing within-unit worker knob.
+
+- **Owner correction at22:06 UTC:** free cache or close old processes; use the same previous model-selection
+  and tuning procedure, after data fixes. Known data corrections and acceptance are already complete. The
+  current H1-warmup/H2-only ranking is not the previous pooled-2019 HPO objective. New-start HALT restored;
+  existing score finished, seven completed units retained. No result has promoted/replaced the locked recipe.
+  Clarification pending: exact prior2020–2023 family selection then all2019 tuning versus the earlier2019-only
+  bound. Do not resume dependent model work until resolved.
+- **Authorized memory recovery:** synced and dropped reclaimable WSL filesystem cache, then gracefully closed
+  the confirmed idle, usage-capped Claude process2997456 after saving its pane and checking no children.
+  No dataset/files deleted or active data collectors interrupted. Windows available RAM rose from8.3 to14.7GiB
+  after settling; evidence cache-release-20261128.json in the run-control asset. Policy reserves unchanged.
+
+### 28 November evening: original Claude review and fresh pooled2019 zoo
+
+- Owner explicitly requested that Codex send the changes to the old Claude session for review and launch a new
+  zoo if it found no additional data-quality concern. The original session5e367e01-0170-408b-a25f-127a3658e4fc
+  was resumed with a read-only review request. Its verdict: no data blocker; code matches its studied rule.
+  A follow-up corrected its mistaken statement that the two2019 folds had not existed: executed historical
+  HPO pooled both halves. It then confirmed no technical blocker to that bounded screen, provided forecasts
+  remain tied to their own fold's fit and causal method fallback counts are reported.
+- The latest explicit through2019 limit remains in force. The new run uses the exact historical two-fold table
+  and pooled all2019 row-weighted comparison, with per-half scores and fitted/fallback counts. It does not
+  reopen2020–2023, reproduce historical multi-year family selection, or claim A0005/A0007 validation.
+  This supersedes the stopped H2-only comparison; its seven completed units remain preserved separately.
+- New control asset: /home/russell/data/index_options/runs/zoo-selection-2019/v20261128.
+  New outputs: /home/russell/mnt/mio-ls-runs/projects/index_options/runs/zoo-selection-2019-outputs/v20261128.
+  Both cataloged;31GiB planned new peak plus0.751GiB preserved partial outputs is below the owner's32GiB
+  D-output budget. The aggregate admission probe and mounted-volume check pass; every writer is guarded.
+- All27 fresh fit preflight reports exactly equal the prior independently audited input-band reports;
+  all11 method checks pass. No panel rebuild or new raw-data audit was needed. Candidate recipes/epochs/
+  features remain unchanged; generated fit differences are output/fold paths and explanatory notes only.
+- Final adapter candidate1:26 frozen files, manifestSHA256
+  fc839549c8e9cebe4da65e839a725d25be12fa3c68f9fd3c82542ec218edad5b.
+  Sixty-nine focused tests pass; independent correctness and integration reviews both report zero findings.
+  run_all.py serializes its launch with a lock, verifies pins/gates at every phase, and covers122 main units,
+  six Lasso/extra units, guarded evaluation and guarded final verification of all99 candidates. It records a
+  failure rather than completion if a command, receipt, identity or final check fails.
+- Launched2026-11-29 00:17 UTC (28November19:17EST), launcherPID653146. Both initial fits fl21/f21 observed
+  running concurrently. Runtime status: new control asset/run-status.json; detailed log:run-all.log.
+  No final model result is claimed yet.
+- Owner also requested Remote Control. The original Claude session is active in tmux
+  claude-mio-copula-20261126, remoteURL https://claude.ai/code/session_01YFrQusZtds3yxD9ogeg1cM.
+
+## 29 November: model selection, tuning, quarterly retrains and the row check
+
+All on the fifth panel (`/home/russell/data/index_options/derived/panel-quote-quality/v20261128`, 32 names). Nothing dated 2024 or later was read.
+
+- **Selection.** The pooled 2019 zoo of 99 candidates finished and passed its checker (`check_results_fixed.py`; the pinned checker has a column-name bug). `fl21` ranked first: twCRPS 0.496767 on 40,255 common rows, +0.73% over the raw market curve (95% interval -1.28 to +2.75). The owner accepted it. Evidence: `/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/`.
+- **Tuning on 2019.** 135 trials of five seeds (0 failed); untuned 0.49645, best trial 0.49500. The 5 November follow-up grid was dropped at the owner's word because its patterns did not hold. Edge test and capacity grid on new seeds, then a confirmation on a third seed set: 0.49569 against 0.49736 untuned (0.34% better). Recipe: fixed_loc, learning rate 2e-4, dropout 0.10, weight decay 0.05, hidden 64, encoder output 64, 5 epochs, seeds 11/29/47/53/71, linear pool. Evidence: `/home/russell/data/index_options/runs/hpo-2019-fl21/v20261129/`.
+- **Quarterly retrains.** `index_options.quarterly_forecasts`, 17 quarters 2019Q4 to 2023Q4, 34 jobs done, every structural check true. Run folder `/home/russell/data/index_options/runs/quarterly-fl21-tuned/v20261129/`; table `/mnt/d/full-span-tails-20261128/quarterly-fl21-tuned/scores/score-table-bb4896a02f21-cf8a33c41b7b.csv`. Two owner overrides: the 32-name part of the locked ticker list and C: under its reserve.
+
+| Period | Forecasts | twCRPS gain over market curve, % (95% interval) | Over baseline, % |
+|---|---|---|---|
+| 2019Q4 (tuned year) | 12,412 | +5.76 (+3.29 to +8.22) | +1.14 (-3.43 to +5.72) |
+| 2020 | 46,282 | +2.63 (-0.55 to +5.81) | +3.64 (+1.42 to +5.86) |
+| 2021 | 48,295 | +1.72 (-0.39 to +3.82) | +1.19 (-0.93 to +3.31) |
+| 2022 | 48,072 | -2.99 (-5.13 to -0.86) | +3.14 (+1.47 to +4.80) |
+| 2023 | 45,369 | +1.58 (-0.21 to +3.36) | +0.60 (-0.67 to +1.87) |
+| 2020 to 2023 | 188,018 | +0.77 (-0.54 to +2.08) | +2.20 (+1.21 to +3.19) |
+
+- **Limit.** The network is not distinguishable from the raw market curve over 2020 to 2023 and is clearly worse in 2022. The recipe is not locked; A0008 and A0009 are the owner's to rewrite.
+- **Row check (commit da1581e5).** `quarterly_forecasts.structure` demanded a forecast for every panel row, which the no-fill rule makes impossible; it now expects the rows with every `complete_columns` input. Test first; 120 tests pass. Base 348ab739. Lens 1 (correctness and authority, Claude Sonnet 5.5): clean, three Minor and one Nit (rows dropped as incomplete are not reported; `_complete_columns` repeats the experiment's helper; no negative test case; `fit_document` read twice). Lens 2 (test quality and integration, Claude Sonnet 5.5): not clean, two Major. (1) The expected rows ignored `observed_columns`, which the experiment also filters on; fails closed. (2) A locked name with no forecastable row left `names_missing`, so a name could vanish without an owner exception; fails open. Both are corrected in the following commit, tests first (123 pass): the expected rows repeat both of the experiment's filters through its own helper, and names are checked on the whole panel. Neither changed this run: every quarter had all 32 names and matching rows, and the finished run was checked again on the corrected code. Re-review of the correction (commit 79857e5f, Claude Sonnet 5.5): clean, one Minor and one Nit (the observed-input test uses one column, so `any` against `all` is not pinned; the `complete_columns` case already passed before the correction, so it is a regression guard). Open Minor backlog: report the rows dropped as incomplete; `fit_document` is read twice; a two-column observed-input test.
+- **Host.** C: fell to about 3 GiB free; the Kalshi order-book recorder was failing on a corrupt `events.jsonl` line and growing the WSL image. The owner had every recorder stopped. Compaction script for the owner: `D:\compact-wsl-20261129.ps1`.
+
+## 29 November, later: what the tuned network's edge is made of
+
+Read-only work on the existing score rows of 2019Q4 to 2023Q4 (no fit, nothing dated 2024 or later). Scripts and the four-way table: `/home/russell/data/index_options/runs/quarterly-fl21-tuned/v20261129/analysis/`. Intervals below are quote-month block bootstraps unless said.
+
+- **2022 reproduced.** -2.99% from the 48,072 rows with the table's own rule. By quarter the gain follows the share of falling outcomes (correlation -0.95): the network wins on rises (+7 to +18%) and loses on falls (-8 to -23%) in every quarter.
+- **The network is the market curve moved up.** Its probability of a fall is about 44% every year, the market curve's about 50%, realized 45.8% over 2020 to 2023. With the centres matched the network's gain is +0.03% (-0.76 to +0.82); widths correlate 0.97 row by row. Outcome sign explains 71% of the variance of the 5,301 quarter by DTE by stock by direction cells, stock 1.9%, DTE none.
+- **No stock, horizon or timing skill.** Stock ranks do not persist year to year (rank correlation 0.02, 0.02, -0.20); 25 forecast-time signals and 200 switch rules fixed on 2020 to 2021 did not hold on 2022 to 2023. The lean is about 40% larger than the drift realized, and a bigger lean did not score better later.
+- **Neutral centre.** The network's shape with a flat 50% chance of a fall: +0.86% (0.00 to +1.70), 2022 at -0.61%. The market's shape with a flat 50%: +0.32% (+0.09 to +0.56). The 50% is the one setting not picked after seeing these years; blends (50/50: +0.90%, 2022 -1.04%) and other constants were.
+- **Volatility measures.** Realized over forecast variance: network 1.30 (0.97 to 1.78), market 1.03 (0.77 to 1.47). QLIKE: market better by 0.084 (-0.035 to +0.283), all of it 2020. Daily rank correlation of forecast variance with the realized squared move: 0.255 against 0.253. In a joint regression the market's variance carries the information (weights +3.43 and -2.47). At-the-money straddle value: network 0.879, market 0.869, realized 0.879. The network puts 0.95% below z = -3; realized 2.04%, market 2.16%.
+- **What holds.** Against the historical baseline: +2.20% (+0.99 to +3.35), positive each year. Central coverage 49.5% and 79.3% against 50% and 80% (market 46.8% and 76.8%).
+- **Limits.** The pattern search ran once (Claude Fable 5.2 agent) and was not independently re-derived beyond the figures that reproduce the earlier ones. Blend weights, constants other than 50%, shifts and switch rules were all looked at on the same rows. 2020 to 2023 has now been studied closely and is weaker as a test for anything tuned from here.
+- **Decision.** The owner did not lock the recipe and asked for a targeted zoo on volatility measures: `docs/plans/volatility-correction-zoo.md`.

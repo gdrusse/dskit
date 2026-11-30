@@ -50,7 +50,27 @@ Beyond the end strike the probability falls off exponentially in log price with 
 
 These names (mark, mass, len, val, scl, prob) are used only in this section. The exact definitions, the evidence and the acceptance checks are in the decision log, ADR-0330 Amendments 4 and 5, with the estimator in \texttt{dskit/pipeline/libs/predictive\_cdf.py}.
 
-\textbf{3. Nothing is filled, and the recipe is being chosen again.} A forecast whose 21 inputs are not all present is neither trained on nor forecast (owner rule: no imputed input); the median fill described under ``When there are no quantiles'' is gone. On the corrected data a zoo of 99 candidates was rerun and ranked on 2019 (trained from 2017; quotes and settlements before 2020). The same family won: the 21-input network of stage 3, here called \texttt{fl21}, at 0.73 percent better than the raw market curve (95 percent interval \(-1.28\) to \(+2.75\)); 3 of 99 candidates beat the raw curve and none clearly. The owner accepted it on 29 November. The settings locked on 5 November (stage 3's numbers) no longer lead on the corrected data, so the settings are being tuned again on 2019 by the same procedure: 135 trials of five seeds each over learning rate \(10^{-5}\) to \(10^{-3}\), dropout 0.1 to 0.5, weight decay 0.03 to 1, hidden size 32, 64 or 128, mixture width 8, 16 or 32 and 1 to 10 epochs, then a follow-up grid and a check on new seeds. Stage 3's architecture is unchanged; its numbers will be replaced by the tuned ones, and the quarterly retraining through 2023 follows with them. A0008's wording is the owner's to update.
+\textbf{3. Nothing is filled, and the recipe was chosen and tuned again.} A forecast whose 21 inputs are not all present is neither trained on nor forecast (owner rule: no imputed input); the median fill described under ``When there are no quantiles'' is gone. On the corrected data a zoo of 99 candidates was rerun and ranked on 2019 (trained from 2017; quotes and settlements before 2020). The same family won: the 21-input network of stage 3, here called \texttt{fl21}, at 0.73 percent better than the raw market curve (95 percent interval \(-1.28\) to \(+2.75\)); 3 of 99 candidates beat the raw curve and none clearly. The owner accepted it on 29 November. The settings locked on 5 November no longer lead on the corrected data, so the settings were tuned again on 2019: 135 trials of five seeds each over learning rate \(10^{-5}\) to \(10^{-3}\), dropout 0.1 to 0.5, weight decay 0.03 to 1, hidden size 32, 64 or 128, encoder output 8, 16 or 32 and 1 to 10 epochs. Every one of the 20 best trials sat at the largest encoder output, so the follow-up did not repeat the 5 November grid: it tested the edges of the search and then a grid over capacity, each cell on five new seeds. The result, confirmed on a third set of seeds at 0.34 percent better than the untuned settings: learning rate 0.0002, dropout 0.10, weight decay 0.05, hidden size 64, encoder output 64, 5 epochs, five seeds pooled. Stage 3 below carries these numbers.
+
+\textbf{4. Results of the tuned recipe, retrained every quarter through 2023.} The network was retrained at each quarter's start on all earlier settled forecasts and scored on that quarter (17 quarters, 2019Q4 to 2023Q4; nothing dated 2024 or later was read). The score is the tail-weighted CRPS; the gain is the percentage by which the network's score is lower than the other forecaster's, with a 95 percent interval. The baseline is the historical-return curve of the same horizon. 2019 is the year the settings were tuned on and is not evidence.
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Period & forecasts & gain over the market curve & gain over the baseline \\
+\midrule
+2019Q4 (tuned year) & 12,412 & \(+5.76\) (\(+3.29\) to \(+8.22\)) & \(+1.14\) (\(-3.43\) to \(+5.72\)) \\
+2020 & 46,282 & \(+2.63\) (\(-0.55\) to \(+5.81\)) & \(+3.64\) (\(+1.42\) to \(+5.86\)) \\
+2021 & 48,295 & \(+1.72\) (\(-0.39\) to \(+3.82\)) & \(+1.19\) (\(-0.93\) to \(+3.31\)) \\
+2022 & 48,072 & \(-2.99\) (\(-5.13\) to \(-0.86\)) & \(+3.14\) (\(+1.47\) to \(+4.80\)) \\
+2023 & 45,369 & \(+1.58\) (\(-0.21\) to \(+3.36\)) & \(+0.60\) (\(-0.67\) to \(+1.87\)) \\
+\midrule
+2020 to 2023 & 188,018 & \(+0.77\) (\(-0.54\) to \(+2.08\)) & \(+2.20\) (\(+1.21\) to \(+3.19\)) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Read plainly: over 2020 to 2023 the network is clearly better than the historical baseline and not distinguishable from the raw market curve, which is what the 2019 selection predicted (0.73 percent, interval through zero). In 2022 it was clearly worse than the raw market curve. The recipe is not locked until the owner rewrites A0008. A0008's wording is the owner's to update.
 
 
 \head{Reading the notation}
@@ -571,13 +591,13 @@ The output shown is the zoo's version of this recipe, with the zoo's settings an
 
 \textbf{How it was checked.} The scale, the forward, both calendar numbers and all 19 quantiles were recomputed from the quotes with the pipeline's own rules and compared with the panel row. The largest difference is 0.0000000002.
 
-\head{Stage 3. Network (architecture unchanged; the settings of 5 November are being tuned again)}
+\head{Stage 3. Network (settings tuned on 2019, 29 November; A0008's wording is the owner's to update)}
 
 For every seed \(e\in\mathcal E\) there is one network. It has two parts:
 
 \[
-\operatorname{enc}_{d}^{e}:\ \mathbb R^{\lvert\mathcal Q^{\text{market}}\rvert}\to\mathbb R^{8},\qquad
-\operatorname{head}_{d}^{e}:\ \mathbb R^{8+2}\to\mathbb R^{3\lvert Y\rvert},\qquad e\in\mathcal E
+\operatorname{enc}_{d}^{e}:\ \mathbb R^{\lvert\mathcal Q^{\text{market}}\rvert}\to\mathbb R^{64},\qquad
+\operatorname{head}_{d}^{e}:\ \mathbb R^{64+2}\to\mathbb R^{3\lvert Y\rvert},\qquad e\in\mathcal E
 \]
 
 For every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\), it returns one weight, one centre and one standard deviation per component:
@@ -597,8 +617,8 @@ For every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\), it ret
 \item \(e\), \(\mathcal E\) (new): one seed, and the set of 5 seeds.
 \item \(y\), \(Y\) (new): one mixture component, and the set of 3 components of one seed's network.
 \item \(d\): the current cutoff session. \(n\), \(t\): the stock and the calendar days to the expiry.
-\item \(\operatorname{enc}_{d}^{e}\) (new): the encoder of seed \(e\) in force at session \(d\). It takes the market quantiles and returns 8 numbers, through one hidden layer of 64. It includes the standardization of its inputs.
-\item \(\operatorname{head}_{d}^{e}\) (new): the head of seed \(e\) in force at session \(d\). It takes the encoder's 8 numbers and the two calendar numbers, through one hidden layer of 8, and returns 3 numbers per component. It includes the standardization of the two calendar numbers.
+\item \(\operatorname{enc}_{d}^{e}\) (new): the encoder of seed \(e\) in force at session \(d\). It takes the market quantiles and returns 64 numbers, through one hidden layer of 64. It includes the standardization of its inputs.
+\item \(\operatorname{head}_{d}^{e}\) (new): the head of seed \(e\) in force at session \(d\). It takes the encoder's 64 numbers and the two calendar numbers, through one hidden layer of 8, and returns 3 numbers per component. It includes the standardization of the two calendar numbers.
 \item \(q_{nt}(\beta)\), \(\beta\), \(\mathcal Q^{\text{market}}\): the market-implied quantile at level \(\beta\) and the set of 19 levels (stage 2).
 \item \(\ln\eta_{nt}\), \(t/\eta_{nt}\): the logarithm of the session count and the calendar days per session (stage 2).
 \item \(\text{wt}_{nt}^{ey}\) (new): the weight that seed \(e\) gives component \(y\) in the forecast for stock \(n\) and expiry \(t\).
@@ -606,7 +626,7 @@ For every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\), it ret
 \item \(\text{sd}_{nt}^{ey}\) (new): the standard deviation, or width, of component \(y\) of seed \(e\) in that forecast, in normalized-return units.
 \end{itemize}
 
-\textbf{Indices and dimension.} One encoder and one head for every seed \(e\in\mathcal E\); each pair serves every stock and expiry. One weight and one standard deviation for every seed \(e\), component \(y\in Y\), stock \(n\in N\) and expiry \(t\in T\); one centre for every seed and component. Each network has (19 x 64 + 64) + (64 x 8 + 8) + (10 x 8 + 8) + (8 x 9 + 9) = 1,969 trained weights, where 19 is \(\lvert\mathcal Q^{\text{market}}\rvert\) and 9 is \(3\lvert Y\rvert\). Over the seeds that is 1,969 x \(\lvert\mathcal E\rvert\) = 9,845, plus 2 x 21 = 42 standardization constants. The count is mine, from the layer sizes in the code. At an earlier origin \(a\) the outputs read \(\text{wt}_{nt\mid a}^{ey}\), \(\text{loc}_{a}^{ey}\) and \(\text{sd}_{nt\mid a}^{ey}\).
+\textbf{Indices and dimension.} One encoder and one head for every seed \(e\in\mathcal E\); each pair serves every stock and expiry. One weight and one standard deviation for every seed \(e\), component \(y\in Y\), stock \(n\in N\) and expiry \(t\in T\); one centre for every seed and component. Each network has (19 x 64 + 64) + (64 x 64 + 64) + (66 x 8 + 8) + (8 x 9 + 9) = 6,057 trained weights, where 19 is \(\lvert\mathcal Q^{\text{market}}\rvert\) and 9 is \(3\lvert Y\rvert\). Over the seeds that is 6,057 x \(\lvert\mathcal E\rvert\) = 30,285, plus 2 x 21 = 42 standardization constants. The count is mine, from the layer sizes in the code. At an earlier origin \(a\) the outputs read \(\text{wt}_{nt\mid a}^{ey}\), \(\text{loc}_{a}^{ey}\) and \(\text{sd}_{nt\mid a}^{ey}\).
 
 \textbf{Why.}
 
@@ -616,7 +636,7 @@ For every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\), it ret
 \item \textbf{Why the weights sum to 1.} So that each seed's mixture is a probability distribution.
 \item \textbf{Why the width has a floor of 0.1.} The code adds it to every width, so no component can be narrower than that.
 \item \textbf{Why standardize the inputs.} The 21 inputs differ in size. Subtracting each one's training mean and dividing by its training spread puts them on one scale for training.
-\item \textbf{Why 64, 8 and 8.} The encoder's 64 and 8 are tuned values locked in A0008. The head's 8 is set in the recipe's fit template.
+\item \textbf{Why 64, 64 and 8.} The encoder's hidden layer of 64 and output of 64 are the values tuned on 2019 on 29 November (the status section above; 64 and 8 before). The head's 8 is the code's setting and was not tuned.
 \end{itemize}
 
 \textbf{Update (locked, A0008).} For every seed \(e\in\mathcal E\):
@@ -629,7 +649,7 @@ For every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\), it ret
 \end{cases}
 \]
 
-Here \(d'\) is the next cutoff session and \(\operatorname{fit}^{e}\) is the locked training procedure of A0008 run with seed \(e\) (learning rate 0.0001, dropout 0.11, weight decay 0.045, 6 epochs). It returns that seed's trained encoder and head, with the centres \(\text{loc}_{d'}^{ey}\) and the standardization constants inside them. Mature history means forecasts whose outcome had settled.
+Here \(d'\) is the next cutoff session and \(\operatorname{fit}^{e}\) is the training procedure run with seed \(e\) (tuned settings of 29 November: learning rate 0.0002, dropout 0.10, weight decay 0.05, 5 epochs; A0008 as written carries the 5 November values 0.0001, 0.11, 0.045 and 6). It returns that seed's trained encoder and head, with the centres \(\text{loc}_{d'}^{ey}\) and the standardization constants inside them. Mature history means forecasts whose outcome had settled.
 
 \textbf{Why each quarter, and why only mature history.} Retraining each quarter lets the networks learn from the newest outcomes. Using only outcomes settled before the quarter starts means no forecast in the quarter is trained on its own future.
 

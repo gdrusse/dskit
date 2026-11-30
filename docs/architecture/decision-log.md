@@ -38126,6 +38126,15 @@ The price alone fits the quotes best and cannot be used: with no cap a 1% point 
 
 **Status, 2026-11-28.** Asked to approve Decisions 1 to 3 (the proposed limit, a limit of 1.5, or the panel as it is), the owner answered "Explain first". Not approved; no code and no rebuild.
 
+**Approval update, 2026-11-28 (after the status above).** The owner instructed Claude:
+"if this fixes any silent imputation, data quality issues, and would make the results legit, implement that now
+and build with skeptic review"; then restricted the zoo to through 2019, following the existing warmup and
+selection windows. The owner subsequently asked Codex to finish the session. Decisions 1–3 are authorized;
+apply the existing coverage rule to exclude HUM and VRTX and the explicit GOOGL-only decision to exclude GOOG.
+This authorizes the fifth panel and focused correction/review work. Any model comparison is development-only;
+the 2020–2023 validation and 2024+ sealed windows remain outside this continuation's run scope. The owner-only
+Path is unchanged. No production trading or deployment is authorized.
+
 ## ADR-0331 — Fit and sample an elliptical copula from issued, settled PITs (2026-11-27)
 
 **Scope and ownership.** Russell requested design and implementation on base `13068c94`. This is a generic Julia research primitive in the standalone project `julia/DskitCopulas`. Julia callers compose it with DskitJuMP in-process without loading a solver for a statistical fit. The worked application follows stages 9–11 in the 23-page *MIO Forecast-to-Scenario Chain* (source SHA-256 `9596de611c5e44f468055ae8258b79d7df2c1ad957219de70532359be1cc9ef4`, PDF `b9337db8378cb68b81ec3ac0c938a6e20ccf15bd680ffe29c9f2cb80f385dea0`). The owner authorizes synthetic engineering checks only. A0001–A0010, especially the issuance clock, expiry ranks, roster, frozen marginal forecasts, sealed windows and account selection, govern any separate data study. Existing Python empirical-return and fixed-df factor samplers have different estimands and callers.
