@@ -47,7 +47,8 @@
     "notes": "The StrikeRegionScores rows.parquet schema: validation band only (band 'val'), the quarter's fold id in the read call; y is the standardized outcome; market_eligible must agree with the panel's rn_proxy_eligible row by row.",
     "columns": {"symbol": "symbol", "quote_date": "quote_date", "expiry": "expiry", "settlement_date": "settlement_date", "fold": "fold", "band": "band", "outcome": "y", "market_eligible": "market_eligible"},
     "band_value": "val",
-    "outcome_tolerance": 1e-12
+    "outcome_tolerance": 1e-12,
+    "cdf_bound_tolerance": 1e-6
   },
   "units": {
     "notes": "Minor disposition 9 allows quarters for quarterly evidence; this document counts A0005 and A0007 in YEARS (3 of 4, the locked Path wording) while a reference exists in a year only if it is stored on every base row of all its quarters, which is the same completeness as every one of the 16 quarters. Regimes are the five pinned in configs/run-strike-region-scores-wf-l3.json (Revision 3 Nit).",

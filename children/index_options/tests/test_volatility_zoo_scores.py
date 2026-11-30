@@ -177,7 +177,7 @@ def build(tmp_path, panel_drop=(), panel_ineligible=(), rows_ineligible=(), extr
         "rows": {"columns": {"symbol": "symbol", "quote_date": "quote_date", "expiry": "expiry",
                              "settlement_date": "settlement_date", "fold": "fold", "band": "band",
                              "outcome": "y", "market_eligible": "market_eligible"},
-                 "band_value": "val", "outcome_tolerance": 1e-12},
+                 "band_value": "val", "outcome_tolerance": 1e-12, "cdf_bound_tolerance": 1e-6},
         "units": {"unit_table": [{"name": y, "first": f"{y}-01-01", "last": f"{y}-12-31"} for y in YEARS],
                   "regime_table": [{"name": k, "first": v[0], "last": v[1]} for k, v in REGIMES.items()],
                   "regime_pin": {"path": str(configs / "regimes.json"),
@@ -659,6 +659,206 @@ def test_a_pinned_forecast_file_that_differs_refuses(tmp_path):
     for part in document["candidates"][1]["source"]["parts"]:
         part["sha256"] = "f" * 64
     with pytest.raises(ZooScoreRefusal, match="sha256"):
+        run(document)
+
+
+# ------------------------------------------------------------------------------------------- stored values
+
+
+def rewrite(document, name, mutate):
+    """Read one candidate's rows file, let ``mutate`` change the frame, rewrite it and re-pin it in the document."""
+    candidate = next(c for c in document["candidates"] if c["name"] == name)
+    path = Path(candidate["source"]["parts"][0]["path"])
+    frame = mutate(pd.read_parquet(path))
+    pq.write_table(pa.Table.from_pandas(frame, preserve_index=False), path, row_group_size=40)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    for part in candidate["source"]["parts"]:
+        part["sha256"] = digest
+
+
+def val_row(frame, day, symbol="AAA"):
+    """Return the label of one validation-band row of ``frame``."""
+    return frame.index[(frame["quote_date"] == day) & (frame["symbol"] == symbol) & (frame["band"] == "val")][0]
+
+
+def spy_published(monkeypatch):
+    """Record a copy of every stored array handed to the centre-neutral map."""
+    seen = []
+    real = vzs.CurveBuilder.published
+
+    def recording(knots, cdf, centre, probability):
+        seen.append(np.array(cdf, dtype=float))
+        return real(knots, cdf, centre, probability)
+
+    monkeypatch.setattr(vzs.CurveBuilder, "published", staticmethod(recording))
+    return seen
+
+
+def test_float_noise_at_the_bounds_is_clipped_counted_and_stays_monotone(tmp_path, monkeypatch):
+    document = build(tmp_path)
+
+    def noise(frame):
+        a, b, c = (val_row(frame, d) for d in ("2021-02-10", "2021-02-11", "2022-02-10"))
+        frame.loc[a, ["model_cdf_zp2.5", "model_cdf_zp3"]] = 1.0000000131  # two values above one, one row
+        frame.loc[b, "model_cdf_zm3"] = -1e-9  # below zero at the first knot
+        frame.loc[c, "market_cdf_zp3"] = 1.0 + 1e-7  # a reference is treated like a candidate
+        return frame
+
+    rewrite(document, "fl21", noise)
+    seen = spy_published(monkeypatch)
+    run(document)
+    assert seen and all(((a >= 0.0) & (a <= 1.0)).all() and (np.diff(a, axis=1) >= 0.0).all() for a in seen)
+    assert max(a.max() for a in seen) == 1.0 and min(a.min() for a in seen) == 0.0  # moved to the bound, exactly
+    clipped = output(document, "census.json")["candidates"]
+    assert clipped["fl21"]["clipped"]["fl21"] == {"values": 3, "rows": 2}
+    assert clipped["fl21"]["clipped"]["market"] == {"values": 1, "rows": 1}
+    assert all(v == {"values": 0, "rows": 0} for n, v in clipped["fl21"]["clipped"].items()
+               if n not in ("fl21", "market"))
+    assert all(v == {"values": 0, "rows": 0} for v in clipped["wide"]["clipped"].values())
+
+
+@pytest.mark.parametrize("value, column, tolerance",
+                         [(1.0000000131, "model_cdf_zp3", 0), (-1e-9, "model_cdf_zm3", 0),
+                          (1.01, "model_cdf_zp3", 1e-6), (-0.01, "model_cdf_zm3", 1e-6),
+                          (1.0 + 2e-6, "market_cdf_zp3", 1e-6)])
+def test_a_value_beyond_the_tolerance_still_refuses_and_tolerance_zero_is_todays_behaviour(
+        tmp_path, value, column, tolerance):
+    document = build(tmp_path)
+    document["rows"]["cdf_bound_tolerance"] = tolerance
+
+    def put(frame):
+        frame.loc[val_row(frame, "2021-02-10"), column] = value
+        return frame
+
+    rewrite(document, "fl21", put)
+    with pytest.raises(ZooScoreRefusal, match=r"lie in \[0, 1\]"):
+        run(document)
+
+
+@pytest.mark.parametrize("bad", [-1e-9, float("nan"), float("inf"), "1e-6", None, True])
+def test_the_cdf_bound_tolerance_is_a_required_finite_nonnegative_number(tmp_path, bad):
+    document = build(tmp_path)
+    document["rows"]["cdf_bound_tolerance"] = bad
+    with pytest.raises(ZooScoreRefusal, match="cdf_bound_tolerance"):
+        ScoreDocument(document)
+    del document["rows"]["cdf_bound_tolerance"]
+    with pytest.raises(ZooScoreRefusal, match="missing"):
+        ScoreDocument(document)
+
+
+# ------------------------------------------------------------------------------------------- the join
+
+WEIGHT = 0.25
+
+
+def own_neutral(f):
+    """Restated centre-neutral map for the synthetic grid: centre at index 6, probability one half."""
+    f = np.asarray(f, dtype=float)
+    p, q, out = f[6], 0.5, f.copy()
+    out[:6] = q * f[:6] / p
+    out[6:] = q + (1 - q) * (f[6:] - p) / (1 - p)
+    return out
+
+
+def key_seed(tag, key):
+    return int(hashlib.sha256((tag + "|".join(key)).encode()).hexdigest()[:8], 16)
+
+
+def row_curve(tag, key):
+    """A curve that differs per row, per forecaster and asymmetrically, so a wrong join or a column swap shows."""
+    mu = np.random.default_rng(key_seed(tag, key)).normal(0, 0.6)
+    sigma = 0.6 + (key_seed(tag + "s", key) % 100) / 100
+    knots = np.asarray(KNOTS)
+    return 0.7 * norm.cdf((knots - mu) / sigma) + 0.3 * norm.cdf((knots - mu - 1.2) / (0.5 * sigma))
+
+
+def row_outcome(key):
+    return float(np.random.default_rng(key_seed("y", key)).normal(0, 1.2))
+
+
+def write_join_rows(root, name, drop, seed):
+    """One candidate's rows file: row-specific curves and outcomes, its own dropped subset, a shuffled order."""
+    ids = [i for i in identities() if i[0] != STRAY and i[1] != UNSETTLED_DATE]
+    keep = np.random.default_rng(seed).random(len(ids)) >= drop
+    records = []
+    for (s, day, expiry, fold), kept in zip(ids, keep):
+        if not kept:
+            continue
+        key = (s, day, expiry)
+        record = {"arm": "context_chain", "candidate": name, "fold": fold, "band": "val", "symbol": s,
+                  "quote_date": day, "expiry": expiry, "settlement_date": expiry, "actual_calendar_dte": 7,
+                  "y": row_outcome(key), "market_eligible": True, "spot": 100.0, "reference_scale": 0.05}
+        for who, tag in (("model", "model" + name), ("market", "market"), ("baseline", "baseline"),
+                         ("pooled", "pooled")):
+            for label, value in zip(LABELS, row_curve(tag, key)):
+                record[f"{who}_cdf_{label}"] = float(value)
+        records.append(record)
+    frame = pd.DataFrame(records).sample(frac=1.0, random_state=seed).reset_index(drop=True)
+    path = root / "scores" / name / "rows.parquet"
+    pq.write_table(pa.Table.from_pandas(frame, preserve_index=False), path, row_group_size=37)
+    return path, hashlib.sha256(path.read_bytes()).hexdigest(), frame.set_index(["symbol", "quote_date", "expiry"])
+
+
+def join_world(tmp_path):
+    document = build(tmp_path)
+    frames = {}
+    for name, drop, seed in (("fl21", 0.05, 1), ("wide", 0.15, 2)):
+        path, digest, frames[name] = write_join_rows(tmp_path / "evidence", name, drop, seed)
+        next(c for c in document["candidates"] if c["name"] == name)["source"] = rows_source(path, digest, name)
+    next(c for c in document["candidates"] if c["name"] == "fl21_pool50")["source"]["market_weight"] = WEIGHT
+    return document, frames
+
+
+def test_every_curve_and_outcome_belongs_to_its_row_identity_across_orders_and_dropped_subsets(tmp_path, monkeypatch):
+    import dskit.pipeline.libs.cdf_metrics as metrics
+
+    document, frames = join_world(tmp_path)
+    seen = {}
+    real = metrics.StageEvaluation.evaluate
+
+    def spy(self, roster, digest, frame, curves, candidates, contexts=None):
+        seen.update(roster=roster, frame=frame.copy(), curves={k: np.array(v) for k, v in curves.items()})
+        return real(self, roster, digest, frame, curves, candidates, contexts)
+
+    monkeypatch.setattr(metrics.StageEvaluation, "evaluate", spy)
+    run(document)
+    frame, curves, roster = seen["frame"], seen["curves"], seen["roster"]
+    keys = list(zip(frame["symbol"], frame["quote_date"], frame["expiry"]))
+    fl, wd = frames["fl21"], frames["wide"]
+    scored = lambda f: {k for k in f.index if k[1] not in WARMUP_DATES}  # noqa: E731
+    both = scored(fl) & scored(wd)
+    assert len(scored(fl)) != len(scored(wd)) and len(both) < len(scored(wd))  # coverage differs by candidate
+    assert list(fl.index[:20]) != list(wd.index[:20])  # and so do the row orders
+    assert set(keys) == both == set(roster.keys) and len(keys) == len(both)  # the roster is the intersection
+    pick = lambda f, k, who: f.loc[k, [f"{who}_cdf_{lab}" for lab in LABELS]].to_numpy(dtype=float)  # noqa: E731
+    for i, k in enumerate(keys):
+        market = own_neutral(pick(fl, k, "market"))
+        expected = {"fl21": own_neutral(pick(fl, k, "model")), "wide": own_neutral(pick(wd, k, "model")),
+                    "market_neutral": market, "market": pick(fl, k, "market"), "baseline": pick(fl, k, "baseline"),
+                    "pooled_baseline": pick(fl, k, "pooled"), "market_only": market}
+        expected["fl21_pool50"] = (1 - WEIGHT) * expected["fl21"] + WEIGHT * market  # w is the document's, not 0.5
+        for name, value in expected.items():
+            assert np.allclose(curves[name][i], value, rtol=0, atol=1e-12), (name, k)
+        assert frame["outcome"].iloc[i] == fl.loc[k, "y"] == wd.loc[k, "y"]
+
+
+def test_a_duplicate_identity_a_disagreeing_outcome_and_a_row_outside_every_unit_refuse(tmp_path):
+    document, _ = join_world(tmp_path / "dup")
+    rewrite(document, "wide", lambda f: pd.concat([f, f.iloc[[5]]], ignore_index=True))
+    with pytest.raises(ZooScoreRefusal, match="twice"):
+        run(document)
+    document, _ = join_world(tmp_path / "outcome")
+
+    def nudge(frame):
+        frame.loc[frame.index[3], "y"] += 1e-6  # beyond the 1e-12 tolerance
+        return frame
+
+    rewrite(document, "wide", nudge)
+    with pytest.raises(ZooScoreRefusal, match="outcome"):
+        run(document)
+    document, _ = join_world(tmp_path / "unit")
+    document["units"]["unit_table"] = [u for u in document["units"]["unit_table"] if u["name"] != "2023"]
+    with pytest.raises(ZooScoreRefusal, match="outside every declared unit"):
         run(document)
 
 

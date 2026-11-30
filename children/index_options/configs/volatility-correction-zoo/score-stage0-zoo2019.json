@@ -42,7 +42,8 @@
     "notes": "The StrikeRegionScores rows.parquet schema; validation band only, the fold in the read call.",
     "columns": {"symbol": "symbol", "quote_date": "quote_date", "expiry": "expiry", "settlement_date": "settlement_date", "fold": "fold", "band": "band", "outcome": "y", "market_eligible": "market_eligible"},
     "band_value": "val",
-    "outcome_tolerance": 1e-12
+    "outcome_tolerance": 1e-12,
+    "cdf_bound_tolerance": 1e-6
   },
   "units": {
     "notes": "The 2019 units this window has: the two halves (settings.json evaluation.periods). One diagnostic regime: A0007's pinned regimes start in 2020.",

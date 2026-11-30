@@ -203,8 +203,9 @@ class ScoreDocument:
         ``settlement_date``, ``horizon``, ``eligible``}, ``min_share_of_base_rows``, ``min_roster_share``),
         ``rows`` (the forecast files' ``columns`` {``symbol``, ``quote_date``, ``expiry``,
         ``settlement_date``, ``fold``, ``band``, ``outcome``, ``market_eligible`` (or null)},
-        ``band_value``, ``outcome_tolerance``), ``units`` (``unit_table`` and ``regime_table``, lists of
-        {``name``, ``first``, ``last``}, and ``regime_pin`` {``path``, ``pointer``, ``value_hash``} or null),
+        ``band_value``, ``outcome_tolerance``, ``cdf_bound_tolerance`` (stored values outside [0, 1] by no more
+        than this are clipped to the bound and counted; beyond it the run refuses)), ``units`` (``unit_table``
+        and ``regime_table``, lists of {``name``, ``first``, ``last``}, and ``regime_pin`` {``path``, ``pointer``, ``value_hash``} or null),
         ``candidates`` (each {``name``, ``identifier`` (int), ``inputs`` (int), ``source``}; a source is
         {``kind`` "rows", ``prefix``, ``filters``, ``parts`` [{``label``, ``role`` "scored" or "warmup",
         ``fold``, ``path``, ``sha256``}]}, {``kind`` "pool", ``of``, ``market_weight``} or {``kind``
@@ -349,7 +350,7 @@ class ScoreDocument:
     @staticmethod
     def _rows(keys, d):
         r = d["rows"]
-        if keys.mapping(r, "rows", ("band_value", "columns", "outcome_tolerance")):
+        if keys.mapping(r, "rows", ("band_value", "cdf_bound_tolerance", "columns", "outcome_tolerance")):
             if keys.mapping(r["columns"], "rows.columns", ("band", "expiry", "fold", "market_eligible", "outcome",
                                                            "quote_date", "settlement_date", "symbol")):
                 keys.check(all(isinstance(v, str) and v for k, v in r["columns"].items() if k != "market_eligible")
@@ -359,6 +360,9 @@ class ScoreDocument:
             keys.check(isinstance(r["band_value"], str) and bool(r["band_value"]), "rows.band_value must be a name")
             keys.check(isinstance(r["outcome_tolerance"], (int, float)) and r["outcome_tolerance"] >= 0,
                        "rows.outcome_tolerance must be a nonnegative number")
+            t = r["cdf_bound_tolerance"]
+            keys.check(isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and t >= 0,
+                       "rows.cdf_bound_tolerance must be a finite nonnegative number")
 
     @staticmethod
     def _table(keys, table, label):
@@ -1107,7 +1111,32 @@ class ZooStageScores:
         census["unsettled_in_window"] = int(sum(e["unsettled_in_window"] for e in census["parts"].values()))
         census["ineligible_excluded"] = int(sum(e["ineligible_excluded"] for e in census["parts"].values()))
         frame["unit"] = units
-        return frame[np.asarray(frame["eligible"], dtype=bool)], census
+        frame = frame[np.asarray(frame["eligible"], dtype=bool)].copy()
+        census["clipped"] = self._clip_stored(name, frame)
+        return frame, census
+
+    def _clip_stored(self, name, frame):
+        """Clip, in place, stored values outside [0, 1] by at most the tolerance; return the counts per forecaster.
+
+        Every stored curve of one candidate's file (its own and each reference's) passes here, so all are treated
+        alike. Clipping only moves a value toward the bound, so a monotone row stays monotone; a value further
+        out is left alone and the centre-neutral map refuses it.
+        """
+        import numpy as np
+
+        tol, labels, refs = float(self.d["rows"]["cdf_bound_tolerance"]), self.d["grid"]["labels"], self.d["references"]
+        prefixes = {name: self.spec.candidate(name)["source"]["prefix"]}
+        prefixes.update({n: s["prefix"] for n, s in {**refs["required"], **refs["optional"]}.items() if "prefix" in s})
+        counts = {}
+        for who, prefix in prefixes.items():
+            cols = [prefix + lab for lab in labels if prefix + lab in frame.columns]
+            values = frame[cols].to_numpy(dtype=float)
+            below, above = (values < 0.0) & (values >= -tol), (values > 1.0) & (values <= 1.0 + tol)
+            hit = below | above
+            counts[who] = {"values": int(hit.sum()), "rows": int(hit.any(axis=1).sum())}
+            if hit.any():
+                frame[cols] = np.where(below, 0.0, np.where(above, 1.0, values))
+        return counts
 
     def _universe(self, panel, frames, role):
         """Return the eligible keys of ``role`` rows: the base rows (scored units) or the warm-up rows."""
