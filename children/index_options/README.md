@@ -753,7 +753,8 @@ julia/MioChain/            # ADR-0334 addendum 1: the chain generated from confi
                            # and OptionBook (src/option_book.jl); julia --project=julia/MioChain julia/MioChain/test/runtests.jl
 configs/                   # source-fixture.json, suite-fixture.json, run-fixture.json,
                            # mio-chain.json (ADR-0334 addendum 1: the chain declaration) + mio-chain-run-template.json and
-                           # mio-chain-run-synthetic.json (julia/MioChain run configs; launcher only, authorisation null),
+                           # mio-chain-run-synthetic.json (julia/MioChain run configs; launcher only, authorisation null;
+                           # boundary tables written by index_options/mio_chain.py over dskit libs/boundary_writer.py),
                            # run-calibrated-market-error-study.json (ADR-0290; retrospective residual study),
                            # run-option-scenario-stress.json (synthetic what-if repricing),
                            # run-synthetic-distribution.json (ADR-0168 harness),

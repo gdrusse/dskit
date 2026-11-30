@@ -156,6 +156,7 @@ from dataclasses import dataclass, fields
 
 from dskit.pipeline.base import value_hash
 from dskit.pipeline.document import DOC_NON_IDENTITY_SECTIONS
+from dskit.pipeline.libs.parquet import write_arrow_file
 from dskit.pipeline.libs.pyomo import BudgetedSelect, PyomoSolve, SolveRecord
 from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
 from dskit.pipeline.node import DEFAULT_NODE_KINDS, Node, atomic_write
@@ -1206,9 +1207,7 @@ class _ArrowHandoff:
         types = {"float64": pa.float64(), "int64": pa.int64(), "string": pa.string(),
                  "bool": pa.bool_()}
         table = pa.table({_ARROW_COLUMN: pa.array(flat, type=types[contract.element_type(name)])})
-        with pa.OSFile(str(path), "wb") as sink, pa.ipc.new_file(sink, table.schema) as out:
-            out.write_table(table)
-        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        sha = write_arrow_file(str(path), table)
         return {"path": str(path), "sha256": sha, "shape": list(shape)}
 
     @staticmethod

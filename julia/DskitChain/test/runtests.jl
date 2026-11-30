@@ -449,6 +449,7 @@ end
     doc["boundary"]["source"] = "synthetic"
     doc["boundary"]["real_data_authorisation"] = nothing
     doc["boundary"]["calendar_start"] = "2019-12-26"
+    doc["boundary"]["availability_lag"] = 1
     write(path, DskitJuMP.JSON.json(doc))
     @test quiet_main([path, "a"^64]) == 0
     doc["boundary"]["reader"] = "x"

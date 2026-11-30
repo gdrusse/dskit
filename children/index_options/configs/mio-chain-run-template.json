@@ -1,5 +1,5 @@
 {
-  "notes": "ADR-0334 addendum 1 (U5b). Template, not a run config: every owner setting is null and a null refuses (zeta, the copula settings, the centring alpha, alpha and beta, the scenario count, the tangent points, the cash, the roster, the calendar start, read_bound, the solve sessions). The real-data authorisation stays null; only the owner fills it (ADR-0334 D3). Thresholds are the 11 levels from 0.01 to 0.99; the fee is the child's usual fee per contract.",
+  "notes": "ADR-0334 addendum 1 (U5b). Template, not a run config: every owner setting is null and a null refuses (zeta, the copula settings, the centring alpha, alpha and beta, the scenario count, the tangent points, the cash, the roster, the calendar start, the availability lag (U5c), read_bound, the solve sessions). The real-data authorisation stays null; only the owner fills it (ADR-0334 D3). Thresholds are the 11 levels from 0.01 to 0.99; the fee is the child's usual fee per contract.",
   "julia": {
     "project": "../julia/MioChain",
     "module": "MioChain"
@@ -13,6 +13,7 @@
     "read_bound": null,
     "files": {},
     "calendar_start": null,
+    "availability_lag": null,
     "source": "pipeline",
     "real_data_authorisation": null
   },

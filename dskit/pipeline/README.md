@@ -837,7 +837,15 @@ conformance class runs the same scenarios on the fake and the real worker, and
 (ADR-0328 amendment 2): `JuliaRun` and `python -m dskit.pipeline.libs.jump plan|run
 CONFIG` hash a JSON run config, check `boundary.read_bound` and every manifest against
 `DEVELOPMENT_SEAL` and every `{path, sha256}`, write `launch.json` and start one Julia
-task, which refuses without it); **numpy** registers no kinds — subclass `ArrayMap`/`ArrayFeatures`
+task, which refuses without it); **boundary writers** (ADR-0334 D3, addendum 1 item 5):
+`libs/parquet.py:write_arrow_file` is the one atomic Arrow IPC table writer (the jump handoff
+uses it) and `ArrowBoundaryFile(spec, read_bound, cells)` writes one declared boundary table plus
+its manifest, refusing any bounded date at or past the bound; `libs/boundary_writer.py` holds the
+`BoundarySource` hook (`window`, `calendar`, `frames`, `authorisation_problems`),
+`SyntheticSource`, `AuthorisedReaderSource`, `SessionCalendar` (the only object that dates a
+session, d* included), `AvailabilityRule`, `BoundaryWindow`, `RealDataAuthorisation`, the table
+files (`MixtureForecastFile`, `SettlementFile`, `SessionFile`, `BookFile`) and `ChainBoundary`,
+which writes one window and counts `deferred_past_bound` and `carried_forward`; **numpy** registers no kinds — subclass `ArrayMap`/`ArrayFeatures`
 (or the concrete `ReturnWindows`) and wire by import path. Heavy imports live
 inside `run()` — the tier rule.
 

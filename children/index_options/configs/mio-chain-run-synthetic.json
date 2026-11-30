@@ -1,5 +1,5 @@
 {
-  "notes": "ADR-0334 addendum 1 (U5b). The synthetic run of the child's chain: the boundary tables are synthetic numbers on the calendar 2019-12-26..2020-01-07 (labels only), written by the synthetic source (U5c) and listed under boundary.files; outputs.root is set by the caller outside the repository under the storage layout. Start it only through the launcher: python -m dskit.pipeline.libs.jump run <this file>.",
+  "notes": "ADR-0334 addendum 1 (U5b). The synthetic run of the child's chain: the boundary tables are synthetic numbers on the calendar 2019-12-26..2020-01-07 (labels only), written by the synthetic source (U5c) and listed under boundary.files; availability_lag 1 makes d* the session after the settlement (U5c); outputs.root is set by the caller outside the repository under the storage layout. Start it only through the launcher: python -m dskit.pipeline.libs.jump run <this file>.",
   "julia": {
     "project": "../julia/MioChain",
     "module": "MioChain"
@@ -13,6 +13,7 @@
     "read_bound": "2020-04-01",
     "files": {},
     "calendar_start": "2019-12-26",
+    "availability_lag": 1,
     "source": "synthetic",
     "real_data_authorisation": null
   },
