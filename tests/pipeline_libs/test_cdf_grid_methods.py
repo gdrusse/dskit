@@ -3850,3 +3850,339 @@ def test_forecast_only_refuses_dynamic_component_calibration(tmp_path, blind_fra
                    label_cutoff="2020-04-01", end_before="2020-07-01")
     p["components"][0]["pit_map"] = {"knots": 5}
     assert any("historical calibration" in e for e in GridCDFMethod.validate_params(p))
+
+
+# ------------------------------------------- the centre-neutral map and the left quantile (ADR-0335 Decision 1, R5)
+
+
+def normal_rows(mus, sds, z=Z):
+    """One normal CDF row per (location, scale) on the knots ``z``."""
+    z = np.asarray(z, dtype=float)
+    return ndtr((z[None, :] - np.asarray(mus, dtype=float)[:, None]) / np.asarray(sds, dtype=float)[:, None])
+
+
+def centre_neutral_by_hand(z, cdf, centre, q):
+    """The ADR's formula written out: q F / p below the centre, q + (1 - q)(F - p)/(1 - p) at and above."""
+    z = np.asarray(z, dtype=float)
+    p = cdf[:, list(z).index(centre)][:, None]
+    return np.where(z[None, :] < centre, q * cdf / p, q + (1 - q) * (cdf - p) / (1 - p))
+
+
+CN_ROWS = normal_rows([0.0, 0.4, -0.7, 1.1], [1.0, 1.3, 0.6, 2.0])
+
+
+def test_centre_neutral_leaves_a_curve_already_at_the_target_unchanged():
+    symmetric = normal_rows([0.0, 0.0], [1.0, 2.5])
+    out = GridCDFMethod.centre_neutral(Z, symmetric, 0.0, 0.5)
+    np.testing.assert_allclose(out, symmetric, rtol=0, atol=1e-15)
+    assert out is not symmetric
+
+
+@pytest.mark.parametrize("centre, q", [(0.0, 0.5), (0.0, 0.3), (1.0, 0.5), (-1.5, 0.62)])
+def test_centre_neutral_matches_the_formula_and_hits_the_target_exactly(centre, q):
+    before = CN_ROWS.copy()
+    out = GridCDFMethod.centre_neutral(Z, CN_ROWS, centre, q)
+    np.testing.assert_array_equal(CN_ROWS, before)  # the input is not touched
+    np.testing.assert_allclose(out, centre_neutral_by_hand(Z, CN_ROWS, centre, q), rtol=0, atol=1e-15)
+    at = Z.index(centre)
+    np.testing.assert_array_equal(out[:, at], np.full(len(CN_ROWS), q))
+
+
+@pytest.mark.parametrize("centre, q", [(0.0, 0.5), (1.0, 0.3)])
+def test_centre_neutral_preserves_each_conditional_side(centre, q):
+    out = GridCDFMethod.centre_neutral(Z, CN_ROWS, centre, q)
+    at = Z.index(centre)
+    p = CN_ROWS[:, at][:, None]
+    below, above = slice(0, at), slice(at, None)
+    np.testing.assert_allclose(out[:, below] / q, CN_ROWS[:, below] / p, rtol=1e-13)
+    np.testing.assert_allclose((1 - out[:, above]) / (1 - q), (1 - CN_ROWS[:, above]) / (1 - p), rtol=1e-12,
+                               atol=1e-15)
+
+
+def test_centre_neutral_is_idempotent_and_monotone_even_on_plateaus():
+    rows = CN_ROWS.copy()
+    rows[1, 2:5] = rows[1, 2]  # a flat part below the centre
+    rows[2, 8:] = 1.0  # the top reached inside the grid
+    once = GridCDFMethod.centre_neutral(Z, rows, 0.0, 0.4)
+    twice = GridCDFMethod.centre_neutral(Z, once, 0.0, 0.4)
+    np.testing.assert_allclose(twice, once, rtol=0, atol=1e-15)
+    assert (np.diff(once, axis=1) >= 0).all() and once.min() >= 0 and once.max() <= 1
+
+
+def test_centre_neutral_keeps_the_tail_closure_and_maps_its_end_probabilities():
+    grid = cgm._Grid(Z, LABELS, [1.0] * 13, 4.0)
+    out = GridCDFMethod.centre_neutral(Z, CN_ROWS, 0.0, 0.5)
+    closed = GridCDFMethod.centre_neutral(grid.line, grid.extend(CN_ROWS), 0.0, 0.5)
+    np.testing.assert_allclose(closed, grid.extend(out), rtol=0, atol=1e-15)
+    assert (closed[:, 0] == 0).all() and (closed[:, -1] == 1).all()
+
+
+def test_centre_neutral_treats_a_one_dimensional_curve_as_one_row():
+    out = GridCDFMethod.centre_neutral(Z, CN_ROWS[1], 0.0, 0.5)
+    assert out.shape == (1, 13)
+    np.testing.assert_array_equal(out, GridCDFMethod.centre_neutral(Z, CN_ROWS[1:2], 0.0, 0.5))
+
+
+def _with(row, at, value):
+    row = np.array(row, dtype=float)
+    row[at] = value
+    return row
+
+
+CN_REFUSALS = {
+    "off-grid centre": (Z, CN_ROWS, 0.25, 0.5, "knot"),
+    "knots not increasing": (_with(Z, 3, Z[2]), CN_ROWS, 0.0, 0.5, "increasing"),
+    "knots not finite": (_with(Z, 0, np.nan), CN_ROWS, 0.0, 0.5, "increasing"),
+    "knots two-dimensional": ([Z], CN_ROWS, 0.0, 0.5, "increasing"),
+    "cdf width": (Z, CN_ROWS[:, :-1], 0.0, 0.5, "knots"),
+    "cdf three-dimensional": (Z, CN_ROWS[None], 0.0, 0.5, "knots"),
+    "cdf not finite": (Z, np.vstack([CN_ROWS, _with(CN_ROWS[0], 1, np.nan)]), 0.0, 0.5, "finite"),
+    "cdf decreasing": (Z, np.vstack([CN_ROWS, _with(CN_ROWS[0], 3, 0.0)]), 0.0, 0.5, "non-decreasing"),
+    "cdf above one": (Z, np.vstack([CN_ROWS, _with(CN_ROWS[0], 12, 1.2)]), 0.0, 0.5, r"\[0, 1\]"),
+    "cdf below zero": (Z, np.vstack([CN_ROWS, _with(CN_ROWS[0], 0, -0.1)]), 0.0, 0.5, r"\[0, 1\]"),
+    "p is zero": (Z, np.vstack([CN_ROWS, _with(np.where(np.array(Z) <= 0, 0.0, 0.5), 12, 1.0)]), 0.0, 0.5,
+                  "strictly between"),
+    "p is one": (Z, np.vstack([CN_ROWS, np.where(np.array(Z) >= 0, 1.0, 0.5)]), 0.0, 0.5, "strictly between"),
+    "q is zero": (Z, CN_ROWS, 0.0, 0.0, "probability"),
+    "q is one": (Z, CN_ROWS, 0.0, 1.0, "probability"),
+    "q below zero": (Z, CN_ROWS, 0.0, -0.2, "probability"),
+    "q above one": (Z, CN_ROWS, 0.0, 1.5, "probability"),
+    "q not finite": (Z, CN_ROWS, 0.0, float("nan"), "probability"),
+    "q a bool": (Z, CN_ROWS, 0.0, True, "probability"),
+    "centre not finite": (Z, CN_ROWS, float("nan"), 0.5, "knot"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CN_REFUSALS))
+def test_centre_neutral_refuses_undefined_or_malformed_input(name):
+    knots, cdf, centre, q, needle = CN_REFUSALS[name]
+    with pytest.raises(ValueError, match=needle):
+        GridCDFMethod.centre_neutral(knots, cdf, centre, q)
+
+
+def cn_method(**over):
+    return {"kind": "centre_neutral", "learn": "deterministic", "component": "market", "centre": 0.0,
+            "probability": 0.5, **over}
+
+
+def cn_frame(rng, n_fit=50, n_val=60, folds=(1, 2)):
+    df = make_frame(rng, folds=folds, n_fit=n_fit, n_val=n_val)
+    n = len(df)
+    df["y"] = rng.normal(size=n)
+    add_cdf(df, "mkt", rng.normal(0.3, 0.4, n), rng.uniform(0.6, 1.6, n))
+    add_cdf(df, "mdl", 0.0, 1.0)
+    return df
+
+
+def test_the_centre_neutral_kind_is_the_array_transform_row_by_row(tmp_path):
+    df = cn_frame(np.random.default_rng(335))
+    p = params_for(tmp_path, df, cn_method(probability=0.45), fallback="market")
+    assert GridCDFMethod.validate_params(p) == []
+    run(p)
+    forecasts, fit, summary = read_out(p)
+    got = joined(forecasts, df)
+    np.testing.assert_array_equal(cdf_columns(got),
+                                  GridCDFMethod.centre_neutral(Z, cdfs(got, "mkt"), 0.0, 0.45))
+    assert forecasts.fitted.all() and summary["rows_not_fitted"] == 0
+    for record in fit["folds"].values():
+        assert record["learn"] == "deterministic" and record["learning_rows"] == 0 and record["fitted"]
+        assert record["state"] == {"kind": "centre_neutral", "deterministic": True, "learned_from_outcomes": False,
+                                   "component": "market", "centre": 0.0, "probability": 0.45}
+
+
+def test_the_centre_neutral_kind_never_reads_outcomes(tmp_path, monkeypatch):
+    df = cn_frame(np.random.default_rng(336))
+    first = tmp_path / "first"
+    first.mkdir()
+    p = params_for(first, df, cn_method(), fallback="market")
+    run(p)
+    poisoned = df.copy()
+    poisoned["y"] = np.nan
+    second = tmp_path / "second"
+    second.mkdir()
+    q = params_for(second, poisoned, cn_method(), fallback="market")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a PIT was computed for a deterministic kind")
+    monkeypatch.setattr(cgm._Panel, "pit", forbidden)
+    monkeypatch.setattr(cgm._Panel, "usable", forbidden)
+    run(q)
+    a, fit_a, _ = read_out(p)
+    b, fit_b, _ = read_out(q)
+    pd.testing.assert_frame_equal(a, b)
+    assert fit_a["folds"] == fit_b["folds"]
+
+
+def test_the_centre_neutral_kind_runs_on_forecast_rows_alone_with_no_fit_rows_or_labels(tmp_path):
+    df = cn_frame(np.random.default_rng(337), n_fit=0, n_val=40, folds=(1,))
+    df["quote_date"] = pd.Timestamp("2020-06-30")
+    df["settlement_date"] = pd.Timestamp("2020-07-20")
+    df["y"] = np.nan
+    p = params_for(tmp_path, df, cn_method(centre=-1.0, probability=0.2), fallback="market", forecast_only=True,
+                   label_cutoff="2020-04-01", end_before="2020-07-01")
+    assert GridCDFMethod.validate_params(p) == []
+    run(p)
+    forecasts, fit, _ = read_out(p)
+    got = joined(forecasts, df)
+    assert len(forecasts) == 40 and forecasts.fitted.all()
+    np.testing.assert_array_equal(cdf_columns(got), GridCDFMethod.centre_neutral(Z, cdfs(got, "mkt"), -1.0, 0.2))
+    assert fit["folds"]["1"]["learning_rows"] == 0
+
+
+def test_a_centre_neutral_run_refuses_a_row_with_no_mass_below_the_centre_and_writes_nothing(tmp_path):
+    df = cn_frame(np.random.default_rng(338))
+    columns = [f"mkt_cdf_{label}" for label, z in zip(LABELS, Z) if z <= 0]
+    df.loc[df.index[3], columns] = 0.0
+    p = params_for(tmp_path, df, cn_method(), fallback="market")
+    with pytest.raises(ValueError, match="strictly between"):
+        run(p)
+    assert not (tmp_path / "out").exists()
+
+
+CN_SPEC_REFUSALS = {
+    "learns from outcomes": ({"learn": "fit_band"}, "deterministic"),
+    "half life": ({"half_life_days": 30}, "half_life_days"),
+    "off-grid centre": ({"centre": 0.25}, "knot of z_grid"),
+    "centre not a number": ({"centre": "0"}, "knot of z_grid"),
+    "probability zero": ({"probability": 0.0}, "probability"),
+    "probability one": ({"probability": 1.0}, "probability"),
+    "probability a bool": ({"probability": True}, "probability"),
+    "unknown component": ({"component": "nope"}, "not a declared component"),
+    "unknown key": ({"min_rows": 5}, "min_rows"),
+}
+
+
+def test_a_centre_neutral_fallback_must_be_its_own_component_and_an_unmappable_row_stays_missing(tmp_path):
+    df = cn_frame(np.random.default_rng(343))
+    assert any("fallback equal to its component" in e for e in GridCDFMethod.validate_params(
+        params_for(tmp_path, df, cn_method(), fallback="model")))
+    df.loc[df.index[4], f"mkt_cdf_{LABELS[2]}"] = np.nan
+    p = params_for(tmp_path, df, cn_method(), fallback="market")
+    run(p)
+    forecasts, _, summary = read_out(p)
+    row = forecasts.loc[forecasts.row_id == df.row_id.iloc[4]]
+    assert not row.fitted.item() and np.isnan(row[f"method_cdf_{LABELS[2]}"].item())
+    assert summary["rows_not_fitted"] == 1
+
+
+@pytest.mark.parametrize("name", sorted(CN_SPEC_REFUSALS))
+def test_a_malformed_centre_neutral_spec_is_refused(tmp_path, name):
+    change, needle = CN_SPEC_REFUSALS[name]
+    p = params_for(tmp_path, cn_frame(np.random.default_rng(339)), cn_method(**change), fallback="market")
+    problems = GridCDFMethod.validate_params(p)
+    assert any(needle in e for e in problems), problems
+
+
+@pytest.mark.parametrize("key", ["component", "centre", "probability"])
+def test_a_centre_neutral_spec_needs_every_parameter(tmp_path, key):
+    method = cn_method()
+    del method[key]
+    p = params_for(tmp_path, cn_frame(np.random.default_rng(340)), method, fallback="market")
+    assert any(key in e and "needs" in e for e in GridCDFMethod.validate_params(p))
+
+
+@pytest.mark.parametrize("method", [pool_method(), {"kind": "pit_map", "component": "market", "knots": 11,
+                                                    "min_rows": 10}])
+def test_an_outcome_fitted_kind_may_not_take_the_deterministic_rule(tmp_path, method):
+    p = params_for(tmp_path, cn_frame(np.random.default_rng(341)), {**method, "learn": "deterministic"})
+    assert any("learns from outcomes" in e for e in GridCDFMethod.validate_params(p))
+
+
+def test_the_deterministic_rule_offers_no_learning_rows():
+    df = cn_frame(np.random.default_rng(342))
+    grid = cgm._Grid(Z, LABELS, [1.0] * 13, 4.0)
+    params = {"columns": COLUMNS, "components": [{"name": "market", "source": "mkt"}]}
+    panel = cgm._Panel(df, params, grid)
+    (block,) = cgm.LEARNING_RULES["deterministic"].blocks(panel, 1, {})
+    assert not block.learn.any() and set(block.target) == set(np.flatnonzero(panel.fold == 1))
+    assert not cgm.LEARNING_RULES["deterministic"].LEARNS and cgm.LEARNING_RULES["fit_band"].LEARNS
+    assert not cgm.METHOD_KINDS["centre_neutral"].LEARNS
+    assert all(cls.LEARNS for kind, cls in cgm.METHOD_KINDS.items() if kind != "centre_neutral")
+
+
+# ------------------------------------------------------------------------------- the left quantile at any level
+
+
+ASTRA_KNOTS, ASTRA_CDF = [-1.0, 0.0, 1.0, 2.0, 3.0], [[0.0, 0.5, 0.95, 0.95, 1.0]]
+
+
+def test_left_quantile_returns_the_left_end_of_a_plateau_at_the_queried_level():
+    got = GridCDFMethod.left_quantile(ASTRA_KNOTS, ASTRA_CDF, [0.25, 0.5, 0.95, 0.97], 1.0)
+    np.testing.assert_allclose(got, [[-0.5, 0.0, 1.0, 2.4]], rtol=0, atol=1e-12)
+    assert got[0, 2] == 1.0  # not 2: inf {x : F(x) >= 0.95}
+
+
+def test_left_quantile_on_a_plateau_interpolates_around_it_and_inverts_knot_values_to_the_knot():
+    knots = [-1.0, 0.0, 1.0, 2.0]
+    cdf = [[0.2, 0.2, 0.6, 0.9]]
+    got = GridCDFMethod.left_quantile(knots, cdf, [0.1, 0.2, 0.4, 0.6, 0.9], 2.0)
+    np.testing.assert_allclose(got, [[-2.0, -1.0, 0.5, 1.0, 2.0]], rtol=0, atol=1e-12)
+
+
+def test_left_quantile_follows_the_tail_closure_beyond_the_grid_ends():
+    knots = [0.0, 1.0]
+    got = GridCDFMethod.left_quantile(knots, [[0.4, 0.8], [0.0, 1.0]], [0.2, 0.5, 0.9], 3.0)
+    np.testing.assert_allclose(got, [[-1.5, 0.25, 2.5], [0.2, 0.5, 0.9]], rtol=0, atol=1e-12)
+
+
+def test_left_quantile_agrees_with_the_fixed_level_inverse_at_its_own_levels():
+    grid = cgm._Grid(Z, LABELS, [1.0] * 13, 4.0)
+    rows = np.vstack([CN_ROWS, [0.0] * 3 + [0.3] * 5 + [1.0] * 5])
+    for levels in (3, 99, 199):
+        inverse = cgm._QuantileGrid(grid, levels)
+        got = GridCDFMethod.left_quantile(Z, rows, inverse.inner, 4.0)
+        np.testing.assert_array_equal(got, inverse.invert(rows)[:, 1:-1])
+
+
+def test_left_quantile_takes_levels_in_any_order_and_a_one_dimensional_curve_as_one_row():
+    got = GridCDFMethod.left_quantile(Z, CN_ROWS[2], [0.9, 0.1, 0.5], 4.0)
+    assert got.shape == (1, 3)
+    np.testing.assert_array_equal(got[0, [1, 2, 0]], GridCDFMethod.left_quantile(Z, CN_ROWS[2], [0.1, 0.5, 0.9],
+                                                                                 4.0)[0])
+
+
+def invert_fixture():
+    rng = np.random.default_rng(20261129)
+    cdf = np.sort(rng.random((300, 13)), axis=1)
+    cdf[::7, 4:7] = cdf[::7, 4:5]
+    cdf[::11, :2] = 0.0
+    cdf[::13, -3:] = 1.0
+    cdf[5] = np.linspace(0.05, 0.95, 13)
+    cdf[5, 6] = cdf[5, 5] - 0.02
+    return cdf
+
+
+#: sha256 of the fixed-level inverse's bytes on ``invert_fixture`` before the inverse took arbitrary levels.
+INVERT_BYTES = {3: "8efdc6a037c1953a01aa5c9f3dfe754bcc251002e7d899d45f4dd950347c0f4e",
+                99: "4d483f4f765e0f14d1ccd588a90a9f77622b1101a0fdff0d5263f77855904589",
+                199: "6f237568de29435a5eb41fec59238e1dd84ddfa58faf1a5dcb891d4e6319fbca"}
+
+
+@pytest.mark.parametrize("levels", sorted(INVERT_BYTES))
+def test_the_fixed_level_inverse_keeps_its_bytes(levels):
+    grid = cgm._Grid(Z, LABELS, [1.0] * 13, 4.0)
+    out = np.ascontiguousarray(cgm._QuantileGrid(grid, levels).invert(invert_fixture()))
+    assert hashlib.sha256(out.tobytes()).hexdigest() == INVERT_BYTES[levels]
+
+
+LQ_REFUSALS = {
+    "level zero": (Z, CN_ROWS, [0.0, 0.5], 4.0, "levels"),
+    "level one": (Z, CN_ROWS, [0.5, 1.0], 4.0, "levels"),
+    "level not finite": (Z, CN_ROWS, [np.nan], 4.0, "levels"),
+    "levels empty": (Z, CN_ROWS, [], 4.0, "levels"),
+    "levels two-dimensional": (Z, CN_ROWS, [[0.5]], 4.0, "levels"),
+    "tail zero": (Z, CN_ROWS, [0.5], 0.0, "tail"),
+    "tail not finite": (Z, CN_ROWS, [0.5], float("inf"), "tail"),
+    "tail a bool": (Z, CN_ROWS, [0.5], True, "tail"),
+    "knots not increasing": (_with(Z, 3, Z[2]), CN_ROWS, [0.5], 4.0, "increasing"),
+    "cdf decreasing": (Z, np.vstack([CN_ROWS, _with(CN_ROWS[0], 3, 0.0)]), [0.5], 4.0, "non-decreasing"),
+    "cdf not finite": (Z, np.vstack([CN_ROWS, _with(CN_ROWS[0], 1, np.nan)]), [0.5], 4.0, "finite"),
+    "cdf above one": (Z, np.vstack([CN_ROWS, _with(CN_ROWS[0], 12, 1.2)]), [0.5], 4.0, r"\[0, 1\]"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(LQ_REFUSALS))
+def test_left_quantile_refuses_malformed_input(name):
+    knots, cdf, levels, tail, needle = LQ_REFUSALS[name]
+    with pytest.raises(ValueError, match=needle):
+        GridCDFMethod.left_quantile(knots, cdf, levels, tail)
