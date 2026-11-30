@@ -451,6 +451,21 @@ def test_check_reports_a_stray_document(world, capsys):
     assert "fit-s1-i9-zz.json" in capsys.readouterr().out
 
 
+def test_check_ignores_other_owners_files_and_still_flags_a_stray_fit_document(world, capsys):
+    zoo = _built(world)
+    zoo.write()
+    for name in ("score-stage0-x.json", "run-listed-context-panel.json", "tune-settings.json"):
+        (world.path.parent / name).write_text("{}\n")
+    assert vz.main(["check", str(world.path)]) == 0
+    assert [zoo.owns(n) for n in ("fit-anything.json", "stage-7-manifest.json", "tune-settings.json",
+                                  "score-stage0-x.json", "settings.json")] == [True, True, False, False, False]
+    (world.path.parent / "fit-s1-i9-zz.json").write_text("{}\n")
+    capsys.readouterr()
+    assert vz.main(["check", str(world.path)]) == 1
+    out = capsys.readouterr().out
+    assert "fit-s1-i9-zz.json" in out and "tune-settings.json" not in out and "score-stage0-x.json" not in out
+
+
 def test_plan_prints_units_and_dependencies_and_writes_nothing(world, capsys):
     world.value["stages"]["2"]["cells"] = ["s1-i0-la"]
     world.save()
@@ -519,9 +534,90 @@ def test_the_committed_files_are_the_generators_output_and_lb_lc_le_are_blocked(
     assert vz.main(["check", str(SETTINGS)]) == 3
     out = capsys.readouterr().out
     assert "differs" not in out and "listed-context asset not built" in out
-    names = {p.name for p in ZOO_DIR.iterdir()}
-    assert names == {"settings.json", "stage-1-manifest.json"} | {
+    zoo = vz.VolatilityZoo.from_file(SETTINGS)
+    names = {p.name for p in ZOO_DIR.iterdir() if zoo.owns(p.name)}
+    assert names == {"stage-1-manifest.json"} | {
         f"fit-s1-i{i}-{loss.lower()}.json" for i in range(5) for loss in UNLISTED}
+    assert (ZOO_DIR / "settings.json").exists()
+
+
+# -- one cell's variant: the Stage 5 tuner's document builder ---------------------------------------------------
+
+VARIANT = {"training.learning_rate": 1e-4, "training.dropout": 0.0, "training.weight_decay": 1.0,
+           "training.epochs": 10, "training.seeds": [11, 29, 47, 53, 71], "encoder.params.width": 8,
+           "encoder.params.arch_params.hidden_size": 128, "family.components": 5, "local_multiplier": 4.0}
+LABEL = "Stage 5 trial t001 of a tuner; written by the tuner, never hand-edit."
+
+
+def _variant(zoo, cell_id, overrides, output="/tuning/t001"):
+    return zoo.variant(cell_id, overrides, output=output, label=LABEL)
+
+
+def test_a_variant_applies_its_overrides_and_passes_the_audit(world):
+    zoo = world.zoo()
+    before = copy.deepcopy(zoo.files())
+    entry, doc = _variant(zoo, "s1-i2-ld", VARIANT)
+    t = doc["training"]
+    assert (t["learning_rate"], t["dropout"], t["weight_decay"], t["epochs"], t["components"]) == (
+        1e-4, 0.0, 1.0, 10, 5)
+    assert t["seeds"] == [11, 29, 47, 53, 71]
+    for adapters in doc["candidates"][0]["adapters"].values():
+        assert adapters[0]["params"]["width"] == 8 and adapters[0]["params"]["arch_params"]["hidden_size"] == 128
+    assert t["losses"] == [{"kind": "nll", "weight": 1.0}, {"kind": "tail_crps", "weight": 0.5 * 4.0}]
+    assert doc["output"] == "/tuning/t001" and doc["study"]["output"].startswith("/tuning/t001/")
+    assert LABEL in doc["study"]["notes"] and "beside this document" not in doc["study"]["notes"]
+    zoo.audit(doc, entry)
+    assert entry["document_identity"] == value_hash(doc) and entry["document"] is None
+    assert entry["overrides"]["training.learning_rate"] == {"value": 1e-4, "recorded": 0.0002}
+    assert entry["overrides"]["local_multiplier"] == {"value": 4.0, "recorded": 1.0}
+    assert zoo.files() == before
+
+
+def test_keep_records_the_cells_own_values_and_changes_nothing_else(world):
+    zoo = world.zoo()
+    keep = vz.VolatilityZoo.KEEP
+    targets = ["training.learning_rate", "encoder.params.width", "encoder.params.arch_params.hidden_size",
+               "local_multiplier", "family.components", "training.epochs"]
+    entry, doc = _variant(zoo, "s1-i0-la", {t: keep for t in targets})
+    assert {t: v["recorded"] for t, v in entry["overrides"].items()} == {
+        "training.learning_rate": 0.0002, "encoder.params.width": 64, "encoder.params.arch_params.hidden_size": 64,
+        "local_multiplier": 1.0, "family.components": 3, "training.epochs": 5}
+    assert all(v["value"] == v["recorded"] for v in entry["overrides"].values())
+    files = zoo.files()
+    generated = _doc(files, files["stage-1-manifest.json"], "s1-i0-la")
+    assert doc["training"] == generated["training"] and doc["candidates"] == generated["candidates"]
+
+
+def test_student_degrees_are_a_target_only_of_a_student_family(world):
+    world.value["stages"]["2"]["cells"] = ["s1-i0-la"]
+    zoo = world.zoo()
+    _, doc = _variant(zoo, "s2-i0-la-student3-fixed", {"family.family.degrees": 30})
+    assert doc["training"]["family"] == {"kind": "student", "degrees": 30}
+    with pytest.raises(ValueError, match="absent"):
+        _variant(zoo, "s1-i0-la", {"family.family.degrees": 30})
+
+
+@pytest.mark.parametrize("target, match", [("optimizer.lr", "target"), ("training.momentum", "absent"),
+                                           ("encoder.params.depth", "absent"), ("training", "target")])
+def test_a_variant_refuses_an_unknown_or_absent_target(world, target, match):
+    with pytest.raises(ValueError, match=match):
+        _variant(world.zoo(), "s1-i0-la", {target: 1})
+
+
+def test_a_variant_refuses_a_reused_unknown_or_blocked_cell(world):
+    world.value["stages"]["2"]["cells"] = ["s1-i0-la"]
+    zoo = world.zoo()
+    with pytest.raises(ValueError, match="reuses s1-i0-la"):
+        _variant(zoo, "s2-i0-la-gaussian3-fixed", {})
+    with pytest.raises(ValueError, match="unknown cell"):
+        _variant(zoo, "s9-nothing", {})
+    with pytest.raises(ValueError, match="blocked"):
+        _variant(zoo, "s1-i0-lb", {})
+
+
+def test_a_variant_value_the_settings_refuse_refuses(world):
+    with pytest.raises(ValueError, match="local_multiplier"):
+        _variant(world.zoo(), "s1-i0-la", {"local_multiplier": 0})
 
 
 def _construct(doc, monkeypatch):
