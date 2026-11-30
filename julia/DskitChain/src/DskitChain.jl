@@ -17,6 +17,8 @@ import DskitJuMP
 using DskitJuMP: Refusal, refuse
 using SHA
 using SpecialFunctions: erfc, erfcinv
+import DskitCopulas
+import Random
 
 include("declared.jl")
 include("mixture.jl")
@@ -30,6 +32,7 @@ include("checkpoint.jl")
 include("record.jl")
 include("run.jl")
 include("conformance.jl")
+include("copula_tasks.jl")
 
 export MixtureForecast, mixture_cdf, mixture_quantile, forecast_cdf, forecast_quantile
 export ThresholdMap, map_apply, map_invert
@@ -44,10 +47,12 @@ export ConformanceTrace, trace_start!, trace_steps!, callbacks, check_references
 export RunConfig, setting, owned_section, check_launch, RunTask, register_task!, run_task, write_receipt
 export Manifest, read_manifest, read_boundary, BoundaryTable, check_chain, Ticks
 export save_state, load_state, RecordIndex, write_index, read_index, write_segments!, check_record, read_record
-export ChainRun
+export ChainRun, CopulaTerms, CopulaStudy, family_from
 
 function __init__()
     register_task!("describe", Describe())
+    register_task!("copula_terms", CopulaTerms())
+    register_task!("copula_study", CopulaStudy())
 end
 
 end # module

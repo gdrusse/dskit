@@ -20,5 +20,8 @@ julia --project=julia/DskitChain julia/DskitChain/test/runtests.jl
 - `record.jl`: output segments, the dated record index, `read_record`.
 - `config.jl`, `tasks.jl`: the run config, the launch receipt, the task registry.
 - `conformance.jl`: the trace the generated conformance checks read.
+- `copula_tasks.jl`: the `copula_terms` task (per-origin copula terms from a joint
+  record, read under the run's read_bound) and the `copula_study` task (a seeded
+  synthetic panel and the refit share), ADR-0331 amendment 1.
 
 A run starts only through the launcher: `python -m dskit.pipeline.libs.jump run CONFIG`.

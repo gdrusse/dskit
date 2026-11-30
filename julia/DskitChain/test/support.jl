@@ -235,3 +235,73 @@ function run_chain_task(path; hash="a"^64, stop_after=nothing)
 end
 
 DskitChain.register_task!("chain", DskitChain.ChainRun(Tiny.CHAIN, Tiny.initial_state))
+
+# --- copula records (U4): joint records written through write_segments! ----------------------
+
+"""The record row type of the tiny chain."""
+const RecordRow = eltype(Tiny.initial_state(Dict(:G => 2, :Q => 3)).H.rows)
+
+"""The copula test rows (origin, cell, w, appended at): origin 5's B outcome arrives late, at 7."""
+const COPULA_ROWS = [(1, 1, .15, 2), (1, 2, .10, 2), (2, 1, .72, 3), (2, 2, .65, 3), (3, 1, .25, 4),
+                     (3, 2, .75, 4), (4, 1, .82, 5), (4, 2, .78, 5), (5, 1, .45, 6), (5, 2, .40, 7),
+                     (6, 1, .40, 7), (6, 2, .70, 7), (7, 1, .30, 8), (7, 2, .20, 8)]
+
+"""
+    copula_record(dir; read_bound, sessions, rows)
+
+Write a joint record into `dir` the way the chain writes it: at each session of `sessions` (dated
+by `CAL`) the rows appended there become that session's segment, through `write_segments!`.
+Returns the index path.
+"""
+function copula_record(dir; read_bound="2020-04-01", sessions=1:8, rows=COPULA_ROWS)
+    state = (H=DskitChain.AppendOnly(RecordRow[]), Gamma=DskitChain.Versioned(Dict{Int,Array{Float64,2}}()))
+    index = RecordIndex("a"^64, Tiny.CHAIN.hash, Date(read_bound), Date(SEAL), ROSTER)
+    for t in sessions
+        for (a, g, w, at) in rows
+            at == t && push!(state.H.rows, RecordRow((a, g, w, w)))
+        end
+        write_segments!(index, dir, DskitChain.Tick(t - 1, t, [], []; date=CAL[t]), state,
+                        (record=:H, map=:Gamma))
+    end
+    return joinpath(dir, DskitChain.RECORD_INDEX)
+end
+
+"""One copula candidate's settings (a selected t over df 4 and 8 unless overridden)."""
+copula_candidate(; overrides...) = merge(Dict{String,Any}(
+    "id" => "t", "family" => Dict{String,Any}("id" => "selected"), "min_overlap" => 2, "shrinkage" => 0.2,
+    "eigen_floor" => 0.01, "overlap_pseudocount" => 0, "df_grid" => [4, 8], "epsilon" => 1e-6,
+    "score_pairs" => [["A", "B"]]), Dict{String,Any}(String(k) => v for (k, v) in overrides))
+
+"""
+    copula_terms_config(dir, index; read_bound, known_through, folds, candidates, listed, hash)
+
+Write a copula_terms run config under `dir` over the record index `index` (listed under
+`boundary.files` unless `listed` is false) and its launch receipt. Returns (path, output root).
+"""
+function copula_terms_config(dir, index; read_bound="2020-04-01", known_through=7,
+                             folds=[Dict{String,Any}("id" => 1, "fit_cutoff" => 6, "score_cutoff" => 7)],
+                             candidates=[copula_candidate()], listed=true, hash="a"^64, launch_bound=read_bound)
+    out = joinpath(dir, "out")
+    mkpath(out)
+    ref = file_ref(index)
+    files = listed ? Dict{String,Any}("record" => ref) : Dict{String,Any}()
+    doc = Dict{String,Any}(
+        "julia" => Dict("project" => "julia/DskitChain", "module" => "DskitChain"), "task" => "copula_terms",
+        "boundary" => Dict{String,Any}("read_bound" => read_bound, "files" => files),
+        "outputs" => Dict("root" => "out"),
+        "settings" => Dict{String,Any}(
+            "record" => ref, "sessions" => Dict{String,Any}("origin_before" => 8, "known_through" => known_through),
+            "cells" => ROSTER, "folds" => folds, "candidates" => candidates,
+            "exceedance" => Dict{String,Any}("levels" => [0.1], "draws" => 500, "seed" => 11)))
+    path = joinpath(dir, "run.json")
+    write(path, DskitJuMP.JSON.json(doc))
+    write(joinpath(out, DskitChain.LAUNCH_RECEIPT),
+          DskitJuMP.JSON.json(Dict("hash" => hash, "read_bound" => launch_bound, "seal" => SEAL)))
+    return path, out
+end
+
+"""Run the task registered as `name` on the config at `path` in process; returns its result."""
+function run_named_task(name, path; hash="a"^64)
+    config = RunConfig(path)
+    return DskitChain.run_task(DskitChain.registered_task(name), config, check_launch(config, hash))
+end

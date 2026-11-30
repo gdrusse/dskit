@@ -700,3 +700,193 @@ end
         @test isequal(getfield(DskitChain.load(typeof(c), p), 1), getfield(c, 1))
     end
 end
+
+# --- copula tasks (ADR-0331 amendment 1, U4) --------------------------------------------------
+
+using DskitCopulas: DskitCopulas
+
+"""The terms table and manifest under `out`."""
+terms_of(out) = (DskitJuMP.arrow_table("copula_terms", read(joinpath(out, "copula_terms.arrow"))),
+                 DskitJuMP.parse_json(read(joinpath(out, "copula_terms.json"), String)))
+
+@testset "copula_terms 9: the session bound" begin
+    dir = mktempdir()
+    index = copula_record(joinpath(dir, "record"))
+    # the segment of session 8 holds invalid bytes; known_through 7 never opens it
+    write(joinpath(dir, "record", "record-8.arrow"), UInt8[0, 1, 2])
+    folds = [Dict{String,Any}("id" => 1, "fit_cutoff" => 6, "score_cutoff" => 7),
+             Dict{String,Any}("id" => 2, "fit_cutoff" => 5, "score_cutoff" => 7)]
+    path, out = copula_terms_config(dir, index; folds)
+    result = run_named_task("copula_terms", path)
+    terms, manifest = terms_of(out)
+    fits = DskitJuMP.parse_json(read(joinpath(out, "fits.json"), String))
+    fold1 = only(f for f in fits["fits"] if f["fold"] == 1)
+    # fit_cutoff 6 reads rows appended at or before 6: origin 5's B (appended at 7) is not used
+    @test fold1["coverage"] == [4]
+    @test fold1["side_counts"]["upper"] == [2, 3]
+    @test haskey(fold1, "effective_shrinkage") && haskey(fold1, "prior_only_pairs") && haskey(fold1, "clipped_pits")
+    @test !isempty(fold1["exceedance"]) && fold1["exceedance"][1]["level"] == 0.1
+    # the same fit directly: known_at is the segment's cutoff
+    records = [(origin=a, coordinate=ROSTER[g], known_at=at, pit=w) for (a, g, w, at) in COPULA_ROWS if at <= 7]
+    direct = DskitCopulas.fit_copula(records, 6, ROSTER; score_pairs=[(1, 2)], min_overlap=2, shrinkage=0.2,
+                                     eigen_floor=0.01, df_grid=[4, 8], epsilon=1e-6,
+                                     family=DskitCopulas.SelectedDf(), overlap_pseudocount=0)
+    scored = DskitCopulas.score_copula(direct.model, records, 7; origin_terms=true)
+    rows1 = [i for i in eachindex(terms.fold) if terms.fold[i] == 1]
+    @test terms.origin[rows1] == [6]
+    @test terms.full[rows1] == [only(scored.origin_terms).full]
+    @test terms.pair[rows1] == [only(scored.origin_terms).pair]
+    @test fold1["df"] == direct.model.df
+    # fold 2 scores origins 5 (B late, at 7) and 6
+    rows2 = [i for i in eachindex(terms.fold) if terms.fold[i] == 2]
+    @test terms.origin[rows2] == [5, 6] && terms.cells[rows2] == [2, 2]
+    # every origin_date is the index's date of its origin
+    dates = Dict(read_index(dirname(index); sha256=DskitChain.file_sha256(index)).sessions)
+    @test all(terms.origin_date[i] == dates[terms.origin[i]] for i in eachindex(terms.origin))
+    @test terms.origin_date[rows2] == Date.(["2020-01-02", "2020-01-03"])
+    @test dates[1] == Date("2019-12-26")
+    @test eltype(terms.candidate) == String && all(==("t"), terms.candidate)
+    @test manifest["table"] == "copula_terms" && manifest["rows"] == length(terms.fold)
+    @test manifest["sha256"] == DskitChain.file_sha256(joinpath(out, "copula_terms.arrow"))
+    @test manifest["record_index_sha256"] == DskitChain.file_sha256(index)
+    @test manifest["read_bound"] == "2020-04-01" && manifest["seal"] == SEAL
+    @test manifest["date_range"] == Dict("min" => "2020-01-02", "max" => "2020-01-03")
+    @test result["rows"] == length(terms.fold) && result["terms_sha256"] == manifest["sha256"]
+    # an index sha256 mismatch refuses
+    bad = DskitJuMP.parse_json(read(path, String))
+    bad["settings"]["record"]["sha256"] = "0"^64
+    bad["boundary"]["files"]["record"]["sha256"] = "0"^64
+    write(path, DskitJuMP.JSON.json(bad))
+    @test occursin("sha256", refused_with(() -> run_named_task("copula_terms", path)))
+    # a fold scoring past known_through refuses
+    path, _ = copula_terms_config(mktempdir(), index;
+                                  folds=[Dict{String,Any}("id" => 1, "fit_cutoff" => 6, "score_cutoff" => 8)])
+    @test occursin("known_through", refused_with(() -> run_named_task("copula_terms", path)))
+end
+
+@testset "copula_terms 10: the date bound" begin
+    Q4 = "2020-01-01"
+    dir = mktempdir()
+    record_a = copula_record(joinpath(dir, "a"))
+    record_b = copula_record(joinpath(dir, "b"); read_bound=Q4, sessions=1:4)
+    early_fold = [Dict{String,Any}("id" => 1, "fit_cutoff" => 3, "score_cutoff" => 4)]
+    # record A under read_bound 2020-01-01, called directly with a matching launch.json
+    run_dir = mktempdir()
+    path, out = copula_terms_config(run_dir, record_a; read_bound=Q4, known_through=7)
+    msg = refused_with(() -> run_named_task("copula_terms", path))
+    @test occursin("2020-04-01", msg) && occursin(Q4, msg)
+    @test !isfile(joinpath(out, "copula_terms.arrow")) && !isfile(joinpath(out, "copula_terms.json"))
+    # known_through 4: every row it would open is dated before 2020-01-01, and it still refuses
+    path, out = copula_terms_config(mktempdir(), record_a; read_bound=Q4, known_through=4, folds=early_fold)
+    msg = refused_with(() -> run_named_task("copula_terms", path))
+    @test occursin("2020-04-01", msg) && occursin(Q4, msg)
+    @test !isfile(joinpath(out, "copula_terms.arrow"))
+    # a copy of record A's index edited to read_bound 2020-01-01, known_through 5: session 5 refuses
+    edited = joinpath(dir, "edited")
+    cp(dirname(record_a), edited)
+    doc = DskitChain.index_doc(read_index(dirname(record_a); sha256=DskitChain.file_sha256(record_a)))
+    DskitChain.write_json_atomic(joinpath(edited, DskitChain.RECORD_INDEX), merge(doc, Dict{String,Any}("read_bound" => Q4)))
+    path, _ = copula_terms_config(mktempdir(), joinpath(edited, DskitChain.RECORD_INDEX); read_bound=Q4,
+                                  known_through=5, folds=early_fold)
+    msg = refused_with(() -> run_named_task("copula_terms", path))
+    @test occursin("session 5", msg) && occursin("2020-01-02", msg)
+    # a record not listed under boundary.files refuses
+    path, _ = copula_terms_config(mktempdir(), record_b; read_bound=Q4, known_through=4, folds=early_fold, listed=false)
+    @test refusal_of(() -> run_named_task("copula_terms", path)).kind == "record_not_listed"
+    # listed under another sha256 also refuses
+    path, _ = copula_terms_config(mktempdir(), record_b; read_bound=Q4, known_through=4, folds=early_fold)
+    doc = DskitJuMP.parse_json(read(path, String))
+    doc["boundary"]["files"]["record"]["sha256"] = "1"^64
+    write(path, DskitJuMP.JSON.json(doc))
+    @test refusal_of(() -> run_named_task("copula_terms", path)).kind == "record_not_listed"
+    # record B under 2020-01-01 runs
+    path, out = copula_terms_config(mktempdir(), record_b; read_bound=Q4, known_through=4, folds=early_fold)
+    run_named_task("copula_terms", path)
+    terms, manifest = terms_of(out)
+    @test manifest["read_bound"] == Q4 && manifest["record_index_sha256"] == DskitChain.file_sha256(record_b)
+    @test Date(manifest["date_range"]["max"]) <= Date("2019-12-31")
+    @test terms.origin == [3]
+    # record B under 2020-04-01 also runs: a record written under an earlier bound may be read later
+    path, out = copula_terms_config(mktempdir(), record_b; read_bound="2020-04-01", known_through=4, folds=early_fold)
+    run_named_task("copula_terms", path)
+    @test terms_of(out)[2]["read_bound"] == "2020-04-01"
+end
+
+@testset "copula_terms: families, settings and refusals" begin
+    dir = mktempdir()
+    index = copula_record(joinpath(dir, "record"))
+    candidates = [copula_candidate(id="t8", family=Dict{String,Any}("id" => "fixed", "df" => 8)),
+                  copula_candidate(id="gauss", family=Dict{String,Any}("id" => "gaussian")),
+                  copula_candidate(id="ind", family=Dict{String,Any}("id" => "independence")),
+                  copula_candidate(id="k3", overlap_pseudocount=3)]
+    path, out = copula_terms_config(dir, index; candidates)
+    run_named_task("copula_terms", path)
+    fits = Dict(f["candidate"] => f for f in DskitJuMP.parse_json(read(joinpath(out, "fits.json"), String))["fits"])
+    @test fits["t8"]["df"] == 8 && fits["gauss"]["df"] === nothing && fits["ind"]["df"] === nothing
+    @test fits["ind"]["effective_shrinkage"] == 1.0
+    terms, _ = terms_of(out)
+    ind = [i for i in eachindex(terms.candidate) if terms.candidate[i] == "ind"]
+    @test all(abs(terms.full[i]) < 1e-12 for i in ind)
+    @test DskitChain.family_from(Dict{String,Any}("id" => "fixed", "df" => 8)) == DskitCopulas.FixedDf(8)
+    for bad in (Dict{String,Any}("id" => "student"), Dict{String,Any}("id" => "fixed"),
+                Dict{String,Any}("id" => "selected", "df" => 4), "selected")
+        @test refusal_of(() -> DskitChain.family_from(bad)).kind == "bad_config"
+    end
+    # an unknown settings key and a cell outside the record's roster refuse
+    for edit in (doc -> doc["settings"]["extra"] = 1, doc -> doc["settings"]["cells"] = ["A", "Z"],
+                 doc -> doc["settings"]["candidates"][1]["score_pairs"] = [["A", "Z"]],
+                 doc -> doc["settings"]["folds"][1]["fit_cutoff"] = 7)
+        p, _ = copula_terms_config(mktempdir(), index)
+        doc = DskitJuMP.parse_json(read(p, String))
+        edit(doc)
+        write(p, DskitJuMP.JSON.json(doc))
+        @test refusal_of(() -> run_named_task("copula_terms", p)).kind == "bad_config"
+    end
+    # a fit the data cannot support refuses as a result, naming the fold and candidate
+    p, _ = copula_terms_config(mktempdir(), index; candidates=[copula_candidate(min_overlap=6)])
+    r = refusal_of(() -> run_named_task("copula_terms", p))
+    @test r.kind == "copula" && occursin("fold 1", r.message) && occursin("candidate t", r.message)
+end
+
+"""A copula_study config under `dir` (6 cells, 3 periods) and its launch receipt."""
+function copula_study_config(dir; seed=5)
+    out = joinpath(dir, "out")
+    mkpath(out)
+    cells = ["c$(i)" for i in 1:6]
+    doc = Dict{String,Any}(
+        "julia" => Dict("project" => "julia/DskitChain", "module" => "DskitChain"), "task" => "copula_study",
+        "boundary" => Dict{String,Any}("read_bound" => "2020-01-01"), "outputs" => Dict("root" => "out"),
+        "settings" => Dict{String,Any}(
+            "seed" => seed,
+            "geometry" => Dict{String,Any}("cells" => cells, "periods" => 3, "period_length" => 30,
+                                           "warmup" => 60, "horizon" => 2),
+            "truth" => Dict{String,Any}("family" => Dict{String,Any}("id" => "fixed", "df" => 4), "rho" => 0.4),
+            "candidates" => [copula_candidate(min_overlap=10, score_pairs=[["c1", "c2"], ["c3", "c4"], ["c5", "c6"]]),
+                             copula_candidate(id="gauss", min_overlap=10, family=Dict{String,Any}("id" => "gaussian"),
+                                              score_pairs=[["c1", "c2"], ["c3", "c4"], ["c5", "c6"]])]))
+    path = joinpath(dir, "run.json")
+    write(path, DskitJuMP.JSON.json(doc))
+    write(joinpath(out, DskitChain.LAUNCH_RECEIPT),
+          DskitJuMP.JSON.json(Dict("hash" => "a"^64, "read_bound" => "2020-01-01", "seal" => SEAL)))
+    return path, out
+end
+
+@testset "copula_study 11: seeded synthetic panel, refit share, byte-identical rerun" begin
+    dir = mktempdir()
+    path, out = copula_study_config(dir)
+    result = run_named_task("copula_study", path)
+    for id in ("t", "gauss")
+        share = result["refit_share"][id]
+        @test 0 <= share <= 1
+    end
+    bytes = Dict(f => read(joinpath(out, f)) for f in ("copula_study_terms.arrow", "copula_study_terms.json", "study.json"))
+    terms = DskitJuMP.arrow_table("copula_study_terms", bytes["copula_study_terms.arrow"])
+    @test sort!(unique(terms.fold)) == [1, 2, 3]
+    @test length(terms.origin) == 2 * 3 * 30
+    @test all(==(6), terms.cells)
+    again = run_named_task("copula_study", path)
+    @test again == result
+    @test all(read(joinpath(out, f)) == b for (f, b) in bytes)
+    other, _ = copula_study_config(mktempdir(); seed=6)
+    @test run_named_task("copula_study", other)["refit_share"] != result["refit_share"]
+end

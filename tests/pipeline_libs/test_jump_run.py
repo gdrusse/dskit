@@ -366,3 +366,47 @@ def test_the_real_describe_task_writes_the_versions(tmp_path):
     assert receipt["julia"].count(".") == 2
     assert set(receipt["packages"]) >= {"DskitChain", "DskitJuMP"}
     assert receipt["read_bound"] == "2020-01-01" and receipt["seal"] == DEVELOPMENT_SEAL
+
+
+# --- ADR-0331 amendment 1 (U4): a copula_terms run over a record index ---------------------
+
+_CALENDAR = ["2019-12-26", "2019-12-27", "2019-12-30", "2019-12-31",
+             "2020-01-02", "2020-01-03", "2020-01-06", "2020-01-07"]
+
+
+def _record_index(directory, read_bound, sessions):
+    """A hand-made record index (ADR-0334 D9): the dated manifest a chain run writes."""
+    directory.mkdir(parents=True, exist_ok=True)
+    dates = [_CALENDAR[s - 1] for s in sessions]
+    body = {"table": "joint_record", "config_hash": "a" * 64, "declaration_hash": "b" * 64,
+            "read_bound": read_bound, "seal": DEVELOPMENT_SEAL, "cells": ["A", "B"],
+            "date_range": {"min": dates[0], "max": dates[-1]},
+            "sessions": [{"session": s, "date": d} for s, d in zip(sessions, dates)],
+            "segments": [], "map_segments": []}
+    path = directory / "index.json"
+    path.write_text(json.dumps(body))
+    return {"path": str(path), "sha256": _sha(path)}
+
+
+def _terms_config(tmp_path, read_bound, ref):
+    return _config(tmp_path, task="copula_terms",
+                   boundary={"read_bound": read_bound, "files": {"record": ref}},
+                   settings={"record": ref})
+
+
+def test_a_record_written_under_a_later_bound_refuses_at_the_launcher(tmp_path):
+    ref = _record_index(tmp_path / "a", "2020-04-01", range(1, 9))
+    doc = _terms_config(tmp_path, "2020-01-01", ref)
+    path = _write(tmp_path, doc)
+    problems = JuliaRun(path).problems()
+    record = [p for p in problems if p.startswith("boundary.files.record")]
+    assert any("written under read_bound 2020-04-01" in p for p in record), problems
+    assert any("largest bounded date 2020-01-07" in p for p in record), problems
+    _assert_refused(tmp_path, doc, "boundary.files.record")
+
+
+def test_a_record_written_under_an_earlier_bound_passes_the_launcher(tmp_path):
+    ref = _record_index(tmp_path / "b", "2020-01-01", range(1, 5))
+    for bound in ("2020-01-01", "2020-04-01"):
+        path = _write(tmp_path, _terms_config(tmp_path, bound, ref))
+        assert JuliaRun(path).problems() == []
