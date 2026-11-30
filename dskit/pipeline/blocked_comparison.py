@@ -34,6 +34,7 @@ from statistics import NormalDist
 
 from dskit.pipeline import stats
 from dskit.pipeline.mean_interval import MIN_INDEPENDENT_UNITS
+from dskit.pipeline.records import number_ok
 
 __all__ = [
     "BlockedCertification",
@@ -62,8 +63,7 @@ def _int_at_least(owner, name, value, low):
 
 def _probability(owner, name, value):
     """Refuse ``value`` unless it is a finite number strictly between 0 and 1."""
-    if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or not 0 < value < 1):
+    if not number_ok(value) or not 0 < value < 1:
         raise ValueError(f"{owner}: {name} must lie in (0, 1), got {value!r}")
     return float(value)
 
@@ -164,8 +164,7 @@ class QuarterAlignedBlocks:
                 if column not in row:
                     raise ValueError(f"a per-origin row has no {column!r} column: {sorted(row)}")
             origin, value = row[self.ORIGIN_FIELD], row[self.term]
-            if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(value)):
+            if not number_ok(value):
                 raise ValueError(f"origin {origin!r}: {self.term!r} must be a finite number, "
                                  f"got {value!r}")
             if origin in values:
@@ -319,8 +318,7 @@ class BlockedComparison:
                              "independent units cannot carry a test")
         clusters = {}
         for name, value in unit_sums.items():
-            if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(value)):
+            if not number_ok(value):
                 raise ValueError(f"unit {name!r}: the sum must be a finite number, got {value!r}")
             clusters[name] = [float(value)]
         result = stats.cluster_bootstrap_t(clusters, n_boot=self.n_boot, seed=self.seed,
