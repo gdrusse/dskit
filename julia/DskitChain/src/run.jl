@@ -2,11 +2,12 @@
 # order, each through a `StateView`; the kernels are the seam. After the last step of a cutoff
 # each state's declared retire rule retires what is done.
 
-"""What a run reports: the (cutoff, step) log, the tallies and the forecasts still pending."""
+"""What a run reports: the (cutoff, step) log, the tallies, the forecasts still pending and the steps' notes."""
 struct Receipt
     log::Vector{Tuple{Int,Symbol}}
     tallies::Tallies
     pending_at_end::Int
+    notes::Vector{Note}
 end
 
 """
@@ -25,11 +26,11 @@ passes those of its checkpoint). Returns a `Receipt`.
 function run_chain(chain::ChainSpec, state, ticks; settings::NamedTuple,
                    dispositions::Dict{String,<:Disposition}, on_start=nothing, before_retire=nothing,
                    on_cutoff=nothing, stepper=step!, tallies::Tallies=Tallies())
-    log = Tuple{Int,Symbol}[]
+    log, notes = Tuple{Int,Symbol}[], Note[]
     table = Dict{String,Disposition}(dispositions)
     for tick in ticks
         scratch = Scratch()
-        env = ChainEnv(settings, table, tallies, scratch)
+        env = ChainEnv(settings, table, tallies, scratch, notes)
         on_start === nothing || on_start(tick, state)
         for step in chain.steps
             (step.owner isa Local && fires(step.trigger, tick)) || continue
@@ -41,7 +42,7 @@ function run_chain(chain::ChainSpec, state, ticks; settings::NamedTuple,
         on_cutoff === nothing || on_cutoff(tick, state, tallies)
     end
     pending = getfield(state, settings.names.pending)
-    return Receipt(log, tallies, length(pending.rows))
+    return Receipt(log, tallies, length(pending.rows), notes)
 end
 
 """
@@ -83,7 +84,7 @@ end
 
 """The keys of the config sections the chain task owns (default deny; `notes` allowed)."""
 const CHAIN_KEYS = ("tables", "cells", "names", "sets", "solve_every", "solve_offset", "checkpoint_every")
-const SETTINGS_KEYS = ("zeta", "thresholds")
+const SETTINGS_KEYS = ("zeta", "thresholds", SOLVE_KEYS...)
 const BOUNDARY_KEYS = ("read_bound", "files", "calendar_start")
 const ENV_KEYS = ("resume",)
 
@@ -156,13 +157,15 @@ end
 """
     run_task(task::ChainRun, config, launch; stop_after = nothing)
 
-Run the chain from its boundary files: read and check every table under the read bound,
+Run the chain from its boundary files: when the chain solves, parse the settings of the
+solve-time steps (`solve_settings`, which refuses a book, builder, outcome or program it cannot
+run before any file is read); read and check every table under the read bound,
 `check_chain`, build the ticks, start from `initial_state` or resume from the latest checkpoint
 under the output root (`env.resume`), then `run_chain` with `before_retire` writing the
 segments and the dated index and `on_cutoff` writing a checkpoint every `chain.checkpoint_every`
 cutoffs. Returns the result the receipt carries: settled, skipped_unissued and dropped by
-reason, pending_at_end, the state digest, the last cutoff, the cutoff resumed from and the
-final record index sha256. `stop_after` ends the run after that cutoff (a test's interruption;
+reason, pending_at_end, the state digest, the last cutoff, the cutoff resumed from, the
+final record index sha256 and the steps' notes (one line each). `stop_after` ends the run after that cutoff (a test's interruption;
 no config key reaches it).
 """
 function run_task(task::ChainRun, config::RunConfig, launch; stop_after=nothing)
@@ -182,12 +185,13 @@ function run_task(task::ChainRun, config::RunConfig, launch; stop_after=nothing)
     zeta isa Real || refuse("bad_config", "settings.zeta must be a number")
     every = section["checkpoint_every"]
     (every isa Int && every >= 1) || refuse("bad_config", "chain.checkpoint_every must be a positive integer")
-    boundary = read_tables(chain, config, tables; read_bound, cells)
-    sizes = run_sizes(section["sets"], cells, thresholds, boundary.forecasts)
-    check_chain(chain, tables, names, sizes)
     solve_every, solve_offset = count_or_null(section, "solve_every"), count_or_null(section, "solve_offset")
     (solve_every === nothing) == (solve_offset === nothing) ||
         refuse("bad_config", "chain.solve_every and chain.solve_offset are both null (no solves) or both set")
+    solving = solve_every === nothing ? NamedTuple() : solve_settings(config, cells)
+    boundary = read_tables(chain, config, tables; read_bound, cells)
+    sizes = run_sizes(section["sets"], cells, thresholds, boundary.forecasts)
+    check_chain(chain, tables, names, sizes)
     ticks = Ticks(boundary; periods=chain_periods(chain), cells=length(cells), solve_every, solve_offset)
     root = output_root(config)
     record_dir = joinpath(root, RECORD_DIR)
@@ -204,7 +208,7 @@ function run_task(task::ChainRun, config::RunConfig, launch; stop_after=nothing)
     end
     todo = [t for t in ticks if (resumed === nothing || t.next > resumed) && (stop_after === nothing || t.next <= stop_after)]
     index_sha = Ref{Union{Nothing,String}}(nothing)
-    settings = (zeta=Float64(zeta), thresholds, names)
+    settings = merge((zeta=Float64(zeta), thresholds, names), solving)
     before_retire(tick, st, _) = (index_sha[] = write_segments!(index, record_dir, tick, st, names))
     function on_cutoff(tick, st, t)
         tick.next % every == 0 || return nothing
@@ -218,5 +222,6 @@ function run_task(task::ChainRun, config::RunConfig, launch; stop_after=nothing)
         "settled" => receipt.tallies.settled, "skipped_unissued" => receipt.tallies.skipped_unissued,
         "dropped" => receipt.tallies.dropped, "pending_at_end" => receipt.pending_at_end,
         "digest" => state_digest(state, names), "last_cutoff" => isempty(todo) ? resumed : last(todo).next,
-        "resumed_from" => resumed, "record_index_sha256" => index_sha[])
+        "resumed_from" => resumed, "record_index_sha256" => index_sha[],
+        "notes" => ["$(n.cutoff) $(n.step): $(n.text)" for n in receipt.notes])
 end

@@ -106,15 +106,16 @@ end
 end
 
 @testset "the run follows the declared order and its triggers" begin
-    empty!(Tiny.STUB_LOG)
     ticks = ticks_of(CASE7_FORECASTS, case7_settlements(), 10; solves=(5, 10), period_starts=Dict(7 => [:quarter]))
     receipt, _, _ = run_tiny(ticks)
     local_steps = [s for s in Tiny.STEPS if s.owner isa Local]
     expected = [(t, s.id) for (t, tick) in enumerate(ticks) for s in local_steps if fires(s.trigger, tick)]
     @test receipt.log == expected
     @test count(==(:refit), (s for (_, s) in receipt.log)) == 0          # Python owns the refit
-    @test Tiny.STUB_LOG == [(5, :centre), (5, :copula), (5, :scenarios), (5, :solve),
-                            (10, :centre), (10, :copula), (10, :scenarios), (10, :solve)]
+    # the real solve-time kernels run at 5 and 10; no forecast of either origin is pending, so the copula stops
+    @test [(n.cutoff, n.step) for n in receipt.notes if n.step !== :centre] ==
+          [(5, :copula), (5, :scenarios), (5, :solve), (10, :copula), (10, :scenarios), (10, :solve)]
+    @test all(startswith(n.text, "no solve: ") for n in receipt.notes if n.step !== :centre)
     @test [s for (t, s) in receipt.log if t == 1] == [:map, :admit]
     @test [s for (t, s) in receipt.log if t == 4] == [:settle, :count, :map, :admit]
 end
@@ -164,7 +165,10 @@ end
 @testset "mutation: a changed kernel fails the generated conformance" begin
     n0 = length(methods(DskitChain.step!))
     d0 = state_digest(run_case7().state, TINY_NAMES)
-    twice = run_case7(stepper=CountTwice.kernel)
+    # with the solve at 5 the real centring step refuses the doubled counter against the record (U5a)
+    r = try run_case7(stepper=CountTwice.kernel); nothing catch e; e end
+    @test r isa DskitJuMP.Refusal && r.kind == "bad_data" && occursin("not its settled count", r.message)
+    twice = run_case7(stepper=CountTwice.kernel, solves=())
     @test twice.state.M.values[1] == 8
     lines = conformance_of(twice).failures
     @test !isempty(lines)
@@ -905,4 +909,299 @@ end
             @test blocks["refit"][1] == blocks["frozen"][1]
         end
     end
+end
+
+# --- the solve-time kernels (ADR-0334 addendum 1, U5a) ------------------------------------------
+# Every kernel below runs as the run loop runs it: `step!(Val(id), StateView(state, step), tick, env)`
+# with `step` from the generated STEPS (`run_step`, `step_of`); no view is built on a hand-made step
+# except through `without_read`, which removes one read of a generated step.
+
+const SELECTION = DskitJuMP.JSON.parsefile(joinpath(@__DIR__, "fixtures", "sign_test_selection.json"))["cases"]
+selection(name) = only(c for c in SELECTION if c["name"] == name)
+"""The rows of a selection case as joint-record rows (u = w)."""
+case_rows(case) = [RecordRow((Int(r[1]), Int(r[2]), Float64(r[3]), Float64(r[3]))) for r in case["rows"]]
+
+@testset "U5a 1: the sign test and its sample" begin
+    for case in DskitJuMP.JSON.parsefile(joinpath(@__DIR__, "fixtures", "sign_test_parity.json"))["cases"]
+        @test abs(sign_test_p(case["k"], case["n"]) - case["p"]) <= 1e-12
+    end
+    for case in SELECTION
+        kept = centring_sample(case_rows(case), case["cell"], case["hmax"], case["m"])
+        k = count(r -> r.w > 0.5, kept)
+        @test [r.a for r in kept] == case["kept_origins"]
+        @test length(kept) == case["n"] && k == case["k"]
+        @test abs(sign_test_p(k, length(kept)) - case["p"]) <= 1e-12
+    end
+    # hand check of "forty": n = floor(40/5) = 8, origins 1 and 6 above 1/2, p = 2 (1 + 8 + 28)/256
+    forty = case_rows(selection("forty"))
+    kept = centring_sample(forty, 1, 5, 40)
+    @test [r.a for r in kept] == [1, 6, 11, 16, 21, 26, 31, 36] && count(r -> r.w > 0.5, kept) == 2
+    @test sign_test_p(2, 8) ≈ 2 * (1 + 8 + 28) / 256 atol = 1e-12
+    # the rule is what decides: the latest 8 rows hold 7 upper values, positions 5, 10, ..., 40 hold 8
+    ordered = sort([r for r in forty if r.g == 1]; by=r -> r.a)
+    @test count(r -> r.w > 0.5, ordered[33:40]) == 7 && count(r -> r.w > 0.5, ordered[5:5:40]) == 8
+    # order does not matter
+    shuffled = forty[DskitChain.Random.randperm(DskitChain.Random.Xoshiro(3), length(forty))]
+    @test [r.a for r in centring_sample(shuffled, 1, 5, 40)] == [r.a for r in kept]
+    # through the kernel: cell 1 kept on "forty" (p 0.289), refused on "forty_shifted" (p 0.0078)
+    for (name, centred) in (("forty", [1, 2]), ("forty_shifted", [2]))
+        state = kernel_state(rows=[(r.a, r.g, r.w) for r in case_rows(selection(name))], counts=[40, 5], horizon=[5, 5])
+        env = kernel_env()
+        run_step(:centre, state, solve_tick(41), env)
+        @test DskitChain.work(env.scratch, :centred) == centred
+    end
+    # M = 3 with hmax = 0: n = 0, p = 1, the cell is kept
+    state = kernel_state(rows=[(1, 1, 0.9), (2, 1, 0.9), (3, 1, 0.9)], counts=[3, 0], horizon=[0, 0])
+    env = kernel_env()
+    run_step(:centre, state, solve_tick(5), env)
+    @test DskitChain.work(env.scratch, :centred) == [1, 2]
+    # 39 rows of cell 1 against M = 40 refuses, naming the cell
+    short = [(r.a, r.g, r.w) for r in forty if !(r.g == 1 && r.a == 40)]
+    state = kernel_state(rows=short, counts=[40, 5], horizon=[5, 5])
+    r = refusal_of(() -> run_step(:centre, state, solve_tick(41), kernel_env()))
+    @test r !== nothing && r.kind == "bad_data" && occursin("cell 1", r.message) && occursin("40", r.message)
+end
+
+"""The document's table at cutoff 10 as joint-record rows: (4, B) is known only at 11, so it is not in the record yet."""
+const DOC_ROWS = [(1, 1, .15), (1, 2, .10), (2, 1, .72), (2, 2, .65), (3, 1, .25), (3, 2, .75), (4, 1, .82), (5, 1, .45)]
+
+"""A state at cutoff 10 over `cells` with the document's rows plus `extra`, and a pending row of origin 10 per cell."""
+function copula_state(; cells=2, extra=(), reasons=fill("issued", cells))
+    rows = [DOC_ROWS; collect(extra)]
+    counts = [count(r -> r[2] == g, rows) for g in 1:cells]
+    state = kernel_state(; cells, rows, counts, horizon=fill(3, cells))
+    for g in 1:cells
+        put!(state.pending, (10, g), pending_row(reason=reasons[g]))
+    end
+    return state
+end
+
+"""Run steps 8a and 8 at cutoff 10; returns the environment."""
+function centre_and_fit(state; settings=TINY_SETTINGS)
+    env, tick = kernel_env(settings), solve_tick(10)
+    run_step(:centre, state, tick, env)
+    run_step(:copula, state, tick, env)
+    return env
+end
+
+@testset "U5a 2: the copula step on the document's table, and the copula stop" begin
+    env = centre_and_fit(copula_state())
+    fit = DskitChain.work(env.scratch, :copula)
+    @test fit.cells == [1, 2] && fit.model.dispersion[1, 2] ≈ 0.4 && fit.model.df == 4
+    scores = Dict(c.df => c.score for c in fit.diagnostics.candidate_scores)
+    @test [round(scores[df]; digits=5) for df in (4.0, 8.0, Inf)] == [0.17571, 0.15123, 0.13082]
+    @test isempty(note_texts(env.notes, :solve))
+    # a third cell holding one row: the fit stops, and steps 9 and the solve log it and return
+    three = tiny_settings(; cells=["A", "B", "C"])
+    state = copula_state(cells=3, extra=[(6, 3, .5)])
+    env = centre_and_fit(state; settings=three)
+    reason = DskitChain.work(env.scratch, :stopped)
+    @test occursin("coordinate C has 1 origins", reason) && note_texts(env.notes, :copula) == ["no solve: $(reason)"]
+    run_step(:scenarios, state, solve_tick(10), env)
+    run_step(:solve, state, solve_tick(10), env)
+    @test note_texts(env.notes, :scenarios) == ["no solve: $(reason)"] && note_texts(env.notes, :solve) == ["no solve: $(reason)"]
+    @test !haskey(env.scratch.work, :values)
+    # a cell whose only pending row of the current origin is held is not usable
+    state = copula_state(cells=3, extra=[(6, 3, .5)], reasons=["issued", "issued", "no_inputs"])
+    env = centre_and_fit(state; settings=three)
+    @test DskitChain.work(env.scratch, :copula).cells == [1, 2] && !haskey(env.scratch.work, :stopped)
+    # no usable cell at all stops too
+    state = copula_state()
+    empty!(state.pending.rows)
+    env = centre_and_fit(state)
+    @test occursin("no usable cell", DskitChain.work(env.scratch, :stopped))
+    # without a stop, a missing working value still refuses, naming it
+    for (id, name) in ((:scenarios, "copula"), (:solve, "values"))
+        r = refusal_of(() -> run_step(id, copula_state(), solve_tick(10), kernel_env()))
+        @test r !== nothing && r.kind == "work" && occursin(name, r.message)
+    end
+end
+
+@testset "U5a 3: one scenario value, and a book of offers" begin
+    pending = DskitChain.Keyed(Dict{Tuple{Int,Int},typeof(pending_row())}())
+    put!(pending, (10, 1), pending_row(level=100.0, scale=0.1))
+    values = DskitChain.scenario_values([0.35;;], [1], [0.2 0.8], [0.3, 0.7], pending, 10)
+    @test values[1, 1] ≈ 100 * exp(0.1 * -0.2533471) atol = 1e-4
+    @test round(values[1, 1]; digits=4) == 97.4984
+    put!(pending, (9, 1), pending_row(level=200.0, scale=0.1))
+    @test DskitChain.scenario_values([0.35;;], [1], [0.2 0.8], [0.3, 0.7], pending, 10) == values
+    tick = solve_tick(10; tables=Dict{Symbol,Any}(:offers => [(session=10, cell=1, cost=95.0, size=3)]))
+    pm = profit_matrix(LinearBook(:offers), DskitChain.ScenarioValues([1], values), tick)
+    @test round(pm.profit[1, 1]; digits=4) == 2.4984 && pm.upper == [3]
+    # the step itself: values for every usable cell and scenario, from the current origin's rows only
+    env = centre_and_fit(copula_state())
+    state = copula_state()
+    put!(state.Gamma, 10, [0.25 0.5 0.75; 0.25 0.5 0.75])
+    put!(state.pending, (9, 1), pending_row(level=200.0))
+    run_step(:scenarios, state, solve_tick(10), env)
+    drawn = DskitChain.work(env.scratch, :values)
+    @test drawn.cells == [1, 2] && size(drawn.values) == (2, 4) && all(v -> 70 < v < 140, drawn.values)
+end
+
+@testset "U5a 4: the solve with a fixed book, and the cutoff's random stream" begin
+    state, env = kernel_state(), kernel_env()
+    DskitChain.put_work!(env.scratch, :values, DskitChain.ScenarioValues([1, 2], zeros(2, 4)))
+    run_step(:solve, state, solve_tick(10), env)
+    note = only(n for n in env.notes if n.step === :solve)
+    @test note.fields["units"] == [9, 10] && note.fields["expected_gain"] ≈ 82.5 && note.fields["cvar"] ≈ 60.0
+    @test DskitChain.work(env.scratch, :solution).units == [9, 10]
+    fit = DskitChain.work(centre_and_fit(copula_state()).scratch, :copula)
+    draw(seed, session) = DskitCopulas.sample_copula(DskitChain.cutoff_rng(seed, session), fit.model, 4)
+    @test draw(11, 10) == draw(11, 10) && draw(11, 10) != draw(11, 11) && draw(11, 10) != draw(12, 10)
+end
+
+"""The settings of the envelope solve through the step: `program` with the log envelope at knots 0.1 to 1.9, beta 1."""
+envelope_settings(program; profit=[[4000.0, -100.0, -100.0, -100.0]]) = tiny_settings(solve_doc(
+    program=Dict{String,Any}("name" => program, "params" => Dict{String,Any}("alpha" => 0.75, "beta" => 1.0),
+                             "data_builders" => Any["log_envelope"],
+                             "data" => Dict{String,Any}("knots" => [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0,
+                                                                     1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9]),
+                             "outcome" => "scenario_wealth", "cash" => 1000),
+    book=Dict{String,Any}("name" => "fixed", "contracts" => ["c1"], "profit" => profit, "upper" => [9])))
+
+"""Run the solve step at cutoff 10 under `settings` (values injected); returns the environment."""
+function solve_with(settings; solver_result=nothing)
+    state, env = kernel_state(), kernel_env(settings)
+    DskitChain.put_work!(env.scratch, :values, DskitChain.ScenarioValues([1], zeros(1, 4)))
+    view = StateView(state, step_of(:solve))
+    solver_result === nothing ? run_step(:solve, state, solve_tick(10), env) :
+        DskitChain.solve!(view, solve_tick(10), env; solver_result)
+    return env
+end
+
+@testset "U5a 5 and 6: the envelope program through the step, its guard, and a program without one" begin
+    Conformance.register_declared_programs!()
+    stub(name, data, params; options...) = (solution=Dict{String,Any}("units" => [1]), record=Dict{String,Any}("objective" => 0.0))
+    results = Dict{String,Any}()
+    for program in ("tiny_envelope", "scenario_envelope_wealth")
+        note = only(n for n in solve_with(envelope_settings(program)).notes if n.step === :solve)
+        @test note.fields["units"] == [1] && round(note.fields["objective"]; digits=6) == 0.081443
+        @test round(note.fields["mean_log"]; digits=6) == 0.323339 && note.fields["beyond_knots"] == 1
+        @test note.fields["guards"] == "passed" && occursin("guards: passed", note.text)
+        ruin = only(n for n in solve_with(envelope_settings(program; profit=[fill(-1000.0, 4)])).notes if n.step === :solve)
+        @test ruin.fields["units"] == [0]
+        r = refusal_of(() -> solve_with(envelope_settings(program; profit=[fill(-960.0, 4)]); solver_result=stub))
+        @test r !== nothing && r.kind == "solve_failed"
+        program == "tiny_envelope" && @test occursin("floor_held", r.message)
+        results[program] = (note.fields["units"], note.fields["objective"], ruin.fields["units"], r.kind)
+    end
+    @test results["tiny_envelope"][[1, 3, 4]] == results["scenario_envelope_wealth"][[1, 3, 4]]
+    @test results["tiny_envelope"][2] ≈ results["scenario_envelope_wealth"][2] atol = 1e-9
+    # a program without a guard completes and says so
+    doc = solve_doc()
+    doc["program"]["name"] = "unguarded"
+    state, env = kernel_state(), kernel_env(tiny_settings(doc))
+    DskitChain.put_work!(env.scratch, :values, DskitChain.ScenarioValues([1, 2], zeros(2, 4)))
+    run_step(:solve, state, solve_tick(10), env)
+    note = only(n for n in env.notes if n.step === :solve)
+    @test note.fields["units"] == [9, 10] && note.fields["guards"] == "none" && occursin("guards: none", note.text)
+end
+
+@testset "U5a 7: the task refuses a book, builder or outcome it cannot run, at start" begin
+    for (edit, missing) in ((doc -> doc["book"] = Dict{String,Any}("name" => "nobook"), "NoBook"),
+                            (doc -> doc["book"] = Dict{String,Any}("name" => "absent_book"), "absent_book"),
+                            (doc -> doc["program"]["data_builders"] = Any["absent_builder"], "absent_builder"),
+                            (doc -> doc["program"]["outcome"] = "absent_outcome", "absent_outcome"))
+        dir = mktempdir()
+        doc = solve_doc()
+        edit(doc)
+        path, out = chain_config(dir, case7_files(dir); solve=doc)
+        r = refusal_of(() -> run_chain_task(path))
+        @test r !== nothing && occursin(missing, r.message)
+        @test !isdir(joinpath(out, DskitChain.RECORD_DIR))
+    end
+end
+
+@testset "U5a 8: no instrument word in the package source" begin
+    @test source_tokens("register_task!(RunTask)") == Set(["register", "task", "run"])
+    @test isempty(intersect(source_tokens("forbid"), FORBIDDEN_TOKENS))
+    @test issubset(["ask", "bid"], source_tokens("ask_price = bidSize"))
+    @test "strike" in source_tokens("strikePrice")
+    src = joinpath(@__DIR__, "..", "src")
+    for file in sort!(readdir(src))
+        found = intersect(source_tokens(read(joinpath(src, file), String)), FORBIDDEN_TOKENS)
+        @test isempty(found) || (println("forbidden words in $(file): $(found)"); false)
+    end
+end
+
+@testset "U5a 10: each solve-time kernel runs with only its declared reads" begin
+    @test step_of(:centre).reads == ((:H, :next), (:M, :next), (:hmax, :next)) && isempty(step_of(:solve).reads)
+    for (id, removed) in ((:centre, :M), (:centre, :hmax), (:centre, :H))
+        state = kernel_state(rows=[(1, 1, 0.9)], counts=[1, 0], horizon=[1, 0])
+        r = refusal_of(() -> run_step(id, state, solve_tick(5), kernel_env(); step=without_read(step_of(id), removed)))
+        @test r !== nothing && r.kind == "undeclared_access" && occursin(String(removed), r.message)
+    end
+    env = kernel_env()
+    DskitChain.put_work!(env.scratch, :centred, [1, 2])
+    r = refusal_of(() -> run_step(:copula, copula_state(), solve_tick(10), env; step=without_read(step_of(:copula), :pending)))
+    @test r !== nothing && r.kind == "undeclared_access" && occursin("pending", r.message)
+    fitted = centre_and_fit(copula_state())
+    for removed in (:pending, :Gamma)
+        env = kernel_env()
+        DskitChain.put_work!(env.scratch, :copula, DskitChain.work(fitted.scratch, :copula))
+        state = copula_state()
+        put!(state.Gamma, 10, [0.25 0.5 0.75; 0.25 0.5 0.75])
+        r = refusal_of(() -> run_step(:scenarios, state, solve_tick(10), env; step=without_read(step_of(:scenarios), removed)))
+        @test r !== nothing && r.kind == "undeclared_access" && occursin(String(removed), r.message)
+    end
+    scratch = DskitChain.Scratch()
+    DskitChain.put_work!(scratch, :values, 1)
+    r = refusal_of(() -> DskitChain.put_work!(scratch, :values, 2))
+    @test r !== nothing && r.kind == "work" && occursin("values", r.message)
+end
+
+"""
+Acceptance 11, the fit path: two cells, a forecast of each at every origin 1 to 10 settling three
+sessions later, solves at 5 and 10, a copula needing 3 origins per cell. At 5 each cell has
+settled two, so the real copula fit stops; at 10 both cells hold seven, the real fit (not an
+injected working value) succeeds, the real scenario step draws four scenarios and FixedBook
+(which ignores the values) gives the hand-checked units of case 4.
+"""
+function fit_path_run()
+    zs = [-1.2, 0.4, -0.3, 0.9, -0.6, 1.4, 0.1, -0.9, 0.7, -0.2]
+    forecasts = [normal_row(a, g, 100, 0.1, 0, 1) for a in 1:10 for g in 1:2]
+    settlements = [DskitChain.SettlementRow(a, g, 100 * exp(0.1 * (zs[a] + (g - 1) * 0.3)), a + 3) for a in 1:7 for g in 1:2]
+    ticks = ticks_of(forecasts, settlements, 10; solves=(5, 10))
+    return run_tiny(ticks; settings=tiny_settings(solve_doc(copula=copula_candidate(min_overlap=3))))
+end
+
+@testset "U5a 11: the tiny run with the real kernels and FixedBook" begin
+    receipt, _, state = fit_path_run()
+    for t in (5, 10)
+        steps = [s for (c, s) in receipt.log if c == t]
+        @test steps[end-3:end] == [:centre, :copula, :scenarios, :solve]
+        @test steps[1:end-4] == [s for s in (:settle, :count, :map, :admit) if s in steps[1:end-4]]
+        @test :map in steps && :admit in steps
+    end
+    @test [s for (c, s) in receipt.log if c == 10] == [:settle, :count, :map, :admit, :centre, :copula, :scenarios, :solve]
+    at5 = [n for n in receipt.notes if n.cutoff == 5 && n.step !== :centre]
+    @test length(at5) == 3 && all(startswith(n.text, "no solve: ") for n in at5)
+    solved = only(n for n in receipt.notes if n.cutoff == 10 && n.step === :solve)
+    @test solved.fields["units"] == [9, 10] && solved.fields["guards"] == "none"
+    @test state.M.values == [7, 7] && state.hmax.values == [3, 3]
+    # case 7 (one cell, no pending forecast of either solve origin): the fit stops at both solves
+    ticks = ticks_of(CASE7_FORECASTS, case7_settlements(), 10; solves=(5, 10))
+    plain, _, _ = run_tiny(ticks)
+    @test count(n -> n.step === :solve && startswith(n.text, "no solve: "), plain.notes) == 2
+end
+
+@testset "U5a: the solve's field and param names are DskitJuMP's" begin
+    @test collect(values(DskitChain.SCENARIO_DATA)) == [f.name for f in DskitJuMP.SCENARIO_FIELDS]
+    @test collect(values(DskitChain.ENVELOPE_DATA)) == [f.name for f in DskitJuMP.ENVELOPE_FIELDS]
+    @test DskitChain.TAIL_PARAM in DskitJuMP.CVAR_PARAMS
+    @test DskitChain.lookup(DskitChain.OUTCOMES, "scenario_wealth") === DskitChain.scenario_wealth
+    @test DskitChain.lookup(DskitChain.DATA_BUILDERS, "log_envelope") === DskitChain.envelope_data
+    # a null setting refuses through `setting`, naming the path
+    doc = solve_doc()
+    doc["scenarios"]["count"] = nothing
+    r = refusal_of(() -> tiny_settings(doc))
+    @test r !== nothing && occursin("settings.scenarios.count", r.message)
+    doc = solve_doc()
+    doc["centring"]["alpha"] = nothing
+    r = refusal_of(() -> tiny_settings(doc))
+    @test r !== nothing && occursin("settings.centring.alpha", r.message)
+    settings = envelope_settings("tiny_envelope")
+    settings.program.config.doc["settings"]["program"]["data"]["knots"] = nothing
+    r = refusal_of(() -> solve_with(settings))
+    @test r !== nothing && occursin("settings.program.data.knots", r.message)
 end

@@ -18,31 +18,51 @@ read_bound and seal from it. Each task type adds one method; there is no fallbac
 """
 function run_task end
 
-"""The registered tasks, by name."""
-const TASKS = Dict{String,RunTask}()
+"""
+    Registry{T}(what, unknown)
+
+Values of type `T` by name: `register!` adds one, `lookup` finds one. `what` names the kind of
+value in refusals and `unknown` is the refusal kind of a name with no entry. Every registry of
+the package (tasks, books, data builders, outcomes) is one of these.
+"""
+struct Registry{T}
+    what::String
+    unknown::String
+    entries::Dict{String,T}
+end
+Registry{T}(what::AbstractString, unknown::AbstractString) where {T} = Registry{T}(what, unknown, Dict{String,T}())
 
 """
-    register_task!(name, task)
+    register!(registry, name, value)
 
-Register `task` under `name`. Registering an equal task again is a no-op (module init runs
-once per process, but a child may register at its own init); a different task under a name
+Register `value` under `name`. Registering an equal value again is a no-op (module init runs
+once per process, but a child may register at its own init); a different value under a name
 already taken refuses (`bad_config`), naming it.
 """
-function register_task!(name::AbstractString, task::RunTask)
-    existing = get(TASKS, name, nothing)
-    (existing === nothing || existing == task) ||
-        refuse("bad_config", "a different task is already registered as $(repr(name))")
-    TASKS[String(name)] = task
-    return task
+function register!(r::Registry, name::AbstractString, value)
+    existing = get(r.entries, name, nothing)
+    (existing === nothing || existing == value) ||
+        refuse("bad_config", "a different $(r.what) is already registered as $(repr(name))")
+    r.entries[String(name)] = value
+    return value
 end
 
-"""The task registered as `name`; refuses (`unknown_task`) naming it when there is none."""
-function registered_task(name::AbstractString)
-    task = get(TASKS, name, nothing)
-    task === nothing && refuse("unknown_task", "no task registered as $(repr(name)); known: " *
-                                               "$(sort!(collect(keys(TASKS))))")
-    return task
+"""The value registered as `name`; refuses (the registry's `unknown` kind) naming it and the known names."""
+function lookup(r::Registry, name::AbstractString)
+    value = get(r.entries, name, nothing)
+    value === nothing && refuse(r.unknown, "no $(r.what) registered as $(repr(name)); known: " *
+                                           "$(sort!(collect(keys(r.entries))))")
+    return value
 end
+
+"""The registered tasks, by name."""
+const TASKS = Registry{RunTask}("task", "unknown_task")
+
+"""`register!` of the task registry: `register_task!(name, task)`."""
+register_task!(name::AbstractString, task::RunTask) = register!(TASKS, name, task)
+
+"""The task registered as `name`; refuses (`unknown_task`) naming it when there is none."""
+registered_task(name::AbstractString) = lookup(TASKS, name)
 
 """The Julia version and the versions of DskitChain and of the packages DskitJuMP reports."""
 chain_versions() = Dict{String,Any}("julia" => string(VERSION),

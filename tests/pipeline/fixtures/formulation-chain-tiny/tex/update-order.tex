@@ -1,4 +1,4 @@
-% Generated from declaration 'tiny' (sha256 277096f0105864596de5d894792e9cb6304109e58a2e7d3ebb4d3b2fe24ca7a0). Do not edit.
+% Generated from declaration 'tiny' (sha256 fb0a123b2b12b3aca3ceca929e7869cee05c456819b167aeea2dd67002cf701e). Do not edit.
 \paragraph{Order of one update.} One update runs per session cutoff d, from the previous cutoff to the next d'. The cutoff is $d$ and the next is $d'$.
 \begin{description}
 \item[Python] \hfill\begin{itemize}
@@ -12,9 +12,9 @@
 \item[4.] Count the settled rows. (at a cutoff where a forecast settles.) Reads $M_{g}^{(d)}$, $A_{g,q}^{(d)}$; writes $M_{g}^{(d')}$, $A_{g,q}^{(d')}$.
 \item[5.] Recompute the correction map. (at every cutoff.) Reads $M_{g}^{(d')}$, $A_{g,q}^{(d')}$; writes $\Gamma_{g,q}^{(d')}$.
 \item[5a.] Admit the new forecasts. (at every cutoff.) Reads nothing; writes $P_{o,g}$ (puts a row $(reason, weights, centres, widths, level, scale)$).
-\item[8a.] Centre the joint record. (at a cutoff where the book is solved.) Reads $H$; writes nothing.
-\item[8.] Refit the copula. (at a cutoff where the book is solved.) Reads $H$; writes nothing.
-\item[9.] Draw the scenarios. (at a cutoff where the book is solved.) Reads $\Gamma_{g,q}^{(d')}$ (its version for the row's origin); writes nothing.
+\item[8a.] Test each cell for centring. (at a cutoff where the book is solved.) Reads $H$, $M_{g}^{(d')}$, $h_{g}^{(d')}$; writes nothing.
+\item[8.] Refit the copula on the usable cells. (at a cutoff where the book is solved.) Reads $H$, $P_{o,g}$; writes nothing.
+\item[9.] Draw the scenario values. (at a cutoff where the book is solved.) Reads $\Gamma_{g,q}^{(d')}$ (its version for the row's origin), $P_{o,g}$; writes nothing.
 \end{itemize}
 \item[JuMP] \hfill\begin{itemize}
 \item[11.] Size the book. (at a cutoff where the book is solved.) Reads nothing; writes nothing.

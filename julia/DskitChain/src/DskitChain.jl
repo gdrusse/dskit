@@ -3,7 +3,7 @@
 
 The Julia runtime of a declared update chain (ADR-0334). Python issues forecasts and writes
 boundary files; this package owns the period-to-period updates (settle, count, map, admit,
-and at solve cutoffs the solve) and all carried state. The shapes it runs (state, steps,
+and at solve cutoffs centre, copula, scenarios and the solve) and all carried state. The shapes it runs (state, steps,
 boundary) are generated from one declaration and target the types in `declared.jl`; the run
 loop here is final, and the kernels the steps name are the only seam.
 
@@ -17,6 +17,7 @@ import DskitJuMP
 using DskitJuMP: Refusal, refuse
 using SHA
 using SpecialFunctions: erfc, erfcinv
+using Distributions: Binomial, cdf
 import DskitCopulas
 import Random
 
@@ -27,6 +28,8 @@ include("view.jl")
 include("steps_update.jl")
 include("config.jl")
 include("tasks.jl")
+include("book.jl")
+include("steps_solve.jl")
 include("files.jl")
 include("checkpoint.jl")
 include("record.jl")
@@ -48,11 +51,15 @@ export RunConfig, setting, owned_section, check_launch, RunTask, register_task!,
 export Manifest, read_manifest, read_boundary, BoundaryTable, check_chain, Ticks
 export save_state, load_state, RecordIndex, write_index, read_index, write_segments!, check_record, read_record
 export ChainRun, CopulaTerms, CopulaStudy, family_from
+export ScenarioBook, ScenarioValues, profit_matrix, register_book!, register_data_builder!, register_outcome!
+export centre!, refit_copula!, scenarios!, solve!, centring_sample, sign_test_p, solve_settings
 
 function __init__()
     register_task!("describe", Describe())
     register_task!("copula_terms", CopulaTerms())
     register_task!("copula_study", CopulaStudy())
+    register_data_builder!("log_envelope", envelope_data)
+    register_outcome!("scenario_wealth", scenario_wealth)
 end
 
 end # module

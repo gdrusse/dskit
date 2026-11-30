@@ -1,4 +1,4 @@
-# Generated from declaration 'tiny' (sha256 277096f0105864596de5d894792e9cb6304109e58a2e7d3ebb4d3b2fe24ca7a0). Do not edit.
+# Generated from declaration 'tiny' (sha256 fb0a123b2b12b3aca3ceca929e7869cee05c456819b167aeea2dd67002cf701e). Do not edit.
 reference_M(env, g) = (env.M_cut[g] + count((env.settled_cell[j] == g) for j in 1:env.size_J))
 
 reference_A(env, g, q) = (env.A_cut[g, q] + count(((env.settled_cell[j] == g) && (env.settled_u[j] <= env.theta[q])) for j in 1:env.size_J))
@@ -23,7 +23,7 @@ function declared_conformance(run)
         @test [s.label for s in STEPS] == ["1", "2", "6", "7", "3", "4", "5", "5a", "8a", "8", "9", "11"]
         @test [s.id for s in STEPS] == [:observe, :preprocess, :refit, :forecast, :settle, :count, :map, :admit, :centre, :copula, :scenarios, :solve]
         @test [(tick.next, s.id) for tick in run.ticks for s in STEPS if s.owner isa Local && DskitChain.fires(s.trigger, tick)] == run.log
-        for (step, home, name) in (("settle", DskitChain, "settle!"), ("count", DskitChain, "count!"), ("map", DskitChain, "remap!"), ("admit", DskitChain, "admit!"), ("centre", run.kernels, "centre_cells!"), ("copula", run.kernels, "copula_fit!"), ("scenarios", run.kernels, "draw_scenarios!"), ("solve", run.kernels, "size_book!"),)
+        for (step, home, name) in (("settle", DskitChain, "settle!"), ("count", DskitChain, "count!"), ("map", DskitChain, "remap!"), ("admit", DskitChain, "admit!"), ("centre", DskitChain, "centre!"), ("copula", DskitChain, "refit_copula!"), ("scenarios", DskitChain, "scenarios!"), ("solve", DskitChain, "solve!"),)
             @test isdefined(home, Symbol(name))
         end
         @test [s.retire for s in STATE] == [Never(), Never(), WhenSettled(), WhenNoKey(:pending, 1), Never(), Never()]

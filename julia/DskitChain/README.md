@@ -2,8 +2,9 @@
 
 The Julia runtime of a declared update chain
 ([ADR-0334](../../docs/architecture/decision-log.md)). Python issues forecasts and
-writes the boundary files; this package settles, counts, maps and admits them, and
-holds all carried state.
+writes the boundary files; this package settles, counts, maps and admits them, at
+solve cutoffs centres, refits the copula, draws scenarios and solves, and holds all
+carried state.
 
 ```sh
 julia --project=julia/DskitChain julia/DskitChain/test/runtests.jl
@@ -18,7 +19,13 @@ julia --project=julia/DskitChain julia/DskitChain/test/runtests.jl
 - `files.jl`: bounded readers of the boundary tables, `check_chain`, `Ticks`.
 - `checkpoint.jl`: checkpoints and resume.
 - `record.jl`: output segments, the dated record index, `read_record`.
-- `config.jl`, `tasks.jl`: the run config, the launch receipt, the task registry.
+- `config.jl`, `tasks.jl`: the run config, the launch receipt, `Registry` (tasks,
+  books, data builders, outcomes).
+- `book.jl`: `ScenarioBook`, the one seam for instruments (`profit_matrix`), and the
+  book registry.
+- `steps_solve.jl`: the kernels of steps 8a, 8, 9 and the solve (ADR-0334 addendum
+  1): the centring sample and sign test, the copula refit and its stop, scenario
+  values, the configured program with its exact recompute and guard.
 - `conformance.jl`: the trace the generated conformance checks read.
 - `copula_tasks.jl`: the `copula_terms` task (per-origin copula terms from a joint
   record, read under the run's read_bound) and the `copula_study` task (a seeded

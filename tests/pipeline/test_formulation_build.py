@@ -125,6 +125,28 @@ def test_settle_update_displays_u_w_and_hmax():
     assert all(word in admit for word in ("issued", "held", "dropped"))
 
 
+def test_solve_time_steps_declare_their_reads_and_name_the_package_kernels():
+    text = julia("steps.jl")
+    for spec in ('StepSpec(:centre, "8a", "8a", AtSolve(), Local(), ((:H, :next), (:M, :next), (:hmax, :next)), ())',
+                 'StepSpec(:copula, "8", "8", AtSolve(), Local(), ((:H, :next), (:pending, :next)), ())',
+                 'StepSpec(:scenarios, "9", "9", AtSolve(), Local(), ((:Gamma, :next), (:pending, :next)), ())',
+                 'StepSpec(:solve, "11", "11", AtSolve(), Local(), (), ())'):
+        assert spec in text
+    for step, kernel in (("centre", "centre!"), ("copula", "refit_copula!"), ("scenarios", "scenarios!"),
+                         ("solve", "solve!")):
+        assert f"step!(::Val{{:{step}}}, view, tick, env) = DskitChain.{kernel}(view, tick, env)" in text
+    assert (JULIA_GOLDEN / "steps.jl").read_text(encoding="utf-8") == text
+
+
+def test_centre_update_states_the_sample_rule():
+    text = tex("update-8a.tex")
+    reads = next(line for line in text.splitlines() if line.startswith("It reads"))
+    assert "M_{g}" in reads and "h_{g}" in reads
+    assert any(r"\lfloor" in line for line in equations(text))
+    assert "origin order" in text and "1, 1 + " in text
+    assert (TEX_GOLDEN / "update-8a.tex").read_text(encoding="utf-8") == text
+
+
 def test_boundary_tables_and_limits():
     text = julia("boundary.jl")
     assert text.count("BoundarySpec(") == 4

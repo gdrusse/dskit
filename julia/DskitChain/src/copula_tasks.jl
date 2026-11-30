@@ -91,33 +91,39 @@ struct Candidate
     options::NamedTuple
 end
 
+"""
+    candidate_from(doc, cells, what)
+
+One candidate's settings from the object `doc` over the coordinate IDs `cells` (score pairs as
+index tuples over `cells`); refuses (`bad_config`) a malformed one, naming `what`.
+"""
+function candidate_from(doc, cells::Vector{String}, what::AbstractString)
+    object_with(what, doc, CANDIDATE_KEYS)
+    doc["id"] isa String || refuse("bad_config", "$(what).id must be a name")
+    grid = doc["df_grid"]
+    (grid isa Vector{Any} && all(x -> x isa Real && !(x isa Bool), grid)) ||
+        refuse("bad_config", "$(what).df_grid must be a list of numbers")
+    pairs = doc["score_pairs"]
+    (pairs isa Vector{Any} && all(p -> p isa Vector{Any} && length(p) == 2 && all(x -> x isa String, p), pairs)) ||
+        refuse("bad_config", "$(what).score_pairs must be a list of two cell names each")
+    function index(name)
+        j = findfirst(==(name), cells)
+        j === nothing && refuse("bad_config", "$(what).score_pairs names $(repr(name)), not one of the cells")
+        return j
+    end
+    options = (score_pairs=[(index(p[1]), index(p[2])) for p in pairs],
+               min_overlap=int_at("$(what).min_overlap", doc["min_overlap"], 2),
+               shrinkage=number_at("$(what).shrinkage", doc["shrinkage"]),
+               eigen_floor=number_at("$(what).eigen_floor", doc["eigen_floor"]),
+               overlap_pseudocount=number_at("$(what).overlap_pseudocount", doc["overlap_pseudocount"]),
+               df_grid=Float64.(grid), epsilon=number_at("$(what).epsilon", doc["epsilon"]))
+    return Candidate(doc["id"], family_from(doc["family"]), options)
+end
+
 """The candidates of `docs` over the coordinate IDs `cells`; refuses (`bad_config`) a malformed one."""
 function candidates_from(docs, cells::Vector{String})
     (docs isa Vector{Any} && !isempty(docs)) || refuse("bad_config", "settings.candidates must be a non-empty list")
-    found = Candidate[]
-    for (i, doc) in enumerate(docs)
-        what = "settings.candidates[$(i)]"
-        object_with(what, doc, CANDIDATE_KEYS)
-        doc["id"] isa String || refuse("bad_config", "$(what).id must be a name")
-        grid = doc["df_grid"]
-        (grid isa Vector{Any} && all(x -> x isa Real && !(x isa Bool), grid)) ||
-            refuse("bad_config", "$(what).df_grid must be a list of numbers")
-        pairs = doc["score_pairs"]
-        (pairs isa Vector{Any} && all(p -> p isa Vector{Any} && length(p) == 2 && all(x -> x isa String, p), pairs)) ||
-            refuse("bad_config", "$(what).score_pairs must be a list of two cell names each")
-        function index(name)
-            j = findfirst(==(name), cells)
-            j === nothing && refuse("bad_config", "$(what).score_pairs names $(repr(name)), not one of the cells")
-            return j
-        end
-        options = (score_pairs=[(index(p[1]), index(p[2])) for p in pairs],
-                   min_overlap=int_at("$(what).min_overlap", doc["min_overlap"], 2),
-                   shrinkage=number_at("$(what).shrinkage", doc["shrinkage"]),
-                   eigen_floor=number_at("$(what).eigen_floor", doc["eigen_floor"]),
-                   overlap_pseudocount=number_at("$(what).overlap_pseudocount", doc["overlap_pseudocount"]),
-                   df_grid=Float64.(grid), epsilon=number_at("$(what).epsilon", doc["epsilon"]))
-        push!(found, Candidate(doc["id"], family_from(doc["family"]), options))
-    end
+    found = [candidate_from(doc, cells, "settings.candidates[$(i)]") for (i, doc) in enumerate(docs)]
     allunique(c.id for c in found) || refuse("bad_config", "settings.candidates ids must be distinct")
     return found
 end
@@ -206,9 +212,16 @@ function write_terms(dir::AbstractString, rows, index::RecordIndex; index_sha256
         "cells" => cells, "date_range" => Dict{String,Any}("min" => string(minimum(span)), "max" => string(maximum(span)))))
 end
 
-"""The joint-record rows as copula records: (origin, coordinate, known_at, pit) with known_at the appending cutoff."""
-records_from(rows, roster::Vector{String}) =
-    [(origin=Int(r.a), coordinate=roster[r.g], known_at=Int(r.appended_at), pit=r.w) for r in rows]
+"""
+    records_from(rows, roster, known_at = r -> r.appended_at)
+
+The joint-record rows as copula records (origin, coordinate, known_at, pit): the coordinate is
+the row's roster name and `known_at(row)` its known time (by default the appending cutoff a read
+record carries; the solve-time copula step passes its own cutoff, as every row in the carried
+record is known by then).
+"""
+records_from(rows, roster::Vector{String}, known_at=r -> r.appended_at) =
+    [(origin=Int(r.a), coordinate=roster[r.g], known_at=Int(known_at(r)), pit=r.w) for r in rows]
 
 """
     listed_record(config, ref)

@@ -1,4 +1,4 @@
-# Generated from declaration 'tiny' (sha256 277096f0105864596de5d894792e9cb6304109e58a2e7d3ebb4d3b2fe24ca7a0). Do not edit.
+# Generated from declaration 'tiny' (sha256 fb0a123b2b12b3aca3ceca929e7869cee05c456819b167aeea2dd67002cf701e). Do not edit.
 _flat(x::JuMP.ConstraintRef) = [x]
 _flat(x) = vec(collect(x))
 

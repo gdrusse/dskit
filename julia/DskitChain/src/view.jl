@@ -76,12 +76,45 @@ fires(::AtSettlement, tick) = tick.settles
 fires(t::AtPeriodStart, tick) = t.period in tick.period_starts
 fires(::AtSolve, tick) = tick.solve
 
-"""What one cutoff's steps hand each other, and the keys settled at it, which its end retires."""
+"""
+What one cutoff's steps hand each other, and the keys settled at it, which its end retires:
+the settled rows, the settled keys, and the working values of the solve-time steps (`work`, by
+key; set once each, gone when the cutoff ends; never carried state).
+"""
 mutable struct Scratch
     settled::Vector{NamedTuple{(:cell, :u),Tuple{Int,Float64}}}
     done::Set{Tuple{Int,Int}}
+    work::Dict{Symbol,Any}
 end
-Scratch() = Scratch(NamedTuple{(:cell, :u),Tuple{Int,Float64}}[], Set{Tuple{Int,Int}}())
+Scratch() = Scratch(NamedTuple{(:cell, :u),Tuple{Int,Float64}}[], Set{Tuple{Int,Int}}(), Dict{Symbol,Any}())
+
+"""
+    put_work!(scratch, key, value)
+
+Set the working value `key` of this cutoff; a second set of one key refuses (`work`, naming it).
+"""
+function put_work!(scratch::Scratch, key::Symbol, value)
+    haskey(scratch.work, key) && refuse("work", "the working value $(key) is set twice in one cutoff")
+    scratch.work[key] = value
+    return scratch
+end
+
+"""
+    work(scratch, key)
+
+The working value `key` of this cutoff; refuses (`work`, naming it) when no step set it: a step
+ran before the one that makes it, or the declaration left that step out.
+"""
+function work(scratch::Scratch, key::Symbol)
+    haskey(scratch.work, key) || refuse("work", "the working value $(key) was not set at this cutoff")
+    return scratch.work[key]
+end
+
+"""The working value that stops a cutoff's solve (ADR-0334 addendum 1, the copula stop)."""
+const STOPPED = :stopped
+
+"""The reason this cutoff's solve stopped, or `nothing` when it did not."""
+stop_reason(scratch::Scratch) = get(scratch.work, STOPPED, nothing)
 
 """
     mark_settled!(scratch, key)
@@ -104,17 +137,38 @@ end
 Tallies() = Tallies(0, Dict{String,Int}(), Dict{String,Int}())
 
 """
-    ChainEnv(settings, dispositions, tallies, scratch)
+    Note(cutoff, step, text, fields)
 
-What a kernel gets besides the view and the tick: the run settings (`zeta`, `thresholds` and
-the state ids under `names`), the disposition table of the forecast `reason`, and the tallies.
+One line of a run's notes: what a step reports at a cutoff (a stopped solve and its reason, a
+solve's units and exact outcome), as text and as named fields.
+"""
+struct Note
+    cutoff::Int
+    step::Symbol
+    text::String
+    fields::Dict{String,Any}
+end
+
+"""
+    ChainEnv(settings, dispositions, tallies, scratch[, notes])
+
+What a kernel gets besides the view and the tick: the run settings (`zeta`, `thresholds`, the
+state ids under `names`, and for the solve-time steps those of `solve_settings`), the
+disposition table of the forecast `reason`, the tallies, the cutoff's scratch and the run's
+notes (a new list unless given).
 """
 struct ChainEnv
     settings::NamedTuple
     dispositions::Dict{String,Disposition}
     tallies::Tallies
     scratch::Scratch
+    notes::Vector{Note}
 end
+ChainEnv(settings, dispositions, tallies, scratch) = ChainEnv(settings, dispositions, tallies, scratch, Note[])
+
+"""Add a note of `step` at the tick's cutoff with `text` and `fields`."""
+note!(env::ChainEnv, tick, step::Symbol, text::AbstractString, fields=Dict{String,Any}()) =
+    push!(env.notes, Note(tick.next, step, String(text), Dict{String,Any}(fields)))
 
 """
     StateView(state, step)

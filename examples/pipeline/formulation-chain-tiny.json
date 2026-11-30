@@ -1051,26 +1051,26 @@
     {
       "id": "centre_cells",
       "language": "julia",
-      "ref": "centre_cells!",
-      "definition": "Centre the joint record."
+      "ref": "DskitChain.centre!",
+      "definition": "Run the sign test of each cell on its centring sample and keep the cells it does not refuse."
     },
     {
       "id": "copula_fit",
       "language": "julia",
-      "ref": "copula_fit!",
-      "definition": "Refit the copula on the centred record."
+      "ref": "DskitChain.refit_copula!",
+      "definition": "Refit the copula on the joint record over the usable cells, or stop the solve with its reason."
     },
     {
       "id": "draw_scenarios",
       "language": "julia",
-      "ref": "draw_scenarios!",
-      "definition": "Draw the scenarios."
+      "ref": "DskitChain.scenarios!",
+      "definition": "Draw the copula's uniforms and take each through the current map's inverse and the pending forecast's inverse CDF."
     },
     {
       "id": "size_book",
       "language": "julia",
-      "ref": "size_book!",
-      "definition": "Size the book with the declared program."
+      "ref": "DskitChain.solve!",
+      "definition": "Price the scenarios with the configured book, solve the configured program and check its exact outcome."
     }
   ],
   "boundary": [
@@ -1807,6 +1807,14 @@
         {
           "id": "H",
           "at": "next"
+        },
+        {
+          "id": "M",
+          "at": "next"
+        },
+        {
+          "id": "hmax",
+          "at": "next"
         }
       ],
       "writes": [],
@@ -1814,10 +1822,10 @@
       "implementation": {
         "ref": "centre_cells"
       },
-      "definition": "The joint record is centred.",
+      "definition": "Each cell is tested for centring with a sign test on a sample of its joint record rows. The sample is the cell's rows in origin order, kept at positions 1, 1 + hmax, ..., 1 + (n - 1) hmax, where M is the cell's settled count and hmax its longest settled horizon; kept origins are at least hmax sessions apart, so their forecast windows do not overlap, and a kept row stays kept as M grows. k counts the kept rows whose corrected PIT w is above 1/2; a w equal to 1/2 counts on the lower side. The cell is refused for this solve when p is below alpha. A cell whose row count in the joint record differs from M refuses the run.",
       "tex": {
-        "lead": "Centre the joint record.",
-        "after": ""
+        "lead": "Test each cell for centring.",
+        "after": "\\begin{equation}\nn_{g} = \\left\\lfloor M_{g} / h_{g} \\right\\rfloor \\quad (n_{g} = 0 \\text{ when } h_{g} = 0)\n\\end{equation}\n\\begin{equation}\np_{g} = \\min\\left(1, 2 \\Pr\\left[X \\le \\min(k_{g}, n_{g} - k_{g})\\right]\\right), \\quad X \\sim \\mathrm{Binomial}(n_{g}, 1/2), \\quad p_{g} = 1 \\text{ when } n_{g} = 0\n\\end{equation}"
       }
     },
     {
@@ -1833,6 +1841,10 @@
         {
           "id": "H",
           "at": "next"
+        },
+        {
+          "id": "pending",
+          "at": "next"
         }
       ],
       "writes": [],
@@ -1840,9 +1852,9 @@
       "implementation": {
         "ref": "copula_fit"
       },
-      "definition": "The copula is refitted on the centred record.",
+      "definition": "The copula is refitted on the joint record over the usable cells: those that hold an issued pending forecast of the current origin and passed step 8a. A held row does not make a cell usable. If the fit stops, no solve is made at this cutoff and the reason is logged.",
       "tex": {
-        "lead": "Refit the copula.",
+        "lead": "Refit the copula on the usable cells.",
         "after": ""
       }
     },
@@ -1859,6 +1871,10 @@
         {
           "id": "Gamma",
           "at": "next"
+        },
+        {
+          "id": "pending",
+          "at": "next"
         }
       ],
       "writes": [],
@@ -1866,9 +1882,9 @@
       "implementation": {
         "ref": "draw_scenarios"
       },
-      "definition": "Scenarios are drawn and priced.",
+      "definition": "Uniforms are drawn from the fitted copula. Each is taken through the inverse of its cell's current map and then through the inverse CDF of the cell's pending forecast of the current origin: one value per usable cell and scenario.",
       "tex": {
-        "lead": "Draw the scenarios.",
+        "lead": "Draw the scenario values.",
         "after": ""
       }
     },
@@ -1887,7 +1903,7 @@
       "implementation": {
         "ref": "size_book"
       },
-      "definition": "The book is sized with the declared program.",
+      "definition": "The configured book turns the scenario values into a profit matrix, the configured data builders add their data and params, the configured program is solved, the configured outcome function recomputes the exact outcome from the data and the units, and the program's own guard checks it. It reads no carried state.",
       "tex": {
         "lead": "Size the book.",
         "after": ""

@@ -1,16 +1,10 @@
 # Test support: the tiny declaration's generated state, steps and boundary loaded into a module
-# that uses DskitChain, with stub kernels for steps 8a, 8, 9 and the solve that only log.
+# that uses DskitChain. Its solve-time steps name the package's kernels (ADR-0334 addendum 1).
 
 module Tiny
 using Dates
 using DskitChain
 import DskitChain: step!
-
-const STUB_LOG = Tuple{Int,Symbol}[]
-for (name, id) in ((:centre_cells!, :centre), (:copula_fit!, :copula), (:draw_scenarios!, :scenarios),
-                   (:size_book!, :solve))
-    @eval $name(view, tick, env) = push!(STUB_LOG, (tick.next, $(QuoteNode(id))))
-end
 
 include(joinpath(@__DIR__, "generated", "state.jl"))
 include(joinpath(@__DIR__, "generated", "steps.jl"))
@@ -18,7 +12,8 @@ include(joinpath(@__DIR__, "generated", "boundary.jl"))
 end
 
 const TINY_NAMES = (counters=:M, hits=:A, map=:Gamma, pending=:pending, record=:H, horizon=:hmax)
-const TINY_SETTINGS = (zeta=2.0, thresholds=[0.25, 0.5, 0.75], names=TINY_NAMES)
+"""The settings of the update steps; `TINY_SETTINGS` (below) adds those of the solve-time steps."""
+const TINY_BASE = (zeta=2.0, thresholds=[0.25, 0.5, 0.75], names=TINY_NAMES)
 const TINY_DISPOSITIONS = Tiny.BOUNDARY[1].dispositions[:reason]
 
 """A forecast row of one normal component, as the chain's boundary file would carry it."""
@@ -41,18 +36,18 @@ const CASE7_OUTCOMES = [91.9282, 109.8528, 112.7221, 131.7155]
 case7_settlements() = [DskitChain.SettlementRow(a, 1, CASE7_OUTCOMES[a], a + 3) for a in 1:4]
 
 """The run settings by the declared ids the generated references name (zeta, theta)."""
-const CONFORMANCE_SETTINGS = (zeta=TINY_SETTINGS.zeta, theta=TINY_SETTINGS.thresholds)
+const CONFORMANCE_SETTINGS = (zeta=TINY_BASE.zeta, theta=TINY_BASE.thresholds)
 
 """
-    run_case7(; stepper, forecasts, settlements, sessions, start)
+    run_case7(; stepper, forecasts, settlements, sessions, start, solves)
 
 Case 7 (2 cells, thresholds (.25, .5, .75), zeta 2, 8 cutoffs, settlements at cutoffs 4 to 7, a
-solve at the fifth) traced, through the kernel seam `stepper`; mutated and normal runs share this
-one path. Returns `(; receipt, state, trace, ticks)`.
+solve at the fifth unless `solves` says otherwise) traced, through the kernel seam `stepper`;
+mutated and normal runs share this one path. Returns `(; receipt, state, trace, ticks)`.
 """
 function run_case7(; stepper=DskitChain.step!, forecasts=CASE7_FORECASTS, settlements=case7_settlements(),
-                   sessions=8, start=1)
-    ticks = ticks_of(forecasts, settlements, sessions; solves=(start + 4,), start)
+                   sessions=8, start=1, solves=(start + 4,))
+    ticks = ticks_of(forecasts, settlements, sessions; solves, start)
     state = Tiny.initial_state(Dict(:G => 2, :Q => 3))
     trace = ConformanceTrace()
     receipt = run_chain(Tiny.CHAIN, state, ticks; settings=TINY_SETTINGS, dispositions=TINY_DISPOSITIONS,
@@ -197,12 +192,14 @@ end
 file_ref(path) = Dict{String,Any}("path" => path, "sha256" => DskitChain.file_sha256(path))
 
 """
-    chain_config(dir, files; zeta, read_bound, resume, checkpoint_every)
+    chain_config(dir, files; zeta, read_bound, resume, checkpoint_every, hash, solve)
 
 Write the chain task's run config under `dir` (output root `dir/out`) over the manifests
-`files`, and the launch receipt of `hash`. Returns (path, output root).
+`files`, and the launch receipt of `hash`; `solve` holds the settings of the solve-time steps
+(`solve_doc()`). Returns (path, output root).
 """
-function chain_config(dir, files; zeta=2, read_bound="2020-04-01", resume=false, checkpoint_every=1, hash="a"^64)
+function chain_config(dir, files; zeta=2, read_bound="2020-04-01", resume=false, checkpoint_every=1, hash="a"^64,
+                      solve=solve_doc())
     out = joinpath(dir, "out")
     mkpath(out)
     doc = Dict{String,Any}(
@@ -218,7 +215,7 @@ function chain_config(dir, files; zeta=2, read_bound="2020-04-01", resume=false,
                             "record" => "H", "horizon" => "hmax"),
             "sets" => Dict("cells" => "G", "thresholds" => "Q", "components" => "K"),
             "solve_every" => 5, "solve_offset" => 5, "checkpoint_every" => checkpoint_every),
-        "settings" => Dict{String,Any}("zeta" => zeta, "thresholds" => [0.25, 0.5, 0.75]),
+        "settings" => merge(Dict{String,Any}("zeta" => zeta, "thresholds" => [0.25, 0.5, 0.75]), solve),
         "env" => Dict{String,Any}("resume" => resume))
     path = joinpath(dir, "run.json")
     write(path, DskitJuMP.JSON.json(doc))
@@ -305,3 +302,138 @@ function run_named_task(name, path; hash="a"^64)
     config = RunConfig(path)
     return DskitChain.run_task(DskitChain.registered_task(name), config, check_launch(config, hash))
 end
+
+# --- the solve-time steps (U5a): books, programs, settings and kernel calls -------------------
+
+"""
+    FixedBook(contracts, profit, upper)
+
+A book whose profit matrix is injected: it ignores the scenario values, so a solve's numbers
+are hand-checkable whatever the copula drew.
+"""
+struct FixedBook <: DskitChain.ScenarioBook
+    contracts::Vector{String}
+    profit::Matrix{Float64}
+    upper::Vector{Int}
+end
+
+DskitChain.profit_matrix(b::FixedBook, values::DskitChain.ScenarioValues, tick) =
+    (contracts=b.contracts, profit=b.profit, upper=b.upper)
+
+"""The fixed book of a spec {name, contracts, profit (one list per contract), upper}."""
+fixed_book(spec) = FixedBook(String.(spec["contracts"]), permutedims(reduce(hcat, [Float64.(r) for r in spec["profit"]])),
+                             Int.(spec["upper"]))
+
+"""
+    LinearBook(table)
+
+One contract per row of the tick's book table `table` whose cell has values: profit is the
+cell's value in each scenario minus the row's `cost`; the bound is the row's `size`.
+"""
+struct LinearBook <: DskitChain.ScenarioBook
+    table::Symbol
+end
+
+function DskitChain.profit_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick)
+    rows = [r for r in tick.tables[b.table] if r.cell in values.cells]
+    profit = permutedims(reduce(hcat, [values.values[findfirst(==(r.cell), values.cells), :] .- r.cost for r in rows]))
+    return (contracts=["row$(i)" for i in eachindex(rows)], profit, upper=[Int(r.size) for r in rows])
+end
+
+"""A book type with no `profit_matrix` method: the task refuses it at start."""
+struct NoBook <: DskitChain.ScenarioBook end
+
+DskitChain.register_book!("fixed", fixed_book)
+DskitChain.register_book!("linear", spec -> LinearBook(Symbol(spec["table"])))
+DskitChain.register_book!("nobook", spec -> NoBook())
+
+"""A program that delegates every required hook to `ScenarioMeanWealth` and defines no guard."""
+struct Unguarded <: DskitJuMP.Program end
+const MEAN = DskitJuMP.ScenarioMeanWealth()
+DskitJuMP.program_name(::Unguarded) = "unguarded"
+DskitJuMP.param_names(::Unguarded) = DskitJuMP.param_names(MEAN)
+DskitJuMP.schema(::Unguarded) = DskitJuMP.schema(MEAN)
+DskitJuMP.variable_groups(::Unguarded) = DskitJuMP.variable_groups(MEAN)
+DskitJuMP.typed_data(::Unguarded, cols::DskitJuMP.Columns) = DskitJuMP.typed_data(MEAN, cols)
+DskitJuMP.typed_params(::Unguarded, raw::Dict{String,Any}, attached::Vector{String}) = DskitJuMP.typed_params(MEAN, raw, attached)
+DskitJuMP.build!(model, ::Unguarded, setup::DskitJuMP.Setup) = DskitJuMP.build!(model, MEAN, setup)
+DskitJuMP.solution(::Unguarded, state, setup::DskitJuMP.Setup, at) = DskitJuMP.solution(MEAN, state, setup, at)
+DskitJuMP.variables(::Unguarded, state) = DskitJuMP.variables(MEAN, state)
+DskitJuMP.constraint_groups(::Unguarded, state, setup::DskitJuMP.Setup) = DskitJuMP.constraint_groups(MEAN, state, setup)
+DskitJuMP.register_program!(Unguarded())
+
+"""The words the package source must never hold: an instrument's vocabulary belongs to a child's book."""
+const FORBIDDEN_TOKENS = ("strike", "strikes", "payoff", "payoffs", "bid", "bids", "ask", "fee", "fees")
+
+"""The lower-cased words of `text`, split at every non-letter and at every lower-to-upper case change."""
+source_tokens(text) = Set(lowercase(m.match) for m in eachmatch(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", text))
+
+"""A copy of `step` with the read of `id` removed (its writes unchanged)."""
+without_read(step, id) = StepSpec(step.id, step.label, step.stage, step.trigger, step.owner,
+                                  Tuple(r for r in step.reads if r[1] != id), step.writes)
+
+"""The generated step of `id`: every kernel test builds its view from this, never by hand."""
+step_of(id) = only(s for s in Tiny.STEPS if s.id === id)
+
+"""Run the kernel of step `id` the way the run loop does, through a view on `step`."""
+run_step(id, state, tick, env; step=step_of(id)) = DskitChain.step!(Val(id), StateView(state, step), tick, env)
+
+"""
+    solve_doc(; centring, copula, scenarios, program, book)
+
+The settings of the solve-time steps: centring at alpha .05, the copula candidate of the
+document's example, four scenarios from seed 11, `scenario_mean_wealth` at alpha .75 and beta
+.08 on cash 1000 with the exact recompute `scenario_wealth`, and the fixed book of case 4.
+"""
+solve_doc(; centring=Dict{String,Any}("alpha" => 0.05), copula=copula_candidate(),
+          scenarios=Dict{String,Any}("count" => 4, "seed" => 11),
+          program=Dict{String,Any}("name" => "scenario_mean_wealth",
+                                   "params" => Dict{String,Any}("alpha" => 0.75, "beta" => 0.08),
+                                   "data_builders" => Any[], "data" => Dict{String,Any}(),
+                                   "outcome" => "scenario_wealth", "cash" => 1000),
+          book=Dict{String,Any}("name" => "fixed", "contracts" => ["c1", "c2"],
+                                "profit" => [[20.0, 20.0, 20.0, -40.0], [-5.0, -5.0, -5.0, 30.0]], "upper" => [10, 10])) =
+    Dict{String,Any}("centring" => centring, "copula" => copula, "scenarios" => scenarios, "program" => program,
+                     "book" => book)
+
+"""The settings of every step over `cells`, parsed by the chain task's own `solve_settings` from `doc`."""
+function tiny_settings(doc=solve_doc(); cells=ROSTER, base=TINY_BASE)
+    parsed = DskitJuMP.parse_json(DskitJuMP.JSON.json(Dict{String,Any}("settings" => doc)))   # as a config file reads
+    config = RunConfig(joinpath(mktempdir(), "memory.json"), mktempdir(), parsed)
+    return merge(base, DskitChain.solve_settings(config, cells))
+end
+
+"""The settings of every step of the tiny chain (`run_chain` over case 7 solves at cutoff 5)."""
+const TINY_SETTINGS = tiny_settings()
+
+"""A fresh environment of one cutoff under `settings`."""
+kernel_env(settings=TINY_SETTINGS) =
+    DskitChain.ChainEnv(settings, Dict{String,DskitChain.Disposition}(TINY_DISPOSITIONS), DskitChain.Tallies(),
+                        DskitChain.Scratch())
+
+"""A pending row of one normal component (`reason` "no_inputs" gives a held row without parameters)."""
+pending_row(; level=100.0, scale=0.1, centre=0.0, width=1.0, reason="issued") =
+    reason == "issued" ? (reason=reason, weights=[1.0], centres=[centre], widths=[width], level=level, scale=scale) :
+    (reason=reason, weights=Float64[], centres=Float64[], widths=Float64[], level=NaN, scale=NaN)
+
+"""
+    kernel_state(; cells, thresholds, rows, counts, horizon)
+
+A tiny state over `cells` cells: the record holds `rows` (origin, cell, w) with u = w, the
+counters `counts` and the horizon `horizon`.
+"""
+function kernel_state(; cells=2, thresholds=3, rows=(), counts=zeros(Int, cells), horizon=zeros(Int, cells))
+    state = Tiny.initial_state(Dict(:G => cells, :Q => thresholds))
+    for (a, g, w) in rows
+        push!(state.H.rows, RecordRow((a, g, w, w)))
+    end
+    state.M.values .= counts
+    state.hmax.values .= horizon
+    return state
+end
+
+"""The solve tick of cutoff `next` with the book tables `tables`."""
+solve_tick(next; tables=Dict{Symbol,Any}()) = DskitChain.Tick(next - 1, next, [], []; solve=true, tables)
+
+"""The notes of `env` (or a receipt) at `step`, as their texts."""
+note_texts(notes, step) = [n.text for n in notes if n.step === step]
