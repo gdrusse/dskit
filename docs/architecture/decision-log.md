@@ -38822,3 +38822,82 @@ owner's yes, or the gate is run per cell.
 per-term context; the optional objective key) and
 `dskit/pipeline/libs/cdf_experiment.py` (the context column; the one
 reference population), with their existing test files.
+
+### Revision 3 — the re-review of Revision 2 (PROPOSED 2026-11-29, Claude Fable 5.2)
+
+Reviewer: Claude Sonnet, fresh context, read-only, on commit `d52bd97c`;
+verdict revise, 0 Critical, 1 Major, 9 Minor, 1 Nit; the four earlier Majors
+resolved; report retained in the session transcript. All accepted. This text
+controls over Revisions 1 and 2 where they disagree.
+
+**R2, binding restored (Major).** Revision 2 dropped the rule that ties the
+listed terms to a listed context. A zoo document whose `training.losses`
+names `wing_twcrps` or `decision_brier` must declare `study.decision_context`
+and carry the child's listed-context column; a document that declares
+`decision_context` and names neither term is refused. The generator and the
+scorer each refuse a mismatch; both test-pinned. The fit identity and every
+score record carry the hash of each term's context source (fixed or listed).
+Acceptance: a row whose listed thresholds differ from the fixed endpoints
+gives different `tail_crps` and `wing_twcrps` integration sets.
+
+**R2, the objective key withdrawn (Minor 2).** `_pin_tail_weight` reads the
+study's `models`, which in a `CDFExperiment` document hold only the baseline;
+`training.losses` is never pinned by it. No key is added. `weighted_crps` is
+a scoring column and does not constrain training; R2 is the per-term context
+only.
+
+**R2, effective weights recorded (Minor 10).** A wing term is normalised by
+its total wing length, so equal weights are not equal shares. Every fit's
+receipt records each term's mean value so the share is visible. The starting
+weights stay as Revision 2 states.
+
+**R3 scoped (Minor 3).** Market°, the raw market and the per-name baseline are
+never indeterminate: if one is missing in a scored fold, A0005 and A0007 are
+unavailable and cannot pass. Only `recalibrated_market` and `pooled_baseline`
+may be indeterminate, and only for A0007; A0005 keeps its three references.
+Each meeting of rosters (R7) re-hashes the inventory and recomputes
+eligibility.
+
+**R4 extended and corrected (Minors 4, 5).** The recalibration map, its
+sampling stride and its sample are built once per fold from the R4 reference
+population and pinned by hash, like the baselines. Every arm fit row must have
+the eligibility column true, checked at arm admission, else the run refuses.
+Every validation row scored must be eligible; ineligible validation rows are
+counted and excluded, not refused.
+
+**R9 pinned (Minor 6).** The published grid is the `grid` block of
+`children/index_options/configs/quarterly-forecasts-run.json` (SHA-256
+`70ca0651a8439da13bb023314516b54dd449847bec077f17f465e57ce4eaabfa`): thirteen
+knots from -3 to 3 in steps of 0.5, score weights 0.25 at -3, 0 and 3 and 1
+elsewhere, tail 4.0, so a curve closes at -7 and +7. Zoo documents take the
+grid from that one owner; a different grid refuses. V1, the 1% point and the
+mass beyond ±3 are properties of this closed published curve. The plan's 1.30
+and 0.95% were measured on unclosed mixtures; Stage 0 restates them on the
+published curve before any gate is read.
+
+**Stage 0 path (Minor 7).** A stored mixture is evaluated at the published
+knots with the published closure: inference from stored parameters, no fit.
+Stage 0's tables cover the 32 authorized names. The symbol list and the quote
+date bound (before 2024-01-01) are applied in the read call. A forecast set
+holding a row quoted on or after 2024-01-01 is refused whole. A row quoted
+before 2024 whose label settles on or after 2024-01-01 is absent from the
+bounded roster: it is counted as unsettled-in-window and never scored. This
+replaces Revision 2's "one absent row refuses the whole set" for that case
+only; a row absent for any other reason still refuses the set.
+
+**Stage 5 winner (Minor 8).** A trial is eligible only if it passes G1 to G5,
+A0005 and A0007 on the frozen roster. The search maximises P as before; the
+winner is the highest-P eligible trial; none eligible stops for the owner.
+
+**R1 hardened (Minor 9).** `CDFExperiment` refuses `training.fixed_location`
+true with `ticker_heads` absent. Each stage manifest lists every arm with its
+`ticker_heads` value; generator and scorer check each document against the
+manifest.
+
+**Files and selector (Nit).** Also in scope:
+`children/index_options/index_options/strike_region_scores.py` (its baselines
+take the R4 population) and the listed-context column's producer in the
+child. The five regimes are those pinned in
+`children/index_options/configs/run-strike-region-scores-wf-l3.json`.
+`OneStandardErrorSelector` needs a finite SE on every ledger row; each
+candidate's own clustered ratio-delta SE is supplied.
