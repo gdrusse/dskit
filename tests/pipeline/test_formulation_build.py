@@ -54,7 +54,8 @@ def test_update_order_block():
     labels = re.findall(r"\\item\[(\w+)\.\]", text)
     assert labels == ["1", "2", "6", "7", "3", "4", "5", "5a", "8a", "8", "9", "11"]
     settle = next(line for line in text.splitlines() if line.startswith(r"\item[3.]"))
-    assert "P_{o,g}" in settle and r"\Gamma_{g,q}^{(d)}" in settle and "(a, g, u, w)" in settle
+    assert "P_{o,g}" in settle and r"\Gamma_{g,q}^{(d)}" in settle
+    assert r"(a,\allowbreak g,\allowbreak u,\allowbreak w)" in settle  # a long row may wrap
     assert "version" in settle
 
 

@@ -522,7 +522,7 @@ class TexEmitter(Emitter):
         entry = self.lookup.entries[name]
         text = "$" + self.math.spell(name, self.lookup.axes[name], "next") + "$"
         if entry["retention"] in ("append_only", "keyed"):
-            fields = ", ".join(f["id"] for f in entry["fields"])
+            fields = r",\allowbreak ".join(f["id"] for f in entry["fields"])  # a long row may wrap
             verb = "appends a row" if entry["retention"] == "append_only" else "puts a row"
             text += f" ({verb} $({fields})$)"
         return text
