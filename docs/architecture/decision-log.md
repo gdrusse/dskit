@@ -38946,3 +38946,30 @@ instruction. The Minors are adopted as build instructions:
     refusal sits in `CDFExperiment.__init__`.
 11. Each wing group is normalised by its own union length; with `fl21`'s fixed
     wings `wing_twcrps` is `tail_crps` / 4.
+
+### Implementation and run, 2026-11-30 (Claude Opus 5.5 for Claude Fable 5.2)
+
+**Built** (one builder at a time, test-first) and **reviewed** by fresh Sonnet
+skeptics to zero Critical/Major: map and loss changes (clean, after an Opus first
+review whose six Minors were fixed), generator (1 Minor), metrics scorer (clean),
+listed-context producer (2 Minor, deferred), scorer reference-population fix and
+evaluator (2 Minor, fixed), quarterly fixed_loc path (byte-identical to the
+29 November code; 2 Minor, deferred), tuner and gp_search (3 Minor, 1 Nit,
+deferred; five stale generator tests fixed), candidate recipe and publisher
+(clean). Real-run fixes made on the way: the
+child scorer took baselines from each arm's rows (fixed to the reference
+population) and the evaluator's receipt failed under `python -m` (fixed).
+
+**Owner changes during the run.** Selection on the 2019 two-fold split, not the
+2020-2023 walk-forward of the body; outputs on D:; HPO by the 29 November `bo.py`
+procedure with its objective changed. The owner rejected twCRPS as the objective
+twice ("the whole reason we're doing this ... is to improve a different metric").
+The run used mean QLIKE of the centre-neutral model minus that of the
+centre-neutral market; the plan's primary P (twCRPS) no longer ranks or tunes
+until the owner rewrites the Path.
+
+**Results, 2019.** Every cell fails G3 (outcomes above the 95% point about 3%,
+floor 3.5%), so StageEvaluation stopped for the owner. Among cells passing every
+other gate, QLIKE against market°: s1-i0-lc -0.0715, s1-i0-la -0.0712 (SE about
+0.015). HPO began on s1-i0-la and was halted at the owner's wrap; the quarterly
+retrain was not run. Evidence: `/mnt/d/volatility-zoo-20261129/`.

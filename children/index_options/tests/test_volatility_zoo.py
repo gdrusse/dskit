@@ -160,6 +160,12 @@ def _built(world):
     return world.zoo()
 
 
+def _unbuilt(world):
+    """Withdraw the listed-context asset pin (the committed settings now carry it) so LB/LC/LE are blocked."""
+    world.value["listed_context"].update(panel=None, panel_sha256=None)
+    return world
+
+
 def _cell(manifest, cell_id):
     return next(c for c in manifest["cells"] if c["id"] == cell_id)
 
@@ -314,7 +320,7 @@ def test_lb_lc_le_bind_the_listed_context_once_it_is_built(world):
 
 
 def test_lb_lc_le_are_blocked_until_the_listed_context_asset_is_built(world, capsys):
-    zoo = world.zoo()
+    zoo = _unbuilt(world).zoo()
     files = zoo.files()
     manifest = files["stage-1-manifest.json"]
     blocked = {c["id"] for c in manifest["cells"] if c["status"] == "blocked"}
@@ -468,6 +474,7 @@ def test_check_ignores_other_owners_files_and_still_flags_a_stray_fit_document(w
 
 
 def test_plan_prints_units_and_dependencies_and_writes_nothing(world, capsys):
+    _unbuilt(world)
     world.value["stages"]["2"]["cells"] = ["s1-i0-la"]
     world.save()
     before = sorted(p.name for p in world.path.parent.iterdir())
@@ -526,19 +533,21 @@ def test_stage_three_controls_and_post_hoc_pools(world):
 
 def test_stage_two_and_three_write_nothing_while_their_cells_are_unchosen(world):
     assert set(world.zoo().files()) == {"stage-1-manifest.json"} | {
-        f"fit-s1-i{i}-{loss.lower()}.json" for i in range(5) for loss in UNLISTED}
+        f"fit-s1-i{i}-{loss.lower()}.json" for i in range(5) for loss in UNLISTED + LISTED}
 
 
 # -- the committed files -----------------------------------------------------------------------------------------
 
-def test_the_committed_files_are_the_generators_output_and_lb_lc_le_are_blocked(capsys):
-    assert vz.main(["check", str(SETTINGS)]) == 3
+def test_the_committed_files_are_the_generators_output_and_no_cell_is_blocked(capsys):
+    assert vz.main(["check", str(SETTINGS)]) == 0
     out = capsys.readouterr().out
-    assert "differs" not in out and "listed-context asset not built" in out
+    assert "differs" not in out and "listed-context asset not built" not in out
+    assert json.loads(out)["blocked"] == []
     zoo = vz.VolatilityZoo.from_file(SETTINGS)
     names = {p.name for p in ZOO_DIR.iterdir() if zoo.owns(p.name)}
     assert names == {"stage-1-manifest.json"} | {
-        f"fit-s1-i{i}-{loss.lower()}.json" for i in range(5) for loss in UNLISTED}
+        f"fit-s1-i{i}-{loss.lower()}.json" for i in range(5) for loss in UNLISTED + LISTED}
+    assert len(names) == 26
     assert (ZOO_DIR / "settings.json").exists()
 
 
@@ -606,6 +615,7 @@ def test_a_variant_refuses_an_unknown_or_absent_target(world, target, match):
 
 
 def test_a_variant_refuses_a_reused_unknown_or_blocked_cell(world):
+    _unbuilt(world)
     world.value["stages"]["2"]["cells"] = ["s1-i0-la"]
     zoo = world.zoo()
     with pytest.raises(ValueError, match="reuses s1-i0-la"):
