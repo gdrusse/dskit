@@ -3909,6 +3909,48 @@ def test_centre_neutral_is_idempotent_and_monotone_even_on_plateaus():
     assert (np.diff(once, axis=1) >= 0).all() and once.min() >= 0 and once.max() <= 1
 
 
+#: A row whose probability at the centre makes ``q + (1 - q) (1 - p) / (1 - p)`` round above one at ``q = 0.1``
+#: when the product is formed before the division (the first review's reproducer).
+CN_TOP_ROW = np.r_[np.linspace(0.01, 0.9626436871064826, 7), np.linspace(0.97, 1.0, 6)][None]
+
+
+def test_centre_neutral_bounds_the_top_at_one_for_the_reviewers_row():
+    out = GridCDFMethod.centre_neutral(Z, CN_TOP_ROW, 0.0, 0.1)
+    assert out.max() <= 1.0 and out[0, -1] == 1.0
+    np.testing.assert_array_equal(out[:, 6], [0.1])
+    np.testing.assert_array_equal(GridCDFMethod.centre_neutral(Z, out, 0.0, 0.1), out)
+    assert GridCDFMethod.left_quantile(Z, out, [0.5], 4.0).shape == (1, 1)  # the published curve is readable
+
+
+def test_centre_neutral_sweep_of_targets_is_bounded_exact_monotone_idempotent_and_needs_no_clip():
+    rng = np.random.default_rng(3351)
+    z = np.asarray(Z)
+    rows = ndtr((z[None, :] - rng.normal(0, 0.6, 600)[:, None]) / rng.uniform(0.3, 3.0, 600)[:, None])
+    rows[::3, -1] = 1.0  # a curve that reaches the top inside the grid
+    rows[::5, :2] = 0.0
+    rows = np.vstack([rows, CN_TOP_ROW])
+    for q in np.linspace(0.01, 0.99, 99):
+        q = float(q)
+        out = GridCDFMethod.centre_neutral(Z, rows, 0.0, q)
+        assert out.max() <= 1.0 and out.min() >= 0.0, q
+        np.testing.assert_array_equal(out[:, 6], np.full(len(rows), q))
+        assert (np.diff(out, axis=1) >= 0).all(), q
+        np.testing.assert_array_equal(np.clip(out, 0.0, 1.0), out)  # a clip would have nothing to do
+        np.testing.assert_array_equal(GridCDFMethod.centre_neutral(Z, out, 0.0, q), out, err_msg=str(q))
+
+
+def test_the_centre_neutral_kind_and_the_array_facade_publish_the_same_bytes_with_a_top_at_one(tmp_path):
+    df = cn_frame(np.random.default_rng(3352))
+    for z, label in zip(Z, LABELS):
+        df[f"mkt_cdf_{label}"] = CN_TOP_ROW[0, Z.index(z)]
+    p = params_for(tmp_path, df, cn_method(probability=0.1), fallback="market")
+    run(p)
+    forecasts, _, _ = read_out(p)
+    got = joined(forecasts, df)
+    np.testing.assert_array_equal(cdf_columns(got), GridCDFMethod.centre_neutral(Z, cdfs(got, "mkt"), 0.0, 0.1))
+    assert cdf_columns(got).max() == 1.0
+
+
 def test_centre_neutral_keeps_the_tail_closure_and_maps_its_end_probabilities():
     grid = cgm._Grid(Z, LABELS, [1.0] * 13, 4.0)
     out = GridCDFMethod.centre_neutral(Z, CN_ROWS, 0.0, 0.5)
@@ -4029,6 +4071,59 @@ def test_the_centre_neutral_kind_runs_on_forecast_rows_alone_with_no_fit_rows_or
     assert fit["folds"]["1"]["learning_rows"] == 0
 
 
+def cn_forecast_only(tmp_path, df, **method):
+    """A forecast-only centre-neutral document on one quote day, the outcome role still named."""
+    df = df.copy()
+    df["quote_date"] = pd.Timestamp("2020-06-30")
+    df["settlement_date"] = pd.Timestamp("2020-07-20")
+    return df, params_for(tmp_path, df, cn_method(**method), fallback="market", forecast_only=True,
+                          label_cutoff="2020-04-01", end_before="2020-07-01")
+
+
+def test_a_forecast_only_centre_neutral_run_needs_no_outcome_column(tmp_path):
+    df = cn_frame(np.random.default_rng(3354), n_fit=0, n_val=40, folds=(1,))
+    df, p = cn_forecast_only(tmp_path, df.drop(columns="y"), centre=-1.0, probability=0.2)
+    assert "y" not in pd.read_parquet(p["source"]).columns and p["columns"]["outcome"] == "y"
+    run(p)
+    forecasts, _, _ = read_out(p)
+    got = joined(forecasts, df)
+    assert len(forecasts) == 40 and forecasts.fitted.all()
+    np.testing.assert_array_equal(cdf_columns(got), GridCDFMethod.centre_neutral(Z, cdfs(got, "mkt"), -1.0, 0.2))
+
+
+def test_a_forecast_only_centre_neutral_run_never_decodes_a_present_outcome_column(tmp_path, monkeypatch):
+    df = cn_frame(np.random.default_rng(3355), n_fit=0, n_val=40, folds=(1,))
+    df["y"] = 0.7  # real values on the target rows: a blinded run must not even read them
+    df, p = cn_forecast_only(tmp_path, df)
+    asked = []
+    read = cgm._Source.read
+
+    def spy(path, columns, date_columns, end_before):
+        asked.append(list(columns))
+        return read(path, columns, date_columns, end_before)
+    monkeypatch.setattr(cgm._Source, "read", staticmethod(spy))
+    monkeypatch.setattr(cgm._Panel, "usable", lambda *a, **k: (_ for _ in ()).throw(AssertionError("outcome used")))
+    run(p)
+    assert asked and all("y" not in columns for columns in asked)
+    forecasts, _, _ = read_out(p)
+    assert len(forecasts) == 40 and forecasts.fitted.all()
+
+
+def test_a_fitted_kind_still_reads_and_checks_its_outcomes_in_a_forecast_only_run(tmp_path, blind_frame):
+    p = params_for(tmp_path, blind_frame.drop(columns="y"), pool_method(), forecast_only=True,
+                   label_cutoff="2020-04-01", end_before="2020-07-01")
+    with pytest.raises(ValueError, match="lacks the columns .*'y'"):
+        run(p)
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_deterministic_run_that_is_scored_still_reads_its_outcomes(tmp_path):
+    df = cn_frame(np.random.default_rng(3356))
+    p = params_for(tmp_path, df.drop(columns="y"), cn_method(), fallback="market")
+    with pytest.raises(ValueError, match="lacks the columns .*'y'"):
+        run(p)
+
+
 def test_a_centre_neutral_run_refuses_a_row_with_no_mass_below_the_centre_and_writes_nothing(tmp_path):
     df = cn_frame(np.random.default_rng(338))
     columns = [f"mkt_cdf_{label}" for label, z in zip(LABELS, Z) if z <= 0]
@@ -4134,11 +4229,55 @@ def test_left_quantile_agrees_with_the_fixed_level_inverse_at_its_own_levels():
         np.testing.assert_array_equal(got, inverse.invert(rows)[:, 1:-1])
 
 
+def test_left_quantile_does_not_depend_on_the_row_position_for_a_knot_just_below_the_level():
+    # F is 0.95 - 1e-12 on a plateau from x = 0 to 2 and reaches 0.95 only at 2.5: inf {x : F(x) >= 0.95} = 2.5.
+    # A row-wise offset of 2 per row swallows that 1e-12 once the row is deep in a chunk.
+    row = np.interp(Z, [-3, 0, 2, 2.5, 3], [0.0, 0.95 - 1e-12, 0.95 - 1e-12, 0.95, 1.0])
+    rows = 3 * cgm.QUANTILE_CHUNK + 5
+    got = GridCDFMethod.left_quantile(Z, np.tile(row, (rows, 1)), [0.95, 0.5], 4.0)
+    assert (got[:, 0] == 2.5).all(), np.unique(got[:, 0])
+    assert (got[:, 1] == got[0, 1]).all()
+    assert got[0, 0] == GridCDFMethod.left_quantile(Z, row, [0.95], 4.0)[0, 0]
+
+
+def test_left_quantile_is_exact_per_row_when_probabilities_sit_within_rounding_of_a_level():
+    rng = np.random.default_rng(3353)
+    rows = np.sort(rng.random((2000, 13)), axis=1)
+    level = 0.4
+    rows[:, 5] = level - rng.integers(1, 4, 2000) * 1e-13  # a knot a few ulps-of-the-row-shift below the level
+    rows[:, 6] = np.maximum(rows[:, 6], level + 1e-3)
+    rows = np.maximum.accumulate(rows, axis=1)
+    got = GridCDFMethod.left_quantile(Z, rows, [level], 4.0)[:, 0]
+    line = np.r_[Z[0] - 4.0, Z, Z[-1] + 4.0]
+    closed = np.c_[np.zeros(2000), rows, np.ones(2000)]
+    first = (closed < level).sum(axis=1)  # the first knot at or above the level, by direct comparison
+    lo, hi = closed[np.arange(2000), first - 1], closed[np.arange(2000), first]
+    np.testing.assert_allclose(got, line[first - 1] + (level - lo) / (hi - lo) * (line[first] - line[first - 1]),
+                               rtol=0, atol=1e-12)
+
+
 def test_left_quantile_takes_levels_in_any_order_and_a_one_dimensional_curve_as_one_row():
     got = GridCDFMethod.left_quantile(Z, CN_ROWS[2], [0.9, 0.1, 0.5], 4.0)
     assert got.shape == (1, 3)
     np.testing.assert_array_equal(got[0, [1, 2, 0]], GridCDFMethod.left_quantile(Z, CN_ROWS[2], [0.1, 0.5, 0.9],
                                                                                  4.0)[0])
+
+
+def test_closed_pit_is_the_curve_on_its_knots_and_both_linear_tails_by_hand():
+    knots, cdf = [-1.0, 0.0, 1.0], [[0.2, 0.5, 0.9], [0.0, 0.5, 1.0]]
+    # hand values on the closed line -3, -1, 0, 1, 3 with probabilities 0, .2, .5, .9, 1
+    one = GridCDFMethod.closed_pit(knots, [0.2, 0.5, 0.9] * np.ones((8, 1)), [-9, -3, -2, -0.5, 0.5, 2, 3, 9], 2.0)
+    np.testing.assert_allclose(one, [0.0, 0.0, 0.1, 0.35, 0.7, 0.95, 1.0, 1.0], rtol=0, atol=1e-15)
+    grid = cgm._Grid(knots, ["a", "b", "c"], [1.0] * 3, 2.0)
+    np.testing.assert_array_equal(GridCDFMethod.closed_pit(knots, cdf, [0.25, -4.0], 2.0),
+                                  grid.pit(np.asarray(cdf), np.asarray([0.25, -4.0])))
+
+
+@pytest.mark.parametrize("y, tail, needle", [([0.0], 2.0, "one finite outcome"), ([0.0, np.nan], 2.0, "finite"),
+                                              ([0.0, 0.0], 0.0, "tail"), ([[0.0, 0.0]], 2.0, "one finite outcome")])
+def test_closed_pit_refuses_malformed_outcomes_and_tails(y, tail, needle):
+    with pytest.raises(ValueError, match=needle):
+        GridCDFMethod.closed_pit([0.0, 1.0], [[0.1, 0.9], [0.2, 0.8]], y, tail)
 
 
 def invert_fixture():

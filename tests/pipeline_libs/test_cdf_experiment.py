@@ -1980,6 +1980,36 @@ def test_a_declared_decision_context_never_reaches_tail_crps_without_context_sou
         CDFExperiment(config)
 
 
+@pytest.mark.parametrize("sources", [{"tail_crps": "declared", "decision_brier": "declared"},
+                                     {"tail_crps": "fixed", "decision_brier": "fixed"}])
+def test_a_document_routing_a_term_against_its_contract_refuses_at_construction(experiment_config, sources):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _lc_config(experiment_config)
+    config["training"]["context_sources"] = sources
+    with pytest.raises(ValueError, match="context_sources routes"):
+        CDFExperiment(config)
+
+
+@pytest.mark.parametrize("losses, sources", [
+    ([{"kind": "nll", "weight": 1.0}, {"kind": "wing_twcrps", "weight": 1.0}], {"wing_twcrps": "declared"}),
+    ([{"kind": "crps", "weight": 1.0}, {"kind": "tail_crps", "weight": 1.0},
+      {"kind": "wing_twcrps", "weight": 1.0}], {"tail_crps": "fixed", "wing_twcrps": "declared"}),
+])
+def test_the_other_legal_routings_construct(experiment_config, losses, sources):
+    import copy
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _lc_config(experiment_config)
+    config["training"].update(losses=copy.deepcopy(losses), context_sources=dict(sources))
+    CDFExperiment(config)
+
+
+def test_the_listed_terms_are_what_the_loss_terms_say_they_read():
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    assert {"wing_twcrps", "decision_brier"} <= set(CDFExperiment.LISTED_TERMS)
+    assert "tail_crps" not in CDFExperiment.LISTED_TERMS and not {"nll", "crps"} & set(CDFExperiment.LISTED_TERMS)
+    assert CDFExperiment.LISTED_TERMS == TorchCDF.listed_losses()
+
+
 def test_fixed_intervals_are_the_study_tail_intervals_never_a_training_key(experiment_config):
     from dskit.pipeline.libs.cdf_experiment import CDFExperiment
     config = _lc_config(experiment_config)
@@ -2113,6 +2143,27 @@ def test_a_reference_fit_row_never_has_a_label_reaching_the_validation_start(exp
     assert ((reference.fit.symbol == "AAA") & (reference.fit.quote_date == "2001-01-24")).any()
 
 
+@pytest.mark.parametrize("values", [[1., None, 0., None, 1.], [1, None, 0, None, 1], [True, None, False, None, True]])
+def test_a_null_eligibility_value_refuses_the_run_naming_the_column_and_the_null_rows(experiment_config, values):
+    import pandas as pd
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment, IntegrityError
+    exp = CDFExperiment(_two_arm_config(experiment_config))
+    column = exp._eligible_column()
+    band = pd.DataFrame({column: pd.array(values, dtype="boolean") if values[0] is True else values})
+    with pytest.raises(IntegrityError, match=rf"{column}.*2 null.*dubious data"):
+        exp._eligible(band)
+
+
+def test_a_non_binary_eligibility_value_still_refuses_as_not_binary(experiment_config):
+    import pandas as pd
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment, IntegrityError
+    exp = CDFExperiment(_two_arm_config(experiment_config))
+    with pytest.raises(IntegrityError, match="must be binary"):
+        exp._eligible(pd.DataFrame({exp._eligible_column(): [1., 2., 0.]}))
+    np.testing.assert_array_equal(exp._eligible(pd.DataFrame({exp._eligible_column(): [1, 0, 1]})),
+                                  [True, False, True])
+
+
 def test_an_ineligible_arm_fit_row_refuses_the_run(experiment_config):
     from dskit.pipeline.libs.cdf_experiment import CDFExperiment, IntegrityError
     config = _two_arm_config(experiment_config, ineligible=[("AAA", "2001-01-10")])
@@ -2224,6 +2275,38 @@ def test_the_reference_recalibration_uses_the_published_grid_pit(experiment_conf
     y = (sampled[s["target"]]/sampled[s["reference"]]).to_numpy(float)
     expected = GridCDFMethod.calibration_map(closed.cdf(y[:, None])[:, 0], spec["calibration"]["knots"])
     np.testing.assert_array_equal(np.asarray(receipt["calibration"]["mapping"]), expected)
+
+
+def test_the_recalibration_pit_is_the_grid_owners_closure_on_both_tails():
+    from dskit.pipeline.libs.cdf_experiment import _FoldReferences
+    from dskit.pipeline.libs.cdf_grid_methods import GridCDFMethod
+
+    class Curve:
+        """A stub market curve: the same three-knot CDF row at every outcome."""
+        def cdf(self, z):
+            assert list(z) == [-1., 0., 1.]
+            return np.tile([0.2, 0.5, 0.9], (5, 1))
+
+    spec = {"z_grid": [-1., 0., 1.], "grid_tail": 2.}
+    y = np.array([-2., -0.5, 0.5, 2., 5.])
+    got = _FoldReferences(None, None, 1)._pit(Curve(), y, spec)
+    # the closed line -3, -1, 0, 1, 3 carries 0, .2, .5, .9, 1: both linear tails and the beyond-the-tail 1
+    np.testing.assert_allclose(got, [0.1, 0.35, 0.7, 0.95, 1.0], rtol=0, atol=1e-15)
+    np.testing.assert_array_equal(got, GridCDFMethod.closed_pit(spec["z_grid"], Curve().cdf(spec["z_grid"]), y,
+                                                                spec["grid_tail"]))
+
+
+@pytest.mark.parametrize("tail, ok", [(4., True), (4, True), (0., False), (-1., False), (float("nan"), False),
+                                      (float("inf"), False), (True, False), ("4", False), (None, False)])
+def test_the_forecast_grid_tail_must_be_a_finite_number_above_zero(forecast_experiment, tail, ok):
+    exp, spec = forecast_experiment
+    exp.config["reference_population"] = {"eligible": "market_ok"}
+    spec["grid_tail"] = tail
+    if ok:
+        exp._forecast_spec(spec)
+    else:
+        with pytest.raises(ValueError, match="grid_tail"):
+            exp._forecast_spec(spec)
 
 
 def test_grid_tail_is_required_exactly_with_the_reference_population(forecast_experiment):

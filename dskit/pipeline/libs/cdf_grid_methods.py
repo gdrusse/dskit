@@ -549,7 +549,7 @@ class _CalendarYears:
 class _Panel:
     """The scored rows as numpy arrays, with the component CDFs, derived categories and extra features."""
 
-    def __init__(self, frame, params, grid):
+    def __init__(self, frame, params, grid, outcomes=True):
         import numpy as np
         import pandas as pd
 
@@ -569,7 +569,9 @@ class _Panel:
         self.band = frame[roles["band"]].astype(str).to_numpy()
         self.is_fit = self.band == FIT_BAND
         self.is_val = self.band == VAL_BAND
-        self.y = pd.to_numeric(frame[roles["outcome"]]).to_numpy(dtype=float)
+        # A run that teaches nothing and scores nothing never decodes the outcome: its column is not even read.
+        self.y = (pd.to_numeric(frame[roles["outcome"]]).to_numpy(dtype=float) if outcomes
+                  else np.full(len(frame), np.nan))
         self.date_days = _Dates.day_numbers(frame[roles["date"]])
         self.settle_days = _Dates.day_numbers(frame[roles["settlement"]])
         self.eligible = frame[roles["eligible"]].fillna(False).astype(bool).to_numpy()
@@ -679,6 +681,10 @@ class _LearningRule(ABC):
     def teachable(self, panel, names):
         """Return the rows that may teach a method needing ``names``: ready, eligible, with a finite outcome."""
         return panel.usable(names)
+
+    def reads_outcomes(self, forecast_only):
+        """Say whether a run reads the outcome column: a rule that teaches does, and so does any scored run."""
+        return self.LEARNS or not forecast_only
 
     def admits(self, learn):
         """Say whether a block with the learning rows ``learn`` is fitted; a learning rule needs at least one."""
@@ -1361,6 +1367,17 @@ class _CurveArrays:
                              f"{int((np.diff(f, axis=1) < 0).any(axis=1).sum())} rows decrease")
         return f
 
+    @classmethod
+    def closed(cls, knots, cdf, tail):
+        """Return ``(grid, rows)``: the :class:`_Grid` that closes ``knots`` by ``tail`` and the checked ``cdf`` rows."""
+        import numpy as np
+
+        z = cls.knots(knots)
+        f = cls.rows(cdf, len(z))
+        if not (number_ok(tail) and tail > 0):
+            raise ValueError(f"tail must be a finite number above zero, got {tail!r}")
+        return _Grid(z, [str(v) for v in z], np.ones(len(z)), tail), f
+
     @staticmethod
     def open_probability(value, label):
         """Return ``value`` as a float, refusing anything but a real number strictly between 0 and 1."""
@@ -1374,6 +1391,7 @@ class _CentreNeutralMap:
 
     For ``p = F(centre)``: ``q F(z) / p`` below the centre, ``q + (1 - q) (F(z) - p) / (1 - p)`` at and above
     it. ``p`` is each row's own value at the centre, which must be one of the knots; nothing is learned.
+    The kind and the array facade both call :meth:`apply`, so they publish the same bytes.
     """
 
     @staticmethod
@@ -1390,6 +1408,8 @@ class _CentreNeutralMap:
     @classmethod
     def apply(cls, knots, cdf, centre, probability):
         """Return the mapped ``(rows, knots)`` curves; see :meth:`GridCDFMethod.centre_neutral`."""
+        import numpy as np
+
         z = _CurveArrays.knots(knots)
         f = _CurveArrays.rows(cdf, len(z))
         at = cls.centre_index(z, centre)
@@ -1401,7 +1421,13 @@ class _CentreNeutralMap:
                              f"{undefined} rows have 0 or 1 there, where the map is undefined")
         out = f.copy()
         out[:, :at] = q * (f[:, :at] / p)
-        out[:, at:] = q + (1 - q) * (f[:, at:] - p) / (1 - p)
+        # The ratio first: ``(F - p) / (1 - p)`` is exactly 1 at F = 1 and never above it, and ``q + (1 - q)`` does
+        # not round above 1, so the top stays inside [0, 1] and the minimum states that bound; it is 0 at the centre.
+        out[:, at:] = np.minimum(q + (1 - q) * ((f[:, at:] - p) / (1 - p)), 1.0)
+        # A row already at the target is the map's fixed point: keep it as it is, so a second pass is bitwise
+        # the identity and not a rounding apart.
+        done = p[:, 0] == q
+        out[done] = f[done]
         return out
 
 
@@ -1532,7 +1558,7 @@ class _QuantileGrid:
         return np.concatenate([np.full((n, 1), self.x[0]), inner, np.full((n, 1), self.x[-1])], axis=1)
 
     @staticmethod
-    def left_inverse(line, closed, levels):
+    def left_inverse(line, closed, levels, exact=False):
         """Return ``inf {x : F(x) >= p}`` of each closed piecewise-linear curve at every level ``p``.
 
         Parameters
@@ -1543,6 +1569,10 @@ class _QuantileGrid:
             ``(rows, width)`` non-decreasing values in [0, 1] at ``line``, 0 first and 1 last.
         levels : numpy.ndarray
             Probabilities strictly inside (0, 1), in any order.
+        exact : bool
+            False keeps the fixed-level inverse's own search, whose row shift can let a knot a few rounding
+            errors below a level count as reaching it (its bytes are pinned); True compares every row with the
+            level directly, so the answer never depends on the row's position.
 
         Returns
         -------
@@ -1552,14 +1582,16 @@ class _QuantileGrid:
         import numpy as np
 
         n, width = closed.shape
-        base = np.arange(n)[:, None]
-        # Each row's knots lie in [0, 1]; a shift of two per row makes the whole array sorted, so one search
-        # serves every row.
-        position = np.searchsorted((closed + 2.0 * base).ravel(), (levels[None, :] + 2.0 * base).ravel(),
-                                   side="left").reshape(n, len(levels))
-        local = np.clip(position - base * width, 1, width - 1)
-        flat = closed.ravel()
-        upper, lower = flat[base * width + local], flat[base * width + local - 1]
+        if exact:
+            position = np.stack([(closed < level).sum(axis=1) for level in levels], axis=1)
+        else:
+            base = np.arange(n)[:, None]
+            # Each row's knots lie in [0, 1]; a shift of two per row makes the whole array sorted, so one search
+            # serves every row.
+            position = np.searchsorted((closed + 2.0 * base).ravel(), (levels[None, :] + 2.0 * base).ravel(),
+                                       side="left").reshape(n, len(levels)) - base * width
+        local = np.clip(position, 1, width - 1)
+        upper, lower = np.take_along_axis(closed, local, axis=1), np.take_along_axis(closed, local - 1, axis=1)
         t = np.clip((levels[None, :] - lower) / np.maximum(upper - lower, 1e-300), 0.0, 1.0)
         return line[local - 1] + t * (line[local] - line[local - 1])
 
@@ -3676,9 +3708,11 @@ class GridCDFMethod(Node):
         """Map each curve to probability ``q`` at a centre knot, keeping both conditional sides (ADR-0335).
 
         The array owner of the ``centre_neutral`` kind. For ``p = F(centre)``, each row's own value there:
-        ``q F(z) / p`` below the centre and ``q + (1 - q) (F(z) - p) / (1 - p)`` at and above it. Nothing is
-        learned, clipped, filled or rearranged; the map is monotone and idempotent, and a closed curve's end
-        probabilities 0 and 1 map to 0 and 1, so the declared finite-tail closure is kept.
+        ``q F(z) / p`` below the centre and ``q + (1 - q) (F(z) - p) / (1 - p)`` at and above it, the ratio
+        formed first so that the top never rounds above 1 and the centre is exactly ``q``. Nothing is
+        learned, clipped, filled or rearranged; the map is monotone and bitwise idempotent (a row already at
+        ``q`` is returned as it is), and a closed curve's end probabilities 0 and 1 map to 0 and 1, so the
+        declared finite-tail closure is kept.
 
         Parameters
         ----------
@@ -3736,17 +3770,51 @@ class GridCDFMethod(Node):
         """
         import numpy as np
 
-        z = _CurveArrays.knots(knots)
-        f = _CurveArrays.rows(cdf, len(z))
         p = np.asarray(levels, dtype=float)
         if p.ndim != 1 or not len(p) or not np.isfinite(p).all() or (p <= 0).any() or (p >= 1).any():
             raise ValueError("levels must be a non-empty 1-D array of probabilities strictly inside (0, 1)")
-        if not (number_ok(tail) and tail > 0):
-            raise ValueError(f"tail must be a finite number above zero, got {tail!r}")
-        grid = _Grid(z, [str(v) for v in z], np.ones(len(z)), tail)
-        parts = [_QuantileGrid.left_inverse(grid.line, grid.extend(f[start:start + QUANTILE_CHUNK]), p)
+        grid, f = _CurveArrays.closed(knots, cdf, tail)
+        parts = [_QuantileGrid.left_inverse(grid.line, grid.extend(f[start:start + QUANTILE_CHUNK]), p, exact=True)
                  for start in range(0, len(f), QUANTILE_CHUNK)]
         return np.concatenate(parts, axis=0) if parts else np.empty((0, len(p)))
+
+    @staticmethod
+    def closed_pit(knots, cdf, y, tail):
+        """Return each row's closed curve evaluated at its own outcome ``y``: the PIT under the published closure.
+
+        The curve is piecewise linear through ``(knots, cdf)`` and closed by the module's tails: 0 at
+        ``knots[0] - tail`` and 1 at ``knots[-1] + tail``, and 0 or 1 beyond them. It is the one definition of
+        that closure for every caller that needs the curve's value at an outcome.
+
+        Parameters
+        ----------
+        knots : array-like
+            ``(K,)`` finite, strictly increasing knots.
+        cdf : array-like
+            ``(rows, K)`` probabilities at the knots, finite, in [0, 1] and non-decreasing; a 1-D curve is one
+            row.
+        y : array-like
+            One outcome per row, in the knots' units.
+        tail : float
+            The closing tail width, above zero.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(rows,)`` values in [0, 1].
+
+        Raises
+        ------
+        ValueError
+            Malformed knots, curves or tail, or a ``y`` that is not one finite value per row.
+        """
+        import numpy as np
+
+        grid, f = _CurveArrays.closed(knots, cdf, tail)
+        y = np.asarray(y, dtype=float)
+        if y.shape != (len(f),) or not np.isfinite(y).all():
+            raise ValueError(f"y must be one finite outcome per row ({len(f)}), got shape {y.shape}")
+        return grid.pit(f, y)
 
     @classmethod
     def validate_params(cls, params):
@@ -4022,7 +4090,9 @@ class GridCDFMethod(Node):
         """Return the parquet columns to read besides the component CDFs."""
         p = self.params
         roles = p["columns"]
-        wanted = [*roles["identity"], *(roles[r] for r in COLUMN_ROLES if r != "identity")]
+        outcome = LEARNING_RULES[p["method"]["learn"]].reads_outcomes(bool(p.get("forecast_only")))
+        skipped = {"identity"} | (set() if outcome else {"outcome"})
+        wanted = [*roles["identity"], *(roles[r] for r in COLUMN_ROLES if r not in skipped)]
         derived = {*p.get("buckets", {}), YEAR_COLUMN, PERIOD_COLUMN}
         wanted += [spec["column"] for spec in p.get("buckets", {}).values()]
         wanted += _Components(p["components"], None).key_columns()
@@ -4040,7 +4110,8 @@ class GridCDFMethod(Node):
         table = _Source.read(p["source"], list(dict.fromkeys([*frame_columns, *components.source_columns()])),
                              date_columns, p["end_before"])
         raw = components.internal_matrices(table)
-        return _Panel(table.select(frame_columns).to_pandas(date_as_object=False), p, grid), raw
+        outcomes = LEARNING_RULES[p["method"]["learn"]].reads_outcomes(bool(p.get("forecast_only")))
+        return _Panel(table.select(frame_columns).to_pandas(date_as_object=False), p, grid, outcomes), raw
 
     def _publish(self, work, started):
         import numpy as np

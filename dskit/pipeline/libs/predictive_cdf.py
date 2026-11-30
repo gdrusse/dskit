@@ -3870,7 +3870,9 @@ class DecisionRegionScores:
         Source-hashed threshold inventories, bound to caller identities. A
         record may also carry ``intervals``: the decision wings as
         ``[low, high]`` pairs whose endpoints are among its thresholds, in the
-        same units. Only the wing methods read them.
+        same units. Only the wing methods read them. A record with thresholds
+        and no intervals is legal: it scores strikes but has no wing (NaN, count
+        zero), like an empty record; intervals without thresholds are refused.
 
     Attributes
     ----------
@@ -4091,9 +4093,9 @@ class DecisionRegionScores:
                 if intervals is None:
                     raise ValueError("decision wing intervals missing")
                 pairs = self._checked_intervals(intervals)
-                if bool(len(cutoffs)) != bool(len(pairs)):
-                    raise ValueError("decision wing intervals and thresholds must be "
-                                     "both empty or both non-empty")
+                if len(pairs) and not len(cutoffs):
+                    raise ValueError("decision wing intervals need listed thresholds: a record with "
+                                     "intervals and no thresholds is refused")
                 if not np.isin(pairs, cutoffs).all():
                     raise ValueError("decision wing endpoint is not a listed threshold")
                 rows.append(np.asarray(self.segments_from_groups(self.wing_groups(pairs)),
@@ -4110,14 +4112,15 @@ class DecisionRegionScores:
             ``(lower, upper, density, counts)``: three (records, width) float
             arrays, zero padded (a zero-width padding segment integrates to
             zero), and the integer segment count per record. A record with
-            no thresholds is a null region with count zero.
+            no thresholds, or thresholds but no wing intervals (two strikes
+            straddling zero make none), is a null region with count zero.
 
         Raises
         ------
         ValueError
-            When a record lacks ``intervals``, has exactly one of thresholds
-            and intervals empty, lists an endpoint that is not among its
-            thresholds, or has an interval straddling zero.
+            When a record lacks ``intervals``, has intervals but no thresholds,
+            lists an endpoint that is not among its thresholds, or has an
+            interval straddling zero.
         """
         import numpy as np
         segments = self._wing_segments()
@@ -4592,6 +4595,10 @@ class _CDFLossTerm(ABC):
 
     scope = ""
     context_keys = ()
+    #: The context sources a local term may read when ``context_sources`` routes it (ADR-0335 R2):
+    #: ``fixed`` is the study's tail intervals, ``declared`` the row's own listed context. A global
+    #: term reads no routed context.
+    allowed_sources = ()
 
     def __init__(self, family):
         self.family = family
@@ -4635,6 +4642,7 @@ class _CDFCRPS(_CDFLossTerm):
 class _CDFDecisionBrier(_CDFLossTerm):
     scope = "local"
     context_keys = ("thresholds", "weights")
+    allowed_sources = ("declared",)
 
     def eligible(self, context):
         return context["weights"].sum(1) > 0
@@ -4676,6 +4684,7 @@ class _CDFWingTwCRPS(_CDFLossTerm):
 
     scope = "local"
     context_keys = ("lower", "upper", "density")
+    allowed_sources = ("declared",)
 
     def eligible(self, context):
         return context["density"].sum(1) > 0
@@ -4722,6 +4731,8 @@ class _CDFTailCRPS(_CDFWingTwCRPS):
     ``weighted_crps`` at ``tail_weight = w`` (ADR-0236).
     """
 
+    allowed_sources = ("fixed",)
+
     def _segment_weights(self, density):
         """Return one per unit length on every non-empty segment."""
         return (density > 0).to(density.dtype)
@@ -4760,6 +4771,20 @@ class _CompositeLossCDF:
     def _scopes_ok(scopes):
         """Say whether a loss list's set of term scopes is acceptable: here exactly both."""
         return scopes == {"global", "local"}
+
+    @classmethod
+    def loss_sources(cls, kind):
+        """Return the context sources the loss term ``kind`` may read under ``context_sources``.
+
+        A local term names its one source (``fixed`` or ``declared``); a global term, and a kind the
+        composite does not know (which it refuses itself), names none.
+        """
+        return cls._LOSSES[kind].allowed_sources if kind in cls._LOSSES else ()
+
+    @classmethod
+    def listed_losses(cls):
+        """Return, sorted, the loss kinds that read only the row's declared (listed) context."""
+        return tuple(sorted(kind for kind in cls._LOSSES if cls.loss_sources(kind) == ("declared",)))
 
     def _set_composite(self, losses, family):
         """Validate and bind the loss terms and the component family."""
@@ -4802,6 +4827,11 @@ class _CompositeLossCDF:
                        for v in sources.values())):
             raise ValueError("context_sources must route every local loss term, and only those, to "
                              f"one of {sorted(self._CONTEXT_SOURCES)}")
+        for kind, source in sources.items():
+            allowed = self._LOSSES[kind].allowed_sources
+            if source not in allowed:
+                raise ValueError(f"context_sources routes {kind} to {source!r}, but that term reads "
+                                 f"{' or '.join(allowed)} (ADR-0335 R2)")
         if ("fixed" in sources.values()) != (intervals is not None):
             raise ValueError("fixed_intervals are required exactly when a context_sources term reads fixed")
         if intervals is not None:
@@ -6935,9 +6965,10 @@ class ChronologicalCDFStudy:
                 key = DecisionRegionScores.WING_METRICS[0]
                 wing = scorer.wing_score(curve, by)[key]
                 wing_reference = scorer.wing_score(baseline_curve, by)[key]
-                report["wing_twcrps"] = float(np.nanmean(wing)) if report["eligible_n"] else None
+                # A row with strikes but no wing is NaN here, so "any row scored" is the wing test.
+                report["wing_twcrps"] = float(np.nanmean(wing)) if np.isfinite(wing).any() else None
                 report["reference_wing_twcrps"] = (
-                    float(np.nanmean(wing_reference)) if report["eligible_n"] else None)
+                    float(np.nanmean(wing_reference)) if np.isfinite(wing_reference).any() else None)
                 report["wing_twcrps_skill_pct"] = self._equal_cell_skill(
                     band, wing, wing_reference)
             report["scope"] = "reported_group_slice"

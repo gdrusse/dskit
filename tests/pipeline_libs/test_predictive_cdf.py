@@ -2253,8 +2253,7 @@ def test_segments_from_groups_unions_each_group_and_splits_mass_evenly():
 
 @pytest.mark.parametrize("mutate,match", [
     (lambda r: r.pop("intervals"), "intervals"),
-    (lambda r: r.update(intervals=[]), "both empty or both"),
-    (lambda r: r.update(thresholds=[], weights=[]), "both empty or both"),
+    (lambda r: r.update(thresholds=[], weights=[]), "need listed thresholds"),
     (lambda r: r.update(intervals=[[-1.2, .6]]), "straddl"),
     (lambda r: r.update(intervals=[[-1.2, -.79]]), "listed threshold"),
     (lambda r: r.update(intervals=[[-.8, -1.2]]), "invalid"),
@@ -2288,6 +2287,30 @@ def test_segment_arrays_derive_from_intervals_without_mutating_contexts():
         assert (density[row, len(expected):] == 0).all()
         assert (upper-lower)[row, len(expected):].tolist() == [0.]*(2-len(expected))
         assert (density*(upper-lower)).sum(1)[row] == pytest.approx(1. if expected else 0.)
+
+
+def test_a_record_with_thresholds_and_no_intervals_is_a_legal_null_wing_that_still_scores_strikes():
+    record = _wing_record("t", [-1.2, .6], [])  # two strikes straddling zero: no wing
+    scorer = predictive_cdf.DecisionRegionScores([_wing_context()[0], record, _wing_context()[3]])
+    lower, upper, density, counts = scorer.segment_arrays()
+    assert counts.tolist() == [2, 0, 0] and lower.shape == (3, 2)
+    assert (lower[1:] == 0).all() and (upper[1:] == 0).all() and (density[1:] == 0).all()
+    curve = MixtureCurve([[1.]]*3, [[0.]]*3, [[1.]]*3)
+    wing = scorer.wing_score(curve, [0., 0., 0.])
+    assert np.isfinite(wing["decision_wing_twcrps"][0]) and np.isnan(wing["decision_wing_twcrps"][1:]).all()
+    assert wing["decision_wing_segment_count"].tolist() == [2, 0, 0]
+    brier = scorer.score(curve, [0., 0., 0.])
+    assert np.isfinite(brier["decision_strike_brier"][:2]).all() and np.isnan(brier["decision_strike_brier"][2])
+    assert brier["decision_strike_count"].tolist() == [4, 2, 0]
+
+
+def test_intervals_without_thresholds_stay_refused_and_empty_intervals_need_the_key():
+    scorer = predictive_cdf.DecisionRegionScores([_wing_record("i", [], [[-1.2, -.8]])])
+    with pytest.raises(ValueError, match="need listed thresholds"):
+        scorer.segment_arrays()
+    bare = {k: v for k, v in _wing_record("t", [-1.2, .6], []).items() if k != "intervals"}
+    with pytest.raises(ValueError, match="missing"):
+        predictive_cdf.DecisionRegionScores([bare]).segment_arrays()
 
 
 def test_all_null_context_pads_to_one_empty_segment_and_scores_nan():
@@ -2900,6 +2923,48 @@ def test_wing_hpo_end_to_end_reports_pairs_and_telemetry(tmp_path, family):
         assert values["wing_twcrps"] > 0 and values["reference_wing_twcrps"] > 0
         assert "wing_twcrps_skill_pct" in values and "wing_twcrps" in values["terms"]
         assert values["terms"]["wing_twcrps"]["n"] == values["eligible_n"]
+
+
+def test_wing_study_treats_thresholds_without_intervals_like_an_empty_record(tmp_path):
+    config, frame = _wing_hpo_fixture(tmp_path)
+    config["experiment"]["selection_metric"] = "decision_wing_twcrps"
+    only = frame.date.str.endswith("02")  # strikes listed, no wing interval: legal, NaN wing, scored strikes
+    assert only.any()
+    frame["context"] = [{**c, "intervals": []} if flag else c for c, flag in zip(frame.context, only)]
+    study = CDFHyperparameterStudy(config)
+    provenance = {"fixture": "wing"}
+    study.run(frame, stage="search", partition="separate", provenance=provenance)
+    study.run(frame, stage="select", provenance=provenance)
+    for partition in ("development", "later"):
+        study.run(frame, stage="evaluate", partition=partition, provenance=provenance)
+    report = study.run(frame, stage="report", provenance=provenance)
+    wing = next(r for r in report["metrics"] if r["model"] == "candidate" and r["metric"] == "decision_wing_twcrps")
+    strike = next(r for r in report["metrics"] if r["model"] == "candidate"
+                  and r["metric"] == "decision_strike_brier")
+    assert 0 < wing["n"] < strike["n"]
+    scores = pd.read_parquet(tmp_path/"hpo/report/scores.parquet")
+    flagged = scores[(scores.decision_wing_segment_count == 0) & (scores.decision_strike_count > 0)]
+    assert len(flagged)
+    assert flagged.decision_wing_twcrps.isna().all() and flagged.decision_strike_brier.notna().all()
+    counts = json.loads((tmp_path/"hpo/evaluate/later/counts.json").read_text())
+    for band in ("training", "calibration", "validation"):
+        values = counts[0]["candidate_losses"][band]
+        assert values["wing_twcrps"] is None or np.isfinite(values["wing_twcrps"])
+        assert values["decision_brier"] is not None
+
+
+def test_a_validation_band_of_thresholds_only_rows_reports_no_wing_instead_of_nan(tmp_path):
+    config, frame = _wing_hpo_fixture(tmp_path)
+    frame["context"] = [{**c, "intervals": []} if date >= "2019" else c for c, date in zip(frame.context, frame.date)]
+    study = CDFHyperparameterStudy(config)
+    provenance = {"fixture": "wing"}
+    study.run(frame, stage="search", partition="separate", provenance=provenance)
+    study.run(frame, stage="select", provenance=provenance)
+    study.run(frame, stage="evaluate", partition="later", provenance=provenance)
+    counts = json.loads((tmp_path/"hpo/evaluate/later/counts.json").read_text())
+    validation = counts[0]["candidate_losses"]["validation"]
+    assert validation["decision_brier"] is not None and validation["eligible_n"] > 0
+    assert validation["wing_twcrps"] is None and validation["reference_wing_twcrps"] is None
 
 
 def test_study_refuses_bad_wing_context_before_fitting_any_model(tmp_path):
@@ -7413,6 +7478,133 @@ def test_context_sources_survive_a_checkpoint(tmp_path):
 def test_invalid_context_sources_refuse(sources, intervals):
     with pytest.raises(ValueError, match="context_sources|fixed_intervals"):
         _r2_model(_LC, sources, intervals=intervals)
+
+
+_LB = [{"kind": "crps", "weight": 1.}, {"kind": "tail_crps", "weight": .5}, {"kind": "wing_twcrps", "weight": .5}]
+_LE = [{"kind": "nll", "weight": 1.}, {"kind": "wing_twcrps", "weight": .5}]
+
+
+@pytest.mark.parametrize("losses, sources, intervals", [
+    (_LC, {"tail_crps": "declared", "decision_brier": "declared"}, None),    # the original defect: tail on the listed
+    (_LC, {"tail_crps": "declared", "decision_brier": "declared"}, WINGS),
+    (_LC, {"tail_crps": "fixed", "decision_brier": "fixed"}, WINGS),
+    (_LB, {"tail_crps": "fixed", "wing_twcrps": "fixed"}, WINGS),
+    (_LB, {"tail_crps": "declared", "wing_twcrps": "declared"}, None),
+    (_LE, {"wing_twcrps": "fixed"}, WINGS),
+])
+def test_a_routing_that_contradicts_the_terms_contract_refuses_at_construction(losses, sources, intervals):
+    with pytest.raises(ValueError, match="context_sources routes .* reads"):
+        _r2_model(losses, sources, intervals=intervals)
+
+
+@pytest.mark.parametrize("kind, allowed", [("tail_crps", ("fixed",)), ("wing_twcrps", ("declared",)),
+                                           ("decision_brier", ("declared",)), ("decision_log", ("declared",)),
+                                           ("nll", ()), ("crps", ())])
+def test_each_loss_term_declares_the_context_sources_it_may_read(kind, allowed):
+    assert predictive_cdf.TorchCDF.loss_sources(kind) == allowed
+
+
+@pytest.mark.parametrize("losses, sources", [
+    (_LB, {"tail_crps": "fixed", "wing_twcrps": "declared"}),
+    (_LC, _LC_SOURCES),
+    (_LE, {"wing_twcrps": "declared"}),
+])
+def test_the_legal_routings_still_construct_and_step(losses, sources):
+    import torch
+    n = 6
+    model = _r2_model(losses, sources, intervals=WINGS if "fixed" in sources.values() else None)
+    model.fit_decision_context(_r2_listed(n, "f"), _r2_listed(n, "c"))
+    got = model._objective_loss(*_r2_parts(n), torch.arange(n), model._training_context(np.zeros((n, 1))))
+    assert torch.isfinite(got)
+
+
+def _r7_records(n, prefix, empty=(), thresholds_only=()):
+    """Listed contexts: full rows, empty records, and rows with strikes but no wing interval."""
+    records = _r2_listed(n, prefix)
+    for i in empty:
+        records[i] = {**records[i], "thresholds": [], "weights": [], "intervals": []}
+    for i in thresholds_only:
+        records[i] = {**records[i], "intervals": []}
+    return records
+
+
+def _r7_arrays(records):
+    scorer = predictive_cdf.DecisionRegionScores(records)
+    (thresholds, weights, _), (lower, upper, density, _) = scorer.arrays(), scorer.segment_arrays()
+    return ({"thresholds": thresholds, "weights": weights}, {"lower": lower, "upper": upper, "density": density})
+
+
+def _r7_term_mean(term, parts, arrays, rows):
+    import torch
+    y, logw, mu, sigma = parts
+    context = {k: torch.as_tensor(v) for k, v in arrays.items()}
+    values, eligible = term.values(y, logw, mu, sigma, context)
+    keep = eligible & torch.as_tensor(np.isin(np.arange(len(y)), rows))
+    return values[keep].mean().item(), int(keep.sum())
+
+
+def test_a_thresholds_only_row_is_ineligible_for_the_wing_term_exactly_like_an_empty_record():
+    import torch
+    n, empty, only = 8, {1, 4}, {2, 6}
+    model = _r2_model(_LB, {"tail_crps": "fixed", "wing_twcrps": "declared"})
+    model.fit_decision_context(_r7_records(n, "f", empty, only), _r7_records(n, "c", empty, only))
+    parts, index = _r2_parts(n), torch.arange(n)
+    got = model._objective_loss(*parts, index, model._training_context(np.zeros((n, 1)))).item()
+    # the same fit with those rows as empty records: the wing term must not notice the difference
+    twin = _r2_model(_LB, {"tail_crps": "fixed", "wing_twcrps": "declared"})
+    twin.fit_decision_context(_r7_records(n, "f", empty | only), _r7_records(n, "c", empty | only))
+    assert got == twin._objective_loss(*parts, index, twin._training_context(np.zeros((n, 1)))).item()
+    # and the term is the mean over the full rows alone
+    full = sorted(set(range(n)) - empty - only)
+    _, wings = _r7_arrays(_r7_records(n, "f", empty, only))
+    fixed = _r7_arrays(predictive_cdf.DecisionRegionScores.fixed_wing_records([(str(i),) for i in range(n)], WINGS))
+    wing, counted = _r7_term_mean(predictive_cdf._CDFWingTwCRPS(model.family), parts, wings, full)
+    assert counted == len(full) and counted == int(model._terms[2].eligible(
+        {k: torch.as_tensor(v) for k, v in wings.items()}).sum())
+    tail, _ = _r7_term_mean(predictive_cdf._CDFTailCRPS(model.family), parts, fixed[1], range(n))
+    crps = predictive_cdf.MixtureLossSpec([_LB[0]]).loss(*parts).item()
+    assert got == pytest.approx(crps + .5*tail + .5*wing, rel=1e-10)
+
+
+def test_a_thresholds_only_row_still_counts_for_decision_brier():
+    import torch
+    n, empty, only = 8, {1, 4}, {2, 6}
+    model = _r2_model(_LC, _LC_SOURCES)
+    model.fit_decision_context(_r7_records(n, "f", empty, only), _r7_records(n, "c", empty, only))
+    parts = _r2_parts(n)
+    got = model._objective_loss(*parts, torch.arange(n), model._training_context(np.zeros((n, 1)))).item()
+    records = _r7_records(n, "f", empty, only)
+    brier_arrays, _ = _r7_arrays(records)
+    fixed = _r7_arrays(predictive_cdf.DecisionRegionScores.fixed_wing_records([(str(i),) for i in range(n)], WINGS))
+    with_strikes = sorted(set(range(n)) - empty)  # full and thresholds-only rows
+    brier, counted = _r7_term_mean(predictive_cdf._CDFDecisionBrier(model.family), parts, brier_arrays, with_strikes)
+    assert counted == len(with_strikes) == 6
+    tail, _ = _r7_term_mean(predictive_cdf._CDFTailCRPS(model.family), parts, fixed[1], range(n))
+    crps = predictive_cdf.MixtureLossSpec([_LC[0]]).loss(*parts).item()
+    # the population scale 6/8 is a float32 tensor in the objective, so agree to its precision
+    assert got == pytest.approx(crps + .5*tail + .5*brier, rel=1e-7)
+
+
+def test_a_set_with_no_wing_eligible_row_still_refuses_for_the_wing_term_only():
+    n = 4
+    only = _r7_records(n, "f", thresholds_only=range(n))
+    wing = _r2_model(_LE, {"wing_twcrps": "declared"}, intervals=None)
+    wing.fit_decision_context(only, only)
+    with pytest.raises(ValueError, match="no eligible training rows for wing_twcrps"):
+        wing._training_context(np.zeros((n, 1)))
+    brier = _r2_model([{"kind": "nll", "weight": 1.}, {"kind": "decision_brier", "weight": .5}],
+                      {"decision_brier": "declared"}, intervals=None)
+    brier.fit_decision_context(only, only)
+    brier._training_context(np.zeros((n, 1)))
+
+
+def test_the_study_reports_the_wing_metric_of_a_thresholds_only_row_as_nan_like_an_empty_record():
+    records = _r7_records(3, "r", empty={1}, thresholds_only={2})
+    scorer = predictive_cdf.DecisionRegionScores(records)
+    curve = MixtureCurve([[1.]]*3, [[0.]]*3, [[1.]]*3)
+    out = scorer.wing_score(curve, [0., 0., 0.])
+    assert np.isfinite(out["decision_wing_twcrps"][0]) and np.isnan(out["decision_wing_twcrps"][1:]).all()
+    assert scorer.score(curve, [0., 0., 0.])["decision_strike_count"].tolist() == [4, 0, 4]
 
 
 def test_fixed_intervals_without_context_sources_refuse():

@@ -18,8 +18,9 @@ import time
 
 from dskit.pipeline.base import value_hash
 from dskit.pipeline.node import atomic_write
+from dskit.pipeline.records import number_ok
 from dskit.pipeline.libs.predictive_cdf import (
-    AUTO_DEVICE, DEVICE_KINDS, ChronologicalCDFStudy, GridCurve, HorizonEmpiricalCDF, TorchCDF,
+    AUTO_DEVICE, DEVICE_KINDS, ChronologicalCDFStudy, HorizonEmpiricalCDF, TorchCDF,
     resolve_device)
 
 __all__ = ["AtomicFitStore", "CDFExperiment", "IntegrityError"]
@@ -153,12 +154,6 @@ class _EmpiricalReferences:
         self.experiment, self.fit = experiment, fit
         self._fitted = {}
 
-    @staticmethod
-    def _finite_positive(value):
-        """Say whether a value is a finite real number above zero (never a bool)."""
-        import math
-        return type(value) in (int, float) and math.isfinite(value) and value > 0
-
     def _params(self):
         """Return the study reference model's parameters on the two-column (horizon, reference) input."""
         s = self.experiment.config["study"]
@@ -250,14 +245,12 @@ class _FoldReferences(_EmpiricalReferences):
                 "baseline": self._params()}
 
     def _pit(self, curve, y, spec):
-        """Return the PIT under the published-grid curve: ``z_grid`` closed linearly by ``grid_tail``."""
-        import numpy as np
-        z, tail = np.asarray(spec["z_grid"], dtype=float), float(spec["grid_tail"])
-        cdf = curve.cdf(z)
-        knots = np.r_[z[0]-tail, z, z[-1]+tail]
-        closed = GridCurve(np.broadcast_to(knots, (len(cdf), len(knots))),
-                           np.column_stack([np.zeros(len(cdf)), cdf, np.ones(len(cdf))]))
-        return closed.cdf(y[:, None])[:, 0]
+        """Return the PIT under the published-grid curve: ``z_grid`` closed linearly by ``grid_tail``.
+
+        The closure is the grid owner's (``GridCDFMethod.closed_pit``), never a second definition of it.
+        """
+        from dskit.pipeline.libs.cdf_grid_methods import GridCDFMethod
+        return GridCDFMethod.closed_pit(spec["z_grid"], curve.cdf(spec["z_grid"]), y, spec["grid_tail"])
 
     def _calibration_receipt(self, spec):
         return {"pit": "published_grid", "grid_tail": spec["grid_tail"], **self.receipt()}
@@ -293,8 +286,9 @@ class CDFExperiment:
     #: The keys of the optional ``reference_population`` block (ADR-0335 R4): the column role whose
     #: true rows form each fold's one reference population. Absent: every arm keeps its own references.
     REFERENCE_POPULATION_KEYS = {"eligible"}
-    #: The loss terms that read the row's declared (listed) decision context, never the fixed wings.
-    LISTED_TERMS = ("wing_twcrps", "decision_brier")
+    #: The loss terms that read only the row's declared (listed) decision context, never the fixed wings:
+    #: the terms themselves say so (``TorchCDF.loss_sources``), so this is derived, never listed by hand.
+    LISTED_TERMS = TorchCDF.listed_losses()
     ARM_KEYS = {"features", "sequence_indices", "context_indices", "observed_columns",
                 "min_fit", "min_cal", "min_disjoint"}
     OPTIONAL_ARM_KEYS = {"complete_columns"}   # absent means no complete-row filter; the document is hashed as written
@@ -409,13 +403,13 @@ class CDFExperiment:
         With ``context_sources``: a listed term (``LISTED_TERMS``) or any term reading ``declared``
         needs ``study.decision_context``, and a declared context no term reads is refused. Without it,
         every term reads the one context, so a declared context would silently replace the fixed
-        wings ``tail_crps`` integrates: refused.
+        wings a fixed-source term (``tail_crps``) integrates: refused.
         """
         training, field = self.config["training"], self.config["study"].get("decision_context")
         kinds = {term["kind"] for term in training["losses"]}
         sources = training.get("context_sources")
         if sources is None:
-            if field and "tail_crps" in kinds:
+            if field and any(TorchCDF.loss_sources(kind) == ("fixed",) for kind in kinds):
                 raise ValueError("a declared decision_context would replace the tail_intervals tail_crps "
                                  "integrates: route tail_crps with training.context_sources")
             return
@@ -597,7 +591,12 @@ class CDFExperiment:
     def _eligible(self, band):
         """Return the boolean eligibility of a band's rows, refusing a column that is not binary."""
         import numpy as np
-        flag = band[self._eligible_column()].to_numpy(dtype=float)
+        column = self._eligible_column()
+        nulls = int(band[column].isna().sum())
+        if nulls:
+            raise IntegrityError(f"eligibility column {column!r} has {nulls} null rows: a null is dubious data "
+                                 "and refuses the run, it is never read as ineligible")
+        flag = band[column].to_numpy(dtype=float)
         if not np.isin(flag, (0, 1)).all():
             raise IntegrityError("reference eligibility must be binary")
         return flag == 1
@@ -982,7 +981,7 @@ class CDFExperiment:
                 "grid_labels", "batch_rows", "proxy", "calibration"}
         if self._eligible_column():
             # The reference recalibration reads the published grid closed by this tail (ADR-0335 R4).
-            if not _EmpiricalReferences._finite_positive(spec.get("grid_tail")):
+            if not (number_ok(spec.get("grid_tail")) and spec["grid_tail"] > 0):
                 raise ValueError("a reference_population forecast needs grid_tail, a number above zero")
             keys = keys | {"grid_tail"}
         elif "grid_tail" in spec:
