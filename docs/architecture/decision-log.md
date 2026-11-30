@@ -38134,3 +38134,593 @@ apply the existing coverage rule to exclude HUM and VRTX and the explicit GOOGL-
 This authorizes the fifth panel and focused correction/review work. Any model comparison is development-only;
 the 2020–2023 validation and 2024+ sealed windows remain outside this continuation's run scope. The owner-only
 Path is unchanged. No production trading or deployment is authorized.
+
+## ADR-0335 — Centre-neutral grid forecasts and one volatility-correction score contract (PROPOSED 2026-11-29)
+
+**Status:** proposed; no implementation, scoring or fit authorized by this entry.
+Owner requested this ADR and must approve it before code. Base:
+`d1bccc317cd78725e6ace6391e2512b07347c29f`; isolated branch
+`codex/volatility-zoo-20261129`. Author: GPT-6 (Codex).
+Source: [volatility-correction zoo plan](../../children/index_options/docs/plans/volatility-correction-zoo.md),
+read whole, and both 29 November sections of the lane memo.
+
+### Owner decisions and authority
+
+The owner answered the four section-9 questions in this session:
+annual walk-forward selection on 2020–2023, 2019 warm-up only; approve the
+centre-neutral/market-reference/variance-and-ranking Path wording, with the owner
+making the edits; accept G1–G5 unchanged (conditional on the author's agreement,
+which was given); authorize the fifth panel's 32 names for this zoo.
+A0008 remains unchanged until an owner promotion decision.
+The fourth answer is a scoped universe authorization, not an agent edit to
+A0009 or the locked list. Pin the fifth panel's exact symbols and their hash.
+
+A0004 actually says a single screening fit through 2019, not the annual
+walk-forward stated by the plan. The owner's explicit annual-fold decision
+controls this experiment; record the discrepancy and pending owner Path update.
+A0002, A0003, A0005 and A0007 otherwise bind. No agent edits Path, Current Work,
+the generated Path README or the locked ticker list.
+No 2024+ observations, sealed assets or earlier locked quarterly scores are read.
+Prices, profit and costs never select or evaluate a forecast.
+Existing listed-strike context is probability-threshold metadata only.
+
+### Sweep and existing owners
+
+`tools/sweep/sweep` completed on 2026-11-29 with a temporary 120-second
+budget, searching 43 refs and 98 other worktrees for `CentreNeutral`,
+`centre_neutral`, `GridCDFMetrics`, `qlike`, `joint_regression`,
+`month_block`, `tail_rate`, `zoo`, `evaluate_zoo`, `bo`.
+The first eight-second invocation exhausted its deadline and is not a pass.
+No equivalent new map/scorer was found; QLIKE matches are design documents.
+The run scripts are outside Git. Sweep transcript:
+`/tmp/codex-volatility-zoo-sweep-20261129.txt` (retain in final review evidence).
+
+Reuse `cdf_grid_methods.GridCDFMethod` and its strategy registry, grid
+quadrature and bounded readers; `predictive_cdf.GridCurve` and
+`DecisionRegionScores`; `distribution_scores.PitCalibration/BerkowitzTest`;
+`ordering.clustered_calibration_slope/partial_spearman/cross_section_by_stamp`;
+`kinds_search.OneStandardErrorSelector`; existing clustered-mean/statistical
+owners and journal/configuration identity rules.
+`StrikeRegionScores` owns the child-specific listing/context adapter, not
+generic scoring. A calendar-day bootstrap is not a quote-calendar-month
+bootstrap; preserve that distinction.
+
+### Decision 1: a deterministic grid-method kind
+
+Add `centre_neutral` beside `pit_map` and `location_scale`, implemented
+through the existing method strategy hook, never driver branching on kind.
+Expose one reusable array transform through `GridCDFMethod`; the registry
+kind, offline scorer and quarterly publisher all call that same owner.
+
+The generic parameters are component, centre and target centre probability;
+this experiment pins centre 0 and probability 0.5 in its hashed configuration.
+For p = F(centre), use q F(z)/p below the centre and
+q + (1-q)(F(z)-p)/(1-p) at/above it. Do not learn p from outcomes:
+p is each input curve's own value at the fixed centre.
+Require finite increasing knots containing the centre, monotone probabilities
+in [0,1], and 0 < p < 1 and 0 < q < 1. Reject undefined cases; do not clip denominators,
+silently rearrange the input, fill a curve, or fall back to an unneutralized curve.
+Every caller must supply its centre as an explicit knot, including nonzero
+centres; off-grid centres refuse, because mapping only surrounding knots
+would not preserve the required centre probability.
+Retain the declared finite-tail closure and map its endpoint probabilities too.
+The transform is monotone, idempotent and preserves each conditional side.
+
+The kind must work with validation/forecast rows alone and no fit rows or
+labels. Add a generic deterministic learning-rule hook if required by the
+existing learning-rule interface; it must not let outcome-fitted kinds bypass
+their causal learning rules. Metadata distinguishes a deterministic transform
+from a fitted model. Forecast-only execution must not decode outcomes.
+
+Quarterly publication applies seed linear pooling first, this map second,
+and writes the transformed CDF used by the scorer and downstream consumer.
+Quarterly recipe/template identity retains the selected inputs,
+complete/observed columns, losses/weights, encoder/architecture, fixed/free
+location, Gaussian/Student family and degrees, components, per-name heads,
+seeds and fixed market-pool composition. Restore the actual family, never
+Student as Gaussian. Pool seeds, neutralize, then apply any selected fixed
+market-neutral pool; the pure market-neutral control needs no fit. Extend
+Recipe and SeedAverage's legacy restrictions through existing strategy seams.
+Optional publication metadata is included in new recipe/config hashes and
+receipts, absent for legacy recipes. Old artifacts and identities stay intact.
+Stored raw seed and pooled curves remain separately identified evidence; the
+published neutral curve is never replaced by a raw mixture during scoring.
+
+### Decision 2: one reusable metric scorer
+
+Add a tier-2 `cdf_metrics` module, with `GridCDFMetrics` as the single
+configurable scorer/assembly owner. No ticker, date, gate or path is hardcoded
+in the library. The child supplies column roles, references, windows,
+threshold context, grids, strata and policy.
+
+Input contract: pinned sources; unique forecast identity plus candidate, seed,
+fold and band; quote and settlement dates; symbol/expiry cluster keys; outcome
+in the curve's standardized units; market eligibility; candidate and reference
+CDFs; listed-strike contexts. Reject conflicting duplicate keys, mismatched
+outcomes/scales/references, invalid curves, zero/negative variance and incomplete
+required fields. Missing candidate rows are censused, never imputed.
+Date bounds apply in the actual parquet/vendor read call, on both quote and
+settlement clocks, before decoding. Explicit source allowlists exclude sealed
+locations and earlier locked runs; missing historical evidence is reported,
+never reconstructed by an unapproved fit.
+
+Publish P, W, B, T, C, V1–V3, R1–R2 and D for each candidate/seed/fold and
+pooled candidate, using the plan's three references: market-neutral, raw
+market and per-name horizon baseline. The candidate and market-neutral
+reference use the map; raw market and baseline retain their stated identities.
+Also retain raw-candidate scores for Stage 0's before/after diagnostic.
+
+- **P/W:** P uses the existing A0002 grid twCRPS quadrature and declared
+  weights. Lower and upper contributions split its intervals at zero;
+  each adjacent half receives its trapezoid share of the zero knot.
+  Their sum must equal P row by row. Never drop or double-count that knot.
+  Gain is 100 times (1 - sum(candidate loss)/sum(reference loss)) on exactly
+  the paired rows; no mean of per-row percentage gains.
+- **B:** reuse DecisionRegionScores for listed-strike Brier and wing twCRPS,
+  plus reliability cells and all eligibility/threshold/date denominators.
+  Use identical pre-outcome contexts for every curve. Distinguish the
+  listed-wing metric from W's lower/upper halves.
+- **T/C:** tail indicators at 1%, 2.5%, 5%, 10%, 90%, 95%, 97.5%, 99%;
+  predicted versus realized mass beyond -3 and +3; central 50/80/90%
+  coverage, PIT tenths and Berkowitz diagnostics. Below/above are strict;
+  central intervals include their endpoints. Reuse one inverse-CDF convention.
+  Berkowitz is reported on chronologically ordered sequences grouped by
+  symbol and exact integer sessions-to-expiry, never concatenated stocks; overlap and
+  its iid reference-law limitation are disclosed. Boundary PITs are counted;
+  undefined diagnostics carry a reason rather than hidden clipping.
+- **V:** v means second moment about zero, not variance about the curve's
+  possibly nonzero mean. Obtain v from the shared GridCurve moments as
+  sd squared plus mean squared, with identical grid/tail closure for all
+  curves. V1 = mean(y squared)/mean(v). V2 = mean(log(v)+y squared/v);
+  report paired differences versus all references. V3 reuses the clustered
+  calibration-slope owner on y squared versus v, with an intercept.
+- **R:** retain daily cross-sectional Spearman and partial Spearman conditional
+  on market variance. Form cross-sections by quote date and exact integer sessions-to-expiry,
+  with one row per stock; duplicate stock/date/horizon identities refuse.
+  Require at least five names, following the existing IC owner. Aggregate
+  equally across valid date/horizon cross-sections and record each count.
+  Retain sparse/constant-panel exclusions.
+  R2 regresses y squared on an intercept, candidate v and market v;
+  report both coefficients, covariance and month-clustered candidate-weight
+  interval. Rank-deficient/ill-conditioned designs are marked unavailable,
+  never assigned a zero coefficient.
+- **D:** full CRPS of the same published GridCurve, raw-market/baseline P gains,
+  year, quarter, DTE, stock and A0007 regime summaries. Frozen, outcome-blind
+  strata only. Distinguish finite-tail full-curve CRPS from legacy grid CRPS.
+
+Freeze row populations before ranking: one market-eligible, complete,
+all-candidate intersection per stage/selection window, the same rows for the
+three references, and `min_share_of_base_rows=0.5`. Seed metrics use that
+candidate family's common seed population; also emit the stage-common view.
+Report original, eligible, complete, intersected and excluded counts/hashes.
+All five gates use the same declared comparable population, with explicit
+sub-denominators where listed context or a diagnostic is unavailable.
+A missing required gate metric cannot pass.
+
+### Uncertainty, eligibility and recorded identity
+
+Every metric entry carries both uncertainty fields, counts, units, method
+and support status. Use expiry/symbol two-way cluster-robust uncertainty,
+including the intersection subtraction and finite-cluster correction.
+Ratios/gains propagate numerator and denominator jointly; slopes use their
+existing estimating-equation owner. For nonlinear rank aggregates and diagnostic statistics, use a
+separately labelled delete-one-cluster jackknife for expiry, symbol and
+intersection: J = (G-1)/G times the sum of squared deviations of deletion
+estimates from their mean; combine J_expiry + J_symbol - J_intersection.
+Recompute the estimator and its eligible cross-sections/sequences after
+each deletion. Fewer than two clusters in either dimension, any undefined
+deletion, or nonpositive combined variance yields an unavailable interval
+with its reason. Linearized scalar estimators also refuse nonpositive
+covariance. V3 preserves its existing owner's flagged max_one_way fallback;
+retain component variances and do not call it a positive two-way estimate.
+Cluster intervals use Student-t with min(G_expiry,G_symbol)-1 degrees of
+freedom. Vector intervals are componentwise, not simultaneous. No iid
+shortcut or silent zero uncertainty is permitted.
+Diagnostic p-values are not confidence intervals; retain their reference-law
+limitations and report uncertainty for the underlying statistic where defined.
+
+Alongside, resample complete quote calendar months, with replacement,
+preserving all names, expiries and candidate/reference pairing in each draw.
+Recompute the estimator in each draw; do not bootstrap already-averaged
+month scores equally when month row counts differ. Proposed frozen
+configuration: 95% intervals, 2,000 replicates, random seed 11.
+Use percentile endpoints 2.5% and 97.5% with the existing interpolated
+sample-quantile convention. Require at least two observed months and 1,900
+finite estimates out of 2,000 draws per metric interval, otherwise report
+unavailable and the failure count/reasons. Repeated months receive distinct
+occurrence identities, preserving copied date/horizon cross-sections and
+all paired forecasts jointly. For stratified reports resample months within
+the declared stratum, never an outcome-selected subset. R2 additionally retains its specifically requested month-clustered
+sandwich interval. No uncertainty failure is concealed by dropping the metric.
+
+G1 lower gain >= 0; G2 listed-strike Brier <= market-neutral;
+G3 below 5% and above 95% each 0.035–0.065, below 1% 0.005–0.020;
+G4 central 50% 0.47–0.53 and central 80% 0.77–0.83;
+G5 V1 0.85–1.20. Endpoints inclusive. These are point-estimate screening
+gates, not claims of significance. A0005/A0007 remain binding and gain market-neutral as a reference without
+removing raw market or horizon_empirical. A0005 is full-curve CRPS skill
+strictly above zero over pooled 2020–2023 and at least three of four years,
+for each reference. A0007 is A0002 twCRPS gain strictly above zero in at
+least three of four years and three of its five fixed regimes, for each
+reference. Complete-window eligibility is G1–G5 AND A0005 AND A0007;
+quarterly promotion must pass the same conjunction on its own quarterly
+evidence. This resolves the plan's shorthand against the locked Path.
+Partial-window/2019-only rows are diagnostic, never eligible by missing years.
+No gate is changed after Stage 0.
+
+Rank eligible candidates by P, then the fewest inputs within one standard
+error of the best, through OneStandardErrorSelector. The proposed SE is the
+best candidate's paired gain SE over market-neutral on the common rows;
+an unavailable required SE prevents selection. Deterministic residual ties
+use primary score then candidate identifier, never a new outcome statistic.
+
+Report observed A0007 pass counts beside a separately labelled expected
+count under a zero-paired-skill month-block sign-flip null. One sign per quote
+month is shared across candidates and references; recompute the yearly/regime
+sign gate in every draw and average the number passing. This is a diagnostic
+null count, not a multiplicity correction or a probability of passing G1–G5.
+Do not multiply independent 50/50 probabilities for correlated candidates.
+
+Persist config-as-run and canonical identity, code/dependency/source pins,
+rows and hashes, raw/published forecast identity, every per-row metric,
+every scalar/vector metric and interval/status, all gate outcomes and the
+leaderboard. Unknown knobs refuse. Fresh output roots, atomic publication,
+no overwriting accepted artifacts. Trusted code is not a hostile-code sandbox;
+source/config substitutions and stale pins are nevertheless refused.
+
+### Files and delivery boundary proposed for approval
+
+Core edits: `dskit/pipeline/libs/cdf_grid_methods.py` (map, kind and
+deterministic hook), new `dskit/pipeline/libs/cdf_metrics.py` (scorer);
+extend existing generic statistical owners only for demonstrated missing
+cluster/month primitives, without copying their implementations.
+Tests: existing grid-method tests and new
+`tests/pipeline_libs/test_cdf_metrics.py`, with focused statistical-owner
+tests as needed. Update pipeline README/EXTENDING and mirrored agent trees.
+
+Child: candidate-complete recipe restoration and publication wiring in
+`index_options/quarterly_forecasts.py`;
+move the authoritative `zoo.py`, `evaluate_zoo.py`, `bo.py` into
+`children/index_options/index_options/` as import-safe, JSON-driven
+entry points. Preserve original source hashes and provenance; never run their
+old import-time I/O. Generic reusable tuner mechanisms belong in the
+existing tier-2 research/search seam, not a new child fit loop.
+Child tests cover generator, scorer delegation, publication and archived config
+identity. Register historical tuning/quarterly documents under
+`children/index_options/configs/volatility-correction-zoo/history-20261129/`;
+new experiment configs go under its parent. Journal through existing APIs.
+Historical documents retain their as-run meaning and are labelled historical:
+the old 3-GiB floor and other task-specific overrides do not authorize new runs.
+New live configs resolve registered onboarding source/stream/relpath identities;
+only registration configs carry legacy origin paths. Reuse localblobs/localtables
+and bounded payload readers; storage-catalog registration alone is insufficient.
+Register only approved pre-2024 assets, never acquire a sealed container then
+filter it. Historical paths are provenance, not new direct-path-reader authority.
+
+Approval is for these two code pieces and their required integration/migration.
+It is not a Path edit, data-source expansion, sealed opening or recipe promotion.
+Stage 4 new inputs are excluded unless separately activated under the plan.
+
+### Acceptance matrix and execution gates
+
+1. Map: analytical symmetric/asymmetric curves; exact F(0)=0.5,
+   conditional-side preservation, idempotence and monotonicity; malformed
+   knots/CDFs and p=0/1 refuse; zero outcome/fit access; equality across array,
+   kind, scorer and quarterly facades; pool-before-map order pinned;
+   nonzero centres and off-grid refusal; Student/Gaussian, 3/5 components,
+   fixed/free location, per-name heads, MLP/TCN/GRU and fixed market pools
+   retain their selected identities and forecasts through promotion.
+2. Metrics: hand-computable distributions; W sums to P; full CRPS versus
+   grid score distinguished; second moment versus central variance; known
+   QLIKE, quantiles, coverage, PIT and regression coefficients; identical
+   curve gain zero; reference denominator and covariance tested.
+3. Uncertainty: unequal month sizes, paired resampling, two-way intersection,
+   ratio-denominator uncertainty, cluster scarcity, singular regressions and
+   failed resamples; nominal iid diagnostic caveats retained.
+4. Authority/populations: read-call date bounds, no access to denied files,
+   no fits at Stage 0, no fills, row mismatch/duplicate refusal, stable
+   intersections, inclusive gate endpoints and unavailable-gate refusal;
+   passing G1–G5 while failing A0005 or A0007 refuses selection/promotion.
+5. Provenance/compatibility: old config identities unchanged; new identity
+   binds publication/metrics/gates; failed publish leaves no success receipt;
+   no Path/list mutation, no automatic recorder restart or reserve reduction.
+
+Phase-0 independent design review precedes RED. After owner ADR approval,
+use focused RED/GREEN and two fresh final lenses (correctness/authority,
+tests/integration) on one immutable candidate, zero unresolved Critical/Major.
+No full suite unless touched scope warrants it. Preserve baseline failures.
+
+After code/reviews and historical document registration, Stage 0 rescores
+only existing 2019-zoo and 29-November quarterly forecasts. Show its complete
+table to the owner before any fit. Report each actual window separately:
+a 2019-only candidate cannot be ranked on 2020–2023 without forecasts there;
+do not manufacture them, claim annual-fold parity for quarterly fits, or
+reuse the earlier locked runs. Missing seed-level evidence remains explicit.
+The 2019 ranking is diagnostic only; annual 2020–2023 ranks/selects.
+
+Then follow the plan's Stage 1–3 cell definitions, Stage 5 tuning (two eligible
+candidates, 100 trials each, five seeds), edge/fresh-seed confirmation and
+Stage 6 quarterly promotion. Each candidate, seed and fold records the entire
+metric contract. Stage counts are cells, not individual seed/fold fit counts;
+reuse an identical existing cell only with matching input/code/config identity.
+Stage 2's nominal 3 x 3 x 2 = 18 cells can reuse three identical Stage 1
+fixed-location Gaussian-3 controls, explaining “about 15” new cells.
+Respect the owner's explicit I4 per-name-head experiment despite the older
+panel-stage no-head restriction; no other old restriction is silently waived.
+
+Before any bulk output: consult the layout/catalog, plan/register the asset
+with owner/parents, measure all output/cache/scratch/copy peaks and RAM, and
+use storage_guard. D-backed output exceptions from earlier runs do not
+transfer automatically. Use the mac-compute-worker skill before dispatch,
+check existing compute/study gates and compatible identities, then verify
+returned results in WSL. No fit while C: is below its current reserve;
+no lowered reserve, interrupted job, cleanup or sealed read to make space.
+The first bounded unit measures runtime/peak use before wider dispatch.
+
+### Pre-implementation evidence (2026-11-29)
+
+Source-file SHA-256 pins, read without executing the scripts:
+- zoo.py: `5df1b143622f9e0fd33d42d2959a2da2b218312f17ac8612e6dd3f3f17fe8293`.
+- evaluate_zoo.py: `87f6f6e5e86cfa6ff613915d25e1fde168aa8174460ae3976c866b3085b5eb6a`.
+- bo.py: `bb7dc11133537b79db79cbdd4656c18b2c634b6006203266d5a039ead8961c99`.
+- Fifth-panel symbols.json: 32 names, file hash
+  `44d54f25667e17dcea741471bd778b69607f856e4c420573c937d6fe88f5c876`;
+  sorted compact JSON name-list hash
+  `9bef86e1dccea56209fddf3abcad0e3a0e30f86af300a018afeca4502db6ef01`.
+  This pins the authorized experiment universe without editing the locked list.
+- Metadata inventory: 135 tuning docs (2,361,006 bytes); five top-level
+  quarterly plan JSON files (70,909 bytes), before dependency closure.
+
+Independent Phase-0 reviewer: GPT-6, agent `/root/zoo_design_review`,
+read-only in this session. Initial review found two Major issues
+(candidate-incomplete quarterly promotion; generic off-grid centre) and
+three Minor issues (slope covariance fallback, A0005/A0007 conjunction,
+unspecified statistical choices). All were corrected before owner approval.
+Reviewer's correction-scope final verdict, retained verbatim:
+
+> Re-review: all five findings resolved in the revised design. Remaining
+> blockers: 0 Critical, 0 Major, 0 Minor within this correction scope.
+> No material regression demonstrated. This closes Phase-0 design review
+> only; owner ADR approval, numerical tests and the two final implementation
+> lenses remain required. Read-only document inspection; no tests, fits
+> or observation reads.
+
+Validation: `git diff --check` passes. Only this ADR is modified.
+Implementation, script migration/registration and Stage 0 remain unperformed.
+
+### Second independent design review — Astra (2026-11-29)
+
+**Current verdict: revise before code.** This reopens Phase 0 and supersedes
+the earlier correction-scope clean result. Reviewer: gpt-6.2-astra, agent
+`/root/astra_zoo_design_review`; reviewed decision-log blob
+`b63c39e77732b5ba34101a63738bcb41696bdf9c`, base `d1bccc31`.
+Reviewer reports 0 Critical, 7 Major, 4 Minor. Full review transcript is
+retained in this session. The findings below are open reviewer findings,
+not approved contract changes or a claim that additional owner permission
+is required beyond the explicit current task.
+
+#### Major findings
+
+1. **Fixed location with stock-specific heads cannot currently run.**
+   `cdf_experiment.py:448` generates head_features, but
+   `predictive_cdf.py:5087` rejects this combination; lifting the guard alone
+   leaves the first head's location biases used for every stock at line 5117.
+   Define shared versus per-stock fixed means and cover construction, fitting,
+   checkpoint restoration and quarterly parity. Reviewer also flags the older
+   ADR-0330 no-head ruling. Reconcile that ruling against the current owner's
+   explicit instruction to build the plan, including I4; do not invent a waiver
+   or require redundant permission without checking the instruction hierarchy.
+
+2. **Loss names do not establish the intended listed-strike targets.**
+   The historical fl21 template uses four fixed wing endpoints.
+   CDFExperiment's context projection/dispatch does not supply the planned
+   listed-strike targets automatically. Supplying listed context globally also
+   changes tail_crps intervals. Bind listed thresholds/wings and fixed tail
+   intervals separately, freeze LC's two local weights and their tuning rule,
+   and test a row where listed and fixed thresholds differ.
+
+3. **Additional A0007 references are omitted.**
+   Path A0007 adds the recalibrated market and pooled baseline when built.
+   StrikeRegionScores and the historical evaluator already support them.
+   Three headline references alone can admit a candidate losing to the pooled
+   baseline every year. Inventory applicable admitted references per fold and
+   enforce their gate, or obtain an explicit owner amendment. Missing historical
+   evidence makes the relevant gate indeterminate, not passed.
+
+4. **The historical baseline is arm-dependent.**
+   CDFExperiment fits an empirical baseline after each arm's complete-input
+   filtering; the scoring path repeats that rule. I0 and I3 can therefore
+   disagree on baseline CDFs for identical validation keys. Designate a
+   canonical causal reference producer/fit population per fold, pin it and
+   join all candidates to it. Stage 0 remains existing-evidence-only.
+
+5. **CDF plateaus change quantile gate results across current owners.**
+   GridCurve.quantile interpolates to the right extremum of tied probabilities;
+   the grid-method inverse specifies the left generalized inverse; legacy
+   scores compare PIT directly. At x=[-1,0,1,2,3],
+   F=[0,.5,.95,.95,1], y=1.5, the left 95th percentile is 1, so the outcome
+   exceeds it, while right-inverse/PIT methods can report no exceedance.
+   Specify the generalized inverse inf{x:F(x)>=p}, direct comparisons to
+   quantiles, and plateau/endpoint tests for G3/G4.
+
+6. **Promotion compatibility ends before the actual consumer.**
+   The MIO consumer admits the old receipt fields, fixed-location basis, locked
+   universe and 2019-only selection disclosure. Its finer-grid path can consume
+   an unscored curve differing from interpolation of the scored grid.
+   Quarterly Recipe also rejects dropout=0, which Stage 5 allows.
+   Bind one authoritative scored/published curve including tail closure,
+   derive secondary grids from it, and version the necessary handoff contract;
+   alternatively state explicitly that consumer integration is deferred and
+   the producer artifact is not yet an admitted MIO handoff. Test legal search
+   endpoints through restore/publication.
+
+7. **Selection populations and the one-SE definition are insufficiently fixed.**
+   Per-stage intersections differ; inherited leaderboard ranks need not be
+   comparable when finalists meet. Apply per-candidate coverage eligibility
+   before intersection, pin the denominator/common-support floor, and reaggregate
+   saved forecasts on one roster whenever candidates meet. Freeze tuning
+   comparison support before adaptive suggestions. Explicitly choose clustered
+   ratio-delta SE in percentage-point units (or another approved definition);
+   do not choose between cluster and bootstrap SE after observing results.
+   Define fewer-than-required-eligible-candidate behavior.
+
+#### Minor findings
+
+- R1 should average eligible horizon correlations within each date first,
+  then average dates equally. Equal date/horizon-cell weighting changes Fable's
+  daily estimand when the number of horizons varies.
+- Stage 3's existing grid linear_pool learns weights; it is not a fixed
+  0.25/0.5/0.75 composer. Use the existing fixed ConvexCurve mechanism, define
+  which component receives the stated weight, and prove no fitting occurs.
+- Apply deny/allow checks before metadata hashing and opens, including planning.
+  Existing quarterly date/mixture readers and archive-strike readers need
+  bounded-read coverage. Historical forecasts lack settlement dates: join
+  against a pinned bounded dual-clock roster or verified pre-cutoff shards;
+  post-read filtering is insufficient.
+- The sign-flip expected count is conditional on the tested candidate inventory
+  and month-vector sign exchangeability, not justified by zero mean alone.
+  Disclose selection-on-these-outcomes limitations; freeze null draws/seed and
+  bootstrap Berkowitz chronological lag-pair construction.
+
+**Disposition:** all findings retained pending reconciliation and ADR revision.
+No code, tests, fits, rescoring or observation reads occurred in this review.
+The review does not replace the two final implementation lenses.
+
+### Revision 1 — the eleven Astra findings resolved (PROPOSED 2026-11-29, Claude Fable 5.2)
+
+**Status:** proposed, awaiting the owner's approval of this text. No code
+follows from it until then. On 2026-11-29 the owner was shown an
+agree/disagree assessment of every finding, answered the three open choices
+below, and then instructed: "You finish all this work. Have opus reviewers
+and builders. 3 max subagents at a time. You, fable, design. After initial
+build, everything fixing and reviewing is sonnet". The work moves from the
+Codex session to Claude Fable 5.2 on branch `fable/volatility-zoo-20261129`
+(own worktree, branched from `codex/volatility-zoo-20261129` with this ADR's
+uncommitted text carried over). Where this revision and the text above
+disagree, this revision controls once approved.
+
+Owner answers: (1) I4: "Your call. We shouldn't be slaves to an arbitrary
+rule we set earlier — add sophistication if it makes sense to do so";
+(2) A0007: add the recalibrated market and the pooled baseline wherever they
+are built; (3) the MIO handoff: "Don't worry about that just now".
+
+Fable checked findings 1 to 5, the Recipe part of 6 and the pool Minor against
+the code and the Path, and agrees with all eleven. The MIO-consumer part of 6
+was not checked; it is deferred, not disputed.
+
+**R1 (finding 1): I4 is per-stock heads with shared fixed means.**
+`TorchCDF` accepts `fixed_location` with `head_features`. Each stock's head
+sets only its mixture weights and scales. The component means are one shared
+trainable parameter of their own, the same for every stock and every input;
+they are never head 0's bias slice. Without head features, `fixed_location`
+keeps today's parameters, arithmetic and checkpoint bytes. Reason: direction
+was not forecastable, so the per-stock part carries volatility and shape, not
+a per-name lean. If I4 reaches Stage 2 its free-location variant is the test
+of per-stock means. Tests: construction, fit, checkpoint save and restore,
+unseen-head refusal, and quarterly-publication parity. Authority: the owner's
+answer is read as controlling for the I4 arm only. ADR-0330 Amendment 3
+Decision 9 (no per-stock head) stays in force for every other fit of this zoo.
+
+**R2 (finding 2): listed-strike targets are bound, not implied by loss names.**
+`tail_crps` always integrates the configured fixed `tail_intervals`.
+`wing_twcrps` and `decision_brier` read the row's decision context. A
+document that names `wing_twcrps` or `decision_brier` in this zoo declares a
+`decision_context` of listed strikes and wings, built before the outcome from
+the listing only (existing `StrikeRegionScores` adapter rules). LA and LD
+declare none and train exactly as `fl21` did. A document with no
+`decision_context` behaves and hashes as today. Term weights: LA takes the
+`fl21` template's weights; every other loss gives each of its local terms
+LA's local weight; LC's two local terms therefore start equal. Stage 5 tunes
+ONE multiplier (0.25 to 4, log) applied to all local terms of the candidate
+together; the ratio between LC's two local terms is never tuned. Test: a row
+whose listed thresholds differ from the fixed endpoints yields different
+`tail_crps` and `wing_twcrps` integration sets.
+
+**R3 (finding 3): A0007's extra references gate where built.** For each fold
+the scorer inventories which of `recalibrated_market` and `pooled_baseline`
+exist as pinned, causal, pre-outcome artifacts. A0007 is enforced against each
+one that exists, beside market°, the raw market and the per-name baseline. A
+reference that does not exist for a fold makes that reference's gate
+`indeterminate` with a reason: it is not passed and not failed, it is shown in
+the leaderboard, and eligibility then rests on the references that exist. No
+reference is fitted for a candidate after seeing that candidate's scores.
+
+**R4 (finding 4): one baseline per fold.** The per-name horizon baseline and
+the pooled baseline are fit once per fold on the fold's market-eligible fit
+rows with NO arm's `complete_columns` filter (the I0 population, of which
+every arm's rows are a subset), by the existing empirical owner and the
+existing causal `label_reaches` rule. Its artifact is pinned by hash and every
+candidate joins it by forecast identity; a candidate row with no reference row
+refuses. Stage 0 uses the baselines already stored with the `fl21` and
+2019-zoo evidence and reports where an arm's stored baseline differs from the
+I0 one; it fits nothing.
+
+**R5 (finding 5): one quantile convention.** Every T and C metric and G3/G4
+use the left generalized inverse inf{x : F(x) >= p} of the published curve on
+its grid with its tail closure, through one owner shared with the grid
+methods (`cdf_grid_methods`' inverse; no second implementation, and
+`GridCurve.quantile` is not changed, so legacy scores keep their bytes).
+"Below the p point" is y < Q(p); "above" is y > Q(p); a central interval
+includes both ends. Tests: plateaus, a plateau at the queried level, grid
+endpoints, and Astra's example (x = -1,0,1,2,3; F = 0,.5,.95,.95,1; y = 1.5
+is above the 95% point, which is 1).
+
+**R6 (finding 6): the producer artifact is not an MIO handoff.** Consumer
+integration is deferred by the owner. Until a later ADR versions the handoff,
+no zoo or promotion artifact is admitted by the MIO consumer, and every
+receipt says so. Within this ADR: `Recipe` gains new, separately identified
+recipe kinds for the candidate space (old recipe identities and bytes
+unchanged), dropout 0 is legal for them, and each end of every Stage 5 search
+range is tested through restore and publication. Exactly one published curve
+exists per forecast, on one grid with one tail closure; any other grid is
+derived from it and is labelled derived.
+
+**R7 (finding 7): populations and the one-SE rule, fixed now.**
+- Coverage first: a candidate is coverage-eligible when it forecasts at least
+  `min_share_of_base_rows` (0.5) of the stage's base rows, the market-eligible
+  validation rows of the scored folds. Ineligible candidates are listed and
+  leave the intersection; they never shrink it.
+- The comparison roster is the intersection of the coverage-eligible
+  candidates' rows. It is hashed and frozen before any score is read.
+- Whenever candidates from different stages or rosters meet (Stage 2 and 3
+  finalists, Stage 5 confirmation, promotion), every metric is recomputed
+  from saved per-row forecasts on their common roster. A rank or SE is never
+  inherited from an earlier leaderboard.
+- Stage 5: the candidate's comparison roster is frozen before the first
+  suggestion; a trial is scored on that roster only, and a trial that cannot
+  forecast all of it is recorded as failed, not scored on fewer rows.
+- The one-SE rule's SE is the two-way (expiry and symbol) cluster-robust
+  ratio-delta SE of the best candidate's pooled gain over market°, in
+  percentage points, on the frozen roster. The month-block interval is
+  reported beside it and never selects.
+- Fewer eligible candidates than the next stage needs: the stage reports what
+  it has and stops for the owner. No gate is relaxed and no ineligible
+  candidate is carried forward.
+
+**R8 (Minors).** (a) R1 averages the eligible horizons' correlations within
+each quote date, then averages dates equally; counts of both are recorded.
+(b) Stage 3's pools are fixed `ConvexCurve` combinations, candidate on the
+left, market° on the right, with the plan's 0.25, 0.5 and 0.75 as market°'s
+weight; applied after the candidate's seed pool and centre-neutral map; a test
+proves no parameter is learned. `linear_pool` (which learns its weights) is
+not used. (c) Deny and allow checks run before any metadata hash, open or
+plan step. Historical forecasts carry no settlement date, so they are joined
+to a pinned roster built from the fifth panel with both clocks bounded before
+2024-01-01 at the read call; a forecast row absent from that roster is
+refused, not filtered after reading. (d) The sign-flip count is conditional on
+the candidate inventory tested and on exchangeability of month sign vectors;
+the report says so and says selection used these same outcomes. Null draws
+(2,000) and seed (11) are frozen here. Berkowitz lag pairs are consecutive
+quote dates of one symbol and one sessions-to-expiry value.
+
+**Build order, once approved.** (1) dskit pieces, test-first, in parallel
+where files are disjoint: the `centre_neutral` kind; `cdf_metrics.GridCDFMetrics`;
+`TorchCDF` shared fixed means with heads and the R2 loss-context binding.
+(2) Child: recipe kinds and publication, the zoo generator, evaluator and
+tuner brought under the repository, historical documents registered. (3) Two
+review lenses on one candidate. (4) Stage 0 on existing evidence; its table
+goes to the owner before any fit.
+
+**Reviewers and builders (owner, 2026-11-29):** Opus builds and gives the
+first review; every later correction and re-review is Sonnet; at most three
+subagents at once; Fable designs and briefs.
