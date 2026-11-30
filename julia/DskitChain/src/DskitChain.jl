@@ -23,10 +23,13 @@ include("mixture.jl")
 include("cmap.jl")
 include("view.jl")
 include("steps_update.jl")
-include("run.jl")
-include("conformance.jl")
 include("config.jl")
 include("tasks.jl")
+include("files.jl")
+include("checkpoint.jl")
+include("record.jl")
+include("run.jl")
+include("conformance.jl")
 
 export MixtureForecast, mixture_cdf, mixture_quantile, forecast_cdf, forecast_quantile
 export ThresholdMap, map_apply, map_invert
@@ -39,6 +42,9 @@ export version, retire!, Disposition, Trigger, Owner, Retention
 export RetireRule, Never, WhenSettled, WhenNoKey, mark_settled!
 export ConformanceTrace, trace_start!, trace_steps!, callbacks, check_references, appended_rows
 export RunConfig, setting, owned_section, check_launch, RunTask, register_task!, run_task, write_receipt
+export Manifest, read_manifest, read_boundary, BoundaryTable, check_chain, Ticks
+export save_state, load_state, RecordIndex, write_index, read_index, write_segments!, check_record, read_record
+export ChainRun
 
 function __init__()
     register_task!("describe", Describe())

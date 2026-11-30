@@ -402,3 +402,268 @@ end
     @test receipt["declaration_sha256"] === nothing
     @test receipt["read_bound"] == "2020-01-01" && receipt["seal"] == "2024-01-01"
 end
+
+# --- the file layer (U3c): bounded readers, check_chain, ticks, checkpoints, segments, the task ---
+
+"""The message of the Refusal `f()` throws (fails the test when it does not refuse)."""
+function refused_with(f)
+    r = refusal_of(f)
+    @test r !== nothing
+    return r === nothing ? "" : r.message
+end
+
+const Q4 = "2020-01-01"
+
+@testset "files 1 and 11: case 7 from two quarter files" begin
+    dir = mktempdir()
+    path, out = chain_config(dir, case7_files(dir))
+    @test quiet_main([path, "a"^64]) == 0
+    receipt = DskitJuMP.parse_json(read(joinpath(out, DskitChain.RUN_RECEIPT), String))
+    result = receipt["result"]
+    @test result["settled"] == 4 && isempty(result["skipped_unissued"]) && isempty(result["dropped"])
+    @test result["pending_at_end"] == 1 && result["last_cutoff"] == 8
+    record = joinpath(out, DskitChain.RECORD_DIR)
+    @test result["record_index_sha256"] == DskitChain.file_sha256(joinpath(record, DskitChain.RECORD_INDEX))
+    rows = read_record(record; sha256=result["record_index_sha256"], read_bound="2020-04-01", through=8)
+    @test [r.a for r in rows] == [1, 2, 3, 4] && [r.appended_at for r in rows] == [4, 5, 6, 7]
+    @test [round(r.u; digits=4) for r in rows] == [0.2, 0.4, 0.45, 0.7]
+    @test [round(r.w; digits=4) for r in rows] == [0.2, 0.4, 0.45, 0.8]
+    final = DskitChain.load_state(DskitChain.checkpoint_dir(out, 8), Tiny.CHAIN,
+                                  (config_hash="a"^64, declaration_hash=Tiny.CHAIN.hash,
+                                   state_type=typeof(Tiny.initial_state(Dict(:G => 2, :Q => 3))))).state
+    @test final.M.values[1] == 4 && final.A.values[1, :] == [1, 3, 4]
+    @test result["digest"] == state_digest(final, TINY_NAMES)
+    # the in-memory run of the same rows reaches the same state
+    memory, _, mstate = run_tiny(ticks_of([CASE7_FORECASTS; normal_row(5, 1, 100, 0.1, 0, 1)], case7_settlements(), 8))
+    @test state_digest(mstate, TINY_NAMES) == result["digest"]
+end
+
+@testset "files 2: bounds under read_bound 2020-01-01" begin
+    dir = mktempdir()
+    bound = Date(Q4)
+    settle = settlement_columns([(1, 1, 91.9282, 4)])
+    # a manifest reaching the bound refuses before parsing: invalid bytes give the bound refusal
+    late = write_boundary(dir, "late", :settlements, settle; read_bound=Q4, date_max="2020-01-02", bytes=UInt8[1, 2, 3])
+    msg = refused_with(() -> read_boundary(tiny_spec(:settlements), late; read_bound=bound, cells=ROSTER))
+    @test occursin("2020-01-02", msg) && occursin("read_bound", msg)
+    # a manifest under the bound whose rows reach it refuses on the row check
+    rows = settlement_columns([(1, 1, 91.9282, 5)])
+    liar = write_boundary(dir, "liar", :settlements, rows; read_bound=Q4, date_max="2019-12-31")
+    msg = refused_with(() -> read_boundary(tiny_spec(:settlements), liar; read_bound=bound, cells=ROSTER))
+    @test occursin("known_date of row 1 is 2020-01-02", msg)
+    sealed = write_boundary(dir, "sealed", :settlements, settle; read_bound=Q4, seal="2019-12-31")
+    @test occursin("seal 2019-12-31", refused_with(() -> read_boundary(tiny_spec(:settlements), sealed;
+                                                                        read_bound=bound, cells=ROSTER)))
+    later = write_boundary(dir, "later", :settlements, settle; read_bound="2020-04-01")
+    msg = refused_with(() -> read_boundary(tiny_spec(:settlements), later; read_bound=bound, cells=ROSTER))
+    @test occursin("2020-04-01", msg) && occursin("2020-01-01", msg)
+    ok = write_boundary(dir, "ok", :settlements, settle; read_bound=Q4)
+    @test read_boundary(tiny_spec(:settlements), ok; read_bound=bound, cells=ROSTER).rows == 1
+    # a planned settlement past the bound is accepted and stays pending (a run over 2019Q4 only)
+    files = filter(kv -> endswith(kv.first, "q4"), case7_files(dir; read_bound=Q4))
+    @test DskitChain.read_manifest(files["forecasts_q4"]).date_max == Date("2019-12-31")
+    path, _ = chain_config(dir, files; read_bound=Q4)
+    result = run_chain_task(path)
+    @test result["settled"] == 1 && result["pending_at_end"] == 3 && result["last_cutoff"] == 4
+    planned = DskitChain.read_boundary(tiny_spec(:forecasts), files["forecasts_q4"]; read_bound=bound, cells=ROSTER)
+    @test planned.columns[:settle_date][3] == Date("2020-01-02") && planned.columns[:origin_date][3] == Date("2019-12-30")
+end
+
+@testset "files 3: schema" begin
+    dir = mktempdir()
+    good = forecast_columns(CASE7_FORECASTS[1:2])
+    spec, bound = tiny_spec(:forecasts), Date("2020-04-01")
+    readit(p) = read_boundary(spec, p; read_bound=bound, cells=ROSTER)
+    @test readit(write_boundary(dir, "good", :forecasts, good)).rows == 2
+    @test occursin("undeclared", refused_with(() -> readit(write_boundary(dir, "extra", :forecasts, merge(good, (note=["x", "y"],))))))
+    nolevel = Base.structdiff(good, NamedTuple{(:level,)})
+    @test occursin("level", refused_with(() -> readit(write_boundary(dir, "nolevel", :forecasts, nolevel))))
+    text = merge(good, (scale=["0.1", "0.2"],))
+    @test occursin("scale", refused_with(() -> readit(write_boundary(dir, "text", :forecasts, text))))
+    other = merge(good, (reason=["issued", "other"],))
+    @test occursin("other", refused_with(() -> readit(write_boundary(dir, "other", :forecasts, other))))
+    roster = write_boundary(dir, "roster", :forecasts, good; cells=["A", "C"])
+    @test occursin("[\"A\", \"C\"]", refused_with(() -> readit(roster)))
+end
+
+@testset "files 4: check_chain names the id" begin
+    c = Tiny.CHAIN
+    tables = (forecasts=:forecasts, settlements=:settlements, sessions=:sessions, books=(:offers,))
+    sizes = Dict(:G => 2, :Q => 3, :K => 1)
+    @test check_chain(c, tables, TINY_NAMES, sizes) === nothing
+    function with_settlements(f)
+        boundary = Tuple(b.id === :settlements ? f(b) : b for b in c.boundary)
+        return ChainSpec(c.name, c.hash, c.state, c.steps, boundary, c.sizes, c.limits)
+    end
+    respec(b, fields) = BoundarySpec(b.id, b.keys, b.date_fields, b.bounded_date_fields, fields, b.dispositions)
+    noknown = with_settlements(b -> respec(b, Tuple(f for f in b.fields if first(f) !== :known_session)))
+    @test occursin("known_session", refused_with(() -> check_chain(noknown, tables, TINY_NAMES, sizes)))
+    floaty = with_settlements(b -> respec(b, Tuple(first(f) === :origin ? (:origin => Float64) : f for f in b.fields)))
+    @test occursin("origin", refused_with(() -> check_chain(floaty, tables, TINY_NAMES, sizes)))
+    wrong = merge(TINY_NAMES, (counters=:pending,))
+    @test occursin("names.counters", refused_with(() -> check_chain(c, tables, wrong, sizes)))
+    @test occursin("Q", refused_with(() -> check_chain(c, tables, TINY_NAMES, merge(sizes, Dict(:Q => 4)))))
+    msg = refused_with(() -> check_chain(c, tables, TINY_NAMES, merge(sizes, Dict(:K => 5))))
+    @test occursin("K", msg) && occursin("at most 4", msg)
+end
+
+"""The tables of the case 7 files, read under 2020-04-01, as `Ticks` takes them."""
+function case7_tables(dir; files=case7_files(dir), sessions=nothing)
+    bound = Date("2020-04-01")
+    group(prefix) = DskitChain.concat_tables(tiny_spec(Symbol(prefix)),
+        [read_boundary(tiny_spec(Symbol(prefix)), p; read_bound=bound, cells=ROSTER)
+         for (k, p) in sort!(collect(files)) if startswith(k, prefix)])
+    st = sessions === nothing ? group("sessions") : sessions
+    return (forecasts=group("forecasts"), settlements=group("settlements"), sessions=st,
+            books=Dict(:offers => group("offers")))
+end
+
+case7_ticks(tables) = Ticks(tables; periods=[:quarter], cells=2, solve_every=5, solve_offset=5)
+
+@testset "files 5, 6 and 10: ticks, sessions and book tables" begin
+    dir = mktempdir()
+    ticks = collect(case7_ticks(case7_tables(dir)))
+    @test [t.next for t in ticks] == 1:8 && [t.date for t in ticks] == CAL
+    @test [t.solve for t in ticks] == [s == 5 for s in 1:8]
+    @test [:quarter in t.period_starts for t in ticks] == [s in (1, 5) for s in 1:8]
+    @test [length(t.settlements) for t in ticks] == [0, 0, 0, 1, 1, 1, 1, 0]
+    @test ticks[5].settlements[1].dstar == 5 && ticks[5].settlements[1].origin == 2
+    @test length(ticks[5].tables[:offers]) == 2 && all(r.session == 5 for r in ticks[5].tables[:offers])
+    @test all(isempty(t.tables) for t in ticks if t.next != 5)
+    # session checks: a gap, and a date that does not increase
+    spec = tiny_spec(:sessions)
+    gap = read_boundary(spec, write_boundary(dir, "gap", :sessions, session_columns([1, 2, 4]));
+                        read_bound=Date("2020-04-01"), cells=ROSTER)
+    @test occursin("jump from 2 to 4", refused_with(() -> case7_ticks(case7_tables(dir; sessions=gap))))
+    same = read_boundary(spec, write_boundary(dir, "same", :sessions, session_columns(1:2; dates=[CAL[1], CAL[1]]));
+                         read_bound=Date("2020-04-01"), cells=ROSTER)
+    @test occursin("not after", refused_with(() -> case7_ticks(case7_tables(dir; sessions=same))))
+    # a repeated settlement row in a file refuses naming (1, 1), before any step runs
+    doubled = [(1, 1, 91.9282, 4); [(a, 1, CASE7_OUTCOMES[a], a + 3) for a in 1:4]]
+    twice = case7_files(mktempdir(); settlements=doubled)
+    msg = refused_with(() -> case7_ticks(case7_tables(dir; files=twice)))
+    @test occursin("(1, 1)", msg)
+    d2 = mktempdir()
+    path, out = chain_config(d2, case7_files(d2; settlements=doubled))
+    @test occursin("(1, 1)", refused_with(() -> run_chain_task(path)))
+    @test !isdir(joinpath(out, "checkpoints")) && !isdir(joinpath(out, DskitChain.RECORD_DIR))
+end
+
+@testset "files 7: resume" begin
+    whole_dir = mktempdir()
+    path, _ = chain_config(whole_dir, case7_files(whole_dir))
+    whole = run_chain_task(path)
+    dir = mktempdir()
+    files = case7_files(dir)
+    path, out = chain_config(dir, files)
+    stopped = run_chain_task(path; stop_after=5)
+    @test stopped["last_cutoff"] == 5 && stopped["pending_at_end"] == 3
+    path, _ = chain_config(dir, files; resume=true)
+    resumed = run_chain_task(path)
+    @test resumed["resumed_from"] == 5 && resumed["digest"] == whole["digest"]
+    @test resumed["record_index_sha256"] == whole["record_index_sha256"]
+    rows = read_record(joinpath(out, DskitChain.RECORD_DIR); sha256=resumed["record_index_sha256"],
+                       read_bound="2020-04-01", through=8)
+    @test [round(r.w; digits=4) for r in rows] == [0.2, 0.4, 0.45, 0.8]
+    @test resumed["settled"] == 4
+    # case 7b stopped after cutoff 4: the held (2, B) row is restored
+    held = [CASE7_FORECASTS; normal_row(2, 2, 0, 0, 0, 0; reason="no_inputs"); normal_row(5, 1, 100, 0.1, 0, 1)]
+    sett = [[(a, 1, CASE7_OUTCOMES[a], a + 3) for a in 1:4]; (2, 2, 50.0, 5)]
+    d7b = mktempdir()
+    f7b = case7_files(d7b; forecasts=held, settlements=sett)
+    path, out7b = chain_config(d7b, f7b)
+    run_chain_task(path; stop_after=4)
+    meta = (config_hash="a"^64, declaration_hash=Tiny.CHAIN.hash,
+            state_type=typeof(Tiny.initial_state(Dict(:G => 2, :Q => 3))))
+    at4 = DskitChain.load_state(DskitChain.checkpoint_dir(out7b, 4), Tiny.CHAIN, meta)
+    @test at4.state.pending.rows[(2, 2)].reason == "no_inputs" && isempty(at4.state.pending.rows[(2, 2)].weights)
+    @test isnan(at4.state.pending.rows[(2, 2)].level)
+    path, _ = chain_config(d7b, f7b; resume=true)
+    r7b = run_chain_task(path)
+    @test r7b["settled"] == 4 && r7b["skipped_unissued"] == Dict("no_inputs" => 1)
+    # a checkpoint without its pending file refuses
+    rm(joinpath(DskitChain.checkpoint_dir(out7b, 8), "pending.arrow"))
+    @test occursin("pending", refused_with(() -> run_chain_task(path)))
+    # resume with zeta 3 (a different config, so a different hash) refuses
+    path, _ = chain_config(dir, files; resume=true, zeta=3, hash="c"^64)
+    @test occursin("config hash", refused_with(() -> run_chain_task(path; hash="c"^64)))
+end
+
+@testset "files 8 and 9: segments and the dated index" begin
+    dir = mktempdir()
+    path, out = chain_config(dir, case7_files(dir))
+    result = run_chain_task(path)
+    record = joinpath(out, DskitChain.RECORD_DIR)
+    sha = result["record_index_sha256"]
+    map4 = DskitJuMP.arrow_table("map-4", read(joinpath(record, "map-4.arrow")))
+    @test map4.stamped_at == [4, 4] && map4.cell == [1, 2]
+    @test collect(map4.values[1]) ≈ [0.5, 0.666667, 0.833333] atol = 1e-6
+    write(joinpath(record, "record-7.arrow"), UInt8[0, 1, 2])
+    @test length(read_record(record; sha256=sha, read_bound="2020-04-01", through=5)) == 2
+    index = read_index(record; sha256=sha)
+    doc = DskitChain.index_doc(index)
+    @test doc["read_bound"] == "2020-04-01" && doc["seal"] == SEAL && doc["table"] == "joint_record"
+    @test doc["date_range"] == Dict("min" => "2019-12-26", "max" => "2020-01-07")
+    @test length(index.sessions) == 8 && Dict(index.sessions)[4] == Date("2019-12-31")
+    @test [s.session for s in index.segments] == [4, 5, 6, 7] && length(index.map_segments) == 8
+    @test doc["config_hash"] == "a"^64 && doc["declaration_hash"] == Tiny.CHAIN.hash && doc["cells"] == ROSTER
+    msg = refused_with(() -> read_record(record; sha256=sha, read_bound=Q4, through=4))
+    @test occursin("2020-04-01", msg) && occursin("2020-01-01", msg)
+    # a hand-edited copy written under 2020-01-01
+    copydir = mktempdir()
+    cp(record, copydir; force=true)
+    early = merge(doc, Dict{String,Any}("read_bound" => Q4))
+    esha = DskitChain.write_json_atomic(joinpath(copydir, DskitChain.RECORD_INDEX), early)
+    msg = refused_with(() -> read_record(copydir; sha256=esha, read_bound=Q4, through=5))
+    @test occursin("session 5", msg) && occursin("2020-01-02", msg)
+    @test length(read_record(copydir; sha256=esha, read_bound=Q4, through=4)) == 1
+    # a copy without the entry for session 4
+    gap = merge(doc, Dict{String,Any}("sessions" => [e for e in doc["sessions"] if e["session"] != 4]))
+    gsha = DskitChain.write_json_atomic(joinpath(copydir, DskitChain.RECORD_INDEX), gap)
+    @test occursin("session 4", refused_with(() -> read_record(copydir; sha256=gsha, read_bound="2020-04-01", through=4)))
+    # read_bound has no default
+    err = try read_record(record; sha256=sha, through=4); nothing catch e; e end
+    @test err isa UndefKeywordError || err isa MethodError
+    # the record rows name sessions through the kernel's row field `a`
+    @test :a in fieldnames(eltype(Tiny.initial_state(Dict(:G => 2, :Q => 3)).H.rows))
+    # a segment is never written from an undated tick
+    state = Tiny.initial_state(Dict(:G => 2, :Q => 3))
+    idx = RecordIndex("a"^64, Tiny.CHAIN.hash, Date("2020-04-01"), Date(SEAL), ROSTER)
+    undated = DskitChain.Tick(0, 1, [], [])
+    @test occursin("no date", refused_with(() -> write_segments!(idx, mktempdir(), undated, state, TINY_NAMES)))
+end
+
+@testset "files 12: a later outcome leaves the digest at cutoff 6 unchanged" begin
+    digests(outcome4) = begin
+        dir = mktempdir()
+        sett = [(a, 1, a == 4 ? outcome4 : CASE7_OUTCOMES[a], a + 3) for a in 1:4]
+        path, out = chain_config(dir, case7_files(dir; settlements=sett))
+        run_chain_task(path)
+        [DskitJuMP.parse_json(read(joinpath(DskitChain.checkpoint_dir(out, t), DskitChain.CHECKPOINT_MANIFEST),
+                                   String))["digest"] for t in (6, 7)]
+    end
+    base, changed = digests(CASE7_OUTCOMES[4]), digests(50.0)
+    @test base[1] == changed[1] && base[2] != changed[2]
+end
+
+@testset "checkpoint containers round-trip" begin
+    dir = mktempdir()
+    state = run_case7().state
+    for spec in Tiny.CHAIN.state
+        c = getfield(state, spec.id)
+        p = joinpath(dir, "$(spec.id).arrow")
+        DskitChain.save(c, p)
+        back = DskitChain.load(typeof(c), p)
+        @test typeof(back) == typeof(c)
+        for f in fieldnames(typeof(c))
+            @test isequal(getfield(back, f), getfield(c, f))
+        end
+    end
+    empty_state = Tiny.initial_state(Dict(:G => 2, :Q => 3))
+    for spec in Tiny.CHAIN.state
+        c = getfield(empty_state, spec.id)
+        p = joinpath(dir, "empty-$(spec.id).arrow")
+        DskitChain.save(c, p)
+        @test isequal(getfield(DskitChain.load(typeof(c), p), 1), getfield(c, 1))
+    end
+end

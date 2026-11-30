@@ -76,6 +76,25 @@ function output_root(config::RunConfig)
     return config_path(config, root)
 end
 
+"""The sha256 of the bytes of the file at `path`, as hex."""
+file_sha256(path::AbstractString) = open(io -> bytes2hex(SHA.sha256(io)), path)
+
+"""
+    parse_date(what, text)
+
+The `Date` of `text`, which must be a `YYYY-MM-DD` string; refuses (`bad_data`) naming `what`.
+Dates are compared as `Date` values, never as strings.
+"""
+function parse_date(what::AbstractString, text)
+    (text isa String && occursin(r"^\d{4}-\d{2}-\d{2}$", text)) ||
+        refuse("bad_data", "$(what) must be a YYYY-MM-DD date, got $(repr(text))")
+    return try
+        Date(text)
+    catch
+        refuse("bad_data", "$(what) is not a calendar date: $(repr(text))")
+    end
+end
+
 """
     verified_path(config, ref)
 
@@ -89,7 +108,7 @@ function verified_path(config::RunConfig, ref)
         refuse("bad_config", "a file reference is exactly {path, sha256}")
     path = config_path(config, ref["path"])
     isfile(path) || refuse("bad_config", "no file at $(path)")
-    actual = open(io -> bytes2hex(SHA.sha256(io)), path)
+    actual = file_sha256(path)
     actual == ref["sha256"] ||
         refuse("bad_config", "the sha256 of $(path) is $(actual), not $(ref["sha256"])")
     return path

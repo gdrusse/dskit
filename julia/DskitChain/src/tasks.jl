@@ -6,14 +6,15 @@
 """The receipt a finished run writes under the output root."""
 const RUN_RECEIPT = "receipt.json"
 
-"""A batch task: one method `run_task(task, config)` returning a JSON-able result."""
+"""A batch task: one method `run_task(task, config, launch)` returning a JSON-able result."""
 abstract type RunTask end
 
 """
-    run_task(task, config)
+    run_task(task, config, launch)
 
 Run `task` on the `RunConfig` `config` and return its result (written into the run receipt).
-Each task type adds one method; there is no fallback.
+`launch` is the launch receipt `main` checked (`check_launch`): a task takes the run's hash,
+read_bound and seal from it. Each task type adds one method; there is no fallback.
 """
 function run_task end
 
@@ -51,25 +52,38 @@ chain_versions() = Dict{String,Any}("julia" => string(VERSION),
 """The task that reports the versions a run would use, and reads nothing."""
 struct Describe <: RunTask end
 
-run_task(::Describe, ::RunConfig) = chain_versions()
+run_task(::Describe, ::RunConfig, launch) = chain_versions()
 
 """
-    write_receipt(config, body)
+    write_atomic(path, bytes)
 
-Write `body` as `receipt.json` under the output root, atomically (a same-directory temporary
-file, then a rename).
+Write `bytes` to `path` atomically (a temporary file in the same directory, then a rename) and
+return their sha256 as hex. Every file a run writes goes through this.
 """
-function write_receipt(config::RunConfig, body::AbstractDict)
-    root = output_root(config)
-    target = joinpath(root, RUN_RECEIPT)
-    temp, io = mktemp(root)
+function write_atomic(path::AbstractString, bytes::AbstractVector{UInt8})
+    temp, io = mktemp(dirname(path))
     try
-        write(io, DskitJuMP.JSON.json(body; sort_keys=true), "\n")
+        write(io, bytes)
         flush(io)
     finally
         close(io)
     end
-    mv(temp, target; force=true)
+    mv(temp, path; force=true)
+    return bytes2hex(SHA.sha256(bytes))
+end
+
+"""`body` as canonical JSON (sorted keys) and one newline, written by `write_atomic`; returns its sha256."""
+write_json_atomic(path::AbstractString, body) =
+    write_atomic(path, Vector{UInt8}(DskitJuMP.canonical_json(body) * "\n"))
+
+"""
+    write_receipt(config, body)
+
+Write `body` as `receipt.json` under the output root, atomically.
+"""
+function write_receipt(config::RunConfig, body::AbstractDict)
+    target = joinpath(output_root(config), RUN_RECEIPT)
+    write_json_atomic(target, body)
     return target
 end
 
@@ -101,7 +115,7 @@ function main(args::AbstractVector{<:AbstractString}=ARGS)
         name isa String || refuse("bad_config", "task must be a name")
         task = registered_task(name)
         declared = declaration_sha256(config)
-        result = run_task(task, config)
+        result = run_task(task, config, launch)
         versions = chain_versions()
         write_receipt(config, Dict{String,Any}(
             "hash" => hash, "declaration_sha256" => declared, "task" => name,

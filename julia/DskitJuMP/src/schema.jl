@@ -190,16 +190,21 @@ function is_arrow_file(bytes::Vector{UInt8})
            view(bytes, length(bytes)-n+1:length(bytes)) == ARROW_MAGIC
 end
 
-"""The `values` column of the Arrow IPC file in `bytes`; `bad_data` naming `name` if not one."""
-function arrow_values(name::String, bytes::Vector{UInt8})
+"""The Arrow IPC file in `bytes` as a table; `bad_data` naming `name` if it is not one."""
+function arrow_table(name::String, bytes::Vector{UInt8})
     is_arrow_file(bytes) || refuse("bad_data", "$(repr(name)): not an Arrow IPC file " *
                                                "(a stream, or not Arrow at all)")
-    table = try
+    return try
         Arrow.Table(bytes)
     catch err
         refuse("bad_data", "$(repr(name)): not an Arrow IPC file: " *
                            first(sprint(showerror, err), 200))
     end
+end
+
+"""The `values` column of the Arrow IPC file in `bytes`; `bad_data` naming `name` if not one."""
+function arrow_values(name::String, bytes::Vector{UInt8})
+    table = arrow_table(name, bytes)
     Arrow.Tables.columnnames(table) == [ARROW_COLUMN] ||
         refuse("bad_data", "$(repr(name)): the Arrow file must hold one column 'values'")
     return Arrow.Tables.getcolumn(table, ARROW_COLUMN)

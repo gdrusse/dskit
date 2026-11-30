@@ -48,7 +48,8 @@ dskit/
 │   │                          #   own README + CLAUDE.md
 │   └── journal/               # child action ledger (ADR-0056); CSV + generated md
 ├── julia/                     # Julia packages a tier-2 pack drives (ADR-0328): DskitJuMP,
-│                              #   the worker behind dskit/pipeline/libs/jump.py
+│                              #   the worker behind dskit/pipeline/libs/jump.py;
+│                              #   DskitCopulas (ADR-0331); DskitChain (ADR-0334)
 ├── tools/
 │   ├── merge/                 # ADR-0109 merge drivers + install.sh
 │   ├── sweep/                 # the sweep tool + its commit-msg hook

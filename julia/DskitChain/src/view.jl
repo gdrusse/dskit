@@ -23,13 +23,15 @@ struct SettlementRow
 end
 
 """
-    Tick(cut, next, forecasts, settlements, period_starts, solve)
+    Tick(cut, next, forecasts, settlements; period_starts, solve, tables, date)
 
 One cutoff: the previous cutoff `cut`, this one `next`, the forecast rows of origin `next`
-(every reason), the settlement rows with `cut < d* <= next`, the periods that start here and
-whether the book is solved. `settles` is true when a row settles. A settlement outside
-`(cut, next]`, and a second row of one (origin, cell) among the forecasts or among the
-settlements, refuse (`bad_data`) before any step runs.
+(every reason), the settlement rows with `cut < d* <= next`, the periods that start here,
+whether the book is solved, the book-table rows of the session by table id (`tables`, empty
+unless the book is solved) and the session's date (`nothing` for an in-memory test tick).
+`settles` is true when a row settles. A settlement outside `(cut, next]`, and a second row of
+one (origin, cell) among the forecasts or among the settlements, refuse (`bad_data`) before
+any step runs.
 """
 struct Tick
     cut::Int
@@ -39,9 +41,12 @@ struct Tick
     period_starts::Set{Symbol}
     solve::Bool
     settles::Bool
+    tables::Dict{Symbol,Any}
+    date::Union{Nothing,Date}
 end
 
-function Tick(cut::Int, next::Int, forecasts, settlements; period_starts=Set{Symbol}(), solve=false)
+function Tick(cut::Int, next::Int, forecasts, settlements; period_starts=Set{Symbol}(), solve=false,
+              tables=Dict{Symbol,Any}(), date=nothing)
     for row in settlements
         cut < row.dstar <= next ||
             refuse("bad_data", "settlement ($(row.origin), $(row.cell)) has d* $(row.dstar), not in ($cut, $next]")
@@ -49,7 +54,8 @@ function Tick(cut::Int, next::Int, forecasts, settlements; period_starts=Set{Sym
     rows, settled = collect(ForecastRow, forecasts), collect(SettlementRow, settlements)
     refuse_repeated_keys(rows, "forecast", next)
     refuse_repeated_keys(settled, "settlement", next)
-    return Tick(cut, next, rows, settled, Set{Symbol}(period_starts), solve, !isempty(settled))
+    return Tick(cut, next, rows, settled, Set{Symbol}(period_starts), solve, !isempty(settled),
+                Dict{Symbol,Any}(tables), date)
 end
 
 """Refuse (`bad_data`, naming the key) a second row of one (origin, cell) among the `what` rows of a cutoff."""
