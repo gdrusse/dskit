@@ -38901,3 +38901,48 @@ child. The five regimes are those pinned in
 `children/index_options/configs/run-strike-region-scores-wf-l3.json`.
 `OneStandardErrorSelector` needs a finite SE on every ledger row; each
 candidate's own clustered ratio-delta SE is supplied.
+
+### Design review closed; Minor dispositions (2026-11-29, Claude Fable 5.2)
+
+Third re-review: Claude Sonnet, fresh context, read-only, on commit
+`4352720c`: **clean, 0 Critical, 0 Major**, 8 Minor, 3 Nit; the prior Major
+resolved; report retained in the session transcript. Three review cycles in
+all (Opus, Sonnet, Sonnet). The owner's standing instruction of 2026-11-29,
+given during the loop: "When a skeptic review loop converges without major or
+critical, kick off building"; and after it: "Keep working autonomously until
+everything is constructed and skeptic reviewed." Building starts on that
+instruction. The Minors are adopted as build instructions:
+
+1. Selection: the selector's simplicity key is (input count, -P, candidate
+   identifier); its inventory lists only gate-eligible candidates; only the
+   best candidate's SE is required, and a missing finite SE on any eligible
+   row stops the stage for the owner.
+2. The per-term context source is an explicit new `TorchCDF` setting whose
+   default is the study's single context, today's behaviour and bytes. Only
+   zoo documents set it.
+3. The recalibrated market is always built, once per fold, from the R4
+   population with the published-grid curve's PIT, `max_rows` 100000 and 21
+   knots (the run file's calibration block). It is indeterminate only if the
+   build fails, with the reason.
+4. The grid pin is the canonical hash of the `grid` block by dskit's own
+   value hash, not the whole file's hash.
+5. A forecast set quoted past the bound is detected from the quote-date
+   column's file-footer statistics, never from decoded rows. The roster read
+   bounds both clocks. The unsettled count is a difference of two bounded
+   counts.
+6. If restating V1, the 1% point or the mass beyond ±3 on the closed published
+   curve moves the control across a gate bound, Stage 0 stops for the owner.
+   Thresholds change only by the owner's decision.
+7. A0007 is gated on the stricter joint reading until the owner says
+   otherwise: a year or regime counts only when the candidate beats every
+   gating reference in it. The per-reference counts are reported beside it.
+   This joins the open Path-reading question.
+8. The recipe identity and the publisher's refusals also cover the
+   `decision_context` declaration, the listed-context source hash and the
+   local-term multiplier.
+9. "All four scored folds" means every scored refit unit of the window: years
+   for the annual folds, quarters for quarterly evidence.
+10. `ticker_heads` is per document (`capacity.pooled.ticker_heads`); the
+    refusal sits in `CDFExperiment.__init__`.
+11. Each wing group is normalised by its own union length; with `fl21`'s fixed
+    wings `wing_twcrps` is `tail_crps` / 4.
