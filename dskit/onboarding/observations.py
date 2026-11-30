@@ -57,10 +57,12 @@ from .base import (AssetError, _check_segment, _raise_if, file_digest, file_sign
                    parse_utc)
 from .codec import iter_text_lines, resolve_stream_file
 from .layout import OnboardingRoot
-from .snapshot import find_snapshot_dir, verify_snapshot
+from .snapshot import find_snapshot_dir, read_manifest, snapshot_hash, verify_snapshot
 
 __all__ = ["StreamUnits", "iter_stream", "iter_stream_units", "member_digest", "scan_stream", "stream_dir", "stream_digest", "stream_members",
-           "verified_payload_dir"]
+           "verified_payload_dir",
+           # Re-exported so a tier-2 pack reads a pinned manifest through this READ seam (ADR-0077).
+           "read_manifest", "snapshot_hash"]
 
 #: The spelling of a snapshot's identity — the 64-hex sha256 of its
 #: canonical manifest (:func:`~dskit.onboarding.snapshot.snapshot_hash`).

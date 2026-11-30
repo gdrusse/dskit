@@ -1274,8 +1274,7 @@ class ParquetStreamRows(Node):
         """Resolve explicit, verified manifests; never infer a latest inventory."""
         from pathlib import Path
 
-        from dskit.onboarding.observations import verified_payload_dir
-        from dskit.onboarding.snapshot import read_manifest, snapshot_hash
+        from dskit.onboarding.observations import read_manifest, snapshot_hash, verified_payload_dir
 
         snapshots = []
         for source in self.params["sources"]:
