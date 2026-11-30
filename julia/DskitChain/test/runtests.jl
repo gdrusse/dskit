@@ -442,6 +442,21 @@ const Q4 = "2020-01-01"
     @test state_digest(mstate, TINY_NAMES) == result["digest"]
 end
 
+@testset "files 1b: the writer's boundary keys are allowed, any other refuses" begin
+    dir = mktempdir()
+    path, out = chain_config(dir, case7_files(dir))
+    doc = DskitJuMP.parse_json(read(path, String))
+    doc["boundary"]["source"] = "synthetic"
+    doc["boundary"]["real_data_authorisation"] = nothing
+    doc["boundary"]["calendar_start"] = "2019-12-26"
+    write(path, DskitJuMP.JSON.json(doc))
+    @test quiet_main([path, "a"^64]) == 0
+    doc["boundary"]["reader"] = "x"
+    write(path, DskitJuMP.JSON.json(doc))
+    r = refusal_of(() -> run_chain_task(path))
+    @test r !== nothing && occursin("boundary.reader", r.message)
+end
+
 @testset "files 2: bounds under read_bound 2020-01-01" begin
     dir = mktempdir()
     bound = Date(Q4)

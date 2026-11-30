@@ -1,0 +1,13 @@
+% Generated from declaration 'mio_chain' (sha256 590c673e2a61dd6e3438dbd246ee36c9bef1f037858ea25f21385e24f97511fb). Do not edit.
+\paragraph{Update 8a: centre.} Each cell is tested for centring with a sign test on a sample of its joint record rows. The sample is the cell's rows in origin order, kept at positions 1, 1 + hmax, ..., 1 + (n - 1) hmax with n = floor(M / hmax), where M is the cell's settled count and hmax its longest settled horizon; kept origins are at least hmax sessions apart, so their forecast windows do not overlap, and a kept row stays kept as M grows. k counts the kept rows whose corrected PIT w is above 1/2; a w equal to 1/2 counts on the lower side. The cell is refused for this solve when p is below the configured alpha. A cell whose row count in the joint record differs from M refuses the run. It runs at a cutoff where the book is solved.
+It reads $\mathcal{H}$, $M_{g,d'}$, $h^{\max}_{g,d'}$.
+\begin{equation}
+n_{g} = \left\lfloor M_{g,d'} / h^{\max}_{g,d'} \right\rfloor \quad (n_{g} = 0 \text{ when } h^{\max}_{g,d'} = 0)
+\end{equation}
+\begin{equation}
+k_{g} = \#\lbrace i \in \lbrace 1, \dots, n_{g} \rbrace :\ w_{(1 + (i - 1) h^{\max}_{g,d'})} > 1/2 \rbrace
+\end{equation}
+\begin{equation}
+p_{g} = \min\left(1, 2 \Pr\left[X \le \min(k_{g}, n_{g} - k_{g})\right]\right), \quad X \sim \mathrm{Binomial}(n_{g}, 1/2), \quad p_{g} = 1 \text{ when } n_{g} = 0
+\end{equation}
+Here $w_{(r)}$ is the corrected PIT of the cell's $r$-th joint record row in origin order.

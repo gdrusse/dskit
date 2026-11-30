@@ -749,7 +749,11 @@ index_options/             # __init__.py, contracts.py, observations.py, nodes.p
                            # rows/cells/curves/summary; no fit, no dskit change)
                            # pricing, tail mean and drawdown are dskit's (ADR-0182)
 tools/                     # mio_parallel_queue.py (ADR-0297, PROPOSED): the WSL coordinator, outside the pinned package; run it, never import it from a study
+julia/MioChain/            # ADR-0334 addendum 1: the chain generated from configs/mio-chain.json (src/generated, never hand-edit)
+                           # and OptionBook (src/option_book.jl); julia --project=julia/MioChain julia/MioChain/test/runtests.jl
 configs/                   # source-fixture.json, suite-fixture.json, run-fixture.json,
+                           # mio-chain.json (ADR-0334 addendum 1: the chain declaration) + mio-chain-run-template.json and
+                           # mio-chain-run-synthetic.json (julia/MioChain run configs; launcher only, authorisation null),
                            # run-calibrated-market-error-study.json (ADR-0290; retrospective residual study),
                            # run-option-scenario-stress.json (synthetic what-if repricing),
                            # run-synthetic-distribution.json (ADR-0168 harness),
@@ -794,6 +798,7 @@ configs/grid/              # ADR-0187, generated: 21 cell documents <symbol>-<bu
 fixtures/                  # contracts.jsonl, quotes.jsonl, settlements.jsonl
 docs/decisioning/           # actions.csv, owner path.csv, generated README.md; technical-design.json + .html (TDD)
 docs/explanations/README.md # glossary and worked synthetic payoff
+docs/explanations/generated/ # the chain's LaTeX fragments from configs/mio-chain.json (never hand-edit)
                             # robust-condor-selection.md (+ .svg): robust selection by hand
                             # mio-glossary.md: plain-language MIO run-report terms (ADR-0283)
 docs/plans/README.md        # gated research stages

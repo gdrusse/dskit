@@ -1,0 +1,9 @@
+% Generated from declaration 'mio_chain' (sha256 590c673e2a61dd6e3438dbd246ee36c9bef1f037858ea25f21385e24f97511fb). Do not edit.
+\paragraph{Update 4: count.} The settled rows are added to the counters of their cell (stage 6; cells as in A0006). It runs at a cutoff where a forecast settles.
+It reads $M_{g,d}$, $A_{g,d}(\beta_{q})$.
+\begin{equation}
+M_{g,d'} = M_{g,d} + \bigl\lvert\{\,j \in \mathcal{B} : g_{j} = g\,\}\bigr\rvert
+\end{equation}
+\begin{equation}
+A_{g,d'}(\beta_{q}) = A_{g,d}(\beta_{q}) + \bigl\lvert\{\,j \in \mathcal{B} : g_{j} = g \wedge u_{j} \le \beta_{q}\,\}\bigr\rvert
+\end{equation}

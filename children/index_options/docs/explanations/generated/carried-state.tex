@@ -1,0 +1,9 @@
+% Generated from declaration 'mio_chain' (sha256 590c673e2a61dd6e3438dbd246ee36c9bef1f037858ea25f21385e24f97511fb). Do not edit.
+\begin{description}
+\item[$M_{g,d}$] Count of settled forecasts of cell g (stage 6). Retention: carried. Initially 0.
+\item[$A_{g,d}(\beta_{q})$] Count of settled forecasts of cell g whose raw PIT u is at or below the threshold beta\_q (stage 6). Retention: carried. Initially 0.
+\item[$P_{a,g}$] The forecasts waiting to settle, one row per origin a and cell g: the reason and, for an issued row, the mixture (weights, centres, widths), the level and the scale the forecast was issued with. Retention: keyed. It is keyed by $(a, g)$. A row is retired after the cutoff at which it settles. Fields: \texttt{reason}, \texttt{weights}, \texttt{centres}, \texttt{widths}, \texttt{level}, \texttt{scale}.
+\item[$\widehat\Gamma_{g,d}(\beta_{q})$] The correction map (stage 7), stamped by the origin it was issued at, so a forecast settles with the map of its own origin. Retention: versioned. One version per origin; retired when the pending store holds no row of that origin.
+\item[$\mathcal{H}$] The joint record (stage 9): one row per settled forecast with its origin a, its cell g = (n, rho), its raw PIT u and its corrected PIT w. Retention: append only. Fields: \texttt{a}, \texttt{g}, \texttt{u}, \texttt{w}.
+\item[$h^{\max}_{g,d}$] The longest settled horizon of cell g, in sessions from origin to d*. Retention: carried. Initially 0.
+\end{description}

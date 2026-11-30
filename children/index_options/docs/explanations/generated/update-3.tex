@@ -1,0 +1,13 @@
+% Generated from declaration 'mio_chain' (sha256 590c673e2a61dd6e3438dbd246ee36c9bef1f037858ea25f21385e24f97511fb). Do not edit.
+\paragraph{Update 3: settle.} Each settlement is matched to the pending row of its own origin and cell. An issued row is settled with the forecast of that origin and the map version stamped at that origin: u is the forecast's CDF at the realised expiry price and w the map of origin a at u, and its joint record row is appended. A held row is counted by its reason and skipped: it changes no counter and appends nothing. A key settles at most once. A settlement with no pending row refuses. It runs at a cutoff where a forecast settles.
+It reads $P_{a,g}$, $\widehat\Gamma_{g,d}(\beta_{q})$ (its version for the row's origin), $h^{\max}_{g,d}$.
+\begin{equation}
+u_{j} = \mathrm{pit\_of\_origin}\left(a_{j}, g_{j}, y_{j}\right)
+\end{equation}
+\begin{equation}
+w_{j} = \mathrm{map\_of\_origin}\left(a_{j}, g_{j}, u_{j}\right)
+\end{equation}
+\begin{equation}
+h^{\max}_{g,d'} = \max\left(h^{\max}_{g,d}, \{\,d^{\star}_{i} - a_{i} \mid i \in \mathcal{B} : g_{i} = g\,\}\right)
+\end{equation}
+It appends to $\mathcal{H}$ the row $(a_{j}, g_{j}, u_{j}, w_{j})$ for every $j \in \mathcal{B}$.

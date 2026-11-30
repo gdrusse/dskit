@@ -1,0 +1,9 @@
+# Generated from declaration 'mio_chain' (sha256 590c673e2a61dd6e3438dbd246ee36c9bef1f037858ea25f21385e24f97511fb). Do not edit.
+const BOUNDARY = (
+    BoundarySpec(:forecasts, (:origin, :cell), (:origin_date, :expiry, :settle_date), (:origin_date,), (:origin => Int64, :origin_date => Dates.Date, :cell => Int64, :expiry => Dates.Date, :settle_date => Dates.Date, :calendar_days => Int64, :sessions_to_expiry => Int64, :reason => String, :weights => Vector{Float64}, :centres => Vector{Float64}, :widths => Vector{Float64}, :level => Float64, :scale => Float64,), Dict{Symbol,Dict{String,Disposition}}(:reason => Dict{String,Disposition}("issued" => Issued(), "no_inputs" => Held(), "settles_past_seal" => Dropped()))),
+    BoundarySpec(:settlements, (:origin, :cell), (:settle_date, :known_date), (:settle_date, :known_date), (:origin => Int64, :cell => Int64, :outcome => Float64, :settle_session => Int64, :settle_date => Dates.Date, :known_session => Int64, :known_date => Dates.Date,), Dict{Symbol,Dict{String,Disposition}}()),
+    BoundarySpec(:sessions, (:session,), (:session_date,), (:session_date,), (:session => Int64, :session_date => Dates.Date, :quarter => Bool,), Dict{Symbol,Dict{String,Disposition}}()),
+    BoundarySpec(:quotes, (:session, :cell, :kind, :strike), (:session_date,), (:session_date,), (:session => Int64, :session_date => Dates.Date, :cell => Int64, :kind => String, :strike => Float64, :bid => Float64, :ask => Float64, :bid_size => Int64, :ask_size => Int64, :multiplier => Float64,), Dict{Symbol,Dict{String,Disposition}}()),
+)
+
+const CHAIN = ChainSpec("mio_chain", "590c673e2a61dd6e3438dbd246ee36c9bef1f037858ea25f21385e24f97511fb", STATE, STEPS, BOUNDARY, Dict{Symbol,Int}(:N => 32, :Q => 11, :Q_market => 19, :E => 5, :Y => 3, :L => 22, :open_sessions => 1070), Dict{Symbol,Int}(:C => 256, :components => 15))

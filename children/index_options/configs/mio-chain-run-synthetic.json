@@ -1,0 +1,125 @@
+{
+  "notes": "ADR-0334 addendum 1 (U5b). The synthetic run of the child's chain: the boundary tables are synthetic numbers on the calendar 2019-12-26..2020-01-07 (labels only), written by the synthetic source (U5c) and listed under boundary.files; outputs.root is set by the caller outside the repository under the storage layout. Start it only through the launcher: python -m dskit.pipeline.libs.jump run <this file>.",
+  "julia": {
+    "project": "../julia/MioChain",
+    "module": "MioChain"
+  },
+  "task": "chain",
+  "declaration": {
+    "path": "mio-chain.json",
+    "sha256": "c21f2d3f901783d8b5f2e59bcdf6787c2d49abfe5f67ca5715e412cd613db965"
+  },
+  "boundary": {
+    "read_bound": "2020-04-01",
+    "files": {},
+    "calendar_start": "2019-12-26",
+    "source": "synthetic",
+    "real_data_authorisation": null
+  },
+  "outputs": {
+    "root": null
+  },
+  "chain": {
+    "tables": {
+      "forecasts": "forecasts",
+      "settlements": "settlements",
+      "sessions": "sessions",
+      "books": [
+        "quotes"
+      ]
+    },
+    "cells": [
+      "A:1",
+      "B:1"
+    ],
+    "names": {
+      "counters": "M",
+      "hits": "A",
+      "map": "Gamma",
+      "pending": "pending",
+      "record": "H",
+      "horizon": "hmax"
+    },
+    "sets": {
+      "cells": "C",
+      "thresholds": "Q",
+      "components": "components"
+    },
+    "solve_every": 5,
+    "solve_offset": 8,
+    "checkpoint_every": 1
+  },
+  "settings": {
+    "zeta": 2,
+    "thresholds": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.3,
+      0.5,
+      0.7,
+      0.8,
+      0.9,
+      0.95,
+      0.99
+    ],
+    "centring": {
+      "alpha": 0.05
+    },
+    "copula": {
+      "id": "t",
+      "family": {
+        "id": "selected"
+      },
+      "min_overlap": 2,
+      "shrinkage": 0.2,
+      "eigen_floor": 0.01,
+      "overlap_pseudocount": 0,
+      "df_grid": [
+        4,
+        8
+      ],
+      "epsilon": 1e-06,
+      "score_pairs": [
+        [
+          "A:1",
+          "B:1"
+        ]
+      ]
+    },
+    "scenarios": {
+      "count": 200,
+      "seed": 11
+    },
+    "program": {
+      "name": "mio_chain_envelope",
+      "params": {
+        "alpha": 0.75,
+        "beta": 0.08
+      },
+      "data_builders": [
+        "log_envelope"
+      ],
+      "data": {
+        "knots": [
+          0.5,
+          0.75,
+          1.0,
+          1.25,
+          1.5
+        ]
+      },
+      "outcome": "scenario_wealth",
+      "cash": 100000
+    },
+    "book": {
+      "name": "option_book",
+      "table": "quotes",
+      "fee_per_contract": 0.65
+    }
+  },
+  "env": {
+    "resume": false
+  }
+}
