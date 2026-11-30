@@ -380,7 +380,7 @@ end
 Settings (default deny): `seed`, `geometry` {cells, periods, period_length, warmup, horizon},
 `truth` {family, rho} and `candidates` (as for `copula_terms`). Reads no record. Block b's
 origins are `warmup + (b - 1) period_length + 1` to `warmup + b period_length`; each block is
-refit at its first origin and scored to its last origin plus `horizon`, and the first block's
+refit at its first origin and scored through its last origin (cutoff last origin + `max(horizon, 1)`), and the first block's
 fit is also held fixed and scored over every block. Writes the refit terms (`copula_study_terms`,
 no dates) and `study.json`; returns the refit share per candidate (`refit_share`).
 """
@@ -393,7 +393,8 @@ function run_task(::CopulaStudy, config::RunConfig, launch)
     records = study_panel(seed, geometry, settings["truth"], first(candidates))
     starts = [geometry.warmup + (b - 1) * geometry.period_length + 1 for b in 1:geometry.periods]
     block_of(a) = (a - geometry.warmup - 1) ÷ geometry.period_length + 1
-    score_at(b) = starts[b] + geometry.period_length - 1 + geometry.horizon
+    # An origin is scored only below the cutoff, so a horizon of 0 still needs the cutoff one past the last origin.
+    score_at(b) = starts[b] + geometry.period_length - 1 + max(geometry.horizon, 1)
     block_sums(rows) = [sum((t.full for t in rows if block_of(t.origin) == b); init=0.0) for b in 1:geometry.periods]
     terms, shares, blocks = NamedTuple[], Dict{String,Any}(), Dict{String,Any}()
     for candidate in candidates

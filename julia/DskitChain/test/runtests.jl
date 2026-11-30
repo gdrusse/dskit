@@ -849,7 +849,7 @@ end
 end
 
 """A copula_study config under `dir` (6 cells, 3 periods) and its launch receipt."""
-function copula_study_config(dir; seed=5)
+function copula_study_config(dir; seed=5, horizon=2)
     out = joinpath(dir, "out")
     mkpath(out)
     cells = ["c$(i)" for i in 1:6]
@@ -859,7 +859,7 @@ function copula_study_config(dir; seed=5)
         "settings" => Dict{String,Any}(
             "seed" => seed,
             "geometry" => Dict{String,Any}("cells" => cells, "periods" => 3, "period_length" => 30,
-                                           "warmup" => 60, "horizon" => 2),
+                                           "warmup" => 60, "horizon" => horizon),
             "truth" => Dict{String,Any}("family" => Dict{String,Any}("id" => "fixed", "df" => 4), "rho" => 0.4),
             "candidates" => [copula_candidate(min_overlap=10, score_pairs=[["c1", "c2"], ["c3", "c4"], ["c5", "c6"]]),
                              copula_candidate(id="gauss", min_overlap=10, family=Dict{String,Any}("id" => "gaussian"),
@@ -889,4 +889,20 @@ end
     @test all(read(joinpath(out, f)) == b for (f, b) in bytes)
     other, _ = copula_study_config(mktempdir(); seed=6)
     @test run_named_task("copula_study", other)["refit_share"] != result["refit_share"]
+end
+
+@testset "copula_study 11b: every horizon scores period_length origins per block" begin
+    for horizon in (0, 1, 2)
+        path, out = copula_study_config(mktempdir(); horizon=horizon)
+        run_named_task("copula_study", path)
+        terms = DskitJuMP.arrow_table("copula_study_terms", read(joinpath(out, "copula_study_terms.arrow")))
+        for (id, fold) in Iterators.product(("t", "gauss"), 1:3)
+            @test count(==(fold), [f for (f, c) in zip(terms.fold, terms.candidate) if c == id]) == 30
+        end
+        study = DskitJuMP.JSON.parsefile(joinpath(out, "study.json"))
+        for id in ("t", "gauss")
+            blocks = study["block_sums"][id]
+            @test blocks["refit"][1] == blocks["frozen"][1]
+        end
+    end
 end
