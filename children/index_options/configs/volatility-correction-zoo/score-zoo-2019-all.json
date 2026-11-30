@@ -1,0 +1,1149 @@
+{
+ "schema": "volatility-zoo-scores/v1",
+ "name": "zoo-2019-all",
+ "notes": "Volatility-correction zoo scored on the 2019 folds (owner instruction of 2026-11-29, night): the committed score-stage0-zoo2019.json with the candidates replaced by the zoo's cells, the reference source and control set to s1-i0-la, selection enabled and outputs on D:. Nothing else changed.",
+ "diagnostic_only": false,
+ "authority": {
+  "notes": "R8(c): checked before any hash, open or plan step. Roots: the zoo's score rows, the fifth panel, the listed-strike store, this configs directory (grid pin) and the Stage 0 output tree. Denied: anything sealed, the locked full-span rerun of 5 November, score tables and gates, the pattern-search table, quarter names 2024Q1 onward and archive year files 2020 onward (this window ends in 2019).",
+  "allow_roots": [
+   "/mnt/d/volatility-zoo-20261129/zoo-2019/scores",
+   "/home/russell/data/index_options/derived/panel-quote-quality/v20261128",
+   "/mnt/d/full-span-tails-20261128/ob",
+   "..",
+   "/mnt/d/volatility-zoo-20261129/eval"
+  ],
+  "deny_fragments": [
+   "sealed",
+   "/full-span-rerun-20261105",
+   "score-table-",
+   "score-gate-",
+   "ps_fourway",
+   "/analysis/"
+  ],
+  "deny_patterns": [
+   "(?<![0-9])20(2[4-9]|[3-9][0-9])Q[1-4]",
+   "options_20([2-9][0-9])\\.parquet"
+  ]
+ },
+ "grid": {
+  "notes": "R9 and Minor disposition 4: the published grid is the `grid` block of configs/quarterly-forecasts-run.json, pinned by dskit's value_hash; restated here and re-read at run time.",
+  "source": {
+   "path": "../quarterly-forecasts-run.json",
+   "block": "grid"
+  },
+  "value_hash": "cb86e426816d424ee7a0976c8590736ad20a2a7b8967e067304aa2d67f961bc8",
+  "block": {
+   "z_grid": [
+    -3,
+    -2.5,
+    -2,
+    -1.5,
+    -1,
+    -0.5,
+    0,
+    0.5,
+    1,
+    1.5,
+    2,
+    2.5,
+    3
+   ],
+   "score_weights": [
+    0.25,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0.25,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0.25
+   ],
+   "tail": 4.0,
+   "levels": 199,
+   "batch_rows": 4096
+  },
+  "labels": [
+   "zm3",
+   "zm2.5",
+   "zm2",
+   "zm1.5",
+   "zm1",
+   "zm0.5",
+   "zp0",
+   "zp0.5",
+   "zp1",
+   "zp1.5",
+   "zp2",
+   "zp2.5",
+   "zp3"
+  ]
+ },
+ "publication": {
+  "notes": "Plan section 2; document values.",
+  "centre": 0,
+  "probability": 0.5,
+  "raw_suffix": "__raw"
+ },
+ "roster": {
+  "notes": "R8(c): the panel every zoo fit document pins (panel_sha256 3a099c9c...), both clocks bounded before 2020-01-01 (the zoo's own end_before) and the 32 names in the read call; identity, settlement, sessions to expiry and eligibility only.",
+  "panel": {
+   "path": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet",
+   "sha256": "3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b",
+   "sha256_file": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.sha256"
+  },
+  "symbols": [
+   "AAPL",
+   "AMZN",
+   "AVGO",
+   "BA",
+   "BBY",
+   "BIDU",
+   "C",
+   "CAT",
+   "CHTR",
+   "CMG",
+   "CRM",
+   "DVN",
+   "EOG",
+   "EXPE",
+   "FDX",
+   "GILD",
+   "GM",
+   "GOOGL",
+   "GS",
+   "ISRG",
+   "MU",
+   "NEM",
+   "NFLX",
+   "NOW",
+   "NVDA",
+   "PANW",
+   "PYPL",
+   "REGN",
+   "TSLA",
+   "UAL",
+   "WDC",
+   "WYNN"
+  ],
+  "symbols_sha256": "9bef86e1dccea56209fddf3abcad0e3a0e30f86af300a018afeca4502db6ef01",
+  "quote_end_before": "2020-01-01",
+  "settlement_end_before": "2020-01-01",
+  "columns": {
+   "symbol": "symbol",
+   "quote_date": "quote_date",
+   "expiry": "expiry",
+   "settlement_date": "settlement_date",
+   "horizon": "sessions_to_expiry",
+   "eligible": "rn_proxy_eligible"
+  },
+  "min_share_of_base_rows": 0.5,
+  "min_roster_share": 0.5
+ },
+ "rows": {
+  "notes": "The StrikeRegionScores rows.parquet schema; validation band only, the fold in the read call.",
+  "columns": {
+   "symbol": "symbol",
+   "quote_date": "quote_date",
+   "expiry": "expiry",
+   "settlement_date": "settlement_date",
+   "fold": "fold",
+   "band": "band",
+   "outcome": "y",
+   "market_eligible": "market_eligible"
+  },
+  "band_value": "val",
+  "outcome_tolerance": 1e-12,
+  "cdf_bound_tolerance": 1e-06
+ },
+ "units": {
+  "notes": "The 2019 units this window has: the two halves (settings.json evaluation.periods). One diagnostic regime: A0007's pinned regimes start in 2020.",
+  "unit_table": [
+   {
+    "name": "2019H1",
+    "first": "2019-01-02",
+    "last": "2019-06-28"
+   },
+   {
+    "name": "2019H2",
+    "first": "2019-07-01",
+    "last": "2019-12-31"
+   }
+  ],
+  "regime_table": [
+   {
+    "name": "R2019",
+    "first": "2019-01-02",
+    "last": "2019-12-31"
+   }
+  ],
+  "regime_pin": null
+ },
+ "candidates": [
+  {
+   "name": "s1-i0-la",
+   "identifier": 1,
+   "inputs": 21,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i0-la"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-la/rows.parquet",
+      "sha256": "7d046fccc5a5461854ecdbe85ba92e5c5f325cad709046eb62d8106ddf692655"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-la/rows.parquet",
+      "sha256": "7d046fccc5a5461854ecdbe85ba92e5c5f325cad709046eb62d8106ddf692655"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i0-lb",
+   "identifier": 2,
+   "inputs": 21,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i0-lb"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-lb/rows.parquet",
+      "sha256": "f6fa9d031af37375945fcbd1c15483bdb6e07e12f3ee726169fb86046d677041"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-lb/rows.parquet",
+      "sha256": "f6fa9d031af37375945fcbd1c15483bdb6e07e12f3ee726169fb86046d677041"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i0-lc",
+   "identifier": 3,
+   "inputs": 21,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i0-lc"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-lc/rows.parquet",
+      "sha256": "d61bbfc260293f01126a190fa6005979ed0450c7f5e8a5ce346311706268bd27"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-lc/rows.parquet",
+      "sha256": "d61bbfc260293f01126a190fa6005979ed0450c7f5e8a5ce346311706268bd27"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i0-ld",
+   "identifier": 4,
+   "inputs": 21,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i0-ld"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-ld/rows.parquet",
+      "sha256": "4e82d8d3ac2f11bf0ab150d7f90b76fe02d1eb8c2e80712678280e1f193ed272"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-ld/rows.parquet",
+      "sha256": "4e82d8d3ac2f11bf0ab150d7f90b76fe02d1eb8c2e80712678280e1f193ed272"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i0-le",
+   "identifier": 5,
+   "inputs": 21,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i0-le"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-le/rows.parquet",
+      "sha256": "f0d33a843eb517c4ced704db24bf3a0f06e48e7833768e0af077d170b8b20a48"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i0-le/rows.parquet",
+      "sha256": "f0d33a843eb517c4ced704db24bf3a0f06e48e7833768e0af077d170b8b20a48"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i1-la",
+   "identifier": 6,
+   "inputs": 31,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i1-la"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-la/rows.parquet",
+      "sha256": "f72fee1f70087890341a2b83ed0c6009dded64dac12eecf3ea978ad1af3b8578"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-la/rows.parquet",
+      "sha256": "f72fee1f70087890341a2b83ed0c6009dded64dac12eecf3ea978ad1af3b8578"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i1-lb",
+   "identifier": 7,
+   "inputs": 31,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i1-lb"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-lb/rows.parquet",
+      "sha256": "bc8e939924aedd89fbc75e7bf903aaa2ddc8ea8ec43e2a0e6e89fafa077e0c78"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-lb/rows.parquet",
+      "sha256": "bc8e939924aedd89fbc75e7bf903aaa2ddc8ea8ec43e2a0e6e89fafa077e0c78"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i1-lc",
+   "identifier": 8,
+   "inputs": 31,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i1-lc"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-lc/rows.parquet",
+      "sha256": "c2dc4cb129c7dde0202ab2dcd03bdfdb2195a8bdcab12fe6e1945a33e33d1619"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-lc/rows.parquet",
+      "sha256": "c2dc4cb129c7dde0202ab2dcd03bdfdb2195a8bdcab12fe6e1945a33e33d1619"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i1-ld",
+   "identifier": 9,
+   "inputs": 31,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i1-ld"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-ld/rows.parquet",
+      "sha256": "0f929b19429b2b7682e04465e877cceafd295f404938110f0d0d37838cbded0f"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-ld/rows.parquet",
+      "sha256": "0f929b19429b2b7682e04465e877cceafd295f404938110f0d0d37838cbded0f"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i1-le",
+   "identifier": 10,
+   "inputs": 31,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i1-le"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-le/rows.parquet",
+      "sha256": "dda31555a6ac6511561802e573d7a69580c2075ccf876d8111d0b2908faca3b9"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i1-le/rows.parquet",
+      "sha256": "dda31555a6ac6511561802e573d7a69580c2075ccf876d8111d0b2908faca3b9"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i2-la",
+   "identifier": 11,
+   "inputs": 45,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i2-la"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-la/rows.parquet",
+      "sha256": "91041805206aa0aea6960ec96de05166f6856a67d634df8d8ffcac3ea68c5e66"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-la/rows.parquet",
+      "sha256": "91041805206aa0aea6960ec96de05166f6856a67d634df8d8ffcac3ea68c5e66"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i2-lb",
+   "identifier": 12,
+   "inputs": 45,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i2-lb"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-lb/rows.parquet",
+      "sha256": "ebf021276ce143cad6d9b2ba8a0159024e2f7d76bfc3e423fbeb084392cb6b3c"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-lb/rows.parquet",
+      "sha256": "ebf021276ce143cad6d9b2ba8a0159024e2f7d76bfc3e423fbeb084392cb6b3c"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i2-lc",
+   "identifier": 13,
+   "inputs": 45,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i2-lc"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-lc/rows.parquet",
+      "sha256": "305476b41e7dbc9960e7370e5484afb448b57a704d31faefca22805453cb34ba"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-lc/rows.parquet",
+      "sha256": "305476b41e7dbc9960e7370e5484afb448b57a704d31faefca22805453cb34ba"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i2-ld",
+   "identifier": 14,
+   "inputs": 45,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i2-ld"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-ld/rows.parquet",
+      "sha256": "3504f08323083749ebb2088eb99cb5533151da3f31a25549bd9af243ba630c2b"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-ld/rows.parquet",
+      "sha256": "3504f08323083749ebb2088eb99cb5533151da3f31a25549bd9af243ba630c2b"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i2-le",
+   "identifier": 15,
+   "inputs": 45,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i2-le"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-le/rows.parquet",
+      "sha256": "aee96c8161afe6e2a4c937eae3349b8a61992ff8e3010d15bf0a93e7bdc91cdb"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i2-le/rows.parquet",
+      "sha256": "aee96c8161afe6e2a4c937eae3349b8a61992ff8e3010d15bf0a93e7bdc91cdb"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i3-la",
+   "identifier": 16,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i3-la"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-la/rows.parquet",
+      "sha256": "1052a46fd6cbcf0356f3a95bc3f1d6db4f36bd842c4fb8807181b682f52fc350"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-la/rows.parquet",
+      "sha256": "1052a46fd6cbcf0356f3a95bc3f1d6db4f36bd842c4fb8807181b682f52fc350"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i3-lb",
+   "identifier": 17,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i3-lb"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-lb/rows.parquet",
+      "sha256": "abe340295955aa204729628600417de78e5b40e4a7019834950df0bc48f45781"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-lb/rows.parquet",
+      "sha256": "abe340295955aa204729628600417de78e5b40e4a7019834950df0bc48f45781"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i3-lc",
+   "identifier": 18,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i3-lc"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-lc/rows.parquet",
+      "sha256": "b45baf984ba3f777ec9391b63b3330ccd3b3c7f3a45289a0a66553645796cbd4"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-lc/rows.parquet",
+      "sha256": "b45baf984ba3f777ec9391b63b3330ccd3b3c7f3a45289a0a66553645796cbd4"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i3-ld",
+   "identifier": 19,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i3-ld"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-ld/rows.parquet",
+      "sha256": "cc01d433193e4238ee9c8705131d0a83a6ea5f74db5ad8a2bd6273752e59d9af"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-ld/rows.parquet",
+      "sha256": "cc01d433193e4238ee9c8705131d0a83a6ea5f74db5ad8a2bd6273752e59d9af"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i3-le",
+   "identifier": 20,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i3-le"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-le/rows.parquet",
+      "sha256": "187d6feb3113634c0d32c5189d0f1af5acc4d240e5cc07be820ab556042bdfe7"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i3-le/rows.parquet",
+      "sha256": "187d6feb3113634c0d32c5189d0f1af5acc4d240e5cc07be820ab556042bdfe7"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i4-la",
+   "identifier": 21,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i4-la"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-la/rows.parquet",
+      "sha256": "1596945175679ef2d05c21de8616be520e0a8f47f0eead7c16c3c56eef88f22f"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-la/rows.parquet",
+      "sha256": "1596945175679ef2d05c21de8616be520e0a8f47f0eead7c16c3c56eef88f22f"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i4-lb",
+   "identifier": 22,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i4-lb"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-lb/rows.parquet",
+      "sha256": "80697679bbcb10cc15e64bb73c3d0db7b60b7a182316759272ef245e48b31f23"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-lb/rows.parquet",
+      "sha256": "80697679bbcb10cc15e64bb73c3d0db7b60b7a182316759272ef245e48b31f23"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i4-lc",
+   "identifier": 23,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i4-lc"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-lc/rows.parquet",
+      "sha256": "925937980b759108c6699f42cda43bf2de4597bc2476bc679313ad6d20e4756d"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-lc/rows.parquet",
+      "sha256": "925937980b759108c6699f42cda43bf2de4597bc2476bc679313ad6d20e4756d"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i4-ld",
+   "identifier": 24,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i4-ld"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-ld/rows.parquet",
+      "sha256": "c5be4db46c67ecfbc61a7bdd1554eb225b7f4f03cceac5a8c882ef57830684ac"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-ld/rows.parquet",
+      "sha256": "c5be4db46c67ecfbc61a7bdd1554eb225b7f4f03cceac5a8c882ef57830684ac"
+     }
+    ]
+   }
+  },
+  {
+   "name": "s1-i4-le",
+   "identifier": 25,
+   "inputs": 73,
+   "source": {
+    "kind": "rows",
+    "prefix": "model_cdf_",
+    "filters": {
+     "arm": "context_chain",
+     "candidate": "s1-i4-le"
+    },
+    "parts": [
+     {
+      "label": "2019H1",
+      "role": "scored",
+      "fold": 1,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-le/rows.parquet",
+      "sha256": "01723a873062e4c6d03e503bb3facf1434cf536b09c9ffbaf920567db8d9952b"
+     },
+     {
+      "label": "2019H2",
+      "role": "scored",
+      "fold": 2,
+      "path": "/mnt/d/volatility-zoo-20261129/zoo-2019/scores/s1-i4-le/rows.parquet",
+      "sha256": "01723a873062e4c6d03e503bb3facf1434cf536b09c9ffbaf920567db8d9952b"
+     }
+    ]
+   }
+  }
+ ],
+ "references": {
+  "notes": "R3, R4 and Revision 3: the references come from fl21's rows (the 21-input arm, the least-filtered population); compare_across_candidates reports, per reference, how far every other model's stored copy differs on shared rows (R4: the 2019 zoo's baselines are arm-dependent). market\u00b0 is derived, never read. The recalibrated market of the 2019 zoo lives in its methods' fit.json maps, not in rows.parquet: indeterminate here.",
+  "source": "s1-i0-la",
+  "compare_across_candidates": true,
+  "required": {
+   "market_neutral": {
+    "neutral_of": "market"
+   },
+   "market": {
+    "prefix": "market_cdf_"
+   },
+   "baseline": {
+    "prefix": "baseline_cdf_"
+   }
+  },
+  "optional": {
+   "pooled_baseline": {
+    "prefix": "pooled_cdf_"
+   },
+   "recalibrated_market": {
+    "absent": "not stored in the 2019 zoo's rows.parquet (its market_cal maps are in methods/*/fit.json); Stage 0 fits nothing, so it is indeterminate and does not gate"
+   }
+  }
+ },
+ "contexts": {
+  "notes": "B and G2: the zoo score documents' listed_strikes block (manifest 9d0df128...) through StrikeRegionScores' archive adapter; 2019 archive files only.",
+  "source": "archive",
+  "listed_strikes": {
+   "source": "archive",
+   "archive_root": {
+    "source": "theta-exact-expiry-archive",
+    "stream": "files",
+    "manifest_sha256": "9d0df128745c04168d82649622325cdc982c35732b7bb164ce03b15daac08a86"
+   },
+   "data_root": "/mnt/d/full-span-tails-20261128/ob",
+   "min_valid_strikes": 2
+  },
+  "columns": {
+   "spot": "spot",
+   "reference_scale": "reference_scale"
+  }
+ },
+ "metrics": {
+  "notes": "The one metric set (plan section 3), identical to the quarterly document except its strata (the two halves).",
+  "market_reference": "market",
+  "tail_levels": {
+   "lower": [
+    0.01,
+    0.025,
+    0.05,
+    0.1
+   ],
+   "upper": [
+    0.9,
+    0.95,
+    0.975,
+    0.99
+   ]
+  },
+  "mass_beyond": 3.0,
+  "coverage_levels": [
+   0.5,
+   0.8,
+   0.9
+  ],
+  "pit_bins": 10,
+  "level": 0.95,
+  "max_condition_number": 10000000000.0,
+  "bootstrap": {
+   "replicates": 2000,
+   "level": 0.95,
+   "seed": 11,
+   "min_finite_share": 0.95
+  },
+  "strata": [
+   "unit"
+  ]
+ },
+ "gates": [
+  {
+   "name": "G1",
+   "conditions": [
+    {
+     "metric": "W_lower_gain",
+     "reference": "market_neutral",
+     "at_least": 0.0
+    }
+   ]
+  },
+  {
+   "name": "G2",
+   "conditions": [
+    {
+     "metric": "B_brier_mean",
+     "at_most_reference": "market_neutral"
+    }
+   ]
+  },
+  {
+   "name": "G3",
+   "conditions": [
+    {
+     "metric": "T_below_0.05",
+     "between": [
+      0.035,
+      0.065
+     ]
+    },
+    {
+     "metric": "T_below_0.01",
+     "between": [
+      0.005,
+      0.02
+     ]
+    },
+    {
+     "metric": "T_above_0.95",
+     "between": [
+      0.035,
+      0.065
+     ]
+    }
+   ]
+  },
+  {
+   "name": "G4",
+   "conditions": [
+    {
+     "metric": "C_coverage_0.5",
+     "between": [
+      0.47,
+      0.53
+     ]
+    },
+    {
+     "metric": "C_coverage_0.8",
+     "between": [
+      0.77,
+      0.83
+     ]
+    }
+   ]
+  },
+  {
+   "name": "G5",
+   "conditions": [
+    {
+     "metric": "V1",
+     "between": [
+      0.85,
+      1.2
+     ]
+    }
+   ]
+  }
+ ],
+ "skill_gate": {
+  "notes": "A0005's form on the units this window has: 2 of 2 halves (diagnostic).",
+  "score": "D_crps",
+  "references": [
+   "market_neutral",
+   "market",
+   "baseline"
+  ],
+  "min_units": 2
+ },
+ "eligibility_gate": {
+  "notes": "A0007's form on 2019 (diagnostic): 2 of 2 halves and the one diagnostic regime, joint reading.",
+  "score": "P",
+  "references": [
+   "market_neutral",
+   "market",
+   "baseline",
+   "pooled_baseline",
+   "recalibrated_market"
+  ],
+  "min_units": 2,
+  "min_regimes": 1,
+  "reading": "joint"
+ },
+ "primary": {
+  "metric": "P_gain",
+  "reference": "market_neutral"
+ },
+ "selection": {
+  "notes": "Run for the record; diagnostic_only means it never selects.",
+  "rule": "one_standard_error",
+  "min_eligible": 1
+ },
+ "null": {
+  "draws": 2000,
+  "seed": 11
+ },
+ "restatement": {
+  "notes": "The plan's quoted values are 2020 to 2023 quarterly measurements, not comparable to 2019: reported only, no stop.",
+  "control": "s1-i0-la",
+  "stop_on_cross": false,
+  "items": [
+   {
+    "metric": "V1",
+    "quoted": null,
+    "gate": "G5"
+   },
+   {
+    "metric": "T_below_0.01",
+    "quoted": null,
+    "gate": "G3"
+   },
+   {
+    "metric": "T_mass_below_-3",
+    "quoted": null,
+    "gate": null
+   },
+   {
+    "metric": "T_mass_above_3",
+    "quoted": null,
+    "gate": null
+   }
+  ]
+ },
+ "disclosures": [
+  "The 2019 ranking is diagnostic only and never selects; selection is on 2020 to 2023 by annual walk-forward folds (owner decision, ADR-0335).",
+  "2019 is the year the fl21 recipe and this zoo were tuned and chosen on; one rising year cannot rank volatility or tail forecasts (plan section 4).",
+  "2020 to 2023 is a selection sample, not a test; the only test is 2024 to 2025, sealed (A0003).",
+  "Stored forecasts are scored at the published knots with the published closure; no network or reference is fit (ADR-0335 Revision 3, Stage 0 path).",
+  "This output is not an MIO handoff and no MIO consumer admits it (ADR-0335 R6)."
+ ],
+ "input_hashing": {
+  "notes": "27 rows.parquet files of 250 to 260 MB (about 6.9 GB) are hashed in full against their summary.json pins; set forecast_files to pinned to skip that read (verify-inputs then hashes them).",
+  "forecast_files": "pinned",
+  "panel": "pinned"
+ },
+ "output": {
+  "notes": "A fresh root under the planned Stage 0 tree (not created by the author).",
+  "root": "/mnt/d/volatility-zoo-20261129/eval/zoo-2019-all"
+ }
+}
