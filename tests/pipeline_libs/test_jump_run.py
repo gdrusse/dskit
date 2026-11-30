@@ -131,6 +131,13 @@ def test_an_unknown_top_level_key_refuses(tmp_path):
     _assert_refused(tmp_path, _config(tmp_path, schedule={}), "schedule")
 
 
+def test_a_procedure_section_is_allowed_and_is_identity_material(tmp_path):
+    base = JuliaRun(_write(tmp_path, _config(tmp_path, procedure={"term": "full"}), "a.json"))
+    assert base._shape_problems() == []
+    other = JuliaRun(_write(tmp_path, _config(tmp_path, procedure={"term": "pair"}), "b.json"))
+    assert other.identity() != base.identity()
+
+
 def test_a_missing_required_section_refuses(tmp_path):
     doc = _config(tmp_path)
     del doc["task"]

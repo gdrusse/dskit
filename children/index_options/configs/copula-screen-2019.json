@@ -1,0 +1,151 @@
+{
+  "notes": "ADR-0332 stage S (U6b): the 2019 chain run config. Nominates only; gives no verdict. Forecasts come from the pinned recipe's two-fold 2019 fits through index_options.mio_chain.FoldForecastSource, never from the quarterly retrains. Every path, hash, zeta grid and certified value is null, so it refuses; the real-data authorisation stays null and only the owner fills it. edge_days is the most calendar days a quarter may start before, or end after, its fold's validation window (weekends and the New Year and Good Friday closes).",
+  "julia": {
+    "project": "../julia/MioChain",
+    "module": "MioChain"
+  },
+  "task": "chain",
+  "declaration": {
+    "path": "mio-chain.json",
+    "sha256": "c21f2d3f901783d8b5f2e59bcdf6787c2d49abfe5f67ca5715e412cd613db965"
+  },
+  "boundary": {
+    "read_bound": "2020-01-01",
+    "files": {},
+    "calendar_start": null,
+    "availability_lag": null,
+    "source": "fold_forecasts",
+    "real_data_authorisation": null,
+    "fold_forecasts": {
+      "fold_table": {
+        "path": null,
+        "sha256": null,
+        "holdout_start": null,
+        "cal_n": null,
+        "roles": null
+      },
+      "forecasts": {
+        "path": null,
+        "sha256": null
+      },
+      "panel": {
+        "path": null,
+        "sha256": null
+      },
+      "mixture_width": null,
+      "sessions_column": null,
+      "edge_days": 3
+    }
+  },
+  "outputs": {
+    "root": null
+  },
+  "chain": {
+    "tables": {
+      "forecasts": "forecasts",
+      "settlements": "settlements",
+      "sessions": "sessions",
+      "books": [
+        "quotes"
+      ]
+    },
+    "cells": null,
+    "names": {
+      "counters": "M",
+      "hits": "A",
+      "map": "Gamma",
+      "pending": "pending",
+      "record": "H",
+      "horizon": "hmax"
+    },
+    "sets": {
+      "cells": "C",
+      "thresholds": "Q",
+      "components": "components"
+    },
+    "solve_every": null,
+    "solve_offset": null,
+    "checkpoint_every": 5
+  },
+  "settings": {
+    "zeta": null,
+    "thresholds": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.3,
+      0.5,
+      0.7,
+      0.8,
+      0.9,
+      0.95,
+      0.99
+    ],
+    "centring": {
+      "alpha": null
+    },
+    "copula": null,
+    "scenarios": {
+      "count": null,
+      "seed": 11
+    },
+    "program": {
+      "name": "mio_chain_envelope",
+      "params": {
+        "alpha": null,
+        "beta": null
+      },
+      "data_builders": [
+        "log_envelope"
+      ],
+      "data": {
+        "knots": null
+      },
+      "outcome": "scenario_wealth",
+      "cash": null
+    },
+    "book": {
+      "name": "option_book",
+      "table": "quotes",
+      "fee_per_contract": 0.65
+    }
+  },
+  "env": {
+    "resume": false
+  },
+  "procedure": {
+    "notes": "Fit on rows appended before 2019-07-01; score 2019Q3 and 2019Q4 under read_bound 2020-01-01.",
+    "stage": "S",
+    "windows": [
+      "2019Q1",
+      "2019Q2",
+      "2019Q3",
+      "2019Q4"
+    ],
+    "scored_windows": [
+      "2019Q3",
+      "2019Q4"
+    ],
+    "zeta_grid": null,
+    "term": "full",
+    "hashes": {
+      "recipe_sha256": null,
+      "panel_sha256": null,
+      "fold_table_sha256": null
+    },
+    "blocks": {
+      "block_sessions": 20,
+      "gap_sessions": 10,
+      "blocks_per_period": 2
+    },
+    "feasibility": {
+      "certification": null,
+      "rho_cert": null,
+      "phi_cert": null,
+      "min_power": 0.8
+    },
+    "target_nu": 10,
+    "band": 10
+  }
+}

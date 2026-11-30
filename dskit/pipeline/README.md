@@ -305,7 +305,12 @@ one-shot `solve` called in process with native Julia data.
 ADR-0332 adds `blocked_comparison` (gapped quarter-aligned units summing one declared
 term, Fisher dependence bounds, a bootstrap-t key test at a fixed family level, and a
 synthetic certification with its pass limit in code) and the public
-`kinds_split.PinnedFoldTable` reader that the fold plan now uses.
+`kinds_split.PinnedFoldTable` reader that the fold plan now uses. Its procedure
+ships as `copula_selection` (`StrengthScreen` on `ThresholdBrier`, `NominatingScreen`,
+`FeasibilityGate`, `ConfirmationLadder`), `copula_diagnostics` (`PitCentringCheck`,
+the Julia kernel's sample rule; `CoExceedanceReport`; `BreadthScore`) and the
+**copula** pack `libs/copula.py`: bounded `ChainRecordFile` and `CopulaTermsFile`
+readers, kinds `copula-screen` and `copula-confirm`, `chain_config`, `terms_config`.
 
 ADR-0314 adds opt-in `libs.option_ledger.DailyStockHedge`: prior-close option delta
 sets next-session long-stock inventory on non-decision days. Explicit settled

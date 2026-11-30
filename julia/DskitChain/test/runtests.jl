@@ -450,6 +450,7 @@ end
     doc["boundary"]["real_data_authorisation"] = nothing
     doc["boundary"]["calendar_start"] = "2019-12-26"
     doc["boundary"]["availability_lag"] = 1
+    doc["boundary"]["fold_forecasts"] = Dict{String,Any}("forecasts" => nothing)  # stage S's source block (ADR-0332)
     write(path, DskitJuMP.JSON.json(doc))
     @test quiet_main([path, "a"^64]) == 0
     doc["boundary"]["reader"] = "x"
@@ -932,12 +933,18 @@ end
 # with `step` from the generated STEPS (`run_step`, `step_of`); no view is built on a hand-made step
 # except through `without_read`, which removes one read of a generated step.
 
+"""The sha256 of the two sign-test fixtures as committed in U5a; Python's test_chain_parity.py pins the same bytes (ADR-0332 section 9)."""
+const SIGN_TEST_SHA256 = Dict("sign_test_parity.json" => "45be90cbdf3fe340c6866b587ba05c818d8d6b050d3cf5b7936d6466fc9badba",
+                              "sign_test_selection.json" => "e281b694a94e883f416cff40da9a9037114a7b7820d0ba918a65c22370f74f4d")
 const SELECTION = DskitJuMP.JSON.parsefile(joinpath(@__DIR__, "fixtures", "sign_test_selection.json"))["cases"]
 selection(name) = only(c for c in SELECTION if c["name"] == name)
 """The rows of a selection case as joint-record rows (u = w)."""
 case_rows(case) = [RecordRow((Int(r[1]), Int(r[2]), Float64(r[3]), Float64(r[3]))) for r in case["rows"]]
 
 @testset "U5a 1: the sign test and its sample" begin
+    for (name, digest) in SIGN_TEST_SHA256
+        @test DskitChain.file_sha256(joinpath(@__DIR__, "fixtures", name)) == digest
+    end
     for case in DskitJuMP.JSON.parsefile(joinpath(@__DIR__, "fixtures", "sign_test_parity.json"))["cases"]
         @test abs(sign_test_p(case["k"], case["n"]) - case["p"]) <= 1e-12
     end

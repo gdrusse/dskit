@@ -755,6 +755,7 @@ configs/                   # source-fixture.json, suite-fixture.json, run-fixtur
                            # mio-chain.json (ADR-0334 addendum 1: the chain declaration) + mio-chain-run-template.json and
                            # mio-chain-run-synthetic.json (julia/MioChain run configs; launcher only, authorisation null;
                            # boundary tables written by index_options/mio_chain.py over dskit libs/boundary_writer.py),
+                           # copula-screen-2019.json, copula-confirm-2020q1-2021q2.json (ADR-0332 stages S and C; refuse: nulls),
                            # run-calibrated-market-error-study.json (ADR-0290; retrospective residual study),
                            # run-option-scenario-stress.json (synthetic what-if repricing),
                            # run-synthetic-distribution.json (ADR-0168 harness),

@@ -86,8 +86,10 @@ end
 const CHAIN_KEYS = ("tables", "cells", "names", "sets", "solve_every", "solve_offset", "checkpoint_every")
 const SETTINGS_KEYS = ("zeta", "thresholds", SOLVE_KEYS...)
 """The keys of `boundary` the chain task allows: the bound and the files it reads, and the keys only the
-Python writers read (`calendar_start`, `availability_lag`, `source`, `real_data_authorisation`; ADR-0334 D3), which it ignores."""
-const BOUNDARY_KEYS = ("read_bound", "files", "calendar_start", "availability_lag", "source", "real_data_authorisation")
+Python writers read (`calendar_start`, `availability_lag`, `source`, `real_data_authorisation`; ADR-0334 D3; and
+stage S's `fold_forecasts`, ADR-0332), which it ignores."""
+const BOUNDARY_KEYS = ("read_bound", "files", "calendar_start", "availability_lag", "source", "real_data_authorisation",
+                       "fold_forecasts")
 const ENV_KEYS = ("resume",)
 
 """The directory of a run's output segments and index, under the output root."""

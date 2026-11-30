@@ -2782,9 +2782,11 @@ class JumpBudgetedSelect(JumpSolve):
 # --- the batch launcher (ADR-0328 amendment 2) -----------------------------------------
 
 #: A run config's top-level sections: every required one, then every optional one. Any
-#: other top-level key refuses.
+#: other top-level key refuses. ``procedure`` is the caller's own material about the run
+#: (a copula stage's windows, term and lineage statement, ADR-0332): identity material the
+#: launcher hashes and Julia never reads.
 _RUN_REQUIRED = ("julia", "task", "boundary", "outputs")
-_RUN_OPTIONAL = ("declaration", "chain", "settings", "env", "notes")
+_RUN_OPTIONAL = ("declaration", "chain", "settings", "env", "notes", "procedure")
 
 #: The sections the launcher owns outright (default deny; ``notes`` is always allowed).
 #: ``boundary`` is not among them: the launcher reads ``read_bound`` and ``files`` there and
