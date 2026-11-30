@@ -1,0 +1,189 @@
+{
+ "notes": "Hand-written fixture of ADR-0332 acceptance 5 (unit U6a), shared with U6b: 12 units of 2 origins; per-origin differences (candidate minus control) of the primary term `full` and the secondary `pair`, which is the exact negative, so the two columns give opposite verdicts. Synthetic numbers only.",
+ "unit_full_sums": [
+  1.0,
+  1.2,
+  0.8,
+  1.1,
+  0.9,
+  1.0,
+  1.3,
+  0.7,
+  1.0,
+  1.1,
+  0.9,
+  1.0
+ ],
+ "units": {
+  "u01": [
+   1,
+   2
+  ],
+  "u02": [
+   3,
+   4
+  ],
+  "u03": [
+   5,
+   6
+  ],
+  "u04": [
+   7,
+   8
+  ],
+  "u05": [
+   9,
+   10
+  ],
+  "u06": [
+   11,
+   12
+  ],
+  "u07": [
+   13,
+   14
+  ],
+  "u08": [
+   15,
+   16
+  ],
+  "u09": [
+   17,
+   18
+  ],
+  "u10": [
+   19,
+   20
+  ],
+  "u11": [
+   21,
+   22
+  ],
+  "u12": [
+   23,
+   24
+  ]
+ },
+ "rows": [
+  {
+   "origin": 1,
+   "full": 0.3,
+   "pair": -0.3
+  },
+  {
+   "origin": 2,
+   "full": 0.7,
+   "pair": -0.7
+  },
+  {
+   "origin": 3,
+   "full": 0.5,
+   "pair": -0.5
+  },
+  {
+   "origin": 4,
+   "full": 0.7,
+   "pair": -0.7
+  },
+  {
+   "origin": 5,
+   "full": 0.2,
+   "pair": -0.2
+  },
+  {
+   "origin": 6,
+   "full": 0.6,
+   "pair": -0.6
+  },
+  {
+   "origin": 7,
+   "full": 0.6,
+   "pair": -0.6
+  },
+  {
+   "origin": 8,
+   "full": 0.5,
+   "pair": -0.5
+  },
+  {
+   "origin": 9,
+   "full": 0.4,
+   "pair": -0.4
+  },
+  {
+   "origin": 10,
+   "full": 0.5,
+   "pair": -0.5
+  },
+  {
+   "origin": 11,
+   "full": 0.1,
+   "pair": -0.1
+  },
+  {
+   "origin": 12,
+   "full": 0.9,
+   "pair": -0.9
+  },
+  {
+   "origin": 13,
+   "full": 0.7,
+   "pair": -0.7
+  },
+  {
+   "origin": 14,
+   "full": 0.6,
+   "pair": -0.6
+  },
+  {
+   "origin": 15,
+   "full": 0.3,
+   "pair": -0.3
+  },
+  {
+   "origin": 16,
+   "full": 0.4,
+   "pair": -0.4
+  },
+  {
+   "origin": 17,
+   "full": 0.8,
+   "pair": -0.8
+  },
+  {
+   "origin": 18,
+   "full": 0.2,
+   "pair": -0.2
+  },
+  {
+   "origin": 19,
+   "full": 0.5,
+   "pair": -0.5
+  },
+  {
+   "origin": 20,
+   "full": 0.6,
+   "pair": -0.6
+  },
+  {
+   "origin": 21,
+   "full": 0.6,
+   "pair": -0.6
+  },
+  {
+   "origin": 22,
+   "full": 0.3,
+   "pair": -0.3
+  },
+  {
+   "origin": 23,
+   "full": 0.45,
+   "pair": -0.45
+  },
+  {
+   "origin": 24,
+   "full": 0.55,
+   "pair": -0.55
+  }
+ ]
+}

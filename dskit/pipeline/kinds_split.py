@@ -40,6 +40,10 @@ DAY: a number, a date-time or ``YYYYMMDD`` is refused, the same way
 ``label_reaches`` is the one purge rule. Both kinds call it, and a later
 slice can import it rather than restate it.
 
+``PinnedFoldTable`` (ADR-0332, amending ADR-0223) is the public reader of the
+table ``rolling-origin-plan`` writes, pinned by sha256: the CDF study's fold
+plan and any later reader of the same table share its spec and row checks.
+
 They are registered with ``owned=False`` (any project may shadow them with
 its own class via an import path), under the ``"forbidden"`` serving
 class: they are development-time protocol nodes, and a served tick never
@@ -56,6 +60,7 @@ called.
 Import cost: stdlib only.
 """
 
+import hashlib
 import json
 import math
 from abc import abstractmethod
@@ -76,6 +81,7 @@ from dskit.pipeline.records import number_ok
 
 __all__ = [
     "HoldoutCut",
+    "PinnedFoldTable",
     "RollingOriginPlan",
     "label_reaches",
     "register",
@@ -130,6 +136,136 @@ def label_reaches(end, start):
         label_reaches("2026-01-04", "2026-01-05")  # False
     """
     return end >= start
+
+
+class PinnedFoldTable:
+    """The pinned fold table of a ``rolling-origin-plan`` run, read and checked (ADR-0332).
+
+    A spec names the table's file and its sha256; the file is refused unless its
+    bytes hash to the pin. Every row must be a plan fold (an integer ``fold``, a
+    ``role`` of the vocabulary, ISO edges ordered ``train_start <= train_end <
+    val_start <= val_end``), no fold may validate on or after ``holdout_start``,
+    and the roles must run in vocabulary order with at least one scored fold.
+
+    Parameters
+    ----------
+    spec : dict
+        ``path``, ``sha256``, ``holdout_start``, ``cal_n``, ``roles`` (the folds
+        a run fits) and optional ``notes``; any other key refuses.
+    roles : tuple of str
+        The role vocabulary, in seam order: a nonempty ordered subset of
+        :attr:`ROLES` that holds the scored role. A row with another role refuses.
+
+    Attributes
+    ----------
+    spec, holdout, cal_n
+        The spec and its two values.
+    folds : dict
+        Fold id to its row.
+    warmup_ids, scored_ids : list of int
+        The fold ids of each role, oldest first.
+    scored_start : str
+        The first validation date of the oldest scored fold: the seam.
+
+    Examples
+    --------
+    Read a pinned table and one fold's validation dates::
+
+        table = PinnedFoldTable(spec, PinnedFoldTable.ROLES)
+        table.validation_window(2)  # ("2019-07-01", "2019-12-31")
+    """
+
+    #: The roles ``rolling-origin-plan`` writes, in seam order.
+    ROLES = (_ROLE_WARMUP, _ROLE_SCORED)
+    SPEC_KEYS = frozenset({"path", "sha256", "holdout_start", "cal_n", "roles", "notes"})
+    EDGES = ("train_start", "train_end", "val_start", "val_end")
+
+    def __init__(self, spec, roles):
+        self.roles = self._checked_roles(roles)
+        self.check_spec(spec, self.roles)
+        self.spec, self.holdout, self.cal_n = spec, spec["holdout_start"], spec["cal_n"]
+        rows = self._rows(spec)
+        self._check_folds(rows)
+        self.folds = {row["fold"]: dict(row) for row in sorted(rows, key=lambda r: r["fold"])}
+        self.warmup_ids = [i for i, row in self.folds.items() if row["role"] == _ROLE_WARMUP]
+        self.scored_ids = [i for i, row in self.folds.items() if row["role"] == _ROLE_SCORED]
+        self.scored_start = self.folds[self.scored_ids[0]]["val_start"]
+
+    @classmethod
+    def _checked_roles(cls, roles):
+        """Return ``roles`` as a tuple, refusing one that is not an ordered subset with a scored role."""
+        roles = tuple(roles) if isinstance(roles, (list, tuple)) else ()
+        if (not roles or len(set(roles)) != len(roles) or not set(roles) <= set(cls.ROLES)
+                or list(roles) != sorted(roles, key=cls.ROLES.index)
+                or _ROLE_SCORED not in roles):
+            raise ValueError(f"role vocabulary must be an ordered subset of {cls.ROLES} "
+                             f"holding {_ROLE_SCORED!r}, got {roles!r}")
+        return roles
+
+    @classmethod
+    def check_spec(cls, spec, roles):
+        """Refuse a malformed ``fold_table`` block by name, before any read."""
+        if (not isinstance(spec, dict) or set(spec)-cls.SPEC_KEYS
+                or (cls.SPEC_KEYS-{"notes"})-set(spec)):
+            raise ValueError("invalid fold_table: needs exactly path, sha256, "
+                             "holdout_start, cal_n, roles (and optional notes)")
+        sha, chosen, problems = spec["sha256"], spec["roles"], []
+        if not isinstance(spec["path"], str) or not spec["path"]:
+            problems.append("path must be a nonempty string")
+        if not (isinstance(sha, str) and len(sha) == 64
+                and all(ch in "0123456789abcdef" for ch in sha)):
+            problems.append("sha256 must be 64 lowercase hex digits")
+        if date_problem(spec["holdout_start"]):
+            problems.append("holdout_start must be an ISO date")
+        if type(spec["cal_n"]) is not int or spec["cal_n"] < 1:
+            problems.append("cal_n must be an integer >= 1")
+        if (not isinstance(chosen, list) or not chosen or len(set(chosen)) != len(chosen)
+                or not set(chosen) <= set(roles)):
+            problems.append(f"roles must be a nonempty list of unique roles from {tuple(roles)}")
+        if problems:
+            raise ValueError("invalid fold_table: " + "; ".join(problems))
+
+    @staticmethod
+    def read(spec):
+        """Return the table's rows, refusing a file that is not the pinned one."""
+        with open(spec["path"], "rb") as handle:
+            raw = handle.read()
+        if hashlib.sha256(raw).hexdigest() != spec["sha256"]:
+            raise ValueError(f"fold table sha256 mismatch: {spec['path']} is not the pinned file")
+        return [json.loads(line) for line in raw.decode().splitlines() if line]
+
+    def _rows(self, spec):
+        """Return the rows of the pinned file; the hook a reader with its own seam overrides."""
+        return self.read(spec)
+
+    def _check_folds(self, rows):
+        """Refuse rows that are not plan folds, reach the holdout or misorder the roles."""
+        for row in rows:
+            if (not isinstance(row, dict) or type(row.get("fold")) is not int
+                    or row.get("role") not in self.roles
+                    or any(date_problem(row.get(edge)) for edge in self.EDGES)
+                    or not row["train_start"] <= row["train_end"] < row["val_start"]
+                    <= row["val_end"]):
+                raise ValueError(f"fold table row is not a rolling-origin-plan fold: {row!r}")
+            if label_reaches(row["val_end"], self.holdout):
+                raise ValueError(f"fold {row['fold']} validates through {row['val_end']}, on or "
+                                 f"after holdout_start {self.holdout}")
+        order = [row["role"] for row in sorted(rows, key=lambda row: row["fold"])]
+        if (len({row["fold"] for row in rows}) != len(rows) or _ROLE_SCORED not in order
+                or order != sorted(order, key=self.roles.index)):
+            raise ValueError("fold table needs unique folds, a scored fold and every "
+                             "warmup fold before it")
+
+    def rows(self):
+        """Return copies of the table's rows, in fold order."""
+        return [dict(row) for row in self.folds.values()]
+
+    def validation_window(self, fold_id):
+        """Return the ``(val_start, val_end)`` dates of one fold, refusing an unknown fold."""
+        if fold_id not in self.folds:
+            raise ValueError(f"the pinned fold table has no fold {fold_id!r}")
+        row = self.folds[fold_id]
+        return row["val_start"], row["val_end"]
 
 
 class _DatedCohort(Node):

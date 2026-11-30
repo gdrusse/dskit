@@ -302,6 +302,11 @@ log-wealth envelope above a wealth floor, under a CVaR cap), their exact recompu
 `scenario_outcome` and tangents `log_envelope`, and `solve_program`, the wire's
 one-shot `solve` called in process with native Julia data.
 
+ADR-0332 adds `blocked_comparison` (gapped quarter-aligned units summing one declared
+term, Fisher dependence bounds, a bootstrap-t key test at a fixed family level, and a
+synthetic certification with its pass limit in code) and the public
+`kinds_split.PinnedFoldTable` reader that the fold plan now uses.
+
 ADR-0314 adds opt-in `libs.option_ledger.DailyStockHedge`: prior-close option delta
 sets next-session long-stock inventory on non-decision days. Explicit settled
 cash, T+N sale proceeds, dividends, fees, capital charges and dollar caps feed

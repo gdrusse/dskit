@@ -17,9 +17,8 @@ import time
 import warnings
 
 from dskit.pipeline.base import value_hash
-from dskit.pipeline.document import date_problem
 from dskit.pipeline.folds import declared_width
-from dskit.pipeline.kinds_split import label_reaches
+from dskit.pipeline.kinds_split import PinnedFoldTable, label_reaches
 from dskit.pipeline.node import Node, JsonArtifact, reject_unknown_params
 from dskit.pipeline.records import price_ok
 
@@ -6298,76 +6297,28 @@ class _FoldPlan(_SplitPlan):
     ``cal_n`` calendar dates of its train window and fits on the earlier ones;
     labels are purged with ``kinds_split.label_reaches``. Warm-up rows whose
     label reaches ``scored_start`` are dropped (ADR-0222's seam), so selection
-    never sees a label that settles inside scored evidence.
+    never sees a label that settles inside scored evidence. The table is read
+    and checked by the public ``kinds_split.PinnedFoldTable`` (ADR-0332).
     """
 
     column = "fold"
     #: The fold roles ``rolling-origin-plan`` writes; a test pins them to its constants.
-    ROLES = ("warmup", "scored")
-    _SPEC_KEYS = {"path", "sha256", "holdout_start", "cal_n", "roles", "notes"}
-    _EDGES = ("train_start", "train_end", "val_start", "val_end")
+    ROLES = PinnedFoldTable.ROLES
+    #: The read seam: the pinned file's rows (a test may stand a table in here).
+    _read = staticmethod(PinnedFoldTable.read)
 
     def __init__(self, config):
         super().__init__(config)
-        self.spec = spec = config["fold_table"]
-        self._check_spec(spec)
-        self.cal_n, self.holdout = spec["cal_n"], spec["holdout_start"]
-        rows = self._read(spec)
-        self._check_folds(rows)
-        self.folds = {row["fold"]: row for row in rows}
-        ids = sorted(self.folds)
-        self.warmup_ids = [i for i in ids if self.folds[i]["role"] == "warmup"]
-        self.scored_ids = [i for i in ids if self.folds[i]["role"] == "scored"]
-        self.scored_start = self.folds[self.scored_ids[0]]["val_start"]
+        self.spec = config["fold_table"]
+        table = _PlanFoldTable(self.spec, self.ROLES)
+        self.cal_n, self.holdout, self.folds = table.cal_n, table.holdout, table.folds
+        self.warmup_ids, self.scored_ids = table.warmup_ids, table.scored_ids
+        self.scored_start = table.scored_start
         self.development_end = max(self.warmup_ids, default=0)
 
     def _check_spec(self, spec):
         """Refuse a malformed ``fold_table`` block by name."""
-        if (not isinstance(spec, dict) or set(spec)-self._SPEC_KEYS
-                or (self._SPEC_KEYS-{"notes"})-set(spec)):
-            raise ValueError("invalid fold_table: needs exactly path, sha256, "
-                             "holdout_start, cal_n, roles (and optional notes)")
-        sha, roles, problems = spec["sha256"], spec["roles"], []
-        if not isinstance(spec["path"], str) or not spec["path"]:
-            problems.append("path must be a nonempty string")
-        if not (isinstance(sha, str) and len(sha) == 64
-                and all(ch in "0123456789abcdef" for ch in sha)):
-            problems.append("sha256 must be 64 lowercase hex digits")
-        if date_problem(spec["holdout_start"]):
-            problems.append("holdout_start must be an ISO date")
-        if type(spec["cal_n"]) is not int or spec["cal_n"] < 1:
-            problems.append("cal_n must be an integer >= 1")
-        if (not isinstance(roles, list) or not roles or len(set(roles)) != len(roles)
-                or not set(roles) <= set(self.ROLES)):
-            problems.append(f"roles must be a nonempty list of unique roles from {self.ROLES}")
-        if problems:
-            raise ValueError("invalid fold_table: " + "; ".join(problems))
-
-    @staticmethod
-    def _read(spec):
-        """Return the table's rows, refusing a file that is not the pinned one."""
-        raw = Path(spec["path"]).read_bytes()
-        if hashlib.sha256(raw).hexdigest() != spec["sha256"]:
-            raise ValueError(f"fold table sha256 mismatch: {spec['path']} is not the pinned file")
-        return [json.loads(line) for line in raw.decode().splitlines() if line]
-
-    def _check_folds(self, rows):
-        """Refuse rows that are not plan folds, reach the holdout or misorder the roles."""
-        for row in rows:
-            if (not isinstance(row, dict) or type(row.get("fold")) is not int
-                    or row.get("role") not in self.ROLES
-                    or any(date_problem(row.get(edge)) for edge in self._EDGES)
-                    or not row["train_start"] <= row["train_end"] < row["val_start"]
-                    <= row["val_end"]):
-                raise ValueError(f"fold table row is not a rolling-origin-plan fold: {row!r}")
-            if label_reaches(row["val_end"], self.holdout):
-                raise ValueError(f"fold {row['fold']} validates through {row['val_end']}, on or "
-                                 f"after holdout_start {self.holdout}")
-        roles = [row["role"] for row in sorted(rows, key=lambda row: row["fold"])]
-        if (len({row["fold"] for row in rows}) != len(rows) or "scored" not in roles
-                or roles != sorted(roles, key=self.ROLES.index)):
-            raise ValueError("fold table needs unique folds, a scored fold and every "
-                             "warmup fold before it")
+        PinnedFoldTable.check_spec(spec, self.ROLES)
 
     def ids(self):
         return [i for i in sorted(self.folds) if self.folds[i]["role"] in self.spec["roles"]]
@@ -6411,6 +6362,13 @@ class _FoldPlan(_SplitPlan):
                 raise ValueError(
                     f"{field} {frame.loc[late, field].min()} is on or after holdout_start "
                     f"{self.holdout}: the holdout is locked and is never read")
+
+
+class _PlanFoldTable(PinnedFoldTable):
+    """The fold plan's table: its rows come through the plan's read seam, ``_FoldPlan._read``."""
+
+    def _rows(self, spec):
+        return _FoldPlan._read(spec)
 
 
 class ChronologicalCDFStudy:
