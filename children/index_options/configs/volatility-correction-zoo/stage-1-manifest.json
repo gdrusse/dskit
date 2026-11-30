@@ -5,7 +5,7 @@
   "pins": {
     "generator": {
       "module": "index_options.volatility_zoo",
-      "source_sha256": "94c3adfa80cda7701f8daae86884b4c3f54aa108b641acf13a3aae8248214a1f"
+      "source_sha256": "447f72beb5ea72ead7d1d1edadade526d860d371637f6ed02d6c42ebb3f8544d"
     },
     "settings_sha256": "12a3000c3f9b99a8ac96e30637e95c6b39b8da1acc02a00f750834b35627d855",
     "original_generator": {
@@ -192,7 +192,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i0-la.json",
-      "document_identity": "97a129cdadfba61fd0431d3c0a2934468c8464ec5a7e5c322807c2e20bc37ba9",
+      "document_identity": "517c96d244f6cb266883180ca448d6605c8771f4ba019cc7b6f88b85e1b387ee",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i0-la",
       "changed": [
         "candidates.0.name: \"s1-i0-la\" (recorded \"fixed_loc_market_only_mlp64\")",
@@ -345,7 +345,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i0-ld.json",
-      "document_identity": "de7f81e66d5fa65869e260cacf9d80be9b6f2bda41288e419f36728959d57051",
+      "document_identity": "f26ec0f3cb9852981c23ff6e213495424c4f0d3d715d5038fc7bf30468d788a4",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i0-ld",
       "changed": [
         "candidates.0.name: \"s1-i0-ld\" (recorded \"fixed_loc_market_only_mlp64\")",
@@ -450,7 +450,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i1-la.json",
-      "document_identity": "ed76bbc43535dca44b9f69a444cb7e7b07daa2e4f28d5f46d3a7aa84ba902f57",
+      "document_identity": "e42f2db8147179d639f9652ef9fac9c10473b36f0aec201d131d04bdb2b0a433",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i1-la",
       "changed": [
         "arms.context_chain.features: 31 entries (recorded 21 entries)",
@@ -606,7 +606,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i1-ld.json",
-      "document_identity": "f19a7746ec4f45ca59683a0af136e43aa677f557bdc385b848b20ccabd8cca43",
+      "document_identity": "81fb27c9605c90b9b6862ff6714209ebb69e5c32b527bde6195f81d2314d1ba0",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i1-ld",
       "changed": [
         "arms.context_chain.features: 31 entries (recorded 21 entries)",
@@ -714,7 +714,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i2-la.json",
-      "document_identity": "66636af79f22b0763500dfbd82daa4c5cda341f0792ac360c22c268d08164d0a",
+      "document_identity": "08843abb15f3a52298223183ddd0f57f3749321aa9355eba8d4386e88b31efff",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i2-la",
       "changed": [
         "arms.context_chain.features: 45 entries (recorded 21 entries)",
@@ -870,7 +870,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i2-ld.json",
-      "document_identity": "3f286daec9057812835c3bda065887b6e87936eff6f44a69106f63a303f24e2e",
+      "document_identity": "119d1fc68ae31575a88768de48495216695f2fcc178c3b96f684e6e2c6939dfe",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i2-ld",
       "changed": [
         "arms.context_chain.features: 45 entries (recorded 21 entries)",
@@ -978,7 +978,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i3-la.json",
-      "document_identity": "5172449d8002596af7b8de81d5fd1c4862e37f49c6c5985d67269d233ba4f5c9",
+      "document_identity": "766d446d0170315b0cdb44927914384af8cd720de30f5bfb6ed829bfa60278a1",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i3-la",
       "changed": [
         "arms.context_chain.features: 73 entries (recorded 21 entries)",
@@ -1134,7 +1134,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i3-ld.json",
-      "document_identity": "6ba894a8508ed311ba36219a49b9c9c64b2ca54e227bbbaefae449f3591f5b85",
+      "document_identity": "8aa198d9a1b8de5b6823df252990bbd55be187f68076e7fe70c48ffefe38dd46",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i3-ld",
       "changed": [
         "arms.context_chain.features: 73 entries (recorded 21 entries)",
@@ -1242,7 +1242,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i4-la.json",
-      "document_identity": "059d89077f8dbe78129d65117b1d01db5d8eaa7a8b42a911cee8a863422ed305",
+      "document_identity": "d250893a734192845356f768d5311d4285258174a4cd0532c439e348dc261de3",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i4-la",
       "changed": [
         "arms.context_chain.features: 73 entries (recorded 21 entries)",
@@ -1399,7 +1399,7 @@
       "blocked_by": [],
       "reuses": null,
       "document": "fit-s1-i4-ld.json",
-      "document_identity": "b31d6290ece2440731b27e9716e604503eb08d4ff1c1ebd164e7982c89a23b43",
+      "document_identity": "74b4102436210627348b901f4a37d07ac7214896670e792b1d971f8ad255aadc",
       "output": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129/stage-1/s1-i4-ld",
       "changed": [
         "arms.context_chain.features: 73 entries (recorded 21 entries)",

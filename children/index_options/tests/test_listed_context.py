@@ -339,8 +339,8 @@ def test_empty_contexts_are_written_as_the_adapters_empty_record_and_counted(wor
                    & (out.expiry == _expiry(STRADDLE[1], STRADDLE[2]))]
     record = json.loads(straddle[COLUMN].iloc[0])
     assert len(record["thresholds"]) == 2 and record["intervals"] == []
-    with pytest.raises(ValueError, match="both empty or both non-empty"):
-        DecisionRegionScores([record]).segment_arrays()
+    # A record with thresholds and no wings is a legal row: it has no wing segment (ADR-0335, first-review fix).
+    DecisionRegionScores([record]).segment_arrays()
 
 
 # -- outcome blindness and the bounded reads ---------------------------------------------------------------
