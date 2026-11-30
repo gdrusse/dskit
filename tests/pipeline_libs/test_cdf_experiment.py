@@ -1881,3 +1881,353 @@ def test_the_arm_keys_still_refuse_an_unknown_key_and_a_missing_required_key_wit
         del missing["arms"]["base"][required]
         with pytest.raises(ValueError, match="^invalid arm keys$"):
             CDFExperiment(missing)
+
+
+# ---- ADR-0335 R1 hardened (Minor 10): a fixed-location document states ticker_heads ----
+
+def test_fixed_location_refuses_an_absent_ticker_heads(experiment_config):
+    import copy
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = copy.deepcopy(experiment_config)
+    config["training"]["fixed_location"] = True
+    assert "ticker_heads" not in config["capacity"]["pooled"]
+    with pytest.raises(ValueError, match="ticker_heads"):
+        CDFExperiment(config)
+    for heads in (True, False):
+        config["capacity"]["pooled"]["ticker_heads"] = heads
+        assert CDFExperiment(config).identity
+
+
+def test_a_document_without_fixed_location_still_defaults_ticker_heads(experiment_config):
+    from dskit.pipeline.base import value_hash
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    assert "fixed_location" not in experiment_config["training"]
+    exp = CDFExperiment(experiment_config)
+    assert exp.identity == value_hash(experiment_config) and exp._ticker_heads() is True
+
+
+def test_fixed_location_with_ticker_heads_trains_one_shared_mean_vector(experiment_config):
+    import copy
+    import json
+    from pathlib import Path
+    import torch
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = copy.deepcopy(experiment_config)
+    config["training"]["fixed_location"] = True
+    config["capacity"]["pooled"]["ticker_heads"] = True
+    exp = CDFExperiment(config)
+    exp.run("pooled")
+    root = Path(config["output"])/"pooled/base/PatchTST/1/pooled"
+    assert (root/"completed/complete.json").exists(), (root/"skipped/reason.json").read_text()
+    assert all("shared_means" in w for w in torch.load(root/"fit/model/weights.pt", weights_only=True))
+    model, bands, arrays = _scored_frames(exp, root)
+    means = model.curve(arrays[2]).means
+    np.testing.assert_array_equal(means, np.repeat(means[:1], len(means), axis=0))
+    assert json.loads((root/"fit/model/state.json").read_text())["seen_heads"] == [0, 1]
+
+
+# ---- ADR-0335 R2: per-term context sources and a declared listed-context column ----
+
+_LISTED = [[-1.2, -.3], [.4, 1.7]]
+_LC_LOSSES = [{"kind": "crps", "weight": 1.0}, {"kind": "tail_crps", "weight": 1.0},
+              {"kind": "decision_brier", "weight": 1.0}]
+_LC_SOURCES = {"tail_crps": "fixed", "decision_brier": "declared"}
+
+
+def _listed_panel(config, field="listed_context"):
+    """Add a JSON-text listed context per row, bound to the study identity."""
+    import json
+
+    def edit(frame):
+        frame[field] = [json.dumps({"identity": [s, d, e], "thresholds": [-1.2, -.3, .4, 1.7],
+                                    "weights": [.25]*4, "intervals": _LISTED})
+                        for s, d, e in zip(frame.symbol, frame.quote_date, frame.expiry)]
+        return frame
+    _rewrite_panel(config, edit)
+    config["study"]["decision_context"] = field
+    return config
+
+
+def _lc_config(config, declared=True):
+    import copy
+    config = copy.deepcopy(config)
+    if declared:
+        _listed_panel(config)
+    config["training"].update(losses=copy.deepcopy(_LC_LOSSES), context_sources=dict(_LC_SOURCES))
+    return config
+
+
+def test_listed_terms_under_context_sources_need_a_declared_decision_context(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    with pytest.raises(ValueError, match="decision_context"):
+        CDFExperiment(_lc_config(experiment_config, declared=False))
+
+
+def test_a_declared_decision_context_that_no_term_reads_is_refused(experiment_config):
+    import copy
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _listed_panel(copy.deepcopy(experiment_config))
+    config["training"]["context_sources"] = {"tail_crps": "fixed"}
+    with pytest.raises(ValueError, match="decision_context"):
+        CDFExperiment(config)
+
+
+def test_a_declared_decision_context_never_reaches_tail_crps_without_context_sources(experiment_config):
+    import copy
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _listed_panel(copy.deepcopy(experiment_config))
+    with pytest.raises(ValueError, match="tail_crps"):
+        CDFExperiment(config)
+
+
+def test_fixed_intervals_are_the_study_tail_intervals_never_a_training_key(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _lc_config(experiment_config)
+    config["training"]["fixed_intervals"] = config["study"]["tail_intervals"]
+    with pytest.raises(ValueError, match="fixed_intervals"):
+        CDFExperiment(config)
+
+
+def test_the_lc_queue_trains_on_the_listed_column_and_records_each_terms_source(experiment_config):
+    import json
+    from pathlib import Path
+    from dskit.pipeline.base import value_hash
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _lc_config(experiment_config)
+    exp = CDFExperiment(config)
+    frame = exp.load_panel()
+    assert "listed_context" in frame
+    exp.run("pooled")
+    root = Path(config["output"])/"pooled/base/PatchTST/1/pooled"
+    assert (root/"completed/complete.json").exists(), (root/"skipped/reason.json").read_text()
+    metadata = json.loads((root/"fit/metadata.json").read_text())
+    sources = metadata["context_sources"]
+    assert {k: v["source"] for k, v in sources.items()} == _LC_SOURCES
+    assert sources["tail_crps"]["definition_sha256"] == value_hash(
+        {"source": "fixed", "intervals": config["study"]["tail_intervals"]})
+    assert sources["decision_brier"]["definition_sha256"] == value_hash(
+        {"source": "declared", "decision_context": "listed_context"})
+    assert sources["tail_crps"]["records_sha256"] != sources["decision_brier"]["records_sha256"]
+    report = metadata["loss_report"]
+    assert set(report["terms"]) == {"crps", "tail_crps", "decision_brier"}
+    assert all(t["mean"] is not None for t in report["terms"].values())
+    settings = json.loads((root/"fit/model/state.json").read_text())["settings"]
+    assert settings["context_sources"] == _LC_SOURCES
+    assert settings["fixed_intervals"] == config["study"]["tail_intervals"]
+    summary = json.loads((root/"completed/summary.json").read_text())
+    assert summary["settings"]["fixed_intervals"] == config["study"]["tail_intervals"]
+
+
+def test_an_old_document_has_no_context_metadata(experiment_config):
+    import json
+    from pathlib import Path
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    CDFExperiment(experiment_config).run("pooled")
+    root = Path(experiment_config["output"])/"pooled/base/PatchTST/1/pooled"
+    metadata = json.loads((root/"fit/metadata.json").read_text())
+    assert not {"context_sources", "loss_report", "reference"} & set(metadata)
+    settings = json.loads((root/"fit/model/state.json").read_text())["settings"]
+    assert not {"context_sources", "fixed_intervals"} & set(settings)
+
+
+# ---- ADR-0335 R4 (Minor 3): one reference population per fold ----
+
+def _two_arm_config(config, reference=True, ineligible=()):
+    """Arm ``complete`` drops fit rows lacking its first feature; ``market_ok`` marks eligibility."""
+    import copy
+    config = copy.deepcopy(config)
+    feature = config["arms"]["base"]["features"][0]
+    config["arms"]["complete"] = {**copy.deepcopy(config["arms"]["base"]), "complete_columns": [feature]}
+
+    def edit(frame):
+        gaps = (frame.quote_date < "2001-01-07") & ((frame.symbol == "AAA") | (frame.quote_date < "2001-01-04"))
+        frame.loc[gaps, feature] = np.nan
+        frame["market_ok"] = 1
+        for symbol, date in ineligible:
+            frame.loc[(frame.symbol == symbol) & (frame.quote_date == date), "market_ok"] = 0
+        frame["q10"], frame["q90"] = -1., 1.
+        return frame
+    _rewrite_panel(config, edit)
+    if reference:
+        config["reference_population"] = {"eligible": "market_ok"}
+    return config
+
+
+def _shards(config, arm):
+    import pandas as pd
+    from pathlib import Path
+    root = Path(config["output"])/"pooled"/arm/"PatchTST/1/pooled/scores"
+    keys = config["study"]["identity"]
+    return pd.concat([pd.read_parquet(root/t/"scores.parquet") for t in config["tickers"]]).sort_values(
+        keys).reset_index(drop=True)
+
+
+@pytest.mark.parametrize("reference", [True, False])
+def test_arms_score_against_one_fold_baseline_only_when_the_reference_population_is_declared(
+        experiment_config, reference):
+    import json
+    from pathlib import Path
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _two_arm_config(experiment_config, reference=reference)
+    CDFExperiment(config).run("pooled")
+    base, complete = _shards(config, "base"), _shards(config, "complete")
+    keys = config["study"]["identity"]
+    assert base[keys].equals(complete[keys])
+    if reference:
+        np.testing.assert_array_equal(base["baseline_crps"], complete["baseline_crps"])
+        links = [json.loads((Path(config["output"])/"pooled"/arm/"PatchTST/1/pooled/scores/AAA/link.json")
+                            .read_text())["reference"] for arm in ("base", "complete")]
+        assert links[0] == links[1] and len(links[0]["rows_sha256"]) == 64
+    else:   # today's behaviour: each arm's baseline is fit on its own filtered rows
+        assert not np.allclose(base["baseline_crps"], complete["baseline_crps"])
+
+
+def test_the_reference_population_is_the_eligible_fold_fit_band_without_arm_filters(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _two_arm_config(experiment_config)
+    exp = CDFExperiment(config)
+    frame = exp.load_panel()
+    calendar = exp.study.plan.calendar(frame)
+    reference = exp._reference_population(frame, calendar, 1)
+    fit = exp.study.plan.bands(frame, 1, calendar)[0]
+    assert len(reference.fit) == len(fit)
+    complete = exp._bands(frame, calendar, 1, config["arms"]["complete"])[0][0]
+    assert len(complete) < len(reference.fit)
+    assert reference.fit[config["study"]["identity"]].equals(fit[config["study"]["identity"]])
+
+
+def test_a_reference_fit_row_never_has_a_label_reaching_the_validation_start(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _two_arm_config(experiment_config)
+    config["refit_full_train"] = True
+
+    def edit(frame):
+        frame.loc[(frame.symbol == "AAA") & (frame.quote_date == "2001-01-25"), "settlement_date"] = "2001-02-01"
+        return frame
+    _rewrite_panel(config, edit)
+    exp = CDFExperiment(config)
+    frame = exp.load_panel()
+    reference = exp._reference_population(frame, exp.study.plan.calendar(frame), 1)
+    late = (reference.fit.symbol == "AAA") & (reference.fit.quote_date == "2001-01-25")
+    assert not late.any() and (reference.fit.settlement_date < "2001-02-01").all()
+    assert ((reference.fit.symbol == "AAA") & (reference.fit.quote_date == "2001-01-24")).any()
+
+
+def test_an_ineligible_arm_fit_row_refuses_the_run(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment, IntegrityError
+    config = _two_arm_config(experiment_config, ineligible=[("AAA", "2001-01-10")])
+    with pytest.raises(IntegrityError, match="eligib"):
+        CDFExperiment(config).run("pooled")
+
+
+def test_ineligible_validation_rows_are_counted_and_never_scored(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _two_arm_config(experiment_config, ineligible=[("AAA", "2001-02-02")])
+    exp = CDFExperiment(config)
+    frame = exp.load_panel()
+    bands, _, admission = exp._bands(frame, exp.study.plan.calendar(frame), 1, config["arms"]["base"])
+    assert admission["AAA"]["val_ineligible_n"] == 1 and admission["BBB"]["val_ineligible_n"] == 0
+    assert admission["AAA"]["val_n"] == 2
+    exp.run("pooled")
+    assert "2001-02-02" not in set(_shards(config, "base").query("symbol == 'AAA'").quote_date)
+    assert len(_shards(config, "base")) == 5
+
+
+def test_without_the_setting_no_eligibility_census_is_recorded(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    exp = CDFExperiment(experiment_config)
+    frame = exp.load_panel()
+    _, _, admission = exp._bands(frame, exp.study.plan.calendar(frame), 1, experiment_config["arms"]["base"])
+    assert "val_ineligible_n" not in admission["AAA"]
+
+
+@pytest.mark.parametrize("value", [None, "market_ok", {"eligible": ""}, {"eligible": "market_ok", "x": 1}])
+def test_an_invalid_reference_population_refuses(experiment_config, value):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    experiment_config["reference_population"] = value
+    with pytest.raises(ValueError, match="reference_population"):
+        CDFExperiment(experiment_config)
+
+
+def _forecast_two_arms(config, reference):
+    """Train both arms on fit-only history, then forecast the validation window for each."""
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config = _two_arm_config(config, reference=reference)
+    config["date_upper_exclusive"] = config["end_upper_exclusive"] = "2001-02-01"
+    config["refit_full_train"] = True
+
+    def edit(frame):
+        frame.loc[frame.quote_date == "2001-02-03", "settlement_date"] = "2001-04-01"
+        return frame
+    _rewrite_panel(config, edit)
+    exp = CDFExperiment(config)
+    exp.run("pooled")
+    out = {}
+    for arm in ("base", "complete"):
+        spec = {"fold": 1, "arm": arm, "candidate": config["candidates"][0]["name"],
+                "start": "2001-02-01", "end_before": "2001-03-01", "output": config["output"]+"-forecasts-"+arm,
+                "z_grid": [-2., 0., 2.], "grid_labels": ["m2", "0", "p2"], "batch_rows": 2,
+                "proxy": {"columns": ["q10", "q90"], "probabilities": [.1, .9],
+                          "eligible": "market_ok", "units": "z", "tail_width": 4.},
+                "calibration": {"max_rows": 100, "knots": 11}}
+        if reference:
+            spec["grid_tail"] = 4.
+        out[arm] = exp, spec, exp.forecast(spec)
+    return out
+
+
+@pytest.mark.parametrize("reference", [True, False])
+def test_forecasts_of_two_arms_share_the_fold_references_only_with_the_setting(experiment_config, reference):
+    import pandas as pd
+    from pathlib import Path
+    out = _forecast_two_arms(experiment_config, reference)
+    frames = {arm: pd.read_parquet(Path(spec["output"])/"forecasts.parquet") for arm, (_, spec, _) in out.items()}
+    keys = experiment_config["study"]["identity"]
+    assert frames["base"][keys].equals(frames["complete"][keys])
+    columns = {name: [c for c in frames["base"] if c.startswith(name+"_cdf_")]
+               for name in ("baseline", "pooled", "market_cal")}
+    if reference:
+        for name, cols in columns.items():
+            np.testing.assert_array_equal(frames["base"][cols].to_numpy(), frames["complete"][cols].to_numpy())
+        receipts = [receipt["calibration"] for _, _, receipt in out.values()]
+        assert receipts[0] == receipts[1]
+        assert receipts[0]["pit"] == "published_grid" and receipts[0]["grid_tail"] == 4.
+        assert len(receipts[0]["reference"]["rows_sha256"]) == 64
+    else:
+        assert not np.allclose(frames["base"][columns["baseline"]].to_numpy(),
+                               frames["complete"][columns["baseline"]].to_numpy())
+        assert not np.allclose(frames["base"][columns["pooled"]].to_numpy(),
+                               frames["complete"][columns["pooled"]].to_numpy())
+        assert "pit" not in out["base"][2]["calibration"]
+
+
+def test_the_reference_recalibration_uses_the_published_grid_pit(experiment_config):
+    import math
+    import pandas as pd
+    from dskit.pipeline.libs.cdf_grid_methods import GridCDFMethod
+    from dskit.pipeline.libs.predictive_cdf import GridCurve
+    out = _forecast_two_arms(experiment_config, True)
+    exp, spec, receipt = out["base"]
+    frame = exp.load_panel()
+    reference = exp._reference_population(frame, exp.study.plan.calendar(frame), 1)
+    s = exp.config["study"]
+    fit = reference.fit
+    stride = max(1, math.ceil(len(fit)/spec["calibration"]["max_rows"]))
+    sampled = pd.read_parquet(exp.config["panel"]).merge(fit[s["identity"]].iloc[::stride], on=s["identity"])
+    sampled = sampled.set_index(s["identity"]).loc[list(map(tuple, fit[s["identity"]].iloc[::stride].to_numpy()))]
+    _, market = exp._forecast_proxy(sampled.reset_index(), spec["proxy"], s["reference"])
+    z = np.asarray(spec["z_grid"])
+    knots = np.r_[z[0]-4., z, z[-1]+4.]
+    cdf = market.cdf(z)
+    closed = GridCurve(np.broadcast_to(knots, (len(cdf), len(knots))),
+                       np.column_stack([np.zeros(len(cdf)), cdf, np.ones(len(cdf))]))
+    y = (sampled[s["target"]]/sampled[s["reference"]]).to_numpy(float)
+    expected = GridCDFMethod.calibration_map(closed.cdf(y[:, None])[:, 0], spec["calibration"]["knots"])
+    np.testing.assert_array_equal(np.asarray(receipt["calibration"]["mapping"]), expected)
+
+
+def test_grid_tail_is_required_exactly_with_the_reference_population(forecast_experiment):
+    exp, spec = forecast_experiment
+    spec["grid_tail"] = 4.
+    with pytest.raises(ValueError, match="grid_tail"):
+        exp._forecast_spec(spec)

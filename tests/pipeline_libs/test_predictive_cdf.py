@@ -7124,3 +7124,309 @@ def test_median_tail_cap_leaves_a_side_at_half_probability_alone(low):
     levels = proxy.proxy_probabilities
     reached = levels < .5 if low else levels > .5
     np.testing.assert_array_equal(quantiles[reached], np.interp(levels, p, values)[reached])
+
+
+# ---- ADR-0335 R1: fixed location with per-task heads shares ONE trainable mean vector ----
+
+_R1_LOSSES = [{"kind": "crps", "weight": 1.}, {"kind": "tail_crps", "weight": 1.}]
+
+
+def _r1_rows(n=24, heads=2, seed=3, only_head=None):
+    """Two plain inputs then a one-hot head block; outcomes scaled per head so the heads differ."""
+    rng = np.random.default_rng(seed)
+    task = np.arange(n) % heads if only_head is None else np.full(n, only_head)
+    x = np.column_stack([rng.normal(size=(n, 2)), np.eye(heads)[task]])
+    return x, rng.normal(size=n)*(1.+task)
+
+
+def _r1_context(n, prefix):
+    """The study's fixed-wing records, written out (as its no-context branch builds them)."""
+    return [{"identity": (prefix+str(i),), "thresholds": [-2.5, -.5, .5, 2.5], "weights": [.25]*4,
+             "intervals": WINGS} for i in range(n)]
+
+
+def _r1_model(encoder=None, **extra):
+    settings = dict(encoder=encoder or {"kind": "mlp"}, losses=_R1_LOSSES, hidden=[4], epochs=3,
+                    batch_size=8, seeds=[11, 29], device="cpu", deterministic=True)
+    settings.update(extra)
+    return predictive_cdf.TorchCDF(**settings)
+
+
+def _r1_heads(**extra):
+    return _r1_model(fixed_location=True, head_features=[2, 3], feature_indices=[0, 1], **extra)
+
+
+def _r1_fit(model, x, y):
+    model.fit_decision_context(_r1_context(len(x), "f"), _r1_context(len(x), "c"))
+    return model.fit(x, y, x, y)
+
+
+def test_shared_means_start_from_head_zero_mean_bias_without_drawing_a_random_number():
+    import torch
+    torch.manual_seed(5)
+    shared = _r1_heads()._build_module(2)
+    after_shared = torch.rand(3)
+    torch.manual_seed(5)
+    free = _r1_model(head_features=[2, 3], feature_indices=[0, 1])._build_module(2)
+    after_free = torch.rand(3)
+    assert torch.equal(after_shared, after_free)          # the RNG stream is unchanged
+    names = dict(shared.named_parameters())
+    assert set(names) == set(dict(free.named_parameters())) | {"shared_means"}
+    for name, value in free.named_parameters():           # every other parameter is the same draw
+        assert torch.equal(names[name], value)
+    k = 3
+    assert torch.equal(names["shared_means"].detach(), shared[-1].bias.detach()[k:2*k])
+    assert names["shared_means"].requires_grad
+
+
+def test_shared_means_are_identical_for_every_head_and_input_while_weights_and_scales_differ():
+    x, y = _r1_rows()
+    model = _r1_fit(_r1_heads(), x, y)
+    probe = np.repeat(x[:1], 2, axis=0)
+    probe[:, 2:] = np.eye(2)                              # the same inputs, head 0 then head 1
+    curve = model.curve(np.vstack([probe, x]))
+    np.testing.assert_array_equal(curve.means, np.repeat(curve.means[:1], len(curve.means), axis=0))
+    shared = np.concatenate([m.shared_means.detach().numpy() for m in model.models])
+    np.testing.assert_allclose(curve.means[0], shared, rtol=1e-6)
+    assert not np.allclose(curve.scales[0], curve.scales[1])
+    assert not np.allclose(curve.weights[0], curve.weights[1])
+    assert all(model.parameters_moved)
+
+
+def test_gradients_reach_the_shared_means_and_never_the_unused_head_mean_biases():
+    import torch
+    model = _r1_heads()
+    x, _ = _r1_rows(n=6)
+    module = model._build_module(2)
+    hh = torch.tensor(model._heads(x), dtype=torch.long)
+    logw, mu, sigma = model._forward(module, torch.tensor(x[:, :2], dtype=torch.float32), hh)
+    (mu.square().sum() + sigma.sum() + logw.sum()).backward()
+    assert module.shared_means.grad.abs().sum() > 0
+    k = model.components
+    bias = module[-1].bias.grad.reshape(2, 3*k)
+    assert (bias[:, k:2*k] == 0).all() and bias[:, 2*k:].abs().sum() > 0
+
+
+def test_shared_means_survive_a_checkpoint_with_their_seen_heads(tmp_path):
+    import torch
+    x, y = _r1_rows()
+    model = _r1_fit(_r1_heads(), x, y)
+    model.save_checkpoint(tmp_path/"fit")
+    state = json.loads((tmp_path/"fit/state.json").read_text())
+    assert state["seen_heads"] == [0, 1] and state["settings"]["fixed_location"] is True
+    weights = torch.load(tmp_path/"fit/weights.pt", weights_only=True)
+    assert all("shared_means" in w for w in weights)
+    restored = predictive_cdf.TorchCDF.load_checkpoint(tmp_path/"fit")
+    assert restored.fixed_location is True and restored.head_features == (2, 3)
+    assert restored.seen_heads == {0, 1}
+    for a, b in zip(model.models, restored.models):
+        assert torch.equal(a.shared_means, b.shared_means)
+    np.testing.assert_array_equal(model.curve(x).cdf([-.5, .5]), restored.curve(x).cdf([-.5, .5]))
+    assert model._equivalence_state() == restored._equivalence_state()
+
+
+def test_shared_means_refuse_an_unseen_head():
+    x, y = _r1_rows(only_head=0)
+    model = _r1_fit(_r1_heads(), x, y)
+    other, _ = _r1_rows(n=2, only_head=1)
+    with pytest.raises(ValueError, match="unseen head"):
+        model.curve(other)
+
+
+_R1_GRU = {"kind": "gru", "sequence_indices": [[0], [1]], "context_indices": [], "hidden_size": 3,
+           "num_layers": 1}
+#: The checkpoint settings a fixed-location GRU without heads wrote before ADR-0335 R1.
+_R1_LEGACY_SETTINGS = {"components", "hidden", "epochs", "batch_size", "seeds", "device", "learning_rate",
+                       "weight_decay", "min_scale", "activation", "dropout", "head_features",
+                       "deterministic", "fixed_location", "encoder", "losses"}
+
+
+def test_fixed_location_without_heads_keeps_the_output_bias_means_keys_and_settings(tmp_path):
+    x, y = _r1_rows(heads=1)
+    x = x[:, :2]
+    model = _r1_fit(_r1_model(encoder=_R1_GRU, fixed_location=True), x, y)
+    free = _r1_model(encoder=_R1_GRU)
+    k = model.components
+    curve = model.curve(x)
+    expected = np.concatenate([m.head[-1].bias.detach().numpy()[k:2*k] for m in model.models])
+    np.testing.assert_array_equal(curve.means, np.repeat(expected[None, :], len(x), axis=0))
+    keys = [sorted(m.state_dict()) for m in model.models]
+    assert keys == [sorted(free._build_module(2).state_dict())]*2
+    assert not any("shared_means" in key for key in keys[0])
+    model.save_checkpoint(tmp_path/"fit")
+    state = json.loads((tmp_path/"fit/state.json").read_text())
+    assert set(state["settings"]) == _R1_LEGACY_SETTINGS
+    restored = predictive_cdf.TorchCDF.load_checkpoint(tmp_path/"fit")
+    np.testing.assert_array_equal(curve.means, restored.curve(x).means)
+
+
+def test_fixed_location_must_be_a_bool():
+    with pytest.raises(ValueError, match="fixed_location must be a bool"):
+        _r1_model(fixed_location=1)
+
+
+# ---- ADR-0335 R2: a per-term context source; tail_crps on the fixed wings, listed terms on the row's context ----
+
+_R2_LISTED = [[-1.2, -.3], [.4, 1.7]]
+
+
+def _r2_listed(n, prefix):
+    return [{"identity": (prefix+str(i),), "thresholds": [-1.2, -.3, .4, 1.7], "weights": [.25]*4,
+             "intervals": _R2_LISTED} for i in range(n)]
+
+
+def _r2_model(losses, sources, intervals=WINGS, **extra):
+    settings = dict(encoder={"kind": "mlp"}, losses=losses, hidden=[4], epochs=2, batch_size=8, seeds=[11],
+                    device="cpu", deterministic=True, context_sources=sources)
+    if intervals is not None:
+        settings["fixed_intervals"] = intervals
+    settings.update(extra)
+    return predictive_cdf.TorchCDF(**settings)
+
+
+_LC = [{"kind": "crps", "weight": 1.}, {"kind": "tail_crps", "weight": .5}, {"kind": "decision_brier", "weight": .5}]
+_LC_SOURCES = {"tail_crps": "fixed", "decision_brier": "declared"}
+
+
+def _r2_parts(n, seed=0):
+    import torch
+    g = torch.Generator().manual_seed(seed)
+    y = torch.randn(n, 1, generator=g, dtype=torch.float64)
+    logw = torch.log_softmax(torch.randn(n, 3, generator=g, dtype=torch.float64), 1)
+    mu = torch.randn(n, 3, generator=g, dtype=torch.float64)
+    sigma = torch.rand(n, 3, generator=g, dtype=torch.float64)+.3
+    return y, logw, mu, sigma
+
+
+def test_the_study_no_context_branch_and_the_fixed_source_share_one_owner(monkeypatch):
+    calls = []
+    original = predictive_cdf.DecisionRegionScores.fixed_wing_records
+
+    def spy(identities, intervals):
+        calls.append([list(i) for i in identities])
+        return original(identities, intervals)
+    monkeypatch.setattr(predictive_cdf.DecisionRegionScores, "fixed_wing_records", staticmethod(spy))
+    _context_study()._decision_context_rows(_context_frame())
+    model = _r2_model(_LC, _LC_SOURCES)
+    model.fit_decision_context(_r2_listed(3, "f"), _r2_listed(2, "c"))
+    assert calls[0] == [["A", "d1"], ["A", "d2"]]
+    assert [["f0"], ["f1"], ["f2"]] in calls[1:] and [["c0"], ["c1"]] in calls[1:]
+
+
+def test_the_fixed_owner_returns_exactly_the_study_wing_records():
+    rows = predictive_cdf.DecisionRegionScores.fixed_wing_records([("A", "d1")], WINGS)
+    assert rows == [{"identity": ("A", "d1"), "thresholds": [-2.5, -.5, .5, 2.5], "weights": [.25]*4,
+                     "intervals": WINGS}]
+
+
+def test_tail_crps_integrates_the_fixed_wings_and_wing_twcrps_the_declared_ones():
+    import torch
+    n = 6
+    losses = [{"kind": "crps", "weight": 1.}, {"kind": "tail_crps", "weight": 1.},
+              {"kind": "wing_twcrps", "weight": 1.}]
+    model = _r2_model(losses, {"tail_crps": "fixed", "wing_twcrps": "declared"})
+    model.fit_decision_context(_r2_listed(n, "f"), _r2_listed(n, "c"))
+    context = model._training_context(np.zeros((n, 1)))
+    fixed, declared = model._view(context, "fixed"), model._view(context, "declared")
+    assert fixed["lower"][0].tolist() == [-2.5, .5] and fixed["upper"][0].tolist() == [-.5, 2.5]
+    assert declared["lower"][0].tolist() == [-1.2, .4] and declared["upper"][0].tolist() == [-.3, 1.7]
+    parts = _r2_parts(n)
+    got = model._objective_loss(*parts, torch.arange(n), context).item()
+
+    def objective(term, records):
+        plain = predictive_cdf.TorchCDF(encoder={"kind": "mlp"}, losses=[losses[0], term], device="cpu")
+        plain.fit_decision_context(records, records)
+        return plain._objective_loss(*parts, torch.arange(n), plain._training_context(np.zeros((n, 1)))).item()
+    crps = predictive_cdf.MixtureLossSpec([losses[0]]).loss(*parts).item()
+    tail_fixed = objective(losses[1], _r1_context(n, "f")) - crps
+    tail_listed = objective(losses[1], _r2_listed(n, "f")) - crps
+    wing_listed = objective(losses[2], _r2_listed(n, "f")) - crps
+    wing_fixed = objective(losses[2], _r1_context(n, "f")) - crps
+    assert got == pytest.approx(crps + tail_fixed + wing_listed, rel=1e-12)
+    assert abs(tail_fixed - tail_listed) > 1e-3 and abs(wing_fixed - wing_listed) > 1e-4
+
+
+def test_without_context_sources_the_context_and_settings_are_todays():
+    model = predictive_cdf.TorchCDF(encoder={"kind": "mlp"}, losses=_LC, device="cpu")
+    model.fit_decision_context(_r2_listed(3, "f"), _r2_listed(3, "c"))
+    assert set(model._training_context(np.zeros((3, 1)))) == {"thresholds", "weights", "lower", "upper",
+                                                              "density"}
+    settings = model._checkpoint_settings()
+    assert "context_sources" not in settings and "fixed_intervals" not in settings
+    assert model.context_sources is None and model.fixed_intervals is None
+
+
+@pytest.mark.parametrize("losses, sources", [
+    (_LC, _LC_SOURCES),
+    ([{"kind": "nll", "weight": 1.}, {"kind": "tail_crps", "weight": .5}], {"tail_crps": "fixed"}),
+    ([{"kind": "nll", "weight": 1.}, {"kind": "wing_twcrps", "weight": .5}], {"wing_twcrps": "declared"}),
+])
+def test_the_zoo_losses_construct_and_train_under_their_sources(losses, sources):
+    x, y = _r1_rows(heads=1)
+    model = _r2_model(losses, sources, intervals=WINGS if "fixed" in sources.values() else None)
+    model.fit_decision_context(_r2_listed(len(x), "f"), _r2_listed(len(x), "c"))
+    model.fit(x, y, x, y)
+    assert all(model.parameters_moved) and np.isfinite(model.losses).all()
+    report = model.loss_report(x, y, _r2_listed(len(x), "r"))
+    assert set(report["terms"]) == {t["kind"] for t in losses}
+    assert all(t["mean"] is not None and t["n"] == len(x) for t in report["terms"].values())
+
+
+def test_the_loss_report_reads_each_term_from_its_own_source():
+    x, y = _r1_rows(heads=1)
+    model = _r2_model(_LC, _LC_SOURCES)
+    model.fit_decision_context(_r2_listed(len(x), "f"), _r2_listed(len(x), "c"))
+    model.fit(x, y, x, y)
+    report = model.loss_report(x, y, _r2_listed(len(x), "r"))
+    curve = model.curve(x)
+    tail = ChronologicalCDFStudy.scores(curve, y, 201, WINGS, 2001)[0]["tail_crps"]
+    assert report["terms"]["tail_crps"]["mean"] == pytest.approx(tail.mean(), rel=1e-3)
+    brier = predictive_cdf.DecisionRegionScores(_r2_listed(len(x), "r")).score(curve, y)
+    assert report["terms"]["decision_brier"]["mean"] == pytest.approx(brier["decision_strike_brier"].mean(),
+                                                                       rel=1e-9)
+
+
+def test_context_sources_survive_a_checkpoint(tmp_path):
+    x, y = _r1_rows(heads=1)
+    model = _r2_model(_LC, _LC_SOURCES)
+    model.fit_decision_context(_r2_listed(len(x), "f"), _r2_listed(len(x), "c"))
+    model.fit(x, y, x, y)
+    model.save_checkpoint(tmp_path/"fit")
+    settings = json.loads((tmp_path/"fit/state.json").read_text())["settings"]
+    assert settings["context_sources"] == _LC_SOURCES and settings["fixed_intervals"] == WINGS
+    restored = predictive_cdf.TorchCDF.load_checkpoint(tmp_path/"fit")
+    assert restored.context_sources == _LC_SOURCES and restored.fixed_intervals == WINGS
+    np.testing.assert_array_equal(model.curve(x).cdf([-.5, .5]), restored.curve(x).cdf([-.5, .5]))
+    assert model._research_state()["context_sources"] == _LC_SOURCES
+
+
+@pytest.mark.parametrize("sources, intervals", [
+    ({"tail_crps": "fixed", "decision_brier": "listed"}, WINGS),       # unknown source
+    ({"tail_crps": "fixed"}, WINGS),                                   # a local term not routed
+    ({"tail_crps": "fixed", "decision_brier": "declared", "crps": "fixed"}, WINGS),   # a global term routed
+    (_LC_SOURCES, None),                                               # fixed without its intervals
+    ({"tail_crps": "declared", "decision_brier": "declared"}, WINGS),  # intervals nothing reads
+    (_LC_SOURCES, [[-1., 1.]]),                                        # a wing straddling zero
+    (_LC_SOURCES, []),
+    (["tail_crps"], WINGS),
+])
+def test_invalid_context_sources_refuse(sources, intervals):
+    with pytest.raises(ValueError, match="context_sources|fixed_intervals"):
+        _r2_model(_LC, sources, intervals=intervals)
+
+
+def test_fixed_intervals_without_context_sources_refuse():
+    with pytest.raises(ValueError, match="fixed_intervals"):
+        predictive_cdf.TorchCDF(encoder={"kind": "mlp"}, losses=_LC, device="cpu", fixed_intervals=WINGS)
+
+
+def test_a_declared_context_column_of_json_text_is_parsed_and_identity_bound():
+    records = [{"identity": ["A", d], "thresholds": [-1.2, -.3, .4, 1.7], "weights": [.25]*4,
+                "intervals": _R2_LISTED} for d in ("d1", "d2")]
+    frame = _context_frame(ctx=[json.dumps(r) for r in records])
+    rows = _context_study(decision_context="ctx")._decision_context_rows(frame)
+    assert rows == records
+    predictive_cdf.DecisionRegionScores(rows).segment_arrays()
+    swapped = _context_frame(ctx=[json.dumps(r) for r in records[::-1]])
+    with pytest.raises(ValueError, match="identity mismatch"):
+        _context_study(decision_context="ctx")._decision_context_rows(swapped)

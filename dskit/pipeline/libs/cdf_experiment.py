@@ -19,7 +19,8 @@ import time
 from dskit.pipeline.base import value_hash
 from dskit.pipeline.node import atomic_write
 from dskit.pipeline.libs.predictive_cdf import (
-    AUTO_DEVICE, DEVICE_KINDS, ChronologicalCDFStudy, HorizonEmpiricalCDF, TorchCDF, resolve_device)
+    AUTO_DEVICE, DEVICE_KINDS, ChronologicalCDFStudy, GridCurve, HorizonEmpiricalCDF, TorchCDF,
+    resolve_device)
 
 __all__ = ["AtomicFitStore", "CDFExperiment", "IntegrityError"]
 NODE_KINDS = ()
@@ -133,6 +134,138 @@ class AtomicFitStore:
         return self.verify()
 
 
+class _EmpiricalReferences:
+    """The empirical baselines and the market recalibration that one population of fit rows supplies.
+
+    The default population is an arm's own fit rows, so every arm fits its own references (the
+    behaviour before ADR-0335 R4). Each baseline is fitted on first use, once, by the study's
+    reference model; ``_FoldReferences`` is the one population a whole fold shares.
+
+    Examples
+    --------
+    An arm's references, as a score shard uses them::
+
+        references = _EmpiricalReferences(experiment, bands[0])
+        baseline, fitted_horizons = references.baseline("AAA")
+    """
+
+    def __init__(self, experiment, fit):
+        self.experiment, self.fit = experiment, fit
+        self._fitted = {}
+
+    @staticmethod
+    def _finite_positive(value):
+        """Say whether a value is a finite real number above zero (never a bool)."""
+        import math
+        return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+    def _params(self):
+        """Return the study reference model's parameters on the two-column (horizon, reference) input."""
+        s = self.experiment.config["study"]
+        params = dict(s["models"][s["reference_model"]]["params"], horizon_index=0, reference_index=1)
+        if "condition_indices" in params:
+            raise ValueError("additional baseline conditions need explicit mapped columns")
+        return params
+
+    def _empirical(self, rows, x):
+        """Fit the reference model on rows; return it with the horizons it fitted."""
+        s = self.experiment.config["study"]
+        y = (rows[s["target"]]/rows[s["reference"]]).to_numpy(dtype=float)
+        return HorizonEmpiricalCDF(**self._params()).fit(x, y, None, None), x[:, 0]
+
+    def baseline(self, group):
+        """Return one group's horizon baseline and its fitted horizons."""
+        key = ("baseline", group)
+        if key not in self._fitted:
+            s = self.experiment.config["study"]
+            rows = self.fit[self.fit[s["group"]] == group]
+            self._fitted[key] = self._empirical(rows, rows[[s["horizon"], s["reference"]]].to_numpy(dtype=float))
+        return self._fitted[key]
+
+    def pooled(self):
+        """Return the pooled horizon baseline over every row of the population and its fitted horizons."""
+        import numpy as np
+        if "pooled" not in self._fitted:
+            horizon = self.fit[self.experiment.config["study"]["horizon"]].to_numpy(dtype=float)
+            self._fitted["pooled"] = self._empirical(self.fit, np.column_stack([horizon, np.ones(len(horizon))]))
+        return self._fitted["pooled"]
+
+    def calibration(self, spec):
+        """Fit only the raw-market calibration from deterministic mature rows of the population."""
+        import math
+        from dskit.pipeline.libs.parquet import DateBoundedParquet
+        from dskit.pipeline.libs.cdf_grid_methods import GridCDFMethod
+
+        exp = self.experiment
+        s, proxy, fit = exp.config["study"], spec["proxy"], self.fit
+        columns = list(dict.fromkeys([*s["identity"], s["date"], s["end"], s["target"],
+                     s["reference"], *proxy["columns"], proxy["eligible"]]))
+        history = DateBoundedParquet(exp.config["panel"], columns,
+            {s["date"]: {"end_before": spec["start"]},
+             s["end"]: {"end_before": spec["start"]}}).read().to_pandas()
+        stride = max(1, math.ceil(len(fit)/spec["calibration"]["max_rows"]))
+        sampled = fit[s["identity"]].iloc[::stride].merge(history, on=s["identity"],
+                                                       how="left", validate="one_to_one")
+        exp.check_pairing(fit.iloc[::stride], sampled, s["identity"])
+        active, curve = exp._forecast_proxy(sampled, proxy, s["reference"])
+        if curve is None:
+            raise IntegrityError("no mature calibration proxy rows")
+        y = (sampled.loc[active, s["target"]]/sampled.loc[active, s["reference"]]).to_numpy(float)
+        mapping = GridCDFMethod.calibration_map(self._pit(curve, y, spec), spec["calibration"]["knots"])
+        return mapping, {"rows": int(active.sum()), "sample_stride": stride,
+                         "sample_identity": value_hash(sampled[s["identity"]].values.tolist()),
+                         "label_cutoff": spec["start"], "mapping": mapping.tolist(),
+                         **self._calibration_receipt(spec)}
+
+    def _pit(self, curve, y, spec):
+        """Return the outcomes' PIT under the market proxy's own curve."""
+        import numpy as np
+        return np.clip(curve.cdf(y[:, None])[:, 0], 0., 1.)
+
+    def _calibration_receipt(self, spec):
+        """Return what the calibration receipt adds for this population (nothing for an arm's own)."""
+        return {}
+
+    def receipt(self):
+        """Return what a score shard's link records of these references (nothing for an arm's own)."""
+        return {}
+
+
+class _FoldReferences(_EmpiricalReferences):
+    """A fold's one reference population (ADR-0335 R4), shared by every arm of the fold.
+
+    Its rows are the fold's eligible fit band with no arm filter; the recalibration reads the
+    PIT of the market curve on the published grid, closed by ``grid_tail``.
+    """
+
+    def __init__(self, experiment, fit, fold):
+        super().__init__(experiment, fit)
+        self.fold = fold
+
+    def identity(self):
+        """Return what pins this population: its fold, eligibility role, rows and reference settings."""
+        exp = self.experiment
+        return {"fold": self.fold, "eligible": exp._eligible_column(), "rows": len(self.fit),
+                "rows_sha256": value_hash(self.fit[exp.config["study"]["identity"]].values.tolist()),
+                "baseline": self._params()}
+
+    def _pit(self, curve, y, spec):
+        """Return the PIT under the published-grid curve: ``z_grid`` closed linearly by ``grid_tail``."""
+        import numpy as np
+        z, tail = np.asarray(spec["z_grid"], dtype=float), float(spec["grid_tail"])
+        cdf = curve.cdf(z)
+        knots = np.r_[z[0]-tail, z, z[-1]+tail]
+        closed = GridCurve(np.broadcast_to(knots, (len(cdf), len(knots))),
+                           np.column_stack([np.zeros(len(cdf)), cdf, np.ones(len(cdf))]))
+        return closed.cdf(y[:, None])[:, 0]
+
+    def _calibration_receipt(self, spec):
+        return {"pit": "published_grid", "grid_tail": spec["grid_tail"], **self.receipt()}
+
+    def receipt(self):
+        return {"reference": self.identity()}
+
+
 class CDFExperiment:
     """JSON-configured per-fit queue with immutable fits and paired score shards.
 
@@ -142,12 +275,26 @@ class CDFExperiment:
     listed column has a value (``observed_columns`` keeps a row with at least one);
     absent or empty keeps every row, and the document is hashed as written.
     The runner's worker partition is stable; a file lock prevents duplication.
+
+    ADR-0335 options, each absent by default (old documents keep their behaviour and hash):
+    ``training.context_sources`` routes each local loss term to the study's fixed
+    ``tail_intervals`` or to the declared ``study.decision_context`` column (each cell a record
+    or its JSON text); ``reference_population`` (``{"eligible": <column>}``) fits every fold's
+    baselines and market recalibration once, on the fold's eligible fit band with no arm filter,
+    for all arms. A ``training.fixed_location`` document must state
+    ``capacity.pooled.ticker_heads``.
     """
 
     KEYS = {"study", "panel", "panel_sha256", "output", "tickers", "arms",
             "candidates", "training", "capacity", "source_hashes", "dependencies",
             "date_upper_exclusive", "end_upper_exclusive"}
-    OPTIONAL_KEYS = {"refit_full_train", "tickers_sha256", "training_telemetry", "raise_fit_errors"}
+    OPTIONAL_KEYS = {"refit_full_train", "tickers_sha256", "training_telemetry", "raise_fit_errors",
+                     "reference_population"}
+    #: The keys of the optional ``reference_population`` block (ADR-0335 R4): the column role whose
+    #: true rows form each fold's one reference population. Absent: every arm keeps its own references.
+    REFERENCE_POPULATION_KEYS = {"eligible"}
+    #: The loss terms that read the row's declared (listed) decision context, never the fixed wings.
+    LISTED_TERMS = ("wing_twcrps", "decision_brier")
     ARM_KEYS = {"features", "sequence_indices", "context_indices", "observed_columns",
                 "min_fit", "min_cal", "min_disjoint"}
     OPTIONAL_ARM_KEYS = {"complete_columns"}   # absent means no complete-row filter; the document is hashed as written
@@ -163,6 +310,17 @@ class CDFExperiment:
             raise ValueError("invalid experiment keys")
         if config.get("refit_full_train") and config["training"].get("patience") is not None:
             raise ValueError("full training refit requires patience=None; select epochs in a prior fit")
+        if "reference_population" in config:
+            block = config["reference_population"]
+            if (not isinstance(block, dict) or set(block) != self.REFERENCE_POPULATION_KEYS
+                    or not isinstance(block["eligible"], str) or not block["eligible"]):
+                raise ValueError("reference_population must be exactly {\"eligible\": <column>}")
+        if "fixed_intervals" in config["training"]:
+            raise ValueError("fixed_intervals are the study's tail_intervals, never a training key")
+        if (config["training"].get("fixed_location") is True
+                and "ticker_heads" not in config["capacity"].get("pooled", {})):
+            raise ValueError("a fixed_location document must state capacity.pooled.ticker_heads: its "
+                             "default (true) would silently train per-ticker heads")
         if "tickers_sha256" in config:
             wire = json.dumps(sorted(config["tickers"]), separators=(",", ":")).encode()
             if hashlib.sha256(wire).hexdigest() != config["tickers_sha256"]:
@@ -222,15 +380,50 @@ class CDFExperiment:
         # decision_log on MPS are refused here, not skipped cell by cell. "auto" resolves on this machine
         # only for the check; every fit resolves again.
         for cap in config["capacity"].values():
-            probe = TorchCDF(encoder={"kind": "mlp"}, device=cap["device"], **config["training"])
+            probe = TorchCDF(encoder={"kind": "mlp"}, device=cap["device"], **self._training())
             if cap["device"] == AUTO_DEVICE:
                 # A machine-independent identity must not skip, for good, the cells of a machine that
                 # lacks the cuBLAS workspace. An explicit "cuda" keeps what it always did: refuse per cell.
                 probe.check_deterministic_environment()
+        self._check_context_binding()
         baseline = config["study"]["models"][config["study"]["reference_model"]]
         if baseline["class"] != "dskit.pipeline.libs.predictive_cdf:HorizonEmpiricalCDF":
             raise ValueError("this experiment requires the horizon empirical reference")
         self._verify_provenance()
+
+    def _training(self):
+        """Return a copy of the training settings; ``context_sources`` gains the study's ``tail_intervals``.
+
+        The fixed context source integrates the study's own wings, so they appear once in the document
+        (ADR-0335 R2). A document without ``context_sources`` gets its training block unchanged.
+        """
+        params = copy.deepcopy(self.config["training"])
+        sources = params.get("context_sources")
+        if isinstance(sources, dict) and "fixed" in sources.values():
+            params["fixed_intervals"] = copy.deepcopy(self.config["study"]["tail_intervals"])
+        return params
+
+    def _check_context_binding(self):
+        """Refuse a document whose loss terms and declared decision context do not bind (ADR-0335 R2).
+
+        With ``context_sources``: a listed term (``LISTED_TERMS``) or any term reading ``declared``
+        needs ``study.decision_context``, and a declared context no term reads is refused. Without it,
+        every term reads the one context, so a declared context would silently replace the fixed
+        wings ``tail_crps`` integrates: refused.
+        """
+        training, field = self.config["training"], self.config["study"].get("decision_context")
+        kinds = {term["kind"] for term in training["losses"]}
+        sources = training.get("context_sources")
+        if sources is None:
+            if field and "tail_crps" in kinds:
+                raise ValueError("a declared decision_context would replace the tail_intervals tail_crps "
+                                 "integrates: route tail_crps with training.context_sources")
+            return
+        reads = "declared" in sources.values()
+        if (kinds & set(self.LISTED_TERMS) or reads) and not field:
+            raise ValueError("loss terms reading the declared context need study.decision_context")
+        if field and not reads:
+            raise ValueError("study.decision_context is declared but no context_sources term reads it")
 
     @staticmethod
     def json_bytes(value):
@@ -310,7 +503,8 @@ class CDFExperiment:
             s["target"], s["reference"], s["horizon"],
             *(f for arm in c["arms"].values() for f in arm["features"]),
             *(f for arm in c["arms"].values() for f in arm["observed_columns"]),
-            *(f for arm in c["arms"].values() for f in self._complete_columns(arm))]))
+            *(f for arm in c["arms"].values() for f in self._complete_columns(arm)),
+            *self._role_columns()]))
         import pyarrow
         from dskit.pipeline.libs.parquet import DateBoundedParquet
         bounds = {s["date"]: {"end_before": c["date_upper_exclusive"]},
@@ -391,7 +585,25 @@ class CDFExperiment:
         """Return the columns an arm's rows must all have, ``[]`` when the optional key is absent."""
         return arm.get("complete_columns", [])
 
-    def _bands(self, frame, calendar, fold, arm):
+    def _role_columns(self):
+        """Return the optional role columns a document declares: its decision context and eligibility."""
+        field = self.config["study"].get("decision_context")
+        return [*([field] if field else []), *([self._eligible_column()] if self._eligible_column() else [])]
+
+    def _eligible_column(self):
+        """Return the reference population's eligibility column, or None when none is declared."""
+        return self.config.get("reference_population", {}).get("eligible")
+
+    def _eligible(self, band):
+        """Return the boolean eligibility of a band's rows, refusing a column that is not binary."""
+        import numpy as np
+        flag = band[self._eligible_column()].to_numpy(dtype=float)
+        if not np.isin(flag, (0, 1)).all():
+            raise IntegrityError("reference eligibility must be binary")
+        return flag == 1
+
+    def _fold_bands(self, frame, calendar, fold):
+        """Return a fold's (fit, calibration, validation) rows before any arm's column filters."""
         s = self.config["study"]
         fit, cal, val = self.study.plan.bands(frame, fold, calendar)
         if self.config.get("refit_full_train"):
@@ -400,12 +612,36 @@ class CDFExperiment:
             dates, ends = frame[s["date"]], frame[s["end"]]
             fit = frame[(dates >= window["train_start"]) & (dates <= window["train_end"])
                         & ~label_reaches(ends, window["val_start"])]
+        return fit, cal, val
+
+    def _reference_population(self, frame, calendar, fold):
+        """Return the fold's one reference population (ADR-0335 R4), or None when none is declared.
+
+        The fold's fit band, eligible rows only, with no arm's ``observed_columns`` or
+        ``complete_columns`` filter, and no row whose label reaches the validation start.
+        """
+        if not self._eligible_column():
+            return None
+        from dskit.pipeline.kinds_split import label_reaches
+        fit = self._fold_bands(frame, calendar, fold)[0]
+        fit = fit[~label_reaches(fit[self.config["study"]["end"]], self.study.plan.folds[fold]["val_start"])]
+        return _FoldReferences(self, fit[self._eligible(fit)], fold)
+
+    def _bands(self, frame, calendar, fold, arm):
+        s = self.config["study"]
+        fit, cal, val = self._fold_bands(frame, calendar, fold)
         if arm["observed_columns"]:
             fit, cal, val = [b[b[arm["observed_columns"]].notna().any(axis=1)]
                              for b in (fit, cal, val)]
         if self._complete_columns(arm):
             fit, cal, val = [b[b[self._complete_columns(arm)].notna().all(axis=1)]
                              for b in (fit, cal, val)]
+        census = None
+        if self._eligible_column():
+            # One reference population (ADR-0335 R4): validation rows outside it are counted and never
+            # scored; a fit row outside it would fit the arm on rows its references never saw.
+            keep = self._eligible(val)
+            census, val = val[~keep][s["group"]].value_counts(), val[keep]
         groups, admission = [], {}
         for ticker in self.config["tickers"]:
             f, m, v = [b[b[s["group"]] == ticker] for b in (fit, cal, val)]
@@ -414,9 +650,14 @@ class CDFExperiment:
                         and disjoint >= arm["min_disjoint"])
             admission[ticker] = {"fit_n": len(f), "cal_n": len(m), "val_n": len(v),
                                  "disjoint_labels": disjoint, "eligible": eligible}
+            if census is not None:
+                admission[ticker]["val_ineligible_n"] = int(census.get(ticker, 0))
             if eligible:
                 groups.append(ticker)
         bands = tuple(b[b[s["group"]].isin(groups)] for b in (fit, cal, val))
+        if census is not None and not self._eligible(bands[0]).all():
+            raise IntegrityError("an arm fit row is outside the reference population: its eligibility "
+                                 "column is false")
         if groups:
             fit_end = bands[0][s["end"]].max()
             cal_end = bands[1][s["end"]].max()
@@ -432,7 +673,7 @@ class CDFExperiment:
     def _settings(self, arm, adapter, regime, groups, nfit, hidden):
         c = self.config
         width = len(arm["features"])
-        params = copy.deepcopy(c["training"])
+        params = self._training()
         params.update(encoder={"kind": "external", "adapter": adapter,
             "sequence_indices": arm["sequence_indices"], "context_indices": arm["context_indices"]},
             hidden=[hidden], mask_constant_features=True,
@@ -508,7 +749,8 @@ class CDFExperiment:
         model = TorchCDF(**params)
         model.validate_encoder(len(arm["features"]))
         try:
-            model.fit_decision_context(*(self.study.decision_context_rows(b) for b in bands[:2]))
+            contexts = [self.study.decision_context_rows(b) for b in bands[:2]]
+            model.fit_decision_context(*contexts)
         except (ValueError, TypeError, KeyError) as error:
             raise IntegrityError("invalid fitting/monitoring decision identities") from error
         y = [(b[s["target"]]/b[s["reference"]]).to_numpy() for b in bands[:2]]
@@ -530,6 +772,9 @@ class CDFExperiment:
             # What "auto" resolved to is part of the receipt; a document with an explicit device keeps
             # the metadata bytes it always had.
             metadata["device"] = {"requested": AUTO_DEVICE, "resolved": model.device}
+        if model.context_sources is not None:
+            # Only a document routing its terms records them: every other fit keeps its metadata bytes.
+            metadata.update(self._context_receipt(model, contexts, arrays[0], y[0]))
         with tempfile.TemporaryDirectory(dir=path.parent) as temp:
             checkpoint = Path(temp)/"model"
             model.save_checkpoint(checkpoint)
@@ -543,30 +788,48 @@ class CDFExperiment:
         record = store.publish(files)
         return model, arrays, record
 
-    def _score(self, root, identity, record, model, arrays, bands, groups):
+    def _context_receipt(self, model, contexts, x, y):
+        """Return each routed term's context source and hashes, and the fit rows' term means (ADR-0335 R2).
+
+        ``definition_sha256`` hashes what the source is (the fixed wings, or the declared column);
+        ``records_sha256`` hashes the fit and calibration records the term actually read. The
+        ``loss_report`` holds each term's mean on the fit rows, so a term's share is visible.
+        """
+        from dskit.pipeline.libs.predictive_cdf import DecisionRegionScores
+        definitions = {"fixed": {"source": "fixed", "intervals": model.fixed_intervals},
+                       "declared": {"source": "declared",
+                                    "decision_context": self.config["study"].get("decision_context")}}
+        records = {"declared": contexts}
+        if model.fixed_intervals is not None:
+            records["fixed"] = [DecisionRegionScores.fixed_wing_records(
+                [r["identity"] for r in rows], model.fixed_intervals) for rows in contexts]
+        return {"context_sources": {kind: {"source": source,
+                                           "definition_sha256": value_hash(definitions[source]),
+                                           "records_sha256": value_hash(records[source])}
+                                    for kind, source in model.context_sources.items()},
+                "loss_report": model.loss_report(x, y, contexts[0])}
+
+    def _score(self, root, identity, record, model, arrays, bands, groups, references=None):
+        """Publish each group's paired score shard against the references (the arm's own fit rows by default)."""
         import numpy as np
         s = self.config["study"]
         checkpoint_hash = value_hash(record)
+        references = references or _EmpiricalReferences(self, bands[0])
         for ticker in groups:
             path = root/"scores"/ticker
             store = AtomicFitStore(path, {"fit": identity, "checkpoint": checkpoint_hash, "ticker": ticker})
             if path.exists():
                 store.verify()
                 continue
-            fmask, vmask = [(b[s["group"]] == ticker).to_numpy() for b in (bands[0], bands[2])]
-            f, v = bands[0].loc[fmask], bands[2].loc[vmask]
+            vmask = (bands[2][s["group"]] == ticker).to_numpy()
+            v = bands[2].loc[vmask]
             if v.empty:
                 continue
             xv = arrays[2][vmask]
-            baseline_x = [b[[s["horizon"], s["reference"]]].to_numpy() for b in (f,v)]
-            yf, yv = [(b[s["target"]]/b[s["reference"]]).to_numpy() for b in (f,v)]
-            baseline_params = dict(s["models"][s["reference_model"]]["params"],
-                                   horizon_index=0, reference_index=1)
-            if "condition_indices" in baseline_params:
-                raise ValueError("additional baseline conditions need explicit mapped columns")
-            baseline = HorizonEmpiricalCDF(**baseline_params).fit(baseline_x[0], yf, None, None)
+            yv = (v[s["target"]]/v[s["reference"]]).to_numpy()
+            baseline, fitted = references.baseline(ticker)
             conditioned, unseen_rows, unseen_distance = self._nearest_fitted_horizons(
-                baseline_x[0][:, 0], baseline_x[1])
+                fitted, v[[s["horizon"], s["reference"]]].to_numpy())
             curves = {"model": model.curve(xv), "baseline": baseline.curve(conditioned)}
             scores = v[list(dict.fromkeys([*s["identity"], s["date"], s["end"], s["horizon"]]))].copy()
             for label, curve in curves.items():
@@ -585,7 +848,7 @@ class CDFExperiment:
             scores.to_parquet(buffer, index=False)
             link = {"checkpoint": checkpoint_hash, "n": len(scores),
                     "baseline_unseen_horizon_rows": unseen_rows,
-                    "baseline_unseen_horizon_max_distance": unseen_distance}
+                    "baseline_unseen_horizon_max_distance": unseen_distance, **references.receipt()}
             if model.device_requested == AUTO_DEVICE:
                 # A shard is scored once and then skipped on every resume, so the device it was scored on
                 # is written with it; a cell resumed on another machine is told apart shard by shard.
@@ -659,7 +922,7 @@ class CDFExperiment:
             except (OSError, ValueError, TypeError, KeyError) as error:
                 raise IntegrityError("invalid resumed score contract") from error
 
-    def _cell(self, root, identity, bands, groups, admission, arm, candidate, regime):
+    def _cell(self, root, identity, bands, groups, admission, arm, candidate, regime, references=None):
         root.mkdir(parents=True, exist_ok=True)
         self._resume_state(root, identity, groups, bands)
         skip = AtomicFitStore(root/"skipped", identity)
@@ -682,7 +945,7 @@ class CDFExperiment:
                 raise ValueError(candidate["skip_reason"])
             params, count = self._choose(arm, candidate, regime, groups, admission)
             model, arrays, record = self._fit(root/"fit", identity, params, bands, arm, groups, regime)
-            self._score(root, identity, record, model, arrays, bands, groups)
+            self._score(root, identity, record, model, arrays, bands, groups, references)
             summary = {"parameters": count, "settings": params,
                 "groups": groups, "diagnostics": model.training_diagnostics,
                 "best_epochs": model.best_epochs, "total_epochs": [len(v) for v in model.losses],
@@ -717,6 +980,13 @@ class CDFExperiment:
 
         keys = {"fold", "arm", "candidate", "start", "end_before", "output", "z_grid",
                 "grid_labels", "batch_rows", "proxy", "calibration"}
+        if self._eligible_column():
+            # The reference recalibration reads the published grid closed by this tail (ADR-0335 R4).
+            if not _EmpiricalReferences._finite_positive(spec.get("grid_tail")):
+                raise ValueError("a reference_population forecast needs grid_tail, a number above zero")
+            keys = keys | {"grid_tail"}
+        elif "grid_tail" in spec:
+            raise ValueError("grid_tail is read only with a reference_population")
         if set(spec) != keys or spec["fold"] not in self.study.plan.ids():
             raise ValueError("invalid forecast request")
         if (spec["arm"] not in self.config["arms"] or spec["candidate"] not in
@@ -756,10 +1026,15 @@ class CDFExperiment:
         return columns
 
     def _forecast_fit(self, spec):
-        """Restore exactly the completed pooled fit identified by the historical bands."""
+        """Restore exactly the completed pooled fit identified by the historical bands.
+
+        Returns its fit rows, groups, metadata, root and record, and the references it is forecast
+        against: the fold's one reference population when declared, else the arm's own fit rows.
+        """
         frame = self.load_panel()
         arm = self.config["arms"][spec["arm"]]
-        bands, groups, _ = self._bands(frame, self.study.plan.calendar(frame), spec["fold"], arm)
+        calendar = self.study.plan.calendar(frame)
+        bands, groups, _ = self._bands(frame, calendar, spec["fold"], arm)
         if not groups or not bands[2].empty:
             raise IntegrityError("forecast restoration needs admitted fit-only history")
         keys = self.config["study"]["identity"]
@@ -774,7 +1049,9 @@ class CDFExperiment:
         if (summary["checkpoint"] != value_hash(record) or metadata["features"] != arm["features"]
                 or metadata["groups"] != groups):
             raise IntegrityError("forecast fit metadata/identity mismatch")
-        return bands[0], groups, metadata, root, record
+        references = (self._reference_population(frame, calendar, spec["fold"])
+                      or _EmpiricalReferences(self, bands[0]))
+        return bands[0], groups, metadata, root, record, references
 
     @staticmethod
     def _forecast_proxy(frame, proxy, reference):
@@ -794,52 +1071,14 @@ class CDFExperiment:
             n, [n+1], n+2, tail_width=proxy["tail_width"])
         return active, owner.proxy_curve(q) if active.any() else None
 
-    def _forecast_calibration(self, fit, spec):
-        """Fit only the raw-market calibration from deterministic mature training rows."""
-        import math
-        import numpy as np
-        from dskit.pipeline.libs.parquet import DateBoundedParquet
-        from dskit.pipeline.libs.cdf_grid_methods import GridCDFMethod
-
-        s, proxy = self.config["study"], spec["proxy"]
-        columns = list(dict.fromkeys([*s["identity"], s["date"], s["end"], s["target"],
-                     s["reference"], *proxy["columns"], proxy["eligible"]]))
-        history = DateBoundedParquet(self.config["panel"], columns,
-            {s["date"]: {"end_before": spec["start"]},
-             s["end"]: {"end_before": spec["start"]}}).read().to_pandas()
-        stride = max(1, math.ceil(len(fit)/spec["calibration"]["max_rows"]))
-        sampled = fit[s["identity"]].iloc[::stride].merge(history, on=s["identity"],
-                                                       how="left", validate="one_to_one")
-        self.check_pairing(fit.iloc[::stride], sampled, s["identity"])
-        active, curve = self._forecast_proxy(sampled, proxy, s["reference"])
-        if curve is None:
-            raise IntegrityError("no mature calibration proxy rows")
-        y = (sampled.loc[active, s["target"]]/sampled.loc[active, s["reference"]]).to_numpy(float)
-        pit = np.clip(curve.cdf(y[:, None])[:, 0], 0., 1.)
-        mapping = GridCDFMethod.calibration_map(pit, spec["calibration"]["knots"])
-        return mapping, {"rows": int(active.sum()), "sample_stride": stride,
-                         "sample_identity": value_hash(sampled[s["identity"]].values.tolist()),
-                         "label_cutoff": spec["start"], "mapping": mapping.tolist()}
-
-    def _forecast_components(self, target, fit, groups, metadata, model, spec, mapping):
+    def _forecast_components(self, target, groups, metadata, model, spec, references, mapping):
         """Query fixed neural, empirical and market states in bounded batches."""
         import numpy as np
         import pandas as pd
         from dskit.pipeline.libs.cdf_grid_methods import GridCDFMethod
 
         s, arm = self.config["study"], self.config["arms"][spec["arm"]]
-        params = dict(s["models"][s["reference_model"]]["params"], horizon_index=0, reference_index=1)
-        if "condition_indices" in params:
-            raise ValueError("forecast baseline needs explicit mapped conditions")
-        pooled_x = np.column_stack([fit[s["horizon"]].to_numpy(float), np.ones(len(fit))])
-        y = (fit[s["target"]]/fit[s["reference"]]).to_numpy(float)
-        pooled = HorizonEmpiricalCDF(**params).fit(pooled_x, y, None, None)
-        baselines = {}
-        for group in groups:
-            f = fit[fit[s["group"]] == group]
-            x = f[[s["horizon"], s["reference"]]].to_numpy(float)
-            baselines[group] = (HorizonEmpiricalCDF(**params).fit(x,
-                (f[s["target"]]/f[s["reference"]]).to_numpy(float), None, None), x[:, 0])
+        pooled, pooled_horizons = references.pooled()
         parts = []
         for start in range(0, len(target), spec["batch_rows"]):
             rows = target.iloc[start:start+spec["batch_rows"]]
@@ -848,12 +1087,12 @@ class CDFExperiment:
             z = spec["z_grid"]
             cdfs = {"model": np.clip(curve.cdf(z), 0., 1.)}
             x = np.column_stack([rows[s["horizon"]].to_numpy(float), np.ones(len(rows))])
-            conditioned, _, _ = self._nearest_fitted_horizons(pooled_x[:, 0], x)
+            conditioned, _, _ = self._nearest_fitted_horizons(pooled_horizons, x)
             cdfs["pooled"] = pooled.curve(conditioned).cdf(z)
             cdfs["baseline"] = np.full_like(cdfs["model"], np.nan)
             for group in rows[s["group"]].unique():
                 select = (rows[s["group"]] == group).to_numpy()
-                baseline, horizons = baselines[group]
+                baseline, horizons = references.baseline(group)
                 x = rows.loc[select, [s["horizon"], s["reference"]]].to_numpy(float)
                 conditioned, _, _ = self._nearest_fitted_horizons(horizons, x)
                 cdfs["baseline"][select] = baseline.curve(conditioned).cdf(z)
@@ -905,7 +1144,7 @@ class CDFExperiment:
 
         columns = self._forecast_spec(spec)
         self._verify_provenance()
-        fit, groups, metadata, root, record = self._forecast_fit(spec)
+        _, groups, metadata, root, record, references = self._forecast_fit(spec)
         identity = {"experiment": self.identity, "request": spec, "checkpoint": value_hash(record)}
         store = AtomicFitStore(spec["output"], identity)
         store.path.parent.mkdir(parents=True, exist_ok=True)
@@ -928,9 +1167,9 @@ class CDFExperiment:
                     or (target[s["reference"]] <= 0).any() or (target[s["horizon"]] <= 0).any()
                     or (target[s["end"]] < target[s["date"]]).any()):
                 raise IntegrityError("invalid or empty forecast target")
-            mapping, calibration = self._forecast_calibration(fit, spec)
+            mapping, calibration = references.calibration(spec)
             model = TorchCDF.load_checkpoint(root/"fit/model")
-            forecasts = self._forecast_components(target, fit, groups, metadata, model, spec, mapping)
+            forecasts = self._forecast_components(target, groups, metadata, model, spec, references, mapping)
             self.check_pairing(target, forecasts, s["identity"])
             for name in ("model", "baseline", "pooled", "market", "market_cal"):
                 values = forecasts[[name+"_cdf_"+label for label in spec["grid_labels"]]].to_numpy(float)
@@ -998,6 +1237,8 @@ class CDFExperiment:
             return ({"devices": sorted(devices), "mixed_devices": len(devices) > 1,
                      "mixed_cells": mixed} if auto else {})
         for fold in self.study.plan.ids():
+            # One reference population per fold, shared by every arm's cells (None: each arm's own rows).
+            references = self._reference_population(frame, calendar, fold)
             for arm_name, arm in self.config["arms"].items():
                 bands, groups, admission = self._bands(frame, calendar, fold, arm)
                 for ci, candidate in enumerate(self.config["candidates"]):
@@ -1015,7 +1256,8 @@ class CDFExperiment:
                         identity = {"experiment": self.identity, "regime": regime, "arm": arm_name,
                             "model": candidate["name"], "fold": fold, "groups": unit,
                             "band_identities": [value_hash(b[keys].values.tolist()) for b in subset]}
-                        status = self._cell(root, identity, subset, unit, admission, arm, candidate, regime)
+                        status = self._cell(root, identity, subset, unit, admission, arm, candidate, regime,
+                                            references)
                         done += 1
                         if auto and status == "complete":
                             receipt = self._receipt(root)
