@@ -1,0 +1,178 @@
+{
+  "notes": "Settings of the volatility-correction zoo generator (ADR-0335; docs/plans/volatility-correction-zoo.md sections 4 to 7). The ONE input of index_options.volatility_zoo: `python -m index_options.volatility_zoo write|check|plan configs/volatility-correction-zoo/settings.json`. Every generated document and stage manifest beside this file is that module's output: never hand-edit them; change this file and run write. Unknown keys refuse at every level. Nothing here launches a fit.",
+  "name": "volatility-correction-zoo-20261129",
+  "provenance": {
+    "notes": "The 2019 zoo generator this one replaces (ADR-0335 'Files and delivery boundary'): recorded by hash, never imported or executed. Its idea kept here: a document is the recorded one plus listed overrides, and every changed key is written down (ADR-0330 Amendment 3, Decision 10).",
+    "original_generator": {
+      "path": "/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/zoo.py",
+      "sha256": "5df1b143622f9e0fd33d42d2959a2da2b218312f17ac8612e6dd3f3f17fe8293"
+    },
+    "original_settings": {
+      "path": "/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/settings.json",
+      "sha256": "badeb0382d0ac4048f81ba0801fc5d38fe620fe3d49e6b1e0c28c7a85253f2a9"
+    }
+  },
+  "template": {
+    "notes": "The recorded fl21 fit document of the 2019 zoo on the fifth panel (the document the 29 November tuning and quarterly runs were made from). Its arm must equal the control input set's arm and its loss terms the control loss's, or nothing is generated.",
+    "path": "/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/docs/fit-fl21.json",
+    "sha256": "0e0db3ce7dbf9bc095597fb5995f06afb6d5f9d40d4785e60afc54295975529b",
+    "arm": "context_chain",
+    "input_set": "I0",
+    "loss": "LA"
+  },
+  "panel": {
+    "notes": "The fifth panel (ADR-0330 Amendment 4/5) and the metadata files read for its pins; the generator never reads panel rows. inputs_removed lists the inputs no document may use; acceptance must pass and its kept_inputs.failing_the_fill_gate inputs are refused too.",
+    "path": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/panel/frame.parquet",
+    "sha256": "3a099c9c9bb65fb0d14d6d9f7e4f16d1e9040a26d471f020582396de277dcb3b",
+    "symbols": {
+      "path": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/symbols.json",
+      "sha256": "44d54f25667e17dcea741471bd778b69607f856e4c420573c937d6fe88f5c876"
+    },
+    "tickers_sha256": "9bef86e1dccea56209fddf3abcad0e3a0e30f86af300a018afeca4502db6ef01",
+    "inputs_removed": {
+      "path": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/inputs-removed.json",
+      "sha256": "91799818aab024ed7e2532c2c01e0bb06138cb380523f60ac57e7b0a11c3b8c9"
+    },
+    "acceptance": {
+      "path": "/home/russell/data/index_options/derived/panel-quote-quality/v20261128/build/accept-panel.json",
+      "sha256": "9021e053a9ae2afa6dd6a391334cc15e67fc705c80c4339535e7280e26cc7bb1"
+    }
+  },
+  "reference_population": {
+    "notes": "ADR-0335 R4: every document fits each fold's baselines and market recalibration once, on the fold's fit rows with this column true and no arm filter.",
+    "eligible": "rn_proxy_eligible"
+  },
+  "listed_context": {
+    "notes": "ADR-0335 R2: wing_twcrps and decision_brier read each row's listed strikes and wings from this JSON-text column. The fifth panel has none, so panel and panel_sha256 stay null until the producer has written a panel version carrying it; until then every document naming a listed term is blocked, not generated. planned_panel is where that asset is planned (not created).",
+    "column": "listed_context",
+    "planned_panel": "/home/russell/data/index_options/derived/panel-listed-context/v20261129/panel/frame.parquet",
+    "panel": null,
+    "panel_sha256": null
+  },
+  "grid": {
+    "notes": "ADR-0335 R9 and Minor disposition 4: the published grid is this block of the quarterly run file, pinned by dskit's canonical value hash (dskit.pipeline.base.value_hash). A different grid refuses. path is relative to this file.",
+    "path": "../quarterly-forecasts-run.json",
+    "block": "grid",
+    "value_hash": "cb86e426816d424ee7a0976c8590736ad20a2a7b8967e067304aa2d67f961bc8"
+  },
+  "fold_table": {
+    "notes": "Owner decision of 2026-11-29 (ADR-0335): annual walk-forward folds; fold 1 (2019) is warm-up and never ranked, folds 2 to 5 (2020 to 2023) are scored. The file's folds by role must be exactly folds_by_role; roles is the study's own key (the roles it fits).",
+    "path": "/home/russell/data/index_options/theta-strike-screen-20261018/registration/strike-screen-folds-walkforward.jsonl",
+    "sha256": "e8ad1594afe8982a1225203135d2d9917db5c99e3faca6c90bd2c4a84ef6330a",
+    "holdout_start": "2024-01-01",
+    "cal_n": 82,
+    "roles": ["warmup", "scored"],
+    "folds_by_role": {"warmup": [1], "scored": [2, 3, 4, 5]}
+  },
+  "date_upper_exclusive": "2024-01-01",
+  "end_upper_exclusive": "2024-01-01",
+  "output_root": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129",
+  "source_pins": {
+    "notes": "The dskit sources every fit pins (the 2019 zoo's list), hashed under root when the documents are generated. Change root to the checkout the fits run from, then run write.",
+    "root": "/home/russell/wt/fable-volatility-zoo-20261129",
+    "files": [
+      "dskit/__init__.py",
+      "dskit/pipeline/__init__.py",
+      "dskit/pipeline/libs/__init__.py",
+      "dskit/pipeline/libs/cdf_experiment.py",
+      "dskit/pipeline/libs/predictive_cdf.py",
+      "dskit/pipeline/libs/parquet.py",
+      "dskit/pipeline/libs/torch_ts.py",
+      "dskit/pipeline/libs/transformers.py"
+    ]
+  },
+  "dependencies": ["lightgbm", "numpy", "pandas", "pyarrow", "scikit-learn", "torch", "transformers"],
+  "training": {
+    "notes": "Plan Stage 1: the tuned recipe of 29 November (learning rate 2e-4, dropout 0.10, weight decay 0.05, 5 epochs, no per-fit epoch selection) with the three seeds of A0004, pooled linearly.",
+    "seeds": [11, 29, 47],
+    "learning_rate": 0.0002,
+    "dropout": 0.1,
+    "weight_decay": 0.05,
+    "epochs": 5,
+    "patience": null
+  },
+  "local_multiplier": 1.0,
+  "encoders": {
+    "mlp": {
+      "notes": "The template's own candidate (MLP), at the tuned hidden 64 and encoder output 64. The sequence part is the 19 curve quantiles, as in fl21.",
+      "from": null,
+      "params": {"arch_params": {"hidden_size": 64}, "width": 64},
+      "sequence": ["rn_q_0100", "rn_q_0250", "rn_q_0500", "rn_q_1000", "rn_q_1500", "rn_q_2000", "rn_q_2500", "rn_q_3000", "rn_q_4000", "rn_q_5000", "rn_q_6000", "rn_q_7000", "rn_q_7500", "rn_q_8000", "rn_q_8500", "rn_q_9000", "rn_q_9500", "rn_q_9750", "rn_q_9900"]
+    },
+    "tcn": {
+      "notes": "Plan Stage 3: the recorded TCN candidate of the 2019 zoo, unchanged; the return lags (oldest first) are the only true sequence.",
+      "from": {
+        "path": "/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/docs/fit-tcn.json",
+        "sha256": "9e9551531510c91abfa321e43bcc9f5db4733020b56ea4605a5e9d1c0796e71f"
+      },
+      "params": {},
+      "sequence": ["ret_lag_21", "ret_lag_20", "ret_lag_19", "ret_lag_18", "ret_lag_17", "ret_lag_16", "ret_lag_15", "ret_lag_14", "ret_lag_13", "ret_lag_12", "ret_lag_11", "ret_lag_10", "ret_lag_9", "ret_lag_8", "ret_lag_7", "ret_lag_6", "ret_lag_5", "ret_lag_4", "ret_lag_3", "ret_lag_2", "ret_lag_1", "ret_lag_0"]
+    },
+    "gru": {
+      "notes": "Plan Stage 3: the recorded GRU candidate of the 2019 zoo, unchanged, on the same sequence as the TCN.",
+      "from": {
+        "path": "/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/docs/fit-gru.json",
+        "sha256": "b213775c55a3867969860f1681b62a5cecd4fc3ae6b69e1f7673edf8c6f37956"
+      },
+      "params": {},
+      "sequence": ["ret_lag_21", "ret_lag_20", "ret_lag_19", "ret_lag_18", "ret_lag_17", "ret_lag_16", "ret_lag_15", "ret_lag_14", "ret_lag_13", "ret_lag_12", "ret_lag_11", "ret_lag_10", "ret_lag_9", "ret_lag_8", "ret_lag_7", "ret_lag_6", "ret_lag_5", "ret_lag_4", "ret_lag_3", "ret_lag_2", "ret_lag_1", "ret_lag_0"]
+    }
+  },
+  "input_sets": {
+    "notes": "Plan Stage 1 table. Each set is the one it extends plus its columns; heads names the one set trained with a head per stock (ADR-0335 R1; every other set keeps ADR-0330 Amendment 1 Decision 4 and Amendment 3 Decision 9: no per-stock head).",
+    "heads": "I4",
+    "sets": {
+      "I0": {"extends": null, "columns": ["rn_q_0100", "rn_q_0250", "rn_q_0500", "rn_q_1000", "rn_q_1500", "rn_q_2000", "rn_q_2500", "rn_q_3000", "rn_q_4000", "rn_q_5000", "rn_q_6000", "rn_q_7000", "rn_q_7500", "rn_q_8000", "rn_q_8500", "rn_q_9000", "rn_q_9500", "rn_q_9750", "rn_q_9900", "log_sessions_to_expiry", "calendar_days_per_session"]},
+      "I1": {"extends": "I0", "columns": ["rv_1", "rv_5", "rv_22", "rv_66", "down_rv_5", "down_rv_22", "up_rv_5", "up_rv_22", "implied_minus_realized_variance", "own_iv"]},
+      "I2": {"extends": "I1", "columns": ["chain_log_atm_iv", "chain_log_skew25", "chain_log_curvature25", "chain_log_rel_spread", "chain_log_put_call_oi", "chain_log_atm_iv_change_1", "term_slope_prev", "chain_liquidity_asymmetry", "rn_interior_mass", "rn_variance", "rn_skewness", "rn_kurtosis", "rn_left_tail_integral", "rn_right_tail_integral"]},
+      "I3": {"extends": "I2", "columns": ["vl_log_volume_ratio", "vl_log_dollar_volume", "vl_amihud", "vl_log_volume_ratio_66", "momentum_5", "momentum_22", "ret_lag_0", "ret_lag_1", "ret_lag_2", "ret_lag_3", "ret_lag_4", "ret_lag_5", "ret_lag_6", "ret_lag_7", "ret_lag_8", "ret_lag_9", "ret_lag_10", "ret_lag_11", "ret_lag_12", "ret_lag_13", "ret_lag_14", "ret_lag_15", "ret_lag_16", "ret_lag_17", "ret_lag_18", "ret_lag_19", "ret_lag_20", "ret_lag_21"]},
+      "I4": {"extends": "I3", "columns": []}
+    }
+  },
+  "losses": {
+    "notes": "Plan Stage 1 loss table; one global term and the local terms. Weights are not set here (ADR-0335 R2): the global term takes the control loss's global weight in the template, every local term the control's local weight, times local_multiplier.",
+    "LA": {"global": "crps", "local": ["tail_crps"]},
+    "LB": {"global": "crps", "local": ["wing_twcrps"]},
+    "LC": {"global": "crps", "local": ["tail_crps", "decision_brier"]},
+    "LD": {"global": "nll", "local": ["tail_crps"]},
+    "LE": {"global": "nll", "local": ["wing_twcrps"]}
+  },
+  "families": {
+    "notes": "Plan Stage 2 heads. family null keeps the template's default Gaussian components (no family key). Student degrees are fixed here, not tuned.",
+    "gaussian3": {"components": 3, "family": null},
+    "gaussian5": {"components": 5, "family": null},
+    "student3": {"components": 3, "family": {"kind": "student", "degrees": 5}}
+  },
+  "locations": {"fixed": true, "free": false},
+  "files": {
+    "notes": "Names of the generated files beside this one, and each fit's output directory under output_root (planned, not created).",
+    "manifest": "stage-{stage}-manifest.json",
+    "document": "fit-{cell}.json",
+    "output": "stage-{stage}/{cell}"
+  },
+  "stages": {
+    "1": {
+      "notes": "25 cells: every input set by every loss, MLP, fixed location, three Gaussian components.",
+      "input_sets": ["I0", "I1", "I2", "I3", "I4"],
+      "losses": ["LA", "LB", "LC", "LD", "LE"],
+      "family": "gaussian3",
+      "location": "fixed",
+      "encoder": "mlp"
+    },
+    "2": {
+      "notes": "Fill cells with the three best eligible Stage 1 cell ids once Stage 1 is scored; each gets every family by location. The cell identical to its Stage 1 base is reused, not refit.",
+      "cells": [],
+      "families": ["gaussian3", "gaussian5", "student3"],
+      "locations": ["fixed", "free"]
+    },
+    "3": {
+      "notes": "Set loss to the best Stage 1 loss for the TCN and GRU controls on input_set, and pool_candidate to the best candidate's cell id for the fixed market-neutral pools (scorer-side, no fit). control names the Stage 1 cell that is the tuned fl21 as it is.",
+      "loss": null,
+      "input_set": "I3",
+      "encoders": ["tcn", "gru"],
+      "control": "s1-i0-la",
+      "pool_candidate": null,
+      "market_weights": [0.25, 0.5, 0.75]
+    }
+  }
+}
