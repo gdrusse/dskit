@@ -38724,3 +38724,101 @@ goes to the owner before any fit.
 **Reviewers and builders (owner, 2026-11-29):** Opus builds and gives the
 first review; every later correction and re-review is Sonnet; at most three
 subagents at once; Fable designs and briefs.
+
+### Revision 2 — the Phase-0 review of Revision 1 (PROPOSED 2026-11-29, Claude Fable 5.2)
+
+**Status:** proposed with Revision 1, awaiting the owner. Reviewer: Claude
+Opus, fresh context, read-only, on commit `73c94830`; verdict revise, 0
+Critical, 4 Major, 9 Minor, 3 Nit; report retained in the session transcript.
+All are accepted. Where this text and Revision 1 disagree, this text controls.
+
+**R2 replaced (Major 1).** The study refuses the plan's losses today:
+`ChronologicalCDFStudy._pin_tail_weight` allows `tail_crps` only as exactly
+`crps` + `tail_crps` at 1 : `tail_weight` with no decision context, and one
+context per row serves every term. So:
+- `TorchCDF` gains a per-term context source. `tail_crps` reads a fixed
+  context built in-process from `tail_intervals`, exactly as the no-context
+  branch of `_decision_context_rows` builds it. `decision_brier` and
+  `wing_twcrps` read the declared listed context.
+- `_pin_tail_weight` is kept. A study document may carry one new optional key
+  stating that its training objective is not the study's `weighted_crps`;
+  absent, today's refusal, behaviour and hash. With it, the refusal is lifted,
+  every score record carries the flag, and `tail_weight` remains the scoring
+  weight, unchanged by any trial.
+- Listed contexts reach `CDFExperiment` through a generic context column
+  (JSON text, parsed and identity-bound by the existing rules), produced by the
+  child's listing adapter. No child import in tier 2.
+- Weights: LA is `fl21`'s (1 : its tail weight) and is pinned as today. LD and
+  LE give `nll` LA's global weight. Each local term of LB to LE takes LA's
+  local weight. Stage 5's single multiplier scales all local terms together,
+  relative to that weight; a tuned LA candidate declares the new key. The
+  terms differ in natural scale; equal starting weights are a pre-registered
+  choice, not a claim of balance.
+
+**R1 added (Major 2, Minor 6).** Lifting the guard removes the only refusal
+that stopped a fixed-location document from silently training per-stock heads
+(`ticker_heads` defaults to true). Every zoo document states `ticker_heads`.
+The generator and the scorer refuse a non-I4 document where it is absent or
+true, and an I4 document where it is not true; both test-pinned. The ruling
+kept for non-I4 arms is ADR-0330 Amendment 1 Decision 4 and Amendment 3
+Decision 9. The shared means start from the values head 0's mean-bias slice
+holds after the layer's standard initialisation; no extra random draw.
+
+**R3 replaced (Major 3).** The reference inventory of a stage and window is
+hashed with the roster before any score is read and never changed after. A
+reference gates A0007 only if it exists for all four scored folds; otherwise
+it is `indeterminate` for the whole window, reported, and does not gate.
+Regimes follow from the folds. "Exists" means a pinned artifact that is
+causal: fit only on rows whose labels settle before the fold's validation
+start (`label_reaches`). The recalibrated market is fitted on outcomes, so
+that rule, not "pre-outcome", is its test.
+
+**New R9 (Major 4): every scored curve is on the published grid.** The market
+proxy's own knots are a row's quantiles, so zero is almost never one, and the
+native proxy and its re-gridded copy give different Brier values at listed
+strikes. In this zoo the candidate, market°, the raw market, both baselines
+and the recalibrated market are each the curve on the published `z_grid` with
+the published tail closure, the object `CDFExperiment.forecast` stores. The
+native proxy is not a reference here. The centre is a knot of that grid.
+Pools (R8b) combine curves on that grid only.
+
+**R4 corrected (Minors 1, 2).** The reference population is the fold's fit
+band with the panel's market-eligibility column true and NO `observed_columns`
+or `complete_columns` filter. A run refuses if any arm's fit or validation row
+falls outside it. It applies to every annual fold and every quarterly refit,
+and replaces the baseline and pooled baseline that `forecast()` fits on the
+arm's own rows. Stage 0: the 2019 zoo stored baseline scores, not curves.
+Rebuilding the deterministic empirical baseline from pinned pre-2020 fit rows,
+as `StrikeRegionScores` already does when it scores, is a reference
+construction and is allowed; no network is fit. Where the rows needed are not
+pinned, the metric is `unavailable` with its reason.
+
+**R5 corrected (Minor 3).** The left inverse applies to the T rates and the
+coverage metrics. PIT tenths and Berkowitz use u = F(y) of the published
+curve. The grid methods' inverse works only at fixed levels today; it is
+extended in place to arbitrary p, not copied.
+
+**R7 added (Minor 4, Nit).** The roster's share of the base rows is reported;
+below 0.5 the stage stops for the owner. The ledger handed to
+`OneStandardErrorSelector` is ordered by score, then candidate identifier,
+because the selector breaks ties by position.
+
+**R8(c) corrected (Minor 5).** Each roster is built from the panel that the
+forecast set's fit document pins by hash. One forecast row absent from its
+roster refuses the whole set.
+
+**R6 corrected (Minor 7).** Zoo and promotion artifacts are not intended for
+the MIO consumer and say so in their receipts. This ADR adds no enforcement
+in the consumer.
+
+**Path reading, for the owner (Minor 8).** A0006 and A0007 define the gate
+per cell (ticker, expiry rank). This ADR applies A0005 and A0007 to the pooled
+candidate, by year and regime, and reports cells as a decomposition. That is
+a reading of locked rows, not an agent's to make silently: it needs the
+owner's yes, or the gate is run per cell.
+
+**Files (Minor 9).** The approved dskit edits also include
+`dskit/pipeline/libs/predictive_cdf.py` (shared fixed means with heads; the
+per-term context; the optional objective key) and
+`dskit/pipeline/libs/cdf_experiment.py` (the context column; the one
+reference population), with their existing test files.
