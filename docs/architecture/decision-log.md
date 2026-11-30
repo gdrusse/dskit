@@ -38532,3 +38532,74 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 **Build.** Code and synthetic tests only. Unit U6a builds `kinds_split.PinnedFoldTable` (the move of `_FoldPlan`'s spec and row checks) and the tier-1 `dskit.pipeline.blocked_comparison` (`QuarterAlignedBlocks`, `DependenceBounds`, `BlockedComparison`, `BlockedCertification`, the `certify` verb). The full certification run (about 36 scenarios x 20,000 x 1,999 draws) is not run in U6a: it must be planned, registered in the storage catalog and launched through the storage guard. Until it has run, rho_cert and phi_cert stay null and stage C refuses.
 
 **Sweep.** Reused owners found on 29 Nov 2026 in this worktree: stats.cluster_bootstrap_t, stats.cluster_bootstrap_pvalue, stats.benjamini_hochberg, attempts.FixedFamilyLedger, attempts.AttemptRegistry, mean_interval.MIN_INDEPENDENT_UNITS, kinds_split.label_reaches, distribution_scores.ThresholdBrier. At build (U6a, 29 Nov 2026): `tools/sweep/sweep` over 44 refs and 99 other worktrees found no near match for PinnedFoldTable, blocked_comparison, copula_selection, copula_diagnostics, FoldForecastSource, QuarterAlignedBlocks, DependenceBounds, BlockedComparison, BlockedCertification or rejection_limit (the nearest, `_fold_table`, is a test helper); its mentions pass timed out, so `git grep -F` over all 43 local and remote branch refs was run instead and found none of them outside this log.
+
+## ADR-0334 addendum 1 — The index_options chain: solve-time steps, declaration, boundary writers and the corrected document (2026-11-29; owner delegated, 29 Nov 2026; recommended option taken)
+
+**Scope.** Applies ADR-0334 to the child. Path rows A0003 (label_reaches), A0006 (cells), A0008 (quarterly refits, recipe; scores unread by agents) and A0010 (no MIO from 2024; 2021Q3-2023Q4 unopened) bind. Synthetic runs only. The real-data sources are wired, refuse without a named owner authorisation, are tested on stand-in readers and are not run.
+
+**Decision.**
+1. Solve-time steps, generic, in DskitChain.
+   - 8a centring. For a cell g, with M its settled count and hmax its longest settled horizon in sessions:
+     - Sample size. n = floor(M / hmax), and n = 0 when hmax = 0.
+     - Which rows. Take the cell's rows of the joint record in increasing origin order. A (origin, cell) occurs once, so the order is total. Keep the rows at positions 1, 1 + hmax, 1 + 2 hmax, ..., 1 + (n - 1) hmax. The last kept position is at most M. Kept rows have origins at least hmax sessions apart, so their forecast windows do not overlap. The sample is anchored at the first row so that a kept row stays kept as M grows while hmax is unchanged.
+     - The count. k is the number of kept rows whose corrected PIT w is above 1/2. A w equal to 1/2 counts on the lower side.
+     - The test. p = min(1, 2 P(X <= min(k, n - k))) with X binomial(n, 1/2), and p = 1 when n = 0. The cell is refused for this solve when p is below `settings.centring.alpha`.
+     - The kernel refuses (`bad_data`) when the cell's row count in the joint record differs from M.
+     - One rule, two languages. The same selection and the same p-value exist in Python as `PitCentringCheck.sample` and `PitCentringCheck.p_value` (ADR-0332). Both languages are pinned to one fixture of hand-built rows.
+   - 8 copula. `fit_copula` on the joint record, over the cells that hold a pending issued forecast of the current origin and passed 8a. A held row does not make a cell usable. If the fit stops, no solve is made at that cutoff and the reason is logged.
+   - The copula stop. When the fit stops (no usable cell, or the fit refuses the data: thin support, a dispersion that is not positive definite), `refit_copula!` calls `put_work!(scratch, :stopped, reason)` and logs `no solve: <reason>`. `scenarios!` and `solve!` check that key first: when it is set each logs `no solve: <reason>` and returns, with nothing drawn and nothing solved. A stop is a result, not a refusal: the run goes on to the next cutoff. A missing working value with no `:stopped` key still refuses, naming the value (a kernel that ran out of order, or a step left out of the declaration).
+   - 9 scenarios. Uniforms from `sample_copula`, the current map's inverse, then the pending forecast's inverse CDF: one value per cell and scenario.
+   - Solve. `profit_matrix(book, values, tick)` of the configured `ScenarioBook`; the data builders named in the config add their data and params; the configured program runs through `solve_program`; the outcome function named in the config recomputes the exact outcome; `check_outcome` of that program is called with its own typed params. The step never asks which program, objective or outcome it holds. DskitChain names no instrument, quote or fee.
+2. Declared reads of the solve-time steps. Every kernel reaches carried state only through its `StateView`, so each step declares what its kernel reads:
+
+   | Step | Reads | Writes |
+   |---|---|---|
+   | 8a centring | H (next), M (next), hmax (next) | none |
+   | 8 copula | H (next), pending (next) | none |
+   | 9 scenarios | Gamma (next), pending (next) | none |
+   | solve | none | none |
+
+   The steps hand their results to the next step as working values of the cutoff (the usable cells, the fitted model, the value matrix), held in the cutoff's scratch and gone when it ends. A working value is set once and a read of one that was not set refuses. Boundary tables reach a kernel through the tick, as they do for steps 3 and 5a, and are not listed as reads. The solve reads no carried state: it takes the value matrix and the tick's book tables.
+3. The child's book, in children/index_options/julia/MioChain: `OptionBook <: ScenarioBook`, with call and put payoffs as types. Profit per contract side: payoff minus ask cost minus fee to buy; bid proceeds minus payoff minus fee to sell. The displayed size is the bound. It reads the declared `quotes` table from the tick.
+4. One declaration, children/index_options/configs/mio-chain.json, is the source of every Update paragraph, the order of one update, the carried-state summary, the boundary tables, every count and the solve program of the combined document, and of the generated Julia in MioChain. Its steps 8a, 8, 9 and solve carry the reads of item 2 and name `DskitChain.centre!`, `refit_copula!`, `scenarios!` and `solve!` as their kernels. Its step 8a states the sample rule of item 1 in its definition, so the generated update-8a.tex carries it.
+5. Python writers (children/index_options/index_options/mio_chain.py) write the declared tables through the generic `ArrowBoundaryFile`.
+   - They restate no seal: the manifest seal is DEVELOPMENT_SEAL by import.
+   - Every writer and `write_quarter` take a required `read_bound` from the run config's `boundary.read_bound`. A window whose last day is on or after it refuses before any frame is asked for. Under read_bound 2021-07-01, 2021Q3 and 2022Q1 refuse.
+   - Frames come from a `BoundarySource`. The source says which windows it serves through `window(name)`, returns its session calendar through `calendar(read_bound)` and its frames through `frames(window, read_bound, settled_from)`. The bound reaches the read call: a source must apply origin date < read_bound, session date < read_bound and settlement date < read_bound where it reads, before an outcome column is materialised. The writer re-checks every bounded date and refuses the whole window on a violation.
+   - The calendar is bounded too, and d* is dated on it alone (ADR-0334 D3 as amended). `calendar(read_bound)` returns every session of the source dated before the bound, always from the same first session, so a session index means the same thing in every quarter. d* is the settlement session plus the availability lag. A settlement whose settlement session is dated under the bound but whose d* session has no date in the bounded calendar is not written; it is counted as `deferred_past_bound`. A settlement whose own settlement date is at or past the bound is never returned by a source, so it is neither written nor counted. A settlement whose d* is dated under the bound but lies in the next quarter is written with that quarter and counted here as `carried_forward`. The writer asks for no calendar date at or past the bound.
+   - A source returns settlements only for forecasts it serves.
+   - `SyntheticSource` wraps frames passed in. `PipelineSource` (the quarterly retrains, 2019Q4 on) requires `boundary.real_data_authorisation` {granted_by, granted_on, reference, quarters, read_bound}: a null, a quarter not listed, or a different read_bound refuses before any read. The key is null in every committed config. Only the owner fills it. A second real source for the 2019 two-fold fits is defined by ADR-0332 and built with it.
+   - Seed average. The forecast file carries a Gaussian mixture. A recipe whose seed average is not a mixture (today: `quantile_average`) refuses before any frame is read and names the average. Both the locked recipe (A0008) and the re-tuned recipe of 29 November use `linear_pool` (checked 29 Nov 2026). Carrying a grid curve is not built.
+   - A settlement row is written for every observed outcome, whatever its forecast's reason; Julia skips and counts the unissued ones.
+6. First form of base wealth: cash only, from the config. The held book is deferred.
+
+**Document corrections.**
+(a) Stage 1's carried count 3,652 becomes 22 x 32 = 704 and "166 stocks" becomes 32.
+(b) Stage 6's 15,936 and stage 7's 14,608 become 3,072 and 2,816. Stage 9's row counts are recomputed for 256 cells (at most 256 x 1,070 = 273,920). All are macros from declared sizes.
+(c) The joint record's appended row has the five fields of stage 9, not "the step 1 fields".
+(d) Steps 8a, 8 and 9 run at solve cutoffs.
+(e) Stage 9's update of the usable-cell set is in the order block.
+(f) Stage 3's update names the recipe by its pinned hash. A0008's locked values are quoted as A0008's, and the 29 November re-tune as pending the owner's rewrite.
+(g) The order block and "Why this order" are rewritten for Python 1, 2, 6, 7 then Julia 3, 4, 5, 5a, 8a, 8, 9. The map-version stamp is in step 5. Step 5a and the pending store are described, with these rules: a forecast settles with the parameters and the map of its own origin; a forecast issued without inputs is held and its outcome skipped and counted; a key settles at most once.
+(h) Sessions to expiry: the model's eta is counted on the planned calendar at the origin, as the recipe was trained. The realised expiry-price session comes from the settlements table, and stage 5 uses it.
+(i) Mature history in stage 3 means settled before the quarter's first calendar day (A0003).
+(j) A new stage 12 states the solve program (ADR-0333, with the floor and cap rows and the floor guard with its slack) from the declaration.
+(k) "To confirm" becomes a list of decisions.
+
+**Decisions taken for the owner (owner delegated, 29 Nov 2026; recommended option taken).** The document's eight "To confirm" items, option (a) each:
+- the names of the network's parts;
+- counters, maps and the joint record update at every session;
+- an issued map is kept until its forecasts settle;
+- the new sets and symbols are accepted;
+- the scenario payoff lines stay;
+- stage 10's names are accepted;
+- the adapter refuses a cell that is not centred;
+- the copula is refitted at every solve.
+
+The four choices of step 1 are taken as proposed. A mixture-only forecast file with a refusal is taken over a grid representation. Working values between the solve-time steps live in the cutoff's scratch and are not carried state. The centring sample is every hmax-th row in origin order from the first; the latest n rows and a scaled count were considered and not taken. A settlement with an undated d* is deferred and counted rather than dated from a calendar read past the bound.
+
+**Acceptance.** The end-to-end synthetic run (Python writes, the launcher starts Julia) reproduces the hand-checked numbers of the build plan, including one skipped unissued settlement. `formulation_build check` passes for the child. Each solve-time kernel runs with only its declared reads. The centring sample on 40 hand-built rows gives n = 8 and k = 2 in both languages. The writers refuse 2021Q3 under read_bound 2021-07-01 and a `quantile_average` recipe, and defer two settlements under read_bound 2020-01-01 without reading a later calendar date. The document contains none of the stale literals and builds to PDF with auxiliary files off C:.
+
+**Unrunnable until set.** zeta, the copula settings, alpha, beta, the scenario count, the tangent points, the cell roster, the calendar start and read_bound are null in the template config; a null refuses. The real-data authorisation is null and stays null in this build.
+
+**Sweep (U5a, 2026-11-29).** `tools/sweep/sweep` names pass over 44 refs and 99 worktrees for ScenarioBook, profit_matrix, register_book, book_from, check_book, register_data_builder, register_outcome, put_work, centring_sample, sign_test_p, refit_copula, cutoff_rng, scenario_values, ScenarioValues, solve_settings, FixedBook, LinearBook, Unguarded, source_tokens, FORBIDDEN_TOKENS, without_read: no near match but unrelated ones (`_fit_matrix` in libs/sklearn.py, `register_hook` in workflow.py, `_check_bool` in production/resilience.py). The mentions pass timed out, so `git grep` ran over all 43 local and remote refs (`*.jl`, `*.py`) for the same names: `check_book` in children/index_options/index_options/mio_run_events.py and `source_tokens` in dskit/production (Python, unrelated), and a test-local `profit_matrix(rows)` helper in julia/DskitJuMP/test/runtests.jl (a separate test process; not an API). OptionBook, mio_chain, ArrowBoundaryFile, MioChain, BoundarySource, PipelineSource, SessionCalendar and real_data_authorisation are swept by the units that build them (U5b, U5c).
