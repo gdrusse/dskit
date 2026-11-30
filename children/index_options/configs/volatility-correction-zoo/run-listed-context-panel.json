@@ -28,7 +28,7 @@
   "archive_date_field": "date",
   "denied_path_parts": ["sealed"],
   "column": "listed_context",
-  "output_root": "/home/russell/data/index_options/derived/panel-listed-context/v20261129",
+  "output_root": "/mnt/d/volatility-zoo-20261129/panel-listed-context",
   "chunk_rows": 20000,
   "compression": "zstd",
   "admission": {

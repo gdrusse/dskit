@@ -111,7 +111,8 @@ def world(tmp_path):
     settings = _committed_settings()
     folds = tmp_path / "folds.jsonl"
     folds.write_text("".join(json.dumps(row) + "\n" for row in FOLDS))
-    settings["fold_table"].update(path=str(folds), sha256=_sha(folds))
+    settings["fold_table"].update(path=str(folds), sha256=_sha(folds),
+                                  folds_by_role={"warmup": [1], "scored": [2, 3, 4, 5]})
     settings["template"].update(_write(tmp_path / "fit-fl21.json", _template(settings, folds)))
     tcn = _template(settings, folds)
     tcn["candidates"] = [_candidate("tcn", "tcn", {"hidden_size": 16, "kernel_size": 2, "dilations": [1, 2]})]
@@ -390,8 +391,8 @@ def test_every_document_carries_the_reference_population_folds_bounds_and_seeds(
         folds = doc["study"]["fold_table"]
         assert (folds["path"], folds["sha256"]) == (world.value["fold_table"]["path"],
                                                     world.value["fold_table"]["sha256"])
-        assert folds["roles"] == ["warmup", "scored"] and folds["holdout_start"] == "2024-01-01"
-        assert doc["date_upper_exclusive"] == doc["end_upper_exclusive"] == "2024-01-01"
+        assert folds["roles"] == ["warmup", "scored"] and folds["holdout_start"] == "2020-01-01"
+        assert doc["date_upper_exclusive"] == doc["end_upper_exclusive"] == "2020-01-01"
         assert doc["training"]["seeds"] == [11, 29, 47]
         assert doc["tickers"] == TICKERS and doc["tickers_sha256"] == TICKERS_SHA256
         assert doc["output"].startswith(world.value["output_root"] + "/")
@@ -403,7 +404,7 @@ def test_the_change_list_names_every_changed_key(world):
     cell = _cell(files["stage-1-manifest.json"], "s1-i1-ld")
     changed = {line.split(":")[0] for line in cell["changed"]}
     assert {"training.losses.0.kind", "training.seeds", "arms.context_chain.features", "reference_population",
-            "study.fold_table.holdout_start", "output", "candidates.0.name",
+            "output", "candidates.0.name",
             "candidates.0.adapters.pooled.0.params.width"} <= changed
     assert not any(key.startswith(("training.losses.1", "arms.context_chain.sequence_indices")) for key in changed)
 

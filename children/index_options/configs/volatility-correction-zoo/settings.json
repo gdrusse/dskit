@@ -45,7 +45,7 @@
   "listed_context": {
     "notes": "ADR-0335 R2: wing_twcrps and decision_brier read each row's listed strikes and wings from this JSON-text column. The fifth panel has none, so panel and panel_sha256 stay null until the producer has written a panel version carrying it; until then every document naming a listed term is blocked, not generated. planned_panel is where that asset is planned (not created).",
     "column": "listed_context",
-    "planned_panel": "/home/russell/data/index_options/derived/panel-listed-context/v20261129/panel/frame.parquet",
+    "planned_panel": "/mnt/d/volatility-zoo-20261129/panel-listed-context/panel/frame.parquet",
     "panel": null,
     "panel_sha256": null
   },
@@ -56,17 +56,17 @@
     "value_hash": "cb86e426816d424ee7a0976c8590736ad20a2a7b8967e067304aa2d67f961bc8"
   },
   "fold_table": {
-    "notes": "Owner decision of 2026-11-29 (ADR-0335): annual walk-forward folds; fold 1 (2019) is warm-up and never ranked, folds 2 to 5 (2020 to 2023) are scored. The file's folds by role must be exactly folds_by_role; roles is the study's own key (the roles it fits).",
-    "path": "/home/russell/data/index_options/theta-strike-screen-20261018/registration/strike-screen-folds-walkforward.jsonl",
-    "sha256": "e8ad1594afe8982a1225203135d2d9917db5c99e3faca6c90bd2c4a84ef6330a",
-    "holdout_start": "2024-01-01",
+    "notes": "Owner instruction of 2026-11-29 (night): score the zoo on 2019 by the same two chronological folds as the 28 November zoo (fold 1 2019H1, fold 2 2019H2); this replaces the annual walk-forward choice made earlier that day. The file's folds by role must be exactly folds_by_role; roles is the study's own key (the roles it fits).",
+    "path": "/home/russell/data/index_options/runs/zoo-selection-2019/v20261128/fold-2019-chronological.jsonl",
+    "sha256": "5a01e8437116150e6a10abf430418613f0dedeb3cae6d94432623dd8afb786af",
+    "holdout_start": "2020-01-01",
     "cal_n": 82,
     "roles": ["warmup", "scored"],
-    "folds_by_role": {"warmup": [1], "scored": [2, 3, 4, 5]}
+    "folds_by_role": {"warmup": [1], "scored": [2]}
   },
-  "date_upper_exclusive": "2024-01-01",
-  "end_upper_exclusive": "2024-01-01",
-  "output_root": "/home/russell/data/index_options/runs/volatility-correction-zoo/v20261129",
+  "date_upper_exclusive": "2020-01-01",
+  "end_upper_exclusive": "2020-01-01",
+  "output_root": "/mnt/d/volatility-zoo-20261129/zoo-2019",
   "source_pins": {
     "notes": "The dskit sources every fit pins (the 2019 zoo's list), hashed under root when the documents are generated. Change root to the checkout the fits run from, then run write.",
     "root": "/home/russell/wt/fable-volatility-zoo-20261129",
