@@ -549,6 +549,39 @@ case7_ticks(tables) = Ticks(tables; periods=[:quarter], cells=2, solve_every=5, 
     @test !isdir(joinpath(out, "checkpoints")) && !isdir(joinpath(out, DskitChain.RECORD_DIR))
 end
 
+@testset "files 5b: a row within read_bound but ahead of its session refuses" begin
+    dir = mktempdir()
+    bound = Date("2020-04-01")
+    load(id, stem, columns) = read_boundary(tiny_spec(id), write_boundary(dir, stem, id, columns);
+                                            read_bound=bound, cells=ROSTER)
+    base = case7_tables(dir)
+    ahead(stem, settle) = merge(base, (settlements=load(:settlements, stem, settle),))
+    cols = settlement_columns([(a, 1, CASE7_OUTCOMES[a], a + 3) for a in 1:4])
+    # a settle_date after known_date, both before read_bound
+    late_date = merge(cols, (settle_date=Date[CAL[8], cols.settle_date[2:end]...],))
+    msg = refused_with(() -> case7_ticks(ahead("late_date", late_date)))
+    @test occursin("settle_date", msg) && occursin("known_date", msg) && occursin("(1, 1)", msg)
+    # a settle_session after known_session
+    late_session = merge(cols, (settle_session=Int64[7, cols.settle_session[2:end]...],))
+    msg = refused_with(() -> case7_ticks(ahead("late_session", late_session)))
+    @test occursin("settle_session", msg) && occursin("known_session", msg)
+    # a settlement equal to its known date is accepted
+    same_day = merge(cols, (settle_session=copy(cols.known_session), settle_date=copy(cols.known_date)))
+    @test length(collect(case7_ticks(ahead("same_day", same_day)))) == 8
+    # a book row dated after its session's date
+    offers = offer_columns([3, 5, 7])
+    later = merge(offers, (session_date=Date[CAL[5], offers.session_date[2:end]...],))
+    msg = refused_with(() -> case7_ticks(merge(base, (books=Dict(:offers => load(:offers, "off_late", later)),))))
+    @test occursin("offers", msg) && occursin("session_date", msg) && occursin("session 3", msg)
+    # a book row dated before its session's date is accepted
+    earlier = merge(offers, (session_date=Date[CAL[1], offers.session_date[2:end]...],))
+    @test length(collect(case7_ticks(merge(base, (books=Dict(:offers => load(:offers, "off_early", earlier)),))))) == 8
+    # a book row whose session the sessions table lacks refuses, even at a non-solve session
+    orphan = merge(offers, (session=Int64[9, offers.session[2:end]...],))
+    msg = refused_with(() -> case7_ticks(merge(base, (books=Dict(:offers => load(:offers, "off_orphan", orphan)),))))
+    @test occursin("offers", msg) && occursin("session 9", msg) && occursin("lacks", msg)
+end
+
 @testset "files 7: resume" begin
     whole_dir = mktempdir()
     path, _ = chain_config(whole_dir, case7_files(whole_dir))

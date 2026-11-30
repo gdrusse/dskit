@@ -290,8 +290,10 @@ tick carries the forecast rows with `origin == s`, the settlement rows with `kno
 (its d*), the periods whose bool field is true, whether `s` is a solve session (arithmetic from
 `solve_every` and `solve_offset`), at a solve session the rows of each book table with
 `session == s`, and the session's date. Refuses (`bad_data`) a session gap, a date that does not
-increase, a row whose session is not in the sessions table, a row whose date is not its
-session's, a cell outside `1:cells`, and (through `Tick`) a repeated (origin, cell) in one session.
+increase, a row (of any table, book tables included) whose session is not in the sessions table,
+a forecast or settlement row whose date is not its session's, a settlement with `settle_session`
+past `known_session` or `settle_date` past `known_date`, a book row whose bounded date field is
+past the date of its session, a cell outside `1:cells`, and (through `Tick`) a repeated (origin, cell) in one session.
 """
 struct Ticks
     ticks::Vector{Tick}
@@ -333,7 +335,22 @@ function Ticks(tables::NamedTuple; periods, cells::Int, solve_every, solve_offse
         what = "settlement row ($(c[:origin][i]), $(c[:cell][i]))"
         s = session_of(what, c[:known_session][i], c[:known_date][i])
         check_cell(what, c[:cell][i])
+        c[:settle_session][i] <= s ||
+            refuse("bad_data", "$(what) settles in session $(c[:settle_session][i]), after its known_session $(s): " *
+                               "settle_session must not exceed known_session")
+        c[:settle_date][i] <= c[:known_date][i] ||
+            refuse("bad_data", "$(what) has settle_date $(c[:settle_date][i]), after its known_date $(c[:known_date][i]): " *
+                               "settle_date must not exceed known_date")
         push!(settled[s], SettlementRow(c[:origin][i], c[:cell][i], c[:outcome][i], s))
+    end
+    for (id, t) in tables.books, j in 1:t.rows
+        s = t.columns[:session][j]
+        what = "book table $(id) row $(j)"
+        haskey(date_of, s) || refuse("bad_data", "$(what) names session $(s), which the sessions table lacks")
+        for field in t.spec.bounded_date_fields
+            t.columns[field][j] <= date_of[s] ||
+                refuse("bad_data", "$(what) has $(field) $(t.columns[field][j]), after the date $(date_of[s]) of its session $(s)")
+        end
     end
     flags = Dict(p => st.columns[p][order] for p in periods)
     ticks = Tick[]
