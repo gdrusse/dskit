@@ -39497,10 +39497,10 @@ other gate, QLIKE against market°: s1-i0-lc -0.0715, s1-i0-la -0.0712 (SE about
 0.015). HPO began on s1-i0-la and was halted at the owner's wrap; the quarterly
 retrain was not run. Evidence: `/mnt/d/volatility-zoo-20261129/`.
 
-## ADR-0336 — Dividends and dated payment schedules: one schedule owner, a discrete-dividend forward, and account interest and settlement lags (PROPOSED 2026-12-01)
+## ADR-0336 — Dividends and dated payment schedules: one schedule owner, a discrete-dividend forward, and account interest and settlement lags (owner approved 2026-12-01)
 
-**Status:** proposed; no code until the owner approves this entry and its file
-list. Author: Claude Fable 5.2. Base `a50c720a`, branch
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic
+build only. Author: Claude Fable 5.2. Base `a50c720a`, branch
 `claude/options-edge-designs`. Source: owner request of 2026-12-01 ("how we can
 incorporate dividends and payment schedules") and the
 [options-edge study](../../children/index_options/docs/research/strategy-economics/2026-12-01-options-edge.md).
@@ -39566,9 +39566,9 @@ vendor later (recommended); B, name a vendor to onboard. (b) After this lands,
 which non-goal first: A, forward and dividends in the MIO chain (recommended);
 B, forecast panel flags; C, neither.
 
-## ADR-0337 — Implementation-survival accounting: execution cost per trade, a five-part attribution identity and matched control arms (PROPOSED 2026-12-01)
+## ADR-0337 — Implementation-survival accounting: execution cost per trade, a five-part attribution identity and matched control arms (owner approved 2026-12-01)
 
-**Status:** proposed; no code until approved. Author: Claude Fable 5.2. Base and
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Base and
 branch as ADR-0336, which must land first (financing lines). Source: study card 1
 of the options-edge study.
 
@@ -39624,9 +39624,9 @@ window (through 2023 is development evidence only), one primary metric, cost
 assumptions, variants and stop thresholds. A, I draft it for approval after the
 build (recommended); B, the owner writes it.
 
-## ADR-0338 — Optimizer ablation: arms on one profit matrix at matched CVaR, and a pricing-law placebo (PROPOSED 2026-12-01)
+## ADR-0338 — Optimizer ablation: arms on one profit matrix at matched CVaR, and a pricing-law placebo (owner approved 2026-12-01)
 
-**Status:** proposed; no code until approved. Author: Claude Fable 5.2. Source:
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Source:
 study card 2. Amends ADR-0333 and ADR-0334 addendum 1 (one program per cutoff).
 
 **Authority.** A0010 is untouched: its nine pyomo formulations, their hashes and
@@ -39675,13 +39675,12 @@ no untested Julia is committed.
 
 **Non-goals.** A robust Julia program; real inputs; the held book in base wealth.
 
-**Owner question.** Robust arm: A, defer, since the Wasserstein formulations
-already exist in pyomo under A0010 (recommended); B, port `WassersteinDual` to
-Julia in this item.
+**Owner answer (2026-12-01).** Robust arm deferred: the Wasserstein formulations
+already exist in pyomo under A0010.
 
-## ADR-0339 — Hedge policies compared on shared paths: a delta-unit band, full stock-hedge costs and a synthetic path-and-chain source (PROPOSED 2026-12-01)
+## ADR-0339 — Hedge policies compared on shared paths: a delta-unit band, full stock-hedge costs and a synthetic path-and-chain source (owner approved 2026-12-01)
 
-**Status:** proposed; no code until approved. Author: Claude Fable 5.2. Source:
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Source:
 study card 3.
 
 **Authority.** Synthetic paths only; no real chain, no window. A0002 untouched.
@@ -39723,9 +39722,9 @@ the MIO.
 band wide enough never to trade equals the unhedged arm; a zero band equals
 daily.
 
-## ADR-0340 — Dispersion cost screen: weighted implied correlation and a break-even all-in cost on a declared basket (PROPOSED 2026-12-01)
+## ADR-0340 — Dispersion cost screen: weighted implied correlation and a break-even all-in cost on a declared basket (owner approved 2026-12-01)
 
-**Status:** proposed; no code until approved. Author: Claude Fable 5.2. Source:
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Source:
 study card 4.
 
 **Authority.** No real data: point-in-time index weights are not onboarded
@@ -39756,7 +39755,6 @@ equal by test), `digital_bounds.quote_problems`, `RealizedVolFeatures`,
 `tests/pipeline/test_dispersion.py`, one synthetic child config. Edited: the
 child's `theta_hypotheses.py` (delegation only), READMEs.
 
-**Owner questions.** (a) Lane: A, `correlation_arb`, whose charter names options
-dispersion (recommended); B, `index_options`, which holds the chain panel.
-(b) Weights data: A, synthetic only now (recommended); B, name a constituent
-weights source to onboard.
+**Owner answer (2026-12-01).** The child config lives in `index_options`: all
+of this work is for index_options only, nothing for other children. Weights
+data stays an open question; synthetic only until the owner names a source.
