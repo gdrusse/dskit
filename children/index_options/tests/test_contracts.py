@@ -815,6 +815,16 @@ def test_session_dividends_are_the_window_ex_dates_assumed_known_on_their_ex_dat
             ("2024-03-07", 1.5), ("2024-03-08", 0.0))]
 
 
+def test_session_dividends_sum_rows_that_repeat_a_date_as_the_readers_always_did():
+    rows = [{"date": d, "close": c, "dividend_amount": a} for d, c, a in (
+        ("2024-03-01", 100.0, 0.0), ("2024-03-04", 105.0, 0.5),
+        ("2024-03-04", 105.0, 0.5), ("2024-03-05", 104.0, 0.0))]
+    schedule = session_dividends(rows, SYMBOL, "2024-03-01", "2024-03-05")
+    assert [(e.ex_date, e.amount) for e in schedule.events] == [
+        ("2024-03-04", 1.0), ("2024-03-05", 0.0)]
+    assert contracts.dividends_paid(schedule, SYMBOL, "2024-03-01", "2024-03-05") == 1.0
+
+
 def test_session_dividends_refuse_a_bad_symbol_in_the_schedules_own_words():
     with pytest.raises(ValueError, match="^dividend_symbol_invalid"):
         session_dividends(_series(WINDOW), "", "2024-03-01", "2024-03-08")

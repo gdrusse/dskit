@@ -380,7 +380,8 @@ def session_dividends(rows, symbol, entry_date, settle_date):
     The one builder the dividend readers' callers use (ADR-0336): every session
     after the entry and up to settlement becomes a :class:`DividendEvent` on its
     own date, ``pay_date`` ``None`` (session rows announce none), known on the
-    ex-date and flagged ``declaration_assumed``. Sessions outside the window are
+    ex-date and flagged ``declaration_assumed``. Rows repeating a date are
+    summed into one event, as the readers always counted them. Sessions outside the window are
     never read, so an unusable amount there is no refusal.
 
     Parameters
@@ -413,9 +414,14 @@ def session_dividends(rows, symbol, entry_date, settle_date):
     """
     entry, settle = _charge_dates(entry_date, settle_date)
     window = _charge_rows(rows, entry, settle)
-    events = [_session_event(symbol, row) for day, row in window if day > entry]
+    paid = {}
+    for day, row in window:
+        if day > entry:
+            event = _session_event(symbol, row)
+            paid[event.ex_date] = paid.get(event.ex_date, 0.0) + event.amount
+    events = [DividendEvent(symbol, day, None, amount) for day, amount in paid.items()]
     return DividendSchedule(events, _SESSION_DIVIDEND_POLICY,
-                            sessions=[day.isoformat() for day, _row in window])
+                            sessions=sorted({day.isoformat() for day, _row in window}))
 
 
 def _session_event(symbol, row):

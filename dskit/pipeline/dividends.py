@@ -79,7 +79,8 @@ class DividendEvent:
     record_date : str, optional
         ISO date with ``ex_date <= record_date <= pay_date``.
     known_at : str, optional
-        ISO date the event was declared (first knowable). ``None`` only
+        ISO date the event was declared (first knowable), ``<= ex_date``
+        (``dividend_declared_after_ex`` otherwise). ``None`` only
         before a :class:`DividendSchedule` places it by its policy.
     declaration_assumed : bool, optional
         True when ``known_at`` was placed by the schedule's
@@ -120,7 +121,9 @@ class DividendEvent:
             raise ValueError(f"dividend_dates_out_of_order: need ex_date <= record_date <= pay_date, "
                              f"got {self.ex_date} / {self.record_date} / {self.pay_date}")
         if self.known_at is not None:
-            _iso(self.known_at, "known_at")
+            if _iso(self.known_at, "known_at") > self.ex_date:
+                raise ValueError(f"dividend_declared_after_ex: {self.symbol} ex {self.ex_date} "
+                                 f"was declared {self.known_at}, after its ex-date")
         if not isinstance(self.declaration_assumed, bool):
             raise ValueError("dividend_row_invalid: declaration_assumed must be a bool")
 

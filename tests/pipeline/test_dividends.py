@@ -53,6 +53,7 @@ def test_event_from_row_keeps_every_field():
     ({"record_date": "2026-03-09"}, "dividend_dates_out_of_order"),
     ({"record_date": "2026-04-01"}, "dividend_dates_out_of_order"),
     ({"known_at": 20260220}, "dividend_date_invalid"),
+    ({"known_at": "2026-03-11"}, "dividend_declared_after_ex"),
 ])
 def test_event_refuses_a_bad_field(change, code):
     with pytest.raises(ValueError, match=code):
