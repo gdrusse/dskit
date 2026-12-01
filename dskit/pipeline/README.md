@@ -303,6 +303,9 @@ takes optional `cash_rate` (act/365 on settled cash) and premium/exercise settle
 lags on `DailyStockHedge`'s calendar rule (unsettled cash funds nothing), posts dated
 `lines` (premium, payout, fee, interest; `post` adds fee or dividend) and refuses a
 day whose cash plus unsettled differs from contributions plus lines. Defaults unchanged.
+ADR-0337: `OptionStructureLedger` trades add `open_mid_usd`, `close_mid_usd` (cash at the
+mid; a settlement's is its intrinsic) and `execution_cost_usd` (mid less fill, both sides,
+a worse fill positive; zero under `fill: "mid"`). Every existing field is unchanged.
 
 [**DskitCopulas**](../../julia/DskitCopulas/README.md) (ADR-0331) is a native Julia
 package for fitting, prospectively scoring and sampling an elliptical copula

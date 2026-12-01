@@ -535,6 +535,8 @@ class _Trade:
         self.hedge = self._hedge(chain, forwards)
         self.marks = []
         self.premium = 0.0
+        self.open_mid = 0.0
+        self.close_mid = None
         self.open_fees = 0.0
         self.last_value = 0.0
         self.carried_days = 0
@@ -615,8 +617,13 @@ class _Trade:
     def _fill_quotes(self, quotes):
         """Return the (bid, ask) pairs the fill model prices from: the NBBO as is, or the mid twice."""
         if self.p.get("fill", "nbbo") == "mid":
-            return [((bid + ask) / 2.0,) * 2 for bid, ask in quotes]
+            return self._mid_quotes(quotes)
         return quotes
+
+    @staticmethod
+    def _mid_quotes(quotes):
+        """Return each leg's mid as a (bid, ask) pair, the prices a fill at the mid would take."""
+        return [((bid + ask) / 2.0,) * 2 for bid, ask in quotes]
 
     def _mid_value(self, quotes):
         """Cash per share if the legs were closed at the mid: ``sum(sign * mid)``."""
@@ -639,6 +646,7 @@ class _Trade:
             return "hedge_forward_missing"
         credit, _widths = structure_credit(self.legs, o.strikes, self._fill_quotes(quotes))
         self.premium = self.mult * self.n * credit
+        self.open_mid = self.mult * self.n * structure_credit(self.legs, o.strikes, self._mid_quotes(quotes))[0]
         self.open_fees = self._fees(self.p.get("fee_per_contract", 0.0), self.units)
         self.last_value = self.mult * self.n * self._mid_value(quotes)
         if self.hedge:
@@ -721,6 +729,8 @@ class _Trade:
             return None
         reversed_legs = tuple((right, -sign) for right, sign in self.legs)
         credit, _widths = structure_credit(reversed_legs, self.order.strikes, self._fill_quotes(quotes))
+        self.close_mid = self.mult * self.n * structure_credit(
+            reversed_legs, self.order.strikes, self._mid_quotes(quotes))[0]
         return (self.mult * self.n * credit,
                 self._fees(self.p.get("fee_per_contract", 0.0), self.units))
 
@@ -731,6 +741,7 @@ class _Trade:
     def _settle(self, level):
         """Settlement cash and fees at the expiration level."""
         cash = self.mult * self.n * structure_payoff(self.legs, level, self.strikes)
+        self.close_mid = cash
         itm = sum(abs(sign) for (right, sign), k in zip(self.legs, self.strikes, strict=True)
                   if leg_intrinsic(right, k, level) > 0)
         return cash, self._fees(self.p.get("settle_fee_per_contract", 0.0), itm)
@@ -795,6 +806,8 @@ class _Trade:
             "contracts": self.n, "open_date": o.opened.isoformat(), "close_date": None,
             "reason_closed": None, "status": status, "unsettled_reason": why,
             "premium_usd": self.premium, "credit_usd": credit_usd,
+            "open_mid_usd": self.open_mid, "close_mid_usd": None,
+            "execution_cost_usd": self.open_mid - self.premium,
             "open_fees_usd": self.open_fees, "close_cash_usd": None, "close_fees_usd": None,
             "option_pnl_usd": None, "hedge_pnl_usd": self.hedge.pnl if self.hedge else 0.0,
             "hedge_dividend_usd": self.hedge.dividend_pnl if self.hedge else 0.0,
@@ -815,6 +828,8 @@ class _Trade:
             record.update(
                 close_date=day.isoformat(), reason_closed=reason, close_cash_usd=cash,
                 close_fees_usd=fees, option_pnl_usd=option_pnl, pnl_usd=total,
+                close_mid_usd=self.close_mid,
+                execution_cost_usd=record["execution_cost_usd"] + self.close_mid - cash,
                 fees_usd=self.open_fees + fees + record["hedge_fees_usd"],
                 pnl_over_premium=None if self.premium == 0 else total / abs(self.premium))
         return record
@@ -843,7 +858,12 @@ class OptionStructureLedger(Node):
         ``expiration``, ``contracts``, ``open_date``, ``close_date``, ``reason_closed`` (``expiry``,
         ``exit`` or null), ``status`` (``closed``, ``open_at_end``, ``unsettled``),
         ``premium_usd`` (signed cash at the fills, a debit negative), ``credit_usd`` (premium less
-        open fees), ``open_fees_usd``, ``close_cash_usd``, ``close_fees_usd``, ``option_pnl_usd``,
+        open fees), ``open_fees_usd``, ``close_cash_usd``, ``close_fees_usd``,
+        ``open_mid_usd`` and ``close_mid_usd`` (the same signed cash had each side filled at the
+        mid; a settlement has no spread, so its mid cash is its intrinsic cash; null while not
+        closed), ``execution_cost_usd`` (ADR-0337: mid cash less fill cash, summed over the sides
+        taken, so a worse fill is a positive cost and ``fill: "mid"`` costs exactly zero),
+        ``option_pnl_usd``,
         ``hedge_pnl_usd`` (price plus dividend), ``hedge_dividend_usd`` (included in hedge P&L),
         ``hedge_fees_usd``, ``fees_usd`` (all fees), ``pnl_usd`` (net of
         everything), ``pnl_over_premium`` (``pnl_usd`` over the absolute premium),

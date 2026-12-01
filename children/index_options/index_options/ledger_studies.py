@@ -3166,7 +3166,9 @@ class WeeklyOptionPortfolioStudy:
         fill_sizing (ADR-0282 Amendment 1) is "all_or_none" (the default
         when absent) or "available_size": every leg then executes k times
         its primitive share of the selection, k the largest whole multiple
-        the next session's side depth shows, at most the selection's gcd.
+        the next session's side depth shows, at most the selection's gcd;
+        each method result then reports partial (ADR-0337: admitted books
+        filled below their selection) beside unfilled.
         Optional method key risk_charge {"measure": "mad", "price": kappa}
         (ADR-0278 amendment, estimation risk) passes to every solver group:
         each book's objective value loses kappa times the mean absolute
@@ -5983,6 +5985,17 @@ class WeeklyOptionPortfolioStudy:
             return units
         return depth//unit if depth >= unit else None
 
+    def _partial(self, trades):
+        """Return ``{"partial": n}`` under fill_sizing "available_size", else ``{}`` (ADR-0337).
+
+        ``n`` counts the admitted books that filled below their selected quantity (:meth:`_resize`); under
+        all-or-none no book can, so the field is absent and the result keeps exactly its existing fields.
+        """
+        if self.params.get("fill_sizing") != WeeklyOptionPortfolioStudy._AVAILABLE_SIZE:
+            return {}
+        return {"partial": sum(any(leg["quantity"] < leg.get("selected_quantity", leg["quantity"])
+                                   for leg in t["legs"]) for t in trades)}
+
     @staticmethod
     def _resize(book, units, multiple):
         """Execute every leg at multiple primitive units, keeping its selected quantity."""
@@ -6316,7 +6329,8 @@ class WeeklyOptionPortfolioStudy:
                 "peak_reserve": max(s["reserve"] for s in snapshots),
                 "wins": sum(t["pnl"] > 0 for t in trades),
                 "losses": sum(t["pnl"] < 0 for t in trades),
-                "unfilled": len(rejected), "contracts": sum(t["contracts"] for t in trades),
+                "unfilled": len(rejected), **self._partial(trades),
+                "contracts": sum(t["contracts"] for t in trades),
                 "unbounded_books": sum(not math.isfinite(t["max_loss"]) for t in trades),
                 "fees": sum(t["fees"]+t.get("close_fees", 0.) for t in trades), "ledger_summary": ledger["summary"]}
         if "decision_weeks" in self.params:
@@ -7054,10 +7068,21 @@ class WeeklyOptionPortfolioStudy:
                     "contracts": result["contracts"], "unfilled": result["unfilled"],
                     "provisional": True})
         if recorded is not None:
-            for key, value in result.items():
-                if key not in recorded or recorded[key] != value:
-                    raise ValueError("recorded method differs from authoritative replay: "+key)
+            self._check_recorded(result, recorded)
         return result
+
+    #: Result keys added after results were first recorded, each derived wholly from recorded keys (``partial``
+    #: from ``trades``): a record written before one existed lacks it and still replays (ADR-0337).
+    _ADDED_SINCE_RECORDED = ("partial",)
+
+    @classmethod
+    def _check_recorded(cls, result, recorded):
+        """Refuse a replayed ``result`` that differs from its ``recorded`` one in any key it has."""
+        for key, value in result.items():
+            if key in cls._ADDED_SINCE_RECORDED and key not in recorded:
+                continue
+            if key not in recorded or recorded[key] != value:
+                raise ValueError("recorded method differs from authoritative replay: "+key)
 
     def run(self, progress=None):
         """Run every predeclared method sequentially on the same calendar.

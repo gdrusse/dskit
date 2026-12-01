@@ -123,6 +123,49 @@ def test_a_mid_fill_is_the_sensitivity_switch_not_the_default(ctx):
     assert mid == pytest.approx(200 * (2.1 - 1.0))
 
 
+# -- execution cost against the mid (ADR-0337 item 1) ------------------------------------------
+
+def test_an_open_at_the_nbbo_costs_the_half_spreads_and_a_settlement_costs_nothing(ctx):
+    (trade,) = run(ctx, spread_chain(), [order()])["trades"]
+    # mid cash of the open: sell the 100 put at 2.1, buy the 95 put at 1.0, x 200 = 220; filled 180
+    assert trade["open_mid_usd"] == pytest.approx(220.0)
+    # settlement is intrinsic, no spread: the close's mid cash is its cash, -600
+    assert trade["close_mid_usd"] == pytest.approx(-600.0)
+    assert trade["execution_cost_usd"] == pytest.approx(40.0)
+
+
+def test_an_exit_adds_its_closing_half_spreads_to_the_execution_cost(ctx):
+    out = run(ctx, exit_chain(), [order(exit_date=day(3).isoformat())], **EXIT)
+    (trade,) = out["trades"]
+    # day 3 mids: 95 put 0.5, 100 put 1.1; closing at the mid is 200 * (0.5 - 1.1) = -120, filled -160
+    assert trade["close_mid_usd"] == pytest.approx(-120.0)
+    assert trade["execution_cost_usd"] == pytest.approx(40.0 + 40.0)
+
+
+def test_a_long_straddle_paying_the_ask_is_a_positive_cost(ctx):
+    (trade,) = run(ctx, straddle_chain(110.0), [order(strikes=(100, 100), structure="straddle")],
+                   contracts=1)["trades"]
+    # mid cash: -(2.1 + 3.2) x 100 = -530; paid -560
+    assert trade["open_mid_usd"] == pytest.approx(-530.0)
+    assert trade["execution_cost_usd"] == pytest.approx(30.0)
+
+
+def test_a_mid_fill_has_exactly_zero_execution_cost_on_both_sides(ctx):
+    for chain, orders, over in ((spread_chain(), [order()], {}),
+                                (exit_chain(), [order(exit_date=day(3).isoformat())], EXIT)):
+        (trade,) = run(ctx, chain, orders, fill="mid", **over)["trades"]
+        assert trade["open_mid_usd"] == trade["premium_usd"]
+        assert trade["close_mid_usd"] == trade["close_cash_usd"]
+        assert trade["execution_cost_usd"] == 0.0
+
+
+def test_a_trade_open_at_the_end_has_its_open_cost_and_no_close_mid(ctx):
+    chain = [r for r in spread_chain() if r["date"] <= day(2).isoformat()]
+    (trade,) = run(ctx, chain, [order()])["trades"]
+    assert trade["close_mid_usd"] is None
+    assert trade["execution_cost_usd"] == pytest.approx(40.0)
+
+
 # -- a declared exit ---------------------------------------------------------------------------
 
 def exit_chain():
@@ -790,11 +833,19 @@ def runf(ctx, chain, orders, rows, **over):
 
 
 def test_absent_fixed_forward_options_leave_every_existing_output_byte_identical(ctx):
-    """Parity: sha256 of full outputs, pinned on unmodified main 9e6f5cf (equal to the old S2 pins)."""
+    """Parity: sha256 of full outputs, pinned on unmodified main 9e6f5cf (equal to the old S2 pins).
+
+    ADR-0337 adds three trade fields; without them every output is the pinned one, so every older field
+    and value is unchanged.
+    """
     import hashlib
     import json
 
+    added = ("open_mid_usd", "close_mid_usd", "execution_cost_usd")
+
     def digest(out):
+        assert all(set(added) <= set(t) for t in out["trades"])
+        out = {**out, "trades": [{k: v for k, v in t.items() if k not in added} for t in out["trades"]]}
         return hashlib.sha256(json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:16]
     chain, _ = hedge_world(up_days=21)
     pinned = {

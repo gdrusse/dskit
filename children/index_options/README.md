@@ -560,6 +560,8 @@ completed MIO claim, or any sealed window.
   total contracts. Output legs carry quantity and total fee_usd; `structures`
   supplies signed quantities to OptionStructureLedger. Frozen quantities must
   fit next-session depth or the whole book is unfilled, without weekly retry.
+  Under `fill_sizing` `available_size` a method result also reports `partial`
+  beside `unfilled`: admitted books filled below their selection (ADR-0337).
 - The free-leg objective uses the same finite-grid W1 set and explicit NBBO
   costs. Full-domain maximum loss, including unlimited call-tail loss, is
   reported separately. The contract count bound is not a dollar-loss or capital
