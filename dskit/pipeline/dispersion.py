@@ -14,7 +14,7 @@ embeds instead of restating the algebra.
 Refusals are :class:`~dskit.pipeline.base.ConfigError` whose message starts with a stable code from
 :data:`REFUSALS`: weights that do not sum to one (within ``weight_tolerance``), a zero denominator (one
 member, or a zero vol in every pair), members or the index on different expiries, a group without
-exactly one index row and at least one member, and a weight or vol that is not a usable number. The
+exactly one index row and at least one member, and a weight (>= 0) or vol (>= 0) that is not a usable number. The
 formula assumes nothing about the source of the vols or the weights; the caller declares both.
 
 :class:`DispersionCostBreakEven` screens the trade on a declared top-K basket: its all-in cost in
@@ -161,8 +161,8 @@ class ImpliedCorrelation(Node):
             if not number_ok(value) or value < 0:
                 _refuse(VALUE_INVALID, f"{name} must be a number >= 0, got {value!r}")
         for w in weights:
-            if not number_ok(w):
-                _refuse(VALUE_INVALID, f"weight must be a number, got {w!r}")
+            if not number_ok(w) or w < 0:
+                _refuse(VALUE_INVALID, f"weight must be a number >= 0, got {w!r}")
         total = math.fsum(weights)
         if abs(total - 1.0) > weight_tolerance:
             _refuse(WEIGHTS_NOT_ONE, f"weights sum to {total!r}, not 1 within {weight_tolerance!r}")
@@ -203,8 +203,11 @@ class ImpliedCorrelation(Node):
         return _op("div", _op("sub", _op("mul", index_vol, index_vol), _op("div", var_sum, n2)), cross)
 
     def _key(self, row):
-        """Return the row's group key."""
-        return tuple(row.get(name) for name in self.params["group_fields"])
+        """Return the row's group key, refusing a row that lacks a group column."""
+        missing = [name for name in self.params["group_fields"] if name not in row]
+        if missing:
+            _refuse(GROUP_INCOMPLETE, f"a row lacks the group column(s) {missing}")
+        return tuple(row[name] for name in self.params["group_fields"])
 
     def _index_rows(self, rows):
         """Return the index rows by group key, refusing a repeated group."""

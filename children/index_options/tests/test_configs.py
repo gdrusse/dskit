@@ -3743,3 +3743,15 @@ def test_theta_pocket_calendar_separates_inner_search_and_outer_revisions(child_
     assert doc["initial_development"]["inner_scoring_years"] == [2019, 2020]
     assert doc["authorized_fit_attempts"] == 0
     assert doc["end_before"] == "2026-01-01"
+
+
+def test_synthetic_dispersion_cost_config_validates_and_runs(child_root, tmp_path):
+    # ADR-0340 review F5: the shipped config and the node params must not drift apart
+    from dskit.pipeline.driver import run_document
+    obj = json.loads((child_root / "configs/run-synthetic-dispersion-cost.json").read_text())
+    obj["outputs"] = {"run_root": str(tmp_path)}
+    document = PipelineDocument.from_obj(obj)
+    planned = plan(document)
+    assert "screen" in planned.order
+    result = run_document(document, asof="1972-11-25", journal=False)
+    assert result.state == "ran", result.state

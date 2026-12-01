@@ -316,3 +316,47 @@ def _cost_probes(tmp_path):
 TestDispersionCostConformance = conformance_suite(
     registry=(("dispersion-cost", DispersionCostBreakEven),), module="dskit.pipeline.dispersion",
     probes=_cost_probes, expected_roles={"dispersion-cost": "transform"}, name="TestDispersionCostConformance")
+
+
+# == deferred review items (F1-F4) ===============================================================
+
+
+def test_a_row_missing_a_group_column_is_refused_not_matched():
+    # F1: members and index both lacking "date" used to key to (None,) and match as one group
+    refusal("group_incomplete", [{"w": 0.5, "iv": 0.2, "exp": "e1"}, {"w": 0.5, "iv": 0.4, "exp": "e1"}],
+            [{"iv": 0.27, "exp": "e1"}])
+    refusal("group_incomplete", [member(0.5, 0.2), {"w": 0.5, "iv": 0.4, "exp": "e1"}], [index(0.27)])
+
+
+def test_a_negative_weight_is_refused():
+    # F2: [1.5, -0.5] sums to one but flips the sign of the denominator
+    with pytest.raises(ConfigError, match="value_invalid"):
+        ImpliedCorrelation.correlation(0.27, [1.5, -0.5], [0.2, 0.4])
+    refusal("value_invalid", [member(1.5, 0.2), member(-0.5, 0.4)], [index(0.27)])
+
+
+def test_the_default_weight_tolerance_is_one_in_a_billion():
+    # F3: 5e-10 off passes, 2e-9 off is refused, with no tolerance declared
+    assert ImpliedCorrelation.correlation(0.27, [0.5, 0.5 + 5e-10], [0.2, 0.4]) == pytest.approx(0.5725)
+    with pytest.raises(ConfigError, match="weights_not_one"):
+        ImpliedCorrelation.correlation(0.27, [0.5, 0.5 + 2e-9], [0.2, 0.4])
+    # an explicit tolerance still widens the bound just past the default
+    assert ImpliedCorrelation.correlation(0.27, [0.5, 0.5 + 2e-9], [0.2, 0.4], weight_tolerance=1e-8)
+
+
+def test_equal_weights_at_the_basket_boundary_keep_input_order():
+    # F4: three names at 0.4 / 0.3 / 0.3, K = 2: the 0.3 tie at the boundary resolves to the first by input order
+    first = [leg(0.4, 0.2, 5.0, 5.2, 3), leg(0.3, 0.3, 2.0, 2.1, 4), leg(0.3, 0.5)]
+    swapped = [first[0], first[2], first[1]]
+    node = DispersionCostBreakEven("screen", COST)
+    assert set(node._basket(first)) == {0, 1}
+    assert set(node._basket(swapped)) == {0, 1}   # the unquoted 0.3 name is now first in order and is the pick
+    with pytest.raises(ConfigError, match="contracts must be an int"):   # the unquoted name is costed
+        screen(swapped, [cost_index()])
+
+
+def test_a_nonnumeric_weight_cannot_reach_the_basket_sort():
+    # F4: NaN and None are refused by the implied correlation before the basket sorts weights
+    refusal("value_invalid", [member(float("nan"), 0.2), member(1.0, 0.4)], [index(0.27)])
+    with pytest.raises(ConfigError, match="value_invalid"):
+        screen([leg(float("nan"), 0.2, 5.0, 5.2, 3), leg(1.0, 0.4, 2.0, 2.1, 4)], [cost_index()], basket_size=1)
