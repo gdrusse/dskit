@@ -39496,3 +39496,267 @@ floor 3.5%), so StageEvaluation stopped for the owner. Among cells passing every
 other gate, QLIKE against market°: s1-i0-lc -0.0715, s1-i0-la -0.0712 (SE about
 0.015). HPO began on s1-i0-la and was halted at the owner's wrap; the quarterly
 retrain was not run. Evidence: `/mnt/d/volatility-zoo-20261129/`.
+
+## ADR-0336 — Dividends and dated payment schedules: one schedule owner, a discrete-dividend forward, and account interest and settlement lags (PROPOSED 2026-12-01)
+
+**Status:** proposed; no code until the owner approves this entry and its file
+list. Author: Claude Fable 5.2. Base `a50c720a`, branch
+`claude/options-edge-designs`. Source: owner request of 2026-12-01 ("how we can
+incorporate dividends and payment schedules") and the
+[options-edge study](../../children/index_options/docs/research/strategy-economics/2026-12-01-options-edge.md).
+ADR-0337 consumes this entry's account lines.
+
+**Authority.** index_options Path A0002, A0003, A0008, A0009 and A0010 bind and
+are untouched. No forecast document, locked recipe, generated grid or generated
+chain changes here; no real data, provider pull, replay or fit. Synthetic tests only.
+
+**Sweep (2026-12-01, 6 refs).** `DividendEvent`, `DividendSchedule`,
+`DatedCashflowSchedule`, `DiscreteDividendForward`, `cash_interest`: no near
+matches. `settlement_lag` exists in `DailyStockHedge` (ADR-0314) and
+`production/encumbrance.CashSettlement`. Existing owners reused:
+`DailyStockHedge` (ex-date entitlement, pay-date cash, T+N lag,
+`non_settlement_dates`), `contracts.american_call_dividend` / `dividends_paid`,
+`option_exposure.ParityForward`, `option_ledger.FundedOptionAccount`,
+`option_pricing.black76`.
+
+**Problem, in the repository's own words.** Dividends are "known to be zero" on
+every forecast row while 19 of 35 stocks pay one; the forward is spot at rate 0;
+`FundedOptionAccount` banks a credit immediately and pays no interest; no source
+carries a declaration date, so nothing is point-in-time.
+
+**Decision.**
+
+1. `dskit/pipeline/dividends.py` (new, tier 1, stdlib only). `DividendEvent`
+   (symbol, ex_date, pay_date, amount, optional record_date, `known_at`).
+   `DividendSchedule`: validates and orders events; `known(asof)` returns only
+   events with `known_at <= asof`; `in_window(symbol, after, through)`;
+   `present_value(symbol, asof, expiry, rate)`. A source without declaration
+   dates must state `assume_known_sessions_before_ex` in JSON (covered by the
+   identity hash); every such event is flagged `declaration_assumed`. A missing
+   amount refuses, as today.
+2. `discrete_dividend_forward` in the same module: F = (S − PV(D))·e^{rT},
+   refusing PV(D) ≥ S. `ParityForward` gains optional `rate` and reports
+   `implied_dividend_pv` = S − F·e^{−rT}; default output unchanged.
+3. `DailyStockHedge` and `contracts.american_call_dividend` / `dividends_paid`
+   read dividend rows through `DividendSchedule` (one validator; numbers
+   unchanged, pinned by the existing tests).
+4. `FundedOptionAccount` gains optional `cash_rate` (act/365 daily accrual on
+   settled cash), `premium_settlement_lag_sessions` and
+   `exercise_settlement_lag_sessions` (unsettled cash funds nothing), and posts
+   every movement as a dated line of kind premium, payout, fee, interest or
+   dividend; cash + reserves reconcile to equity each day or the account
+   refuses. All defaults reproduce today's results exactly (compatibility test).
+
+**Files.** New: `dskit/pipeline/dividends.py`, `tests/pipeline/test_dividends.py`.
+Edited: `option_exposure.py`, `libs/option_ledger.py`, the child's
+`contracts.py`, their existing tests, `dskit/pipeline/README.md`.
+
+**Non-goals (each needs its own approval).** Dividend flags or forwards in the
+forecast panel (changes A0008's inputs); forward, rate and dividend terms in the
+Julia chain and `OptionBook` (ADR-0334 declaration); replacing the generated
+grid's constant `carry_rate`; onboarding a dividend source with declaration
+dates; a broker margin rule; simulated assignment and delivery.
+
+**Exit.** Hand-computed tests for each rule and refusal; byte-identical default
+outputs; `tests/pipeline`, `tests/pipeline_libs/test_option_ledger.py` and the
+child's contract tests pass; two skeptic lenses, zero Critical/Major.
+
+**Owner questions.** (a) Declaration dates: A, synthetic only now and choose a
+vendor later (recommended); B, name a vendor to onboard. (b) After this lands,
+which non-goal first: A, forward and dividends in the MIO chain (recommended);
+B, forecast panel flags; C, neither.
+
+## ADR-0337 — Implementation-survival accounting: execution cost per trade, a five-part attribution identity and matched control arms (PROPOSED 2026-12-01)
+
+**Status:** proposed; no code until approved. Author: Claude Fable 5.2. Base and
+branch as ADR-0336, which must land first (financing lines). Source: study card 1
+of the options-edge study.
+
+**Authority.** Path A0002: no profit, price or cost selects a forecast; this
+entry measures an already-chosen book. A0003 and A0010: no window opens. No real
+run is authorized; the earlier replays (memos of 2026-10-26 and 2026-10-28) are
+not re-run.
+
+**Sweep.** `ImplementationAttribution`, `ControlArmStudy`, `execution_cost`,
+`fill_vs_mid`: no near matches. Reused: `OptionStructureLedger` (fill `nbbo` or
+`mid`, fees, marks), `FundedOptionAccount`, `stats.lower_tail_mean`,
+`attempts.AttemptRegistry` and `max_bar` (ADR-0069),
+`WeeklyOptionPortfolioStudy` refusal counts, the clustered-mean owner.
+
+**Gap.** No trade records what its fill cost against the mid; partial fills are
+not counted apart from full ones; no attribution separates premium, payout,
+fees, execution and financing; nothing runs cash, fixed-size, tail-matched and
+capital-matched arms on one ledger; the study's family is not in the attempts
+registry.
+
+**Decision.**
+
+1. `OptionStructureLedger` writes `open_mid_usd`, `close_mid_usd` and
+   `execution_cost_usd` (fill minus mid, both sides) on every trade.
+   `WeeklyOptionPortfolioStudy` reports `partial` beside `unfilled`.
+2. `ImplementationAttribution` (new node, `option_exposure.py`): per trade and
+   in total, premium + payout + fees + execution + financing must equal net
+   P&L within a tolerance parameter, or the node refuses. Financing reads
+   ADR-0336's account lines and is zero when there are none.
+3. `ControlArms` (new node, `dskit/pipeline/control_arms.py`): from the
+   treatment's per-entry P&L, maximum loss and reserved capital it builds cash
+   (at `cash_rate`), fixed size, CVaR-matched and capital-matched arms on the
+   same dates and reports treatment minus arm with session-block uncertainty.
+   It never selects a winner.
+4. Child: one synthetic document wiring the three; the family
+   `implementation_survival` is recorded through `AttemptRegistry`.
+
+**Files.** New: `dskit/pipeline/control_arms.py`,
+`tests/pipeline/test_control_arms.py`,
+`children/index_options/configs/run-implementation-survival-synthetic.json`.
+Edited: `libs/option_ledger.py`, `option_exposure.py`, the child's
+`ledger_studies.py`, their tests, both READMEs and the child's layout tree.
+
+**Non-goals.** Any real-data run; a broker margin rule; a fill model beyond the
+existing touch and available-size rules; numerical pass thresholds (the owner
+sets them in the economic protocol before a real run).
+
+**Exit.** As ADR-0336, plus the identity test on a hand-built ledger and a
+matched-arm test whose CVaR equality is checked to the printed cent.
+
+**Owner question.** Before any real run the protocol needs: structure family,
+window (through 2023 is development evidence only), one primary metric, cost
+assumptions, variants and stop thresholds. A, I draft it for approval after the
+build (recommended); B, the owner writes it.
+
+## ADR-0338 — Optimizer ablation: arms on one profit matrix at matched CVaR, and a pricing-law placebo (PROPOSED 2026-12-01)
+
+**Status:** proposed; no code until approved. Author: Claude Fable 5.2. Source:
+study card 2. Amends ADR-0333 and ADR-0334 addendum 1 (one program per cutoff).
+
+**Authority.** A0010 is untouched: its nine pyomo formulations, their hashes and
+its quarters stay as locked. These arms are new Julia formulations, never
+replace a locked result (ADR-0328 Phase 2(d)) and run on synthetic input only.
+The Julia expected-wealth arm is named `e_cvar`, never "nominal", so it cannot
+be confused with A0010's `nominal_lp`.
+
+**Sweep.** `scale_to_cvar`, `ScenarioRobustWealth`, `PricingLawPlacebo`,
+`greedy_arm`: no near matches. Reused: `ScenarioMeanWealth`,
+`ScenarioEnvelopeWealth`, `scenario_outcome`, `profit_matrix`, `solve!`,
+`check_outcome`, the `jump` launcher.
+
+**Gap.** `solve!` takes one program; there is no cash, fixed-rule or greedy arm,
+no ex-ante risk matching, and no check that the simulator earns nothing when
+scenarios follow the pricing law.
+
+**Decision.**
+
+1. `DskitJuMP`: an abstract `ScenarioRule` beside `ScenarioWealth` with members
+   `CashRule` (zero units), `EqualRiskRule` (one unit per admissible structure,
+   then scaled) and `GreedyRule` (add the unit with the best expected gain per
+   unit of CVaR until the cap binds). `scale_to_cvar` (beside
+   `scenario_outcome`) is the one owner of integer down-scaling to a CVaR
+   target; `e_cvar_scaled` is `e_cvar` solved at β and scaled to a smaller
+   stated β.
+2. `DskitChain.solve!` accepts `settings.arms`: one value matrix and one
+   `profit_matrix`, every arm scored by `scenario_outcome` at the same α, β,
+   cash and book. One arm reproduces today's output exactly.
+3. Placebo: a scenario source `pricing_law` whose terminal values follow the
+   law that priced the synthetic quotes. `check_placebo` refuses when expected
+   gain at mid prices departs from zero by more than a stated number of
+   standard errors, or is positive at bid/ask after fees.
+4. Child: `mio-chain-run-ablation-synthetic.json` and
+   `mio-chain-run-placebo-synthetic.json`; authorisation stays null.
+
+**Files.** New: `julia/DskitJuMP/src/rules.jl`, its test file, the two child
+configs. Edited: `scenario_wealth.jl`, `DskitJuMP.jl`,
+`julia/DskitChain/src/steps_solve.jl`, their tests and READMEs, the child's
+`configs/mio-chain.json` only if the declaration must name the arms (then
+regenerated by `formulation_build`, never by hand).
+
+**Risk.** Julia is not installed in this build container. The download host
+answers; if the package registry is blocked the item stops and is reported, and
+no untested Julia is committed.
+
+**Non-goals.** A robust Julia program; real inputs; the held book in base wealth.
+
+**Owner question.** Robust arm: A, defer, since the Wasserstein formulations
+already exist in pyomo under A0010 (recommended); B, port `WassersteinDual` to
+Julia in this item.
+
+## ADR-0339 — Hedge policies compared on shared paths: a delta-unit band, full stock-hedge costs and a synthetic path-and-chain source (PROPOSED 2026-12-01)
+
+**Status:** proposed; no code until approved. Author: Claude Fable 5.2. Source:
+study card 3.
+
+**Authority.** Synthetic paths only; no real chain, no window. A0002 untouched.
+
+**Sweep.** `HedgePolicyComparison`, `band_delta`: no near matches;
+`SynthGbmPaths` is near `synthetic_paths.SynthGjrPaths`, which emits closes with
+no implied volatility. Reused: `OptionStructureLedger` and its `_Hedge`
+(`daily`, `every_n`, `threshold`, `fixed`), `StaticDeltaHedge.carry_costs` (the
+one hedge cost rule), `black76_delta`, `VolIndexSmileQuotes`,
+`stats.lower_tail_mean`.
+
+**Gap.** The band is in absolute shares only; the ledger's stock hedge charges a
+fee but no half-spread or borrow; no free path source carries an implied
+volatility; nothing compares policies on the same paths.
+
+**Decision.**
+
+1. `_Hedge` gains rebalance rule `band_delta`: trade to target only when the
+   hedge is off by more than `band` in delta per contract. Stock-hedge trades
+   and carry go through `StaticDeltaHedge.carry_costs`; zero defaults reproduce
+   today's numbers exactly.
+2. `SynthGbmPaths` (beside `SynthGjrPaths`): seeded, antithetic geometric paths
+   with optional mean-reverting log volatility, emitting `close` and `iv`.
+   `SynthSmileChain` turns those rows into bid/ask chain rows through
+   `VolIndexSmileQuotes` and a half-spread parameter.
+3. `HedgePolicyComparison` (new node, `libs/option_ledger.py`): one fixed book,
+   several hedge blocks, identical paths; per policy it reports hedge cost,
+   P&L variance, CVaR, peak capital and closeout cost, and paired differences
+   from the unhedged and fixed-cadence arms. Policies see only past rows.
+4. Child: `run-hedge-policy-synthetic.json`.
+
+**Files.** New: `tests/pipeline/test_synth_gbm_paths.py`, the child config.
+Edited: `synthetic_paths.py`, `libs/option_ledger.py`, their tests, READMEs.
+
+**Non-goals.** Receding-horizon or learned control; real chains; hedging inside
+the MIO.
+
+**Exit.** A zero-volatility path where every policy's P&L is known by hand; a
+band wide enough never to trade equals the unhedged arm; a zero band equals
+daily.
+
+## ADR-0340 — Dispersion cost screen: weighted implied correlation and a break-even all-in cost on a declared basket (PROPOSED 2026-12-01)
+
+**Status:** proposed; no code until approved. Author: Claude Fable 5.2. Source:
+study card 4.
+
+**Authority.** No real data: point-in-time index weights are not onboarded
+(ADR-0265 blocker B6) and the index tier was not landed. index_options H6
+(`theta_hypotheses.build_h6`) stays pre-registered and unrun.
+
+**Sweep.** `ImpliedCorrelation`, `SparseVarianceBasket`,
+`DispersionCostBreakEven`: no near matches. Reused: H6's equal-weight implied
+correlation formula (generalized to weights, then H6 calls the one owner, pinned
+equal by test), `digital_bounds.quote_problems`, `RealizedVolFeatures`,
+`StaticDeltaHedge.carry_costs`.
+
+**Decision.**
+
+1. `ImpliedCorrelation` (new tier-1 node, `dskit/pipeline/dispersion.py`):
+   ρ = (σ_I² − Σwᵢ²σᵢ²) / (2·Σ_{i<j} wᵢwⱼσᵢσⱼ) on any declared weights; refuses
+   weights that do not sum to one, a zero denominator and mismatched expiries.
+2. `DispersionCostBreakEven` (same module): for a declared basket (the top K
+   names by weight, K a parameter, renormalized) it sums half-spread, fees and
+   hedge cost over every leg, converts the total to correlation points through
+   ∂σ_I²/∂ρ, and reports `breakeven_correlation_points`, the basket's tracking
+   error to the full index variance, and `reject` when the supplied premium
+   estimate's upper bound is below break-even.
+3. No optimizer yet. A cardinality-constrained basket is built only if the
+   screen does not reject on real quotes.
+
+**Files.** New: `dskit/pipeline/dispersion.py`,
+`tests/pipeline/test_dispersion.py`, one synthetic child config. Edited: the
+child's `theta_hypotheses.py` (delegation only), READMEs.
+
+**Owner questions.** (a) Lane: A, `correlation_arb`, whose charter names options
+dispersion (recommended); B, `index_options`, which holds the chain panel.
+(b) Weights data: A, synthetic only now (recommended); B, name a constituent
+weights source to onboard.
