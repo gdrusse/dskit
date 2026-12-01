@@ -1227,6 +1227,31 @@ end
     @test only(solve_notes(arms_doc(Dict("name" => "c", "rule" => "cash", "notes" => "the reference")))[1]).fields["units"] == [0, 0]
 end
 
+@testset "ADR-0338 2: arms are checked at start (params a rule needs, a program's schema) and a later arm's solve_failed" begin
+    # a rule arm whose params the program does not supply refuses at start (bad_config), not at the solve
+    for missing_param in ("alpha", "beta")
+        doc = arms_doc(Dict("name" => "g", "rule" => "greedy"))
+        delete!(doc["program"]["params"], missing_param)
+        r = refusal_of(() -> tiny_settings(doc))
+        @test r !== nothing && r.kind == "bad_config" && occursin(missing_param, r.message) && occursin("settings.arms[1]", r.message)
+    end
+    # a cash rule reads no params, so it needs none
+    doc = arms_doc(Dict("name" => "c", "rule" => "cash"))
+    empty!(doc["program"]["params"])
+    @test refusal_of(() -> tiny_settings(doc)) === nothing
+    # a registered program that names params but declares no schema refuses at start, not at the solve
+    r = refusal_of(() -> tiny_settings(arms_doc(Dict("name" => "n", "program" => "schemaless"))))
+    @test r !== nothing && r.kind == "bad_config" && occursin("schema", r.message) && occursin("settings.arms[1]", r.message)
+    # solve_failed names a later, scoped arm
+    stub(name, data, params; options...) = (solution=Dict{String,Any}("units" => name == "scenario_mean_wealth" ? nothing : [1]),
+                                            record=Dict{String,Any}("objective" => 0.0))
+    settings = tiny_settings(arms_doc(Dict("name" => "envelope", "program" => "scenario_envelope_wealth"),
+                                      Dict("name" => "mean", "program" => "scenario_mean_wealth");
+                                      doc=envelope_settings("scenario_envelope_wealth").program.config.doc["settings"]))
+    r = refusal_of(() -> solve_with(settings; solver_result=stub))
+    @test r !== nothing && r.kind == "solve_failed" && occursin("scenario_mean_wealth", r.message)
+end
+
 """The mean of the pending law of `pending_row()` (100 exp(0.1 Z), Z standard normal): 100 exp(0.1^2 / 2)."""
 const LAW_MEAN = 100 * exp(0.005)
 

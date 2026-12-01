@@ -376,6 +376,12 @@ DskitJuMP.variables(::Unguarded, state) = DskitJuMP.variables(MEAN, state)
 DskitJuMP.constraint_groups(::Unguarded, state, setup::DskitJuMP.Setup) = DskitJuMP.constraint_groups(MEAN, state, setup)
 DskitJuMP.register_program!(Unguarded())
 
+"""A program that names params but declares no `schema` (an arm of it must refuse at start)."""
+struct Schemaless <: DskitJuMP.Program end
+DskitJuMP.program_name(::Schemaless) = "schemaless"
+DskitJuMP.param_names(::Schemaless) = DskitJuMP.param_names(MEAN)
+DskitJuMP.register_program!(Schemaless())
+
 """The words the package source must never hold: an instrument's vocabulary belongs to a child's book."""
 const FORBIDDEN_TOKENS = ("strike", "strikes", "payoff", "payoffs", "bid", "bids", "ask", "fee", "fees")
 

@@ -333,6 +333,8 @@ function program_arm(what::AbstractString, name::String, a::Dict{String,Any}, pa
     p = DskitJuMP.lookup_program(program)
     hasmethod(DskitJuMP.param_names, Tuple{typeof(p)}) ||
         refuse("bad_config", "$(what): the program $(program) declares no param_names, so an arm cannot select its params")
+    hasmethod(DskitJuMP.schema, Tuple{typeof(p)}) ||
+        refuse("bad_config", "$(what): the program $(program) declares no schema, so an arm cannot select its data")
     haskey(a, "scale_beta") || return ProgramArm(name, program, OwnInputs(), nothing)
     beta, cap = a["scale_beta"], get(params, CAP_PARAM, nothing)
     (cap isa Real && !(cap isa Bool)) ||
@@ -342,14 +344,18 @@ function program_arm(what::AbstractString, name::String, a::Dict{String,Any}, pa
     return ProgramArm(name, program, OwnInputs(), Float64(beta))
 end
 
-"""The rule arm of the object `a` at `what`: a rule `DskitJuMP.scenario_rule` knows; `scale_beta` refuses."""
-function rule_arm(what::AbstractString, name::String, a::Dict{String,Any}, ::Dict{String,Any})
+"""The rule arm of the object `a` at `what`: a rule `DskitJuMP.scenario_rule` knows whose params `params` supply; `scale_beta` refuses."""
+function rule_arm(what::AbstractString, name::String, a::Dict{String,Any}, params::Dict{String,Any})
     haskey(a, "scale_beta") && refuse("bad_config", "$(what).scale_beta applies to a program arm only")
     rule = a["rule"]
     known = [DskitJuMP.rule_name(r) for r in DskitJuMP.SCENARIO_RULES]
     (rule isa String && rule in known) ||
         refuse("bad_config", "$(what).rule $(repr(rule)) is not a rule; the rules are $(known)")
-    return RuleArm(name, DskitJuMP.scenario_rule(rule))
+    chosen = DskitJuMP.scenario_rule(rule)
+    absent = [n for n in DskitJuMP.param_names(chosen) if !haskey(params, n)]
+    isempty(absent) ||
+        refuse("bad_config", "$(what): the rule $(rule) needs settings.program.params to hold $(absent)")
+    return RuleArm(name, chosen)
 end
 
 # --- step 8a: centring ---------------------------------------------------------------------------

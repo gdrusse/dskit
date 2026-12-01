@@ -129,3 +129,27 @@ end
         end
     end
 end
+
+@testset "ADR-0338 rules: every CVaR rule stays in 0:upper and meets beta w0 on random shapes" begin
+    # A fixed linear congruential stream, so the cases are the same on every run.
+    state = UInt64(20261201)
+    draw() = (state = state * 6364136223846793005 + 1442695040888963407; Float64(state >> 11) / 2.0^53)
+    for case in 1:200, rule in (D.EqualRiskRule(), D.GreedyRule())
+        na, n = 1 + floor(Int, 6draw()), 2 + floor(Int, 11draw())
+        profit = [round(60 * (draw() - 0.45); digits=1) for _ in 1:na, _ in 1:n]
+        base = [W0 + round(100 * (draw() - 0.5); digits=1) for _ in 1:n]  # a held-book offset
+        upper = [floor(Int, 8draw()) for _ in 1:na]
+        if case % 5 == 0  # ties: identical contracts
+            profit[:, :] .= profit[1:1, :]
+            upper .= upper[1]
+        end
+        alpha, beta = 0.5 + 0.45draw(), 0.2draw()
+        params = Dict{String,Any}("alpha" => alpha, "beta" => beta)
+        zero_out = D.scenario_outcome(profit, base, zeros(Int, na), alpha)
+        D.within_cvar(zero_out.cvar, beta, zero_out.w0) || continue  # cash already over the cap: bad_data, tested above
+        units = D.rule_units(rule, profit, base, upper, params)
+        out = D.scenario_outcome(profit, base, units, alpha)
+        @test all(0 .<= units .<= upper)
+        @test D.within_cvar(out.cvar, beta, out.w0)
+    end
+end
