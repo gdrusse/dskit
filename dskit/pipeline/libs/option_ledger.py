@@ -44,6 +44,9 @@ The rules, fixed by the node and not by the data:
   (fee at entry and unwind, half-spread on both prices, forward borrow 0): the entry half is on the open
   row, the rest at the close. Marks that used a carried (fallback) forward are counted.
 
+:class:`HedgePolicyComparison` (ADR-0339) runs one book through this ledger once per declared hedge block on the
+same chain and orders, and compares the arms trade by trade.
+
 The calendar is the union of dates the chain shows for the ordered symbols. When rows of one symbol and day
 disagree on the underlying, the first in input order is used and the disagreement is counted. The chain is read once
 and only the contracts and dates the orders need are kept. Settlement is European and cash-like: no
@@ -57,6 +60,7 @@ Import cost: stdlib and dskit only.
 
 import bisect
 import math
+import statistics
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -76,9 +80,11 @@ from dskit.pipeline.option_structures import (
     structure_payoff,
 )
 from dskit.pipeline.records import number_ok, price_ok
+from dskit.pipeline.stats import lower_tail_mean
 
 __all__ = ["CHAIN_FIELDS", "EXIT_ZERO_BID", "FILLS", "HEDGE_FORWARD_FIELDS", "HEDGE_UNITS_FIELD",
-           "DailyStockHedge", "INSTRUMENTS", "NODE_KINDS", "ORDER_FIELDS", "REBALANCES", "OptionStructureLedger", "FundedOptionAccount", "StandardSplitAdjustment"]
+           "DailyStockHedge", "INSTRUMENTS", "NODE_KINDS", "ORDER_FIELDS", "REBALANCES", "OptionStructureLedger", "FundedOptionAccount", "StandardSplitAdjustment",
+           "HedgePolicyComparison"]
 
 NODE_KINDS = ()
 
@@ -309,6 +315,7 @@ class _Hedge:
         self.pnl = 0.0
         self.dividend_pnl = 0.0
         self.fees = 0.0
+        self.closeout = 0.0
         self.steps = 0
         self.dividend_days = tuple(day for day, _amount in dividends)
         self.dividend_amounts = tuple(amount for _day, amount in dividends)
@@ -358,8 +365,9 @@ class _Hedge:
         self.shares = target
 
     def flatten(self):
-        """Close the hedge at the last underlying, paying the fee and half-spread."""
-        self.fees += self._trade(self.shares)
+        """Close the hedge at the last underlying, paying the fee and half-spread (kept as ``closeout``)."""
+        self.closeout = self._trade(self.shares)
+        self.fees += self.closeout
         self.shares = 0.0
 
     def priced(self, day):
@@ -1271,6 +1279,13 @@ class OptionStructureLedger(Node):
             undeclared structure or has a bad date or strikes; a chain row that is not a mapping;
             a needed contract quoted twice on one day.
         """
+        _books, trades, marks, summary = self._simulate(inputs)
+        self.log.info("%s: %d order(s), %d opened, %d mark row(s)", self.key,
+                      summary["orders_in"], summary["orders_opened"], len(marks))
+        return {"trades": trades, "marks": marks, "summary": summary}
+
+    def _simulate(self, inputs):
+        """Run every order: ``(books, trades, marks, summary)``, ``books`` the opened ``_Trade`` objects."""
         adjustments = StandardSplitAdjustment.parse(inputs.get("adjustments"), self.params["multiplier"])
         if adjustments and (self.params.get("hedge") or self.params.get("close_rule", "expiry") != "expiry"):
             raise ValueError("split adjustment supports unhedged expiry close only")
@@ -1281,11 +1296,12 @@ class OptionStructureLedger(Node):
         chain.dividends = dividends
         forwards = self._forwards(inputs.get("hedge_forwards"), orders)
         tally = Counter()
-        trades, marks = [], []
+        books, trades, marks = [], [], []
         for order in orders:
-            done = _Trade(self, chain, order, tally, adjustments.get(order.symbol),
-                          forwards.get(order.index)).run()
+            book = _Trade(self, chain, order, tally, adjustments.get(order.symbol), forwards.get(order.index))
+            done = book.run()
             if done is not None:
+                books.append(book)
                 trades.append(done[0])
                 marks.extend(done[1])
         for reason, count in refused.items():
@@ -1294,9 +1310,7 @@ class OptionStructureLedger(Node):
         if not trades:
             raise ValueError(f"{self.key}: every order was refused ({summary['orders_refused']} of "
                              f"{summary['orders_in']}): {summary['refused_at_open']}")
-        self.log.info("%s: %d order(s), %d opened, %d mark row(s)", self.key,
-                      summary["orders_in"], summary["orders_opened"], len(marks))
-        return {"trades": trades, "marks": marks, "summary": summary}
+        return books, trades, marks, summary
 
     @staticmethod
     def _by(tally, prefix):
@@ -1364,6 +1378,222 @@ class OptionStructureLedger(Node):
             if _is_forward(p["hedge"]):
                 out["hedge"]["mark_forward_carried"] = sum(t["mark_forward_carried"] for t in trades)
         return out
+
+
+class HedgePolicyComparison(Node):
+    """One fixed book under several hedge policies on identical paths, compared (role ``transform``, ADR-0339).
+
+    Wired by import path (``dskit.pipeline.libs.option_ledger:HedgePolicyComparison``). Each policy is
+    one :class:`OptionStructureLedger` run on the SAME ``chain`` and ``orders`` (and optional
+    ``dividends``), differing only in its ``hedge`` block, so every arm trades the same structures on
+    the same paths at the same quotes. A policy sees only past rows because the ledger does: a day's
+    hedge target is that day's quotes and underlying, never a later row. Only closed trades enter
+    the moments; a trade is paired with itself in another arm by ``order_index``.
+
+    Outputs
+    -------
+    ``policies``
+        One row per policy, in declared order: ``policy``, ``rebalance`` (null when unhedged),
+        ``trades_opened``, ``trades_closed``, ``mean_pnl_usd``, ``pnl_variance`` (sample, null
+        under two trades), ``cvar_usd`` (:func:`~dskit.pipeline.stats.lower_tail_mean` at
+        ``alpha``), ``hedge_cost_usd`` (summed ``hedge_fees_usd``: fee, half-spread, borrow),
+        ``closeout_cost_usd`` (the part paid flattening the hedge at the close),
+        ``peak_capital_usd`` (the largest ``|hedge_shares x underlying|`` on any mark row: the
+        gross stock the hedge ties up) and ``rebalances``.
+    ``pairs``
+        One row per policy against each baseline (``unhedged``, then ``fixed_cadence``), itself
+        excluded: ``n_paired``, ``mean_pnl_diff_usd`` and its standard error ``se_pnl_diff_usd``
+        (policy minus baseline, trade by trade), ``hedge_cost_diff_usd``, ``pnl_variance_diff``
+        and ``cvar_diff_usd`` over the paired trades.
+    ``trades``
+        Per policy and opened trade: ``policy``, ``order_index``, ``symbol``, ``status``,
+        ``pnl_usd``, ``hedge_fees_usd``, ``closeout_cost_usd``, ``peak_capital_usd``.
+    ``marks``
+        Every arm's ledger mark rows, each with its ``policy``.
+    ``summary``
+        The declaration and each arm's ledger summary under ``ledgers``.
+
+    Parameters
+    ----------
+    params : dict
+        Every :class:`OptionStructureLedger` param but ``hedge``, under its rules (the shared book),
+        and, all REQUIRED: ``policies`` (``{name: hedge block or null}``, at least two; a block
+        is the ledger's stock ``hedge``, the forward hedge is not an arm), ``unhedged`` (the name
+        of the null policy), ``fixed_cadence`` (the name of a ``daily`` or ``every_n`` policy)
+        and ``alpha`` (the CVaR tail level, in ``(0, 1)``).
+
+    Examples
+    --------
+    An unhedged arm, a daily arm and a 0.1-delta band on one short straddle book::
+
+        node = HedgePolicyComparison("compare", {
+            "chain_fields": {f: f for f in CHAIN_FIELDS},
+            "order_fields": {"date": "date", "symbol": "symbol", "expiration": "expiration",
+                             "strikes": "strikes", "structure": "structure"},
+            "structures": {"short_straddle": [["call", -1], ["put", -1]]}, "multiplier": 100,
+            "policies": {"none": None,
+                         "daily": {"rebalance": "daily", "fee_per_share": 0.005},
+                         "band": {"rebalance": "band_delta", "band": 0.1, "fee_per_share": 0.005}},
+            "unhedged": "none", "fixed_cadence": "daily", "alpha": 0.95})
+        out = node.run(ctx, {"chain": chain_rows, "orders": order_rows})
+        out["pairs"][0]["mean_pnl_diff_usd"]
+    """
+
+    role = "transform"
+    outputs = ("policies", "pairs", "trades", "marks", "summary")
+    _OWN = ("policies", "unhedged", "fixed_cadence", "alpha")
+    _BOOK = tuple(k for k in OptionStructureLedger._PARAMS if k != "hedge")
+    _PARAMS = (*_BOOK, *_OWN)
+    #: The rules a fixed-cadence baseline may have: it trades on the calendar, not on the book.
+    _CADENCES = ("daily", "every_n")
+
+    @classmethod
+    def _policy_problems(cls, policies):
+        """Problems with the policy map: each block under the ledger's own hedge rules."""
+        if not isinstance(policies, dict) or len(policies) < 2:
+            return [f"policies must be a dict of at least two name -> hedge block or null, got {policies!r}"]
+        problems = []
+        for name, block in policies.items():
+            if block is None:
+                continue
+            if not isinstance(block, dict):
+                problems.append(f"policies[{name!r}] must be a hedge block or null, got {block!r}")
+            elif _is_forward(block):
+                problems.append(f"policies[{name!r}]: the forward hedge is not an arm (its orders carry "
+                                f"{HEDGE_UNITS_FIELD})")
+            else:
+                problems += [f"policies[{name!r}]: {p}" for p in OptionStructureLedger._hedge_problems(block)]
+        return problems
+
+    @classmethod
+    def validate_params(cls, params):
+        """Problems with the declared knobs, empty when none.
+
+        Parameters
+        ----------
+        params : dict
+            The node's ``params`` block.
+
+        Returns
+        -------
+        list of str
+            One message per problem.
+        """
+        problems = []
+        reject_unknown_params(problems, params, cls._PARAMS)
+        missing = [k for k in cls._OWN if k not in params]
+        if missing:
+            problems.append(f"missing required param(s) {missing}")
+        problems += OptionStructureLedger.validate_params({k: v for k, v in params.items() if k in cls._BOOK})
+        policies = params.get("policies")
+        if "policies" in params:
+            problems += cls._policy_problems(policies)
+        policies = policies if isinstance(policies, dict) else {}
+        if "unhedged" in params and (params["unhedged"] not in policies
+                                     or policies[params["unhedged"]] is not None):
+            problems.append(f"unhedged must name a null policy, got {params['unhedged']!r}")
+        fixed = params.get("fixed_cadence")
+        if "fixed_cadence" in params and not (
+                fixed in policies and isinstance(policies[fixed], dict)
+                and policies[fixed].get("rebalance") in cls._CADENCES):
+            problems.append(f"fixed_cadence must name a policy rebalancing {list(cls._CADENCES)}, got {fixed!r}")
+        alpha = params.get("alpha")
+        if "alpha" in params and not (number_ok(alpha) and not isinstance(alpha, bool) and 0 < alpha < 1):
+            problems.append(f"alpha must be a number in (0, 1), got {alpha!r}")
+        return problems
+
+    @staticmethod
+    def _moments(pnls, alpha):
+        """``(mean, sample variance, lower-tail mean)`` of a P&L list; ``None`` where too short."""
+        if not pnls:
+            return None, None, None
+        return (math.fsum(pnls) / len(pnls), statistics.variance(pnls) if len(pnls) > 1 else None,
+                lower_tail_mean(pnls, alpha))
+
+    @staticmethod
+    def _arm_trades(name, books, trades, marks):
+        """Per-trade rows of one arm: P&L, hedge costs, closeout and peak gross hedge stock."""
+        peaks = {}
+        for m in marks:
+            if m["underlying"] is not None:
+                held = abs(m["hedge_shares"] * m["underlying"])
+                peaks[m["order_index"]] = max(peaks.get(m["order_index"], 0.0), held)
+        return [{"policy": name, "order_index": t["order_index"], "symbol": t["symbol"], "status": t["status"],
+                 "pnl_usd": t["pnl_usd"], "hedge_fees_usd": t["hedge_fees_usd"],
+                 "closeout_cost_usd": book.hedge.closeout if book.hedge else 0.0,
+                 "peak_capital_usd": peaks.get(t["order_index"], 0.0)}
+                for book, t in zip(books, trades, strict=True)]
+
+    def _policy_row(self, name, block, rows, summary):
+        """One policy's row from its per-trade rows (closed trades only)."""
+        closed = [r for r in rows if r["status"] == "closed"]
+        mean, variance, cvar = self._moments([r["pnl_usd"] for r in closed], self.params["alpha"])
+        return {"policy": name, "rebalance": block["rebalance"] if block else None,
+                "trades_opened": len(rows), "trades_closed": len(closed), "mean_pnl_usd": mean,
+                "pnl_variance": variance, "cvar_usd": cvar,
+                "hedge_cost_usd": math.fsum(r["hedge_fees_usd"] for r in closed),
+                "closeout_cost_usd": math.fsum(r["closeout_cost_usd"] for r in closed),
+                "peak_capital_usd": max((r["peak_capital_usd"] for r in closed), default=None),
+                "rebalances": summary.get("hedge", {}).get("rebalances", 0)}
+
+    def _pair(self, name, baseline, closed):
+        """Policy minus baseline over the trades both closed."""
+        mine, theirs = closed[name], closed[baseline]
+        index = sorted(set(mine) & set(theirs))
+        diffs = [mine[i]["pnl_usd"] - theirs[i]["pnl_usd"] for i in index]
+        alpha = self.params["alpha"]
+        a = self._moments([mine[i]["pnl_usd"] for i in index], alpha)
+        b = self._moments([theirs[i]["pnl_usd"] for i in index], alpha)
+        return {"policy": name, "baseline": baseline, "n_paired": len(index),
+                "mean_pnl_diff_usd": math.fsum(diffs) / len(diffs) if diffs else None,
+                "se_pnl_diff_usd": statistics.stdev(diffs) / math.sqrt(len(diffs)) if len(diffs) > 1 else None,
+                "hedge_cost_diff_usd": math.fsum(mine[i]["hedge_fees_usd"] - theirs[i]["hedge_fees_usd"]
+                                                 for i in index),
+                "pnl_variance_diff": None if a[1] is None else a[1] - b[1],
+                "cvar_diff_usd": None if a[2] is None else a[2] - b[2]}
+
+    def run(self, ctx, inputs):
+        """Run the book once per policy on the same inputs and compare the arms.
+
+        Parameters
+        ----------
+        ctx : NodeContext
+            The run frame; unused.
+        inputs : dict
+            ``chain`` and ``orders`` (REQUIRED) and optional ``dividends``, as
+            :meth:`OptionStructureLedger.run` reads them; every arm reads the same ones.
+
+        Returns
+        -------
+        dict
+            ``policies``, ``pairs``, ``trades``, ``marks`` and ``summary`` as the class docstring states.
+
+        Raises
+        ------
+        ValueError
+            Whatever :meth:`OptionStructureLedger.run` refuses, in the first arm that meets it.
+        """
+        book = {k: v for k, v in self.params.items() if k in self._BOOK}
+        policies, trades, marks, ledgers, closed = [], [], [], {}, {}
+        for name, block in self.params["policies"].items():
+            ledger = OptionStructureLedger(self.key, {**book, **({} if block is None else {"hedge": block})})
+            books, records, rows, summary = ledger._simulate(inputs)
+            arm = self._arm_trades(name, books, records, rows)
+            policies.append(self._policy_row(name, block, arm, summary))
+            closed[name] = {r["order_index"]: r for r in arm if r["status"] == "closed"}
+            trades += arm
+            marks += [{"policy": name, **m} for m in rows]
+            ledgers[name] = summary
+        pairs = [self._pair(name, baseline, closed)
+                 for baseline in (self.params["unhedged"], self.params["fixed_cadence"])
+                 for name in self.params["policies"] if name != baseline]
+        self.log.info("%s: %d policies, %d trade(s) each", self.key, len(policies), policies[0]["trades_opened"])
+        return {"policies": policies, "pairs": pairs, "trades": trades, "marks": marks,
+                "summary": {"stage": "hedge policy comparison: one book, identical paths",
+                            "policies": list(self.params["policies"]), "unhedged": self.params["unhedged"],
+                            "fixed_cadence": self.params["fixed_cadence"], "alpha": self.params["alpha"],
+                            "ledgers": ledgers}}
+
 
 class FundedOptionAccount:
     """Track deposited funds, settled profit and reserved open option books.

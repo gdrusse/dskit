@@ -1556,3 +1556,178 @@ def test_mark_carry_is_a_forward_key_with_two_values(hedge, problem):
     assert any(problem in p for p in OptionStructureLedger.validate_params(params))
     assert not any("mark_carry" in p for p in OptionStructureLedger.validate_params(
         {**params, "hedge": {**FIXED, "mark_carry": "independent"}}))
+
+
+# -- HedgePolicyComparison (ADR-0339 item 3) ---------------------------------------------------
+
+from datetime import datetime, timezone  # noqa: E402
+
+from dskit.pipeline.libs.option_ledger import HedgePolicyComparison  # noqa: E402
+from dskit.pipeline.synthetic_paths import SynthGbmPaths, SynthSmileChain  # noqa: E402
+
+SYN_FIELDS = {f: f for f in ("symbol", "date", "expiration", "strike", "right", "bid", "ask", "underlying")}
+SYN_ORDER_FIELDS = {"date": "date", "symbol": "symbol", "expiration": "expiration", "strikes": "strikes",
+                    "structure": "structure"}
+#: A flat smile, a constant 0.05 half-spread and no rate: the call and put at the forward share one mid.
+SYN_QUOTES = {"atm_ratio": 1.0, "put_skew_per_z": 0.0, "call_skew_per_z": 0.0, "smile_curvature": 0.0,
+              "iv_floor": 0.01, "iv_ceiling": 3.0, "half_spread_min": 0.05, "half_spread_frac": 0.0,
+              "rate": 0.0, "strike_step": 5.0, "strike_band": 0.1, "expiry_cycle_days": 14,
+              "max_days_to_expiry": 28}
+#: The costs every hedged arm pays: 1 cent a share, 2 bps half-spread, 3.65% a year to borrow.
+COSTS = {"fee_per_share": 0.01, "half_spread_bps": 2.0, "borrow_rate": 0.0365}
+POLICIES = {"unhedged": None, "daily": {"rebalance": "daily", **COSTS},
+            "every_5": {"rebalance": "every_n", "every_n": 5, **COSTS},
+            "band": {"rebalance": "band_delta", "band": 0.05, **COSTS},
+            "wide": {"rebalance": "band_delta", "band": 1e9, **COSTS},
+            "shares": {"rebalance": "threshold", "threshold": 1.0, **COSTS}}
+COMPARE = {"chain_fields": SYN_FIELDS, "order_fields": SYN_ORDER_FIELDS,
+           "structures": {"synthetic_forward": [["call", 1], ["put", -1]],
+                          "short_straddle": [["call", -1], ["put", -1]]},
+           "multiplier": 100, "policies": POLICIES, "unhedged": "unhedged", "fixed_cadence": "daily",
+           "alpha": 0.5}
+OPEN = date(2020, 3, 2)
+
+
+def _ms(d):
+    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def synth_chain(**path_params):
+    records = SynthGbmPaths("paths", {"n_days": 15, "n_paths": 2, "start_ms": _ms(OPEN), "s0": 100.0,
+                                      **path_params}).run(None, {})["records"]
+    return SynthSmileChain("chain", SYN_QUOTES).run(None, {"records": records})["chain"]
+
+
+def synth_orders(structure="synthetic_forward", strikes=(100.0, 100.0)):
+    return [{"date": OPEN.isoformat(), "symbol": s, "expiration": (OPEN + timedelta(days=14)).isoformat(),
+             "strikes": list(strikes), "structure": structure} for s in ("SYN-000", "SYN-001")]
+
+
+def compare(ctx, chain, orders, **over):
+    return HedgePolicyComparison("compare", {**COMPARE, **over}).run(ctx, {"chain": chain, "orders": orders})
+
+
+def test_on_a_zero_volatility_path_every_policys_pnl_is_known_by_hand(ctx):
+    # The underlying never moves, so no hedge earns or loses on price. The book, a call bought at
+    # the ask and a put sold at the bid at the forward, has a spot delta of exactly +1 a share
+    # whatever the vol: every hedging arm sells 100 shares at the open and buys them back at the
+    # expiry. Option P&L: 100 x (put bid - call ask) = 100 x -(0.05 + 0.05) = -10, settled at zero.
+    # Hedge cost: two trades of 100 shares at 0.01 + 100 x 2bps = 0.03 a share = 6, plus borrow on
+    # 100 shorted shares at 100 for 14 days: 10000 x 0.0365 x 14 / 365 = 14. Total 20, P&L -30.
+    out = compare(ctx, synth_chain(vol=0.0, iv_premium=0.2), synth_orders())
+    rows = {r["policy"]: r for r in out["policies"]}
+    assert list(rows) == list(POLICIES)
+    for name in ("unhedged", "wide"):
+        assert rows[name]["mean_pnl_usd"] == pytest.approx(-10.0, abs=1e-9)
+        assert rows[name]["hedge_cost_usd"] == 0.0
+        assert rows[name]["peak_capital_usd"] == 0.0
+        assert rows[name]["closeout_cost_usd"] == 0.0
+    for name in ("daily", "every_5", "band", "shares"):
+        assert rows[name]["mean_pnl_usd"] == pytest.approx(-30.0, abs=1e-9)
+        assert rows[name]["hedge_cost_usd"] == pytest.approx(40.0, abs=1e-9)
+        assert rows[name]["closeout_cost_usd"] == pytest.approx(6.0, abs=1e-9)
+        assert rows[name]["peak_capital_usd"] == pytest.approx(10000.0, abs=1e-6)
+    for row_ in rows.values():
+        assert row_["trades_closed"] == 2
+        assert row_["pnl_variance"] == pytest.approx(0.0, abs=1e-12)
+        assert row_["cvar_usd"] == pytest.approx(row_["mean_pnl_usd"], abs=1e-9)
+    assert rows["band"]["rebalances"] == rows["shares"]["rebalances"] == 2
+    assert rows["every_5"]["rebalances"] == 6          # days 0, 5 and 10 of each trade
+    assert rows["wide"]["rebalances"] == 0
+    pairs = {(p["policy"], p["baseline"]): p for p in out["pairs"]}
+    for name in ("daily", "every_5", "band", "shares"):
+        assert pairs[(name, "unhedged")]["mean_pnl_diff_usd"] == pytest.approx(-20.0, abs=1e-9)
+        assert pairs[(name, "unhedged")]["hedge_cost_diff_usd"] == pytest.approx(40.0, abs=1e-9)
+        assert pairs[(name, "unhedged")]["n_paired"] == 2
+    for name in ("every_5", "band", "shares"):
+        assert pairs[(name, "daily")]["mean_pnl_diff_usd"] == pytest.approx(0.0, abs=1e-9)
+    assert pairs[("wide", "unhedged")]["mean_pnl_diff_usd"] == 0.0
+    assert pairs[("daily", "unhedged")]["se_pnl_diff_usd"] == pytest.approx(0.0, abs=1e-9)
+    assert ("unhedged", "unhedged") not in pairs and ("daily", "daily") not in pairs
+    assert ("unhedged", "daily") in pairs
+
+
+def test_each_arm_is_the_ledger_run_alone_with_that_hedge(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    out = compare(ctx, chain, orders)
+    base = {k: v for k, v in COMPARE.items() if k not in ("policies", "unhedged", "fixed_cadence", "alpha")}
+    for name, block in POLICIES.items():
+        alone = OptionStructureLedger("ledger", {**base, **({"hedge": block} if block else {})}).run(
+            ctx, {"chain": chain, "orders": orders})
+        mine = [t for t in out["trades"] if t["policy"] == name]
+        assert [t["pnl_usd"] for t in mine] == [t["pnl_usd"] for t in alone["trades"]]
+        assert [t["hedge_fees_usd"] for t in mine] == [t["hedge_fees_usd"] for t in alone["trades"]]
+        assert [m["hedge_shares"] for m in out["marks"] if m["policy"] == name] == [
+            m["hedge_shares"] for m in alone["marks"]]
+
+
+def test_the_pnl_moments_are_the_closed_trades_and_cvar_is_the_lower_tail_mean(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    out = compare(ctx, chain, synth_orders("short_straddle"))
+    for row_ in out["policies"]:
+        pnls = [t["pnl_usd"] for t in out["trades"] if t["policy"] == row_["policy"]]
+        assert row_["mean_pnl_usd"] == pytest.approx(sum(pnls) / 2)
+        assert row_["pnl_variance"] == pytest.approx((pnls[0] - pnls[1]) ** 2 / 2)
+        assert row_["cvar_usd"] == min(pnls)                   # alpha 0.5 of two: the worse one
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    (pair,) = [p for p in out["pairs"] if (p["policy"], p["baseline"]) == ("band", "daily")]
+    diffs = [by[("band", i)] - by[("daily", i)] for i in (0, 1)]
+    assert pair["mean_pnl_diff_usd"] == pytest.approx(sum(diffs) / 2)
+    assert pair["se_pnl_diff_usd"] == pytest.approx(abs(diffs[0] - diffs[1]) / 2)
+
+
+def test_a_policy_sees_only_past_rows(ctx):
+    # Replace every row after the cut with another world's rows, in shuffled order: no hedge
+    # decision or mark on or before the cut may change, and the later ones must.
+    cut = (OPEN + timedelta(days=6)).isoformat()
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    other = [r for r in synth_chain(vol=0.6, vol_of_vol=1.0, seed=9) if r["date"] > cut]
+    random.Random(1).shuffle(other)
+    altered = [r for r in chain if r["date"] <= cut] + other
+    orders = synth_orders("short_straddle")
+    first, second = compare(ctx, chain, orders), compare(ctx, altered, orders)
+
+    def view(out, past):
+        return [(m["policy"], m["order_index"], m["date"], m["hedge_shares"], m["pnl_usd"])
+                for m in out["marks"] if (m["date"] <= cut) == past]
+
+    assert view(first, True) == view(second, True)
+    assert view(first, False) != view(second, False)
+
+
+def test_the_comparison_is_listed_in_all_and_registers_no_kind():
+    from dskit.pipeline.libs import option_ledger
+    assert "HedgePolicyComparison" in option_ledger.__all__
+    assert HedgePolicyComparison.role == "transform"
+    assert set(HedgePolicyComparison._PARAMS) == (set(OptionStructureLedger._PARAMS) - {"hedge"}) | {
+        "policies", "unhedged", "fixed_cadence", "alpha"}
+
+
+@pytest.mark.parametrize("over", [
+    {"policies": None}, {"policies": {}}, {"policies": {"unhedged": None}},
+    {"policies": {**POLICIES, "bad": {"rebalance": "sometimes"}}},
+    {"policies": {**POLICIES, "bad": {"rebalance": "daily", "typo": 1}}},
+    {"policies": {**POLICIES, "bad": "daily"}},
+    {"unhedged": "missing"}, {"unhedged": "daily"},
+    {"fixed_cadence": "missing"}, {"fixed_cadence": "band"}, {"fixed_cadence": "unhedged"},
+    {"alpha": 0.0}, {"alpha": 1.0}, {"alpha": True}, {"alpha": "0.5"},
+    {"hedge": {"rebalance": "daily"}}, {"typo": 1}, {"multiplier": 0},
+])
+def test_hedge_policy_comparison_refuses_a_bad_declaration(over):
+    with pytest.raises(ConfigError):
+        HedgePolicyComparison("compare", {**COMPARE, **over})
+
+
+@pytest.mark.parametrize("missing", ["policies", "unhedged", "fixed_cadence", "alpha", "chain_fields"])
+def test_hedge_policy_comparison_requires_its_keys(missing):
+    params = {**COMPARE}
+    del params[missing]
+    with pytest.raises(ConfigError):
+        HedgePolicyComparison("compare", params)
+
+
+def test_hedge_policy_comparison_accepts_a_valid_declaration():
+    assert HedgePolicyComparison.validate_params(COMPARE) == []
+    assert HedgePolicyComparison.validate_params(
+        {**COMPARE, "fixed_cadence": "every_5", "contracts": 2, "fee_per_contract": 0.65}) == []
