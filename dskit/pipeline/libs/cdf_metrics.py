@@ -12,7 +12,8 @@ is :meth:`GridCDFMethod.grid_score_rows`; the left generalized inverse is
 histogram and Berkowitz's test are :mod:`dskit.pipeline.distribution_scores`'; the calibration slope and the
 cross-sectional rank correlations are :mod:`dskit.pipeline.ordering`'s; the Student-t critical value and the
 percentile convention are :mod:`dskit.pipeline.stats`'. What is new is how they are paired, aggregated and
-given uncertainty.
+given uncertainty. One deliberate exception: the jackknife re-tests thousands of Berkowitz sequences, so
+``_BerkowitzEstimator`` evaluates the owner's formulas in batch, and tests pin it to the owner per sequence.
 
 Uncertainty comes in two forms beside every value. The cluster interval is two-way (expiry and symbol) with
 the intersection subtracted and a finite-cluster factor per term, Student-t on ``min(G) - 1`` degrees of
@@ -543,64 +544,158 @@ class _CrossSectionEstimator(_DeletionEstimator):
                 "aggregation": "mean over horizons within each quote date, then dates equally"}
 
 
+#: Most PITs handed to one batched pass of :meth:`_BerkowitzEstimator._tests` (bounds deletion memory).
+_BERKOWITZ_BATCH = 1_000_000
+
+#: A sequence whose centred lag sum of squares, or residual sum of squares, is at most this share of its raw
+#: sum of squares sits near one of BerkowitzTest's degeneracy checks; the owner itself decides it.
+_BERKOWITZ_OWNER_RTOL = 1e-6
+
+
 class _BerkowitzEstimator(_DeletionEstimator):
-    """Berkowitz LR per chronological (symbol, horizon) sequence; the statistic is their mean over sequences."""
+    """Berkowitz LR per chronological (symbol, horizon) sequence; the statistic is their mean over sequences.
+
+    :class:`~dskit.pipeline.distribution_scores.BerkowitzTest` owns the statistic. Here it is computed for
+    many sequences at once: the owner's normal transform once per row, then its AR(1) fit and likelihood
+    ratio with the same formulas as per-sequence sums, so a deletion re-tests every sequence it touches in
+    one pass. A fit near either of the owner's degeneracy checks (within :data:`_BERKOWITZ_OWNER_RTOL`) goes
+    to the owner itself, so a reason never turns on rounding; tests pin the agreement on randomized sequences.
+    """
+
+    #: Reason per code; code 0 is a defined statistic.
+    _REASONS = (None, "boundary_pit", "too_few_pits", "degenerate_fit")
 
     def __init__(self, state, scope, pit):
         import numpy as np
+        from statistics import NormalDist
+
         from dskit.pipeline.distribution_scores import BerkowitzTest
 
         self.test = BerkowitzTest()
         rows = scope.rows
         self.rows = rows
-        self.pit = pit[rows]
         _, self.sequence = np.unique(state.codes["sequence"][rows], return_inverse=True)
         self.sequence = self.sequence.reshape(-1)
         order = np.lexsort((state.codes["date"][rows], self.sequence))
-        self.members = [order[self.sequence[order] == s] for s in range(int(self.sequence.max() + 1))]
-        self.results = [self._one(m) for m in self.members]
+        self.rank = np.empty(len(rows), dtype=int)
+        self.rank[order] = np.arange(len(rows))
+        # Every per-row array below is in rank order: by sequence, then chronologically within it.
+        self.pit = pit[rows][order]
+        self.boundary = (self.pit <= 0.0) | (self.pit >= 1.0)
+        self.z = np.full(len(rows), np.nan)
+        inverse = NormalDist().inv_cdf
+        self.z[~self.boundary] = [inverse(u) for u in self.pit[~self.boundary].tolist()]
+        segment = self.sequence[order]
+        count = int(segment[-1] + 1) if len(rows) else 0
+        self.start = np.searchsorted(segment, np.arange(count + 1))
+        self.stat, self.reason = self._tests(np.arange(len(rows)), segment, count)
 
-    def _one(self, members):
-        """Return ``(statistic, reason)`` of one chronologically ordered sequence."""
-        u = self.pit[members]
-        if ((u <= 0.0) | (u >= 1.0)).any():
-            return math.nan, "boundary_pit"
-        if len(u) < self.test.MIN_PITS:
-            return math.nan, "too_few_pits"
-        out = self.test.evaluate(u.tolist())
-        if out["statistic"] is None:
-            return math.nan, "degenerate_fit"
-        return out["statistic"], None
+    def _tests(self, index, segment, count):
+        """Return ``(statistic, reason code)`` per sequence; ``index`` holds ranks in order, ``segment`` each's."""
+        import numpy as np
+
+        pits = np.bincount(segment, minlength=count)
+        boundary = np.bincount(segment[self.boundary[index]], minlength=count) > 0
+        reason = np.where(boundary, 1, np.where(pits < self.test.MIN_PITS, 2, 0))
+        stat = np.full(count, math.nan)
+        live = np.flatnonzero(reason == 0)
+        if not len(live):
+            return stat, reason
+        z = self.z[index]
+        lag = (segment[1:] == segment[:-1]) & (reason[segment[1:]] == 0)
+        stat[live], clear = self._fits(z[:-1][lag], z[1:][lag], pits[live] - 1)
+        bounds = np.searchsorted(segment, np.arange(count + 1))
+        for p in live[~clear].tolist():
+            owner = self.test.evaluate(self.pit[index[bounds[p]:bounds[p + 1]]].tolist())["statistic"]
+            stat[p] = math.nan if owner is None else owner
+            reason[p] = 3 if owner is None else 0
+        return stat, reason
 
     @staticmethod
-    def _mean(results):
-        """Return the mean statistic over defined sequences."""
-        values = [s for s, reason in results if reason is None]
-        return sum(values) / len(values) if values else math.nan
+    def _fits(x, y, n):
+        """Return the owner's statistic per run of ``n`` lag pairs ``(x, y)``, and whether each fit is clear."""
+        import numpy as np
+
+        total = lambda w: np.add.reduceat(w, np.cumsum(n) - n)  # noqa: E731
+        each = lambda v: np.repeat(v, n)  # noqa: E731
+        pairs = n.astype(float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            mx, my = total(x) / pairs, total(y) / pairs
+            dx = x - each(mx)
+            sxx = total(dx * dx)
+            rho = total(dx * (y - each(my))) / sxx
+            c = my - rho * mx
+            rss = total((y - each(c) - each(rho) * x) ** 2)
+            loglik = -0.5 * pairs * (np.log(2 * math.pi * (rss / pairs)) + 1.0)
+            yy = total(y * y)
+            restricted = -0.5 * (yy + pairs * math.log(2 * math.pi))
+            stat = np.maximum(0.0, -2.0 * (restricted - loglik))
+            clear = (sxx > _BERKOWITZ_OWNER_RTOL * (sxx + pairs * mx * mx)) & (rss > _BERKOWITZ_OWNER_RTOL * yy)
+        return stat, clear
+
+    @staticmethod
+    def _mean(stat):
+        """Return the mean statistic over defined sequences (NaN marks an undefined one)."""
+        import numpy as np
+
+        values = stat[~np.isnan(stat)]
+        return float(values.mean()) if len(values) else math.nan
 
     def value(self):
         """Return the full-scope estimate."""
-        return self._mean(self.results)
+        return self._mean(self.stat)
 
     def delete(self, rows):
-        """Return the estimate recomputed without ``rows``, re-testing only the affected sequences."""
+        """Return the estimate recomputed without ``rows`` (state row indices)."""
+        return self.deletions([rows])[0]
+
+    def deletions(self, groups):
+        """Return the estimate after each deletion, re-testing every touched sequence in batched passes.
+
+        Each (deletion, touched sequence) pair is that sequence's chronological rows less the deleted ones;
+        the pairs are laid end to end (``offset``), at most :data:`_BERKOWITZ_BATCH` rows per pass of
+        :meth:`_tests`, and ``holes`` are the deleted rows' places in that layout.
+        """
         import numpy as np
 
-        drop = np.searchsorted(self.rows, rows)
-        results = list(self.results)
-        for s in np.unique(self.sequence[drop]):
-            members = self.members[s]
-            results[s] = self._one(members[~np.isin(members, drop)])
-        return self._mean(results)
+        if not len(groups):
+            return []
+        count = len(self.stat)
+        drop = np.searchsorted(self.rows, np.concatenate([np.asarray(rows, dtype=int) for rows in groups]))
+        key = np.repeat(np.arange(len(groups)), [len(rows) for rows in groups]) * count + self.sequence[drop]
+        pairs = np.unique(key)
+        seq = pairs % count
+        length = self.start[seq + 1] - self.start[seq]
+        offset = np.concatenate([[0], np.cumsum(length)])
+        holes = np.sort(offset[np.searchsorted(pairs, key)] + self.rank[drop] - self.start[self.sequence[drop]])
+        new = np.empty(len(pairs))
+        lo = 0
+        while lo < len(pairs):
+            hi = max(lo + 1, int(np.searchsorted(offset, offset[lo] + _BERKOWITZ_BATCH, side="right")) - 1)
+            size = length[lo:hi]
+            segment = np.repeat(np.arange(hi - lo), size)
+            rank = np.arange(offset[lo], offset[hi]) + np.repeat(self.start[seq[lo:hi]] - offset[lo:hi], size)
+            keep = np.ones(len(rank), dtype=bool)
+            a, b = np.searchsorted(holes, [offset[lo], offset[hi]])
+            keep[holes[a:b] - offset[lo]] = False
+            new[lo:hi] = self._tests(rank[keep], segment[keep], hi - lo)[0]
+            lo = hi
+        first = np.searchsorted(pairs // count, np.arange(len(groups) + 1))
+        out = []
+        for g in range(len(groups)):
+            stat = self.stat.copy()
+            stat[seq[first[g]:first[g + 1]]] = new[first[g]:first[g + 1]]
+            out.append(self._mean(stat))
+        return out
 
     def details(self):
         """Return the sequence census and the reference-law caveat."""
         reasons = {}
-        for _, reason in self.results:
-            if reason is not None:
-                reasons[reason] = reasons.get(reason, 0) + 1
-        return {"sequences": len(self.results), "defined": sum(r is None for _, r in self.results),
-                "undefined": reasons, "boundary_pits": int(((self.pit <= 0.0) | (self.pit >= 1.0)).sum()),
+        for code in self.reason.tolist():
+            if code:
+                reasons[self._REASONS[code]] = reasons.get(self._REASONS[code], 0) + 1
+        return {"sequences": len(self.reason), "defined": int((self.reason == 0).sum()),
+                "undefined": reasons, "boundary_pits": int(self.boundary.sum()),
                 "grouping": "symbol and exact horizon, ordered by quote date; lag pairs never cross sequences",
                 "caveat": "chi-squared(3) reference law assumes iid PITs; overlapping horizons violate it"}
 

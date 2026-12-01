@@ -619,6 +619,170 @@ def test_berkowitz_jackknife_scales_to_twenty_thousand_rows():
     assert interval["status"] == "ok" and elapsed < 60.0
 
 
+def sequence_frame(outcomes):
+    """One (symbol, horizon) sequence per array of outcomes, one row per quote date, horizons 5 and 6 alternating.
+
+    Under the uniform curve the PIT is ``(y + 2) / 4`` inside the closure and exactly 0 or 1 beyond it.
+    """
+    rows = []
+    for s, values in enumerate(outcomes):
+        symbol, h = f"s{s // 2:03d}", 5 + s % 2
+        for d, y in enumerate(values):
+            rows.append({"key": f"{s}-{d}", "quote_date": f"d{d:05d}", "h": h, "symbol": symbol,
+                         "expiry": f"e{d + h}", "month": f"m{d // 21:04d}", "y": float(y)})
+    return pd.DataFrame(rows)
+
+
+def edge_outcomes(seed):
+    """Random sequences mixed with every case the owner refuses or nearly refuses, in shuffled order."""
+    rng = np.random.default_rng(seed)
+    out = [rng.uniform(-1.9, 1.9, int(rng.integers(5, 40))) for _ in range(12)]
+    out += [rng.uniform(-1.9, 1.9, k) for k in (1, 2, 3, 4)]  # below and at MIN_PITS
+    for where in (0, 7, -1):  # one PIT of exactly 0 or 1, first, inside, last
+        y = rng.uniform(-1.9, 1.9, 15)
+        y[where] = rng.choice([-3.0, 3.0])
+        out.append(y)
+    out += [np.full(10, 0.3), np.zeros(6), np.full(4, -1.2)]  # constant PITs: sxx <= 0
+    out += [np.tile([0.7, -0.4], 6), np.tile([1.1, -0.9], 2), np.r_[np.tile([0.2, -1.5], 2), 0.2]]  # exact AR(1)
+    out += [0.3 + scale * rng.standard_normal(20) for scale in (1e-12, 1e-7, 1e-4, 1e-2)]  # nearly constant
+    return [out[i] for i in rng.permutation(len(out))]
+
+
+def owner_sequence(u):
+    """``(statistic, reason)`` of one chronological PIT sequence, restated from BerkowitzTest by hand."""
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+
+    u = [float(v) for v in u]
+    if any(v <= 0.0 or v >= 1.0 for v in u):
+        return math.nan, "boundary_pit"
+    if len(u) < BerkowitzTest.MIN_PITS:
+        return math.nan, "too_few_pits"
+    stat = BerkowitzTest().evaluate(u)["statistic"]
+    return (math.nan, "degenerate_fit") if stat is None else (stat, None)
+
+
+def owner_sequences(frame, pit, kept=None):
+    """The owner's result per (symbol, horizon) sequence of the kept rows, in the estimator's sequence order."""
+    data = frame.assign(pit=pit) if kept is None else frame.assign(pit=pit)[kept]
+    return [owner_sequence(part.sort_values("quote_date")["pit"]) for _, part in data.groupby(["symbol", "h"])]
+
+
+def owner_mean(results):
+    values = [s for s, reason in results if reason is None]
+    return sum(values) / len(values) if values else math.nan
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_berkowitz_sequences_equal_the_owner_test(seed):
+    """Per sequence the statistic is BerkowitzTest's to 1e-9 and the reason is the owner's, in sequence order."""
+    from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator, _Scope
+
+    frame = sequence_frame(edge_outcomes(seed))
+    state, scope, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    expected = owner_sequences(frame, pit)
+    assert {reason for _, reason in expected} == {None, "boundary_pit", "too_few_pits", "degenerate_fit"}
+    for (_, part), (stat, reason) in zip(frame.groupby(["symbol", "h"]), expected):
+        one = _BerkowitzEstimator(state, _Scope(state, part.index.to_numpy(), "all", "all"), pit)
+        assert one.details()["undefined"] == ({} if reason is None else {reason: 1})
+        if reason is None:
+            assert one.value() == pytest.approx(stat, rel=1e-9, abs=1e-9)
+        else:
+            assert math.isnan(one.value())
+    first_seen = {}
+    for _, reason in expected:
+        if reason is not None:
+            first_seen[reason] = first_seen.get(reason, 0) + 1
+    details = estimator.details()
+    assert list(details["undefined"].items()) == list(first_seen.items())
+    assert details["sequences"] == len(expected)
+    assert details["defined"] == sum(reason is None for _, reason in expected)
+    assert details["boundary_pits"] == int(((pit <= 0.0) | (pit >= 1.0)).sum())
+    assert estimator.value() == pytest.approx(owner_mean(expected), rel=1e-9)
+
+
+@pytest.mark.parametrize("seed, batch", [(0, None), (1, None), (0, 1), (1, 37)])
+def test_berkowitz_deletions_equal_the_owner_test_on_the_remaining_rows(seed, batch, monkeypatch):
+    """Batched deletions, and ``delete`` alone, equal the owner's mean over what each deletion leaves.
+
+    A small ``batch`` splits the deletions over many passes, one sequence per pass at the extreme.
+    """
+    if batch is not None:
+        monkeypatch.setattr("dskit.pipeline.libs.cdf_metrics._BERKOWITZ_BATCH", batch)
+    frame = sequence_frame(edge_outcomes(seed))
+    state, scope, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    rng = np.random.default_rng(seed + 100)
+    boundary = np.flatnonzero((pit <= 0.0) | (pit >= 1.0))
+    groups = [rng.choice(len(frame), k, replace=False) for k in (1, 1, 2, 5, 25, len(frame) // 2)]
+    groups += [boundary[:1], boundary, np.flatnonzero(frame["symbol"] == "s000"), np.array([], dtype=int),
+               np.arange(len(frame))]
+    fast = estimator.deletions(groups)
+    slow = []
+    for rows in groups:
+        kept = np.ones(len(frame), dtype=bool)
+        kept[rows] = False
+        slow.append(owner_mean(owner_sequences(frame, pit, kept)))
+    np.testing.assert_allclose(np.asarray(fast, dtype=float), np.asarray(slow, dtype=float), rtol=1e-9)
+    assert [estimator.delete(rows) for rows in groups[:3]] == fast[:3]
+
+
+def single_sequence(outcomes):
+    """The estimator over one sequence of outcomes, and the owner's ``(statistic, reason)`` for it."""
+    frame = sequence_frame([outcomes])
+    _, _, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    return estimator, owner_sequence(pit)
+
+
+@pytest.mark.parametrize("outcomes", [[0.1, 3.0], [3.0, -0.4], [-3.0, 0.2, 0.9]])
+def test_berkowitz_boundary_pit_outranks_too_few_pits(outcomes):
+    """A sequence shorter than MIN_PITS that holds a PIT of exactly 0 or 1 is a boundary_pit, as the owner says."""
+    estimator, (_, reason) = single_sequence(outcomes)
+    assert reason == "boundary_pit"
+    assert estimator.details()["undefined"] == {"boundary_pit": 1}
+
+
+@pytest.mark.parametrize("ratio, intercept, n", [(0.5, 0.0, 12), (0.9, 0.0, 6), (-0.8, 0.1, 12), (0.3, 0.1, 30),
+                                                 (0.75, 0.0, 12)])
+def test_berkowitz_exact_ar1_chain_equals_the_owner(ratio, intercept, n):
+    """z_t = intercept + ratio z_{t-1} fits with only rounding left; the near-zero residual goes to the owner."""
+    from statistics import NormalDist
+
+    z = [1.0]
+    for _ in range(n - 1):
+        z.append(intercept + ratio * z[-1])
+    estimator, (stat, reason) = single_sequence([4.0 * NormalDist().cdf(v) - 2.0 for v in z])
+    if reason is None:
+        assert estimator.value() == pytest.approx(stat, rel=1e-9)
+    else:
+        assert math.isnan(estimator.value()) and estimator.details()["undefined"] == {reason: 1}
+
+
+@pytest.mark.parametrize("spread", [1e-3, 1e-2])
+def test_berkowitz_long_nearly_constant_sequence_equals_the_owner(spread):
+    """3,000 PITs at z near 5: the owner decides the tighter one, the batch computes the other under cancellation."""
+    from statistics import NormalDist
+
+    z = 5.0 + spread * np.random.default_rng(3).standard_normal(3000)
+    estimator, (stat, reason) = single_sequence([4.0 * NormalDist().cdf(v) - 2.0 for v in z])
+    assert reason is None
+    assert estimator.value() == pytest.approx(stat, rel=1e-9)
+
+
+def test_berkowitz_jackknife_scales_to_long_sequences():
+    """Sixteen sequences of 1,000 quote dates: every expiry deletion re-tests all sixteen, each 1,000 long."""
+    import time
+
+    from dskit.pipeline.libs.cdf_metrics import _Jackknife
+
+    rng = np.random.default_rng(0)
+    frame = sequence_frame([rng.uniform(-1.8, 1.8, 1000) for _ in range(16)])
+    _, scope, estimator, _ = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    start = time.perf_counter()
+    interval = _Jackknife.interval(estimator, scope, 0.95)
+    elapsed = time.perf_counter() - start
+    print(f"Berkowitz jackknife on 16 sequences of 1,000 dates: {elapsed:.2f} s")
+    assert interval["status"] == "ok" and elapsed < 15.0
+
+
 # =========================================================================================== eligibility layer
 #
 # Stage fixtures: four scored units, each its own regime, quote months inside units. Outcomes stay inside
