@@ -282,6 +282,18 @@ def test_an_implied_correlation_without_a_tracking_variance_is_refused():
     screen_refusal("variance_negative", cost_members(), [cost_index(iv=0.4)], basket_size=1)
 
 
+def test_the_tracking_variance_refusal_sits_exactly_at_zero():
+    # K = 1: TE^2 = 0.0281 - 0.02 rho vanishes at rho = 1.405, and rho = (iv^2 - 0.0281) / 0.056
+    edge = 0.0281 / 0.02
+
+    def iv_at(rho):
+        return (0.0281 + 0.056 * rho) ** 0.5
+
+    screen_refusal("variance_negative", cost_members(), [cost_index(iv=iv_at(edge * (1 + 1e-6)))], basket_size=1)
+    inside = screen(cost_members(), [cost_index(iv=iv_at(edge * (1 - 1e-6)))], basket_size=1)
+    assert 0.0 <= inside[0]["tracking_error"] < 1e-3
+
+
 def test_the_implied_correlation_refusals_still_apply():
     members = cost_members()
     members[2]["w"] = 0.3
