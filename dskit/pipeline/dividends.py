@@ -67,9 +67,12 @@ class DividendEvent:
     ----------
     symbol : str
         The paying name (non-empty).
-    ex_date, pay_date : str
-        ISO dates, ``ex_date <= pay_date``. A holder at the close before
-        ``ex_date`` is owed the cash, paid on ``pay_date``.
+    ex_date : str
+        ISO date. A holder at the close before ``ex_date`` is owed the cash.
+    pay_date : str or None
+        ISO date the cash is paid, ``ex_date <= pay_date``; ``None`` means the
+        pay date is not announced (owner answer of 2026-12-01): the event is
+        owed but not dated, and :meth:`DividendSchedule.present_value` refuses it.
     amount : float
         Cash per share, finite and ``>= 0``. ``None`` refuses
         (``dividend_amount_missing``); it is never read as zero.
@@ -105,14 +108,15 @@ class DividendEvent:
             raise ValueError(f"dividend_symbol_invalid: symbol must be a non-empty string, "
                              f"got {self.symbol!r}")
         _iso(self.ex_date, "ex_date")
-        _iso(self.pay_date, "pay_date")
+        if self.pay_date is not None:
+            _iso(self.pay_date, "pay_date")
         if self.amount is None:
             raise ValueError(f"dividend_amount_missing: {self.symbol} ex {self.ex_date} has no amount")
         if not number_ok(self.amount) or self.amount < 0:
             raise ValueError(f"dividend_amount_invalid: amount must be a finite number >= 0, "
                              f"got {self.amount!r}")
         record = self.ex_date if self.record_date is None else _iso(self.record_date, "record_date")
-        if not self.ex_date <= record <= self.pay_date:
+        if not self.ex_date <= record <= (record if self.pay_date is None else self.pay_date):
             raise ValueError(f"dividend_dates_out_of_order: need ex_date <= record_date <= pay_date, "
                              f"got {self.ex_date} / {self.record_date} / {self.pay_date}")
         if self.known_at is not None:
@@ -321,12 +325,17 @@ class DividendSchedule:
         Raises
         ------
         ValueError
-            ``dividend_date_invalid``, ``dividend_window_inverted`` or
-            ``dividend_rate_invalid``.
+            ``dividend_date_invalid``, ``dividend_window_inverted``,
+            ``dividend_rate_invalid``, or ``dividend_pay_date_unknown`` when a
+            due event's pay date is not announced (it cannot be discounted).
         """
         _rate(rate)
         known = {(e.symbol, e.ex_date) for e in self.known(asof)}
         due = [e for e in self.in_window(symbol, asof, expiry) if (e.symbol, e.ex_date) in known]
+        for event in due:
+            if event.pay_date is None:
+                raise ValueError(f"dividend_pay_date_unknown: {event.symbol} ex {event.ex_date} has "
+                                 f"no announced pay date to discount from")
         return math.fsum(e.amount * math.exp(-rate * _days(asof, e.pay_date) / DAYS_PER_YEAR)
                          for e in due)
 

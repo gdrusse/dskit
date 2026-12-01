@@ -291,9 +291,10 @@ legacy stage-list grammar (below).
 
 ## What ships
 
-`dividends` (ADR-0336, core): `DividendEvent` (symbol, ex, pay, amount, optional record
-date and `known_at`) and `DividendSchedule` (ordered, duplicates refused; `known(asof)`,
-`in_window`, `present_value` discounting known cash from its pay date at act/365). A source
+`dividends` (ADR-0336, core): `DividendEvent` (symbol, ex, pay (`None`: not announced),
+amount, optional record date and `known_at`) and `DividendSchedule` (ordered, duplicates refused; `known(asof)`,
+`in_window`, `present_value` discounting known cash from its pay date at act/365, refusing
+an unannounced one). A source
 without declaration dates must state `assume_known_sessions_before_ex`; such events are
 flagged `declaration_assumed`. `discrete_dividend_forward` is `(S - PV(D)) e^{rT}`.
 `ParityForward` takes an optional `rate`/`years` per call and `implied_dividend_pv`

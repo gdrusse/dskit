@@ -1258,14 +1258,28 @@ def test_daily_stock_reads_dated_dividends_through_the_one_schedule(ctx, monkeyp
     assert out["summary"]["stock_pnl_usd"] == 39
 
 
-def test_daily_stock_deferred_dividend_is_not_a_dated_schedule_event(ctx, monkeypatch):
+def test_daily_stock_deferred_dividend_goes_through_the_one_schedule(ctx, monkeypatch):
+    # owner answer 2026-12-01 (1), (3): an unannounced pay date is a DividendEvent too,
+    # known on its ex-date and flagged declaration_assumed; the numbers are unchanged.
     built = _daily_stock_schedule_spy(monkeypatch)
     inputs = _daily_stock_inputs(deltas=(-5, -5, -5, -5, -5), prices=(100,)*5)
     inputs["dividends"] = [{"symbol": "ABC", "ex_date": "2020-03-04",
                             "pay_date": None, "amount": 2.}]
     out = _daily_stock_run(ctx, inputs, defer_unpaid_dividends=True)
-    assert [b.events for b in built] == [()]
+    assert [[(e.symbol, e.ex_date, e.pay_date, e.amount, e.known_at, e.declaration_assumed)
+             for e in b.events] for b in built] == [
+        [("ABC", "2020-03-04", None, 2., "2020-03-04", True)]]
     assert out["summary"]["dividend_receivables"] == 10.
+    assert out["daily"][-1]["available_cash"] == 500.
+
+
+@pytest.mark.parametrize("amount", [None, -1., True, float("nan"), "2"])
+def test_daily_stock_deferred_refusals_keep_the_hedge_message(ctx, amount):
+    inputs = _daily_stock_inputs()
+    inputs["dividends"] = [{"symbol": "ABC", "ex_date": "2020-03-04",
+                            "pay_date": None, "amount": amount}]
+    with pytest.raises(ValueError, match="^daily_stock: invalid dividend event$"):
+        _daily_stock_run(ctx, inputs, defer_unpaid_dividends=True)
 
 
 @pytest.mark.parametrize("row", [

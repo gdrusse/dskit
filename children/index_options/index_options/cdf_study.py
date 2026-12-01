@@ -25,8 +25,8 @@ from dskit.pipeline.libs.observations import ObservationRows
 from .datafiles import (DataFiles, DataTree, archive_relpath, clear_snapshot_cache,
                         entry_problems)
 from .observations import IndexCloseRows
-from .contracts import (CONDOR_LEGS, american_short_charge, condor_credit,
-                        quote_problems)
+from .contracts import (CONDOR_LEGS, american_short_charge, condor_credit, quote_problems,
+                        session_dividends)
 
 __all__ = ["BLOCK_GEOMETRIES", "CorporateActionRule", "DEFAULT_BLOCK_GEOMETRY",
            "ExactExpiryCDFPanel", "FROZEN_PANEL_CONVENTIONS",
@@ -1348,9 +1348,11 @@ class DecisionRegionStudy:
             else:
                 window = [item for item in close_rows[key[0]]
                           if key[1] <= item["date"] <= row.settlement_date]
+            dividends = (session_dividends(window, key[0], key[1], row.settlement_date)
+                         if inventory[key] else None)
             charges[key] = {
                 item["id"]: american_short_charge(
-                    window, item["strikes"][1], item["strikes"][2],
+                    window, dividends, key[0], item["strikes"][1], item["strikes"][2],
                     key[1], row.settlement_date, source["carry_rate"],
                     self.rule.multiplier)["total_usd"]/self.rule.multiplier
                 for item in inventory[key]}

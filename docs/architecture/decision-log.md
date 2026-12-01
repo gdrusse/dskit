@@ -39566,6 +39566,24 @@ vendor later (recommended); B, name a vendor to onboard. (b) After this lands,
 which non-goal first: A, forward and dividends in the MIO chain (recommended);
 B, forecast panel flags; C, neither.
 
+**Owner answers and clarifications (2026-12-01).** (1) `DividendEvent` may
+carry `pay_date=None`, "pay date not announced"; `present_value` refuses such
+an event (`dividend_pay_date_unknown`), and `DailyStockHedge`'s
+`defer_unpaid_dividends` rows go through `DividendEvent`/`DividendSchedule`
+too (one validator; results and refusal messages unchanged). (2) The child's
+`american_call_dividend`, `dividends_paid` (and `american_short_charge`, which
+composes the first) take a `DividendSchedule` and a symbol from their callers
+and read `in_window(symbol, entry, settle)`; `contracts.session_dividends`
+builds it from session rows; a `None` amount still refuses. (3)
+`DailyStockHedge` keeps its fixed policy: known on the ex-date, flagged
+`declaration_assumed`, no new param. (4) `ParityForward`'s rate stays a
+per-call argument. Reconciliation is settled cash + unsettled cash =
+contributions + posted lines, with open reserves reported beside it (reserves
+are loss limits, not cash). `FundedOptionAccount.post(day, 'fee'|'dividend',
+amount, settles=None)` is the entry point for dividend and fee lines; opening
+fees stay netted in the premium line (ADR-0337 reads per-trade fees from
+`OptionStructureLedger`).
+
 ## ADR-0337 — Implementation-survival accounting: execution cost per trade, a five-part attribution identity and matched control arms (owner approved 2026-12-01)
 
 **Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Base and

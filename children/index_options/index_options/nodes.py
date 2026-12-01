@@ -56,6 +56,7 @@ from .contracts import (
     dividends_paid,
     leg_intrinsic,
     quote_problems,
+    session_dividends,
     structure_credit,
     structure_max_loss,
     structure_payoff,
@@ -1544,7 +1545,9 @@ class CondorQuoteBacktest(_CondorBacktestBase):
                                                 self.params["carry_rate"], multiplier)
         call = self._short_strike(legs, strikes, "call")
         if call is not None:
-            charges["call"] = american_call_dividend(closes, call, day, settle_date, multiplier)
+            charges["call"] = american_call_dividend(
+                closes, session_dividends(closes, instrument, day, settle_date), instrument, call,
+                day, settle_date, multiplier)
         return sum(charges.values(), 0.0), charges
 
     def _side_pnl(self, side, legs, strikes, quotes, settlement, charge):
@@ -1564,8 +1567,9 @@ class CondorQuoteBacktest(_CondorBacktestBase):
         years = facts.dte / 365
         delta = sum(sign * black76_delta(right, facts.forward, k, iv, years)
                     for (right, sign), k, iv in zip(legs, strikes, ivs))
-        paid = dividends_paid(self._charge_window(facts.instrument, facts.day, facts.settle_date),
-                              facts.day, facts.settle_date)
+        window = self._charge_window(facts.instrument, facts.day, facts.settle_date)
+        paid = dividends_paid(session_dividends(window, facts.instrument, facts.day, facts.settle_date),
+                              facts.instrument, facts.day, facts.settle_date)
         return delta, delta * self.params["multiplier"] * (
             facts.settlement - facts.forward + paid)
 

@@ -19,6 +19,13 @@ dividend data) and :func:`american_call_dividend`, which
 :func:`american_short_charge` composes; :func:`dividends_paid` is the
 dividend rule a hedge benchmark shares with the call charge.
 
+ADR-0336 (owner answers of 2026-12-01): the dividend readers take one
+``dskit.pipeline.dividends.DividendSchedule`` and a symbol from their callers
+and read ``in_window(symbol, entry, settle)`` for their ``(entry, settle]``
+rule. :func:`session_dividends` is the one builder of that schedule from
+session rows (``date``, ``close``, ``dividend_amount``); a ``None`` amount in
+the window still refuses.
+
 ADR-0197 adds the debit structures' leg sets (:data:`LONG_STRADDLE_LEGS`,
 :data:`LONG_CALL_SPREAD_LEGS`, :data:`LONG_PUT_SPREAD_LEGS`: what the credit
 structures sell, bought) and the two payoff-side owners they need:
@@ -27,6 +34,7 @@ structures sell, bought) and the two payoff-side owners they need:
 :func:`structure_max_loss`, the one rule for the most a structure can lose.
 """
 
+import bisect
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -36,6 +44,7 @@ import re
 from types import MappingProxyType
 
 from dskit.onboarding.base import parse_utc
+from dskit.pipeline.dividends import DividendEvent, DividendSchedule
 from dskit.pipeline.node import check_int_param, reject_unknown_params
 from dskit.pipeline.option_structures import (
     is_amount,
@@ -64,6 +73,7 @@ __all__ = [
     "dividends_paid",
     "leg_intrinsic",
     "quote_problems",
+    "session_dividends",
     "structure_credit",
     "structure_max_loss",
     "structure_payoff",
@@ -360,13 +370,64 @@ def _charge_rows(rows, entry, settle):
     return window
 
 
-def _session_dividend(row):
-    """Return one session's ex-date cash per share, refusing an unusable amount."""
+#: Session rows carry no declaration date: each ex-date is known on its own session, flagged.
+_SESSION_DIVIDEND_POLICY = {"assume_known_sessions_before_ex": 0}
+
+
+def session_dividends(rows, symbol, entry_date, settle_date):
+    """Return the :class:`DividendSchedule` of ``symbol``'s sessions in ``(entry_date, settle_date]``.
+
+    The one builder the dividend readers' callers use (ADR-0336): every session
+    after the entry and up to settlement becomes a :class:`DividendEvent` on its
+    own date, ``pay_date`` ``None`` (session rows announce none), known on the
+    ex-date and flagged ``declaration_assumed``. Sessions outside the window are
+    never read, so an unusable amount there is no refusal.
+
+    Parameters
+    ----------
+    rows : list of dict
+        ``date`` (ISO), ``close`` (positive) and ``dividend_amount`` (the
+        ex-date cash, ``0`` otherwise) per session.
+    symbol : str
+        The name the rows belong to.
+    entry_date, settle_date : str
+        ISO dates; the window is ``[entry_date, settle_date]``.
+
+    Returns
+    -------
+    DividendSchedule
+
+    Raises
+    ------
+    ValueError
+        When the window is empty or inverted, a close is not a positive
+        number, or a session after the entry carries no usable
+        ``dividend_amount`` (``None`` refuses, it is never skipped).
+
+    Examples
+    --------
+    ::
+
+        schedule = session_dividends(rows, "SPY", "2024-03-01", "2024-03-08")
+        dividends_paid(schedule, "SPY", "2024-03-01", "2024-03-08")
+    """
+    entry, settle = _charge_dates(entry_date, settle_date)
+    window = _charge_rows(rows, entry, settle)
+    events = [_session_event(symbol, row) for day, row in window if day > entry]
+    return DividendSchedule(events, _SESSION_DIVIDEND_POLICY,
+                            sessions=[day.isoformat() for day, _row in window])
+
+
+def _session_event(symbol, row):
+    """Return one session's ex-date cash as a :class:`DividendEvent`, refusing an unusable amount."""
     dividend = row.get("dividend_amount")
-    if not number_ok(dividend) or dividend < 0:
+    try:
+        return DividendEvent(symbol, row["date"], None, dividend)
+    except ValueError as exc:
+        if not str(exc).startswith("dividend_amount_"):
+            raise
         raise ValueError(f"dividend_amount on {row['date']} must be a finite "
-                         f"number >= 0, got {dividend!r}")
-    return dividend
+                         f"number >= 0, got {dividend!r}") from exc
 
 
 def american_put_carry(rows, short_put, entry_date, settle_date, carry_rate, multiplier):
@@ -427,7 +488,8 @@ def american_put_carry(rows, short_put, entry_date, settle_date, carry_rate, mul
     return 0.0
 
 
-def american_call_dividend(rows, short_call, entry_date, settle_date, multiplier):
+def american_call_dividend(rows, dividends, symbol, short_call, entry_date, settle_date,
+                           multiplier):
     """Return the conservative early-assignment dividend cost of a short call.
 
     ETF options are American and physically settled (ADR-0187). The dividend
@@ -440,9 +502,14 @@ def american_call_dividend(rows, short_call, entry_date, settle_date, multiplier
     Parameters
     ----------
     rows : list of dict
-        ``date`` (ISO), ``close`` (positive) and ``dividend_amount`` (the
-        ex-date cash, ``0`` otherwise) per session; rows outside the window
-        are ignored.
+        ``date`` (ISO) and ``close`` (positive) per session; rows outside the
+        window are ignored. An ex-date's pre-ex close is the last close in
+        the window before it.
+    dividends : DividendSchedule
+        The caller's schedule (e.g. :func:`session_dividends`); its
+        ``in_window(symbol, entry_date, settle_date)`` events are read.
+    symbol : str
+        The name whose events are read.
     short_call : float
         The short call strike.
     entry_date, settle_date : str
@@ -458,45 +525,47 @@ def american_call_dividend(rows, short_call, entry_date, settle_date, multiplier
     Raises
     ------
     ValueError
-        When the window is empty or inverted, the strike is unusable, a
-        close is not a positive number, or a session after the entry and up
-        to settlement carries no usable ``dividend_amount`` (``None``
-        refuses, it is never skipped).
+        When the window is empty or inverted, the strike is unusable, or a
+        close is not a positive number.
 
     Examples
     --------
     A 1.50 dividend whose pre-ex close is above the 102 strike::
 
-        cost = american_call_dividend(rows, 102.0, "2024-03-01", "2024-03-08", 100)
+        schedule = session_dividends(rows, "SPY", "2024-03-01", "2024-03-08")
+        cost = american_call_dividend(rows, schedule, "SPY", 102.0, "2024-03-01",
+                                       "2024-03-08", 100)
         # -> 150.0
     """
     entry, settle = _charge_dates(entry_date, settle_date)
     _charge_strike("short_call", short_call)
     _integer(multiplier, "multiplier", 1)
-    call, assigned, previous_close = 0.0, False, None
-    for day, row in _charge_rows(rows, entry, settle):
-        if day > entry:
-            dividend = _session_dividend(row)
-            if dividend > 0 and (assigned or (previous_close is not None
+    window = _charge_rows(rows, entry, settle)
+    dates = [day.isoformat() for day, _row in window]
+    call, assigned = 0.0, False
+    for event in dividends.in_window(symbol, entry_date, settle_date):
+        before = bisect.bisect_left(dates, event.ex_date)
+        previous_close = window[before - 1][1]["close"] if before else None
+        if event.amount > 0 and (assigned or (previous_close is not None
                                               and previous_close > short_call)):
-                assigned = True
-                call += dividend
-        previous_close = row["close"]
+            assigned = True
+            call += event.amount
     return call * multiplier
 
 
-def dividends_paid(rows, entry_date, settle_date):
+def dividends_paid(dividends, symbol, entry_date, settle_date):
     """Return the ex-date cash per share paid in ``(entry_date, settle_date]``.
 
-    What a holder of the stock across the window receives: the same session
-    rule and the same refusal of an unusable ``dividend_amount`` as
-    :func:`american_call_dividend`, with no assignment logic.
+    What a holder of the stock across the window receives: the same
+    ``in_window`` rule as :func:`american_call_dividend`, with no assignment
+    logic.
 
     Parameters
     ----------
-    rows : list of dict
-        ``date`` (ISO), ``close`` (positive) and ``dividend_amount`` per
-        session; rows outside ``[entry_date, settle_date]`` are ignored.
+    dividends : DividendSchedule
+        The caller's schedule (e.g. :func:`session_dividends`).
+    symbol : str
+        The name whose events are read.
     entry_date, settle_date : str
         ISO dates; the entry day's own ex-date is not paid to a holder from
         that close on.
@@ -509,24 +578,24 @@ def dividends_paid(rows, entry_date, settle_date):
     Raises
     ------
     ValueError
-        When the window is empty or inverted, a close is not a positive
-        number, or a session after the entry carries no usable
-        ``dividend_amount``.
+        When the window is inverted or empty (``settle_date`` must follow
+        ``entry_date``).
 
     Examples
     --------
     One ex-date inside the window::
 
-        paid = dividends_paid(rows, "2024-03-01", "2024-03-08")
+        schedule = session_dividends(rows, "SPY", "2024-03-01", "2024-03-08")
+        paid = dividends_paid(schedule, "SPY", "2024-03-01", "2024-03-08")
         # -> 0.5 when only 03-04 paid 0.5
     """
-    entry, settle = _charge_dates(entry_date, settle_date)
-    return sum((_session_dividend(row) for day, row in _charge_rows(rows, entry, settle)
-                if day > entry), 0.0)
+    _charge_dates(entry_date, settle_date)
+    return sum((event.amount for event in dividends.in_window(symbol, entry_date, settle_date)),
+               0.0)
 
 
-def american_short_charge(rows, short_put, short_call, entry_date, settle_date,
-                          carry_rate, multiplier):
+def american_short_charge(rows, dividends, symbol, short_put, short_call, entry_date,
+                          settle_date, carry_rate, multiplier):
     """Return the conservative early-exercise charge on a condor's two short legs.
 
     ETF options are American and physically settled (ADR-0187). Each short
@@ -539,9 +608,12 @@ def american_short_charge(rows, short_put, short_call, entry_date, settle_date,
     Parameters
     ----------
     rows : list of dict
-        ``date`` (ISO), ``close`` (positive) and ``dividend_amount`` (the
-        ex-date cash, ``0`` otherwise) per session; rows outside the window
-        are ignored.
+        ``date`` (ISO) and ``close`` (positive) per session; rows outside the
+        window are ignored.
+    dividends : DividendSchedule
+        The caller's schedule (e.g. :func:`session_dividends`).
+    symbol : str
+        The name whose events are read.
     short_put, short_call : float
         The short strikes.
     entry_date, settle_date : str
@@ -560,12 +632,11 @@ def american_short_charge(rows, short_put, short_call, entry_date, settle_date,
     ------
     ValueError
         When the window is empty or inverted, a rate or strike is unusable,
-        a close is not a positive number, or a session after the entry and
-        up to settlement carries no ``dividend_amount`` (``None`` refuses,
-        it is never skipped).
+        or a close is not a positive number.
     """
     put = american_put_carry(rows, short_put, entry_date, settle_date, carry_rate, multiplier)
-    call = american_call_dividend(rows, short_call, entry_date, settle_date, multiplier)
+    call = american_call_dividend(rows, dividends, symbol, short_call, entry_date, settle_date,
+                                  multiplier)
     return {"call_dividend_usd": call, "put_carry_usd": put, "total_usd": call + put}
 
 

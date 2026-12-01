@@ -58,7 +58,7 @@ from dskit.pipeline.option_exposure import (
 from dskit.pipeline.records import number_ok
 from dskit.pipeline.option_structures import structure_payoff
 
-from .contracts import dividends_paid, usable_parity_rows
+from .contracts import dividends_paid, session_dividends, usable_parity_rows
 from .mio_run_events import MioBookOutcomes
 
 __all__ = ["AttestedMIOGreeksDiagnostics", "ChainQuotes", "CellRank",
@@ -744,7 +744,9 @@ class MIOGreeksDiagnostics(BookGreeksReport):
         if rows is None:
             return None, self.DIVIDENDS_ABSENT
         try:
-            return dividends_paid(rows, book["fill_date"], book["expiry"]), self.HEDGE_OK
+            schedule = session_dividends(rows, book["symbol"], book["fill_date"], book["expiry"])
+            return (dividends_paid(schedule, book["symbol"], book["fill_date"], book["expiry"]),
+                    self.HEDGE_OK)
         except ValueError:
             return None, self.DIVIDEND_MISSING
 

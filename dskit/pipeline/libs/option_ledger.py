@@ -104,9 +104,10 @@ HEDGE_FORWARD_FIELDS = ("order", "date", "forward", "carried")
 EXIT_ZERO_BID = ("refuse", "allow")
 _CLOSE_RULES = ("expiry", "exit")
 #: ADR-0336: DailyStockHedge books a dividend on its ex-date session and no decision of the
-#: hedge reads it earlier, so its dated rows (which carry no declaration date) are placed
-#: known on the ex-date itself and flagged ``declaration_assumed`` by the one schedule owner.
-_DATED_DIVIDEND_POLICY = {"assume_known_sessions_before_ex": 0}
+#: hedge reads it earlier, so its rows (which carry no declaration date; a pay date of None is
+#: one not announced) are placed known on the ex-date itself and flagged ``declaration_assumed``
+#: by the one schedule owner (owner answers of 2026-12-01).
+_HEDGE_DIVIDEND_POLICY = {"assume_known_sessions_before_ex": 0}
 _RIGHT_NAMES = {"put": "put", "p": "put", "call": "call", "c": "call"}
 
 
@@ -1806,9 +1807,9 @@ class DailyStockHedge(Node):
     Inactive rows require zero delta. Cash rows have date and free_cash, before
     execution after option reserves, EXCLUDING all sleeve transactions.
     decision_dates suppress trades only. Dividends have symbol, ex_date,
-    pay_date and amount per raw share; a dated row is validated and ordered by
-    the one DividendSchedule (ADR-0336), whose refusals read as an invalid
-    dividend event. Coverage must attest raw_prices=True,
+    pay_date and amount per raw share; every row, a deferred one (pay_date
+    None) included, is validated and ordered by the one DividendSchedule
+    (ADR-0336), whose refusals read as an invalid dividend event. Coverage must attest raw_prices=True,
     dividends_complete=True and corporate_actions="none", or a list of
     symbol/date/kind events. Events with prior stock or active exposure on
     the prior or current session refuse. Optional settlement_sessions begins with the
@@ -1966,7 +1967,7 @@ class DailyStockHedge(Node):
             market[day, symbol] = dict(row)
         if len(market) != len(sessions)*len(symbols):
             raise ValueError("daily_stock: incomplete market grid")
-        dividends, dated, seen = {}, [], set()
+        dividends, events, seen = {}, [], set()
         for row in inputs["dividends"]:
             self._schema(row, EVENT_FIELDS)
             symbol, ex_day, pay_day = row["symbol"], row["ex_date"], row["pay_date"]
@@ -1977,17 +1978,13 @@ class DailyStockHedge(Node):
             if (not isinstance(symbol, str) or symbol not in symbols
                     or ex_day not in sessions
                     or (not deferred and pay_day not in sessions)
-                    or (symbol, ex_day) in seen
-                    or (deferred and (not number_ok(row["amount"]) or row["amount"] < 0))):
+                    or (symbol, ex_day) in seen):
                 raise ValueError("daily_stock: invalid dividend event")
-            if deferred:
-                dividends.setdefault(ex_day, []).append(dict(row))
-            else:
-                dated.append(self._dividend_event(row))
+            events.append(self._dividend_event(row))
             if explicit and (ex_day, symbol) in unpriced_events and row["amount"] != 0:
                 raise ValueError("daily_stock: unavailable price conversion for dividend")
             seen.add((symbol, ex_day))
-        for event in self._dividend_schedule(dated, sessions).events:
+        for event in self._dividend_schedule(events, sessions).events:
             dividends.setdefault(event.ex_date, []).append(
                 {field: getattr(event, field) for field in EVENT_FIELDS})
         for events in dividends.values():
@@ -1996,7 +1993,7 @@ class DailyStockHedge(Node):
 
     @staticmethod
     def _dividend_event(row):
-        """Validate one dated row as a :class:`DividendEvent`, refusing in the hedge's words."""
+        """Validate one dividend row as a :class:`DividendEvent`, refusing in the hedge's words."""
         try:
             return DividendEvent.from_row(row)
         except ValueError as exc:
@@ -2004,9 +2001,9 @@ class DailyStockHedge(Node):
 
     @staticmethod
     def _dividend_schedule(events, sessions):
-        """Order the dated events through the one :class:`DividendSchedule` validator."""
+        """Order the events through the one :class:`DividendSchedule` validator."""
         try:
-            return DividendSchedule(events, _DATED_DIVIDEND_POLICY, sessions=sessions)
+            return DividendSchedule(events, _HEDGE_DIVIDEND_POLICY, sessions=sessions)
         except ValueError as exc:
             raise ValueError("daily_stock: invalid dividend event") from exc
 

@@ -48,7 +48,7 @@ def test_event_from_row_keeps_every_field():
     ({"symbol": 7}, "dividend_symbol_invalid"),
     ({"ex_date": "2026-3-10"}, "dividend_date_invalid"),
     ({"pay_date": "2026-02-30"}, "dividend_date_invalid"),
-    ({"pay_date": None}, "dividend_date_invalid"),
+    ({"pay_date": 20260331}, "dividend_date_invalid"),
     ({"pay_date": "2026-03-09"}, "dividend_dates_out_of_order"),
     ({"record_date": "2026-03-09"}, "dividend_dates_out_of_order"),
     ({"record_date": "2026-04-01"}, "dividend_dates_out_of_order"),
@@ -71,6 +71,14 @@ def test_event_row_is_default_deny():
 def test_a_missing_amount_key_refuses_as_a_missing_amount():
     with pytest.raises(ValueError, match="dividend_amount_missing"):
         DividendEvent.from_row({k: v for k, v in ROWS[2].items() if k != "amount"})
+
+
+def test_an_unannounced_pay_date_is_none_and_the_dates_still_order():
+    # owner answer 2026-12-01 (1): pay_date None means "pay date not announced"
+    event = DividendEvent.from_row({**ROWS[2], "pay_date": None})
+    assert (event.ex_date, event.pay_date, event.record_date) == ("2026-03-10", None, "2026-03-10")
+    with pytest.raises(ValueError, match="dividend_dates_out_of_order"):
+        DividendEvent.from_row({**ROWS[2], "pay_date": None, "record_date": "2026-03-09"})
 
 
 # ---- schedule: order, point in time, window ------------------------------------------
@@ -118,6 +126,16 @@ def test_present_value_discounts_known_cash_to_the_pay_date_act_365():
     assert schedule.present_value("AAA", "2026-03-10", "2026-06-19", 0.0) == 0.0
     assert schedule.present_value("BBB", "2026-03-01", "2026-03-12", 0.0) == 0.5
     assert schedule.present_value("BBB", "2026-03-01", "2026-03-11", 0.0) == 0.0
+
+
+def test_present_value_refuses_a_due_event_without_a_pay_date():
+    rows = [dict(ROWS[0]), {**ROWS[2], "pay_date": None}]
+    schedule = DividendSchedule(rows)
+    with pytest.raises(ValueError, match="^dividend_pay_date_unknown: AAA ex 2026-03-10"):
+        schedule.present_value("AAA", "2026-03-01", "2026-06-19", 0.0)
+    # not due (ex-date already gone at asof 03-10): only AAA 06-10, known 05-20, is read
+    assert schedule.present_value("AAA", "2026-05-21", "2026-06-19", 0.0) == 1.0
+    assert schedule.in_window("AAA", "2026-03-09", "2026-03-10")[0].pay_date is None
 
 
 @pytest.mark.parametrize("args,code", [
