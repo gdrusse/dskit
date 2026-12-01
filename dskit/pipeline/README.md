@@ -291,6 +291,10 @@ legacy stage-list grammar (below).
 
 ## What ships
 
+`dispersion.ImpliedCorrelation` (ADR-0340) adds the correlation an index vol implies over
+members on declared weights, refusing weights off one, a zero denominator and mixed
+expiries; `equal_weight_expression` is its `ComputeFields` closed form at `w = 1/n`.
+
 [**DskitCopulas**](../../julia/DskitCopulas/README.md) (ADR-0331) is a native Julia
 package for fitting, prospectively scoring and sampling an elliptical copula
 from settled PITs. Its ordered draw matrix composes with caller-owned marginal

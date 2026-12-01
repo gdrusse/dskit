@@ -26,6 +26,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from dskit.pipeline.dispersion import ImpliedCorrelation
+
 __all__ = ["HYPOTHESES", "INPUTS_FILE", "PERIODS", "Period", "apply_args", "build", "files", "main"]
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
@@ -833,13 +835,11 @@ def build_h6(inputs, period):
     g.attach("with_spy", "with_spx", "fwd_spy", ["date"], ["spy_rv"], 0.2, "SPY's forward realized vol (annualised below).", rename={"spy_rv": "c1_fwdspy"})
     g.filter("daily_ok", "with_spy", [{"field": "n", "op": ">=", "value": 50}, {"field": "iv_spx", "op": ">", "value": 0}, {"field": "spy_rv", "op": ">", "value": 0}],
              "Dates with at least 50 names (the basket) and both index legs.")
-    n2 = _op("mul", _f("n"), _f("n"))
-    denom_iv = _op("div", _op("sub", _op("mul", _f("s_iv"), _f("s_iv")), _f("s_iv2")), n2)
-    denom_rv = _op("div", _op("sub", _op("mul", _f("s_rv"), _f("s_rv")), _f("s_rv2")), n2)
+    rho = ImpliedCorrelation.equal_weight_expression
     spy_ann = _op("mul", _f("spy_rv"), _c(ann))
     g.compute("rho", "daily_ok", {
-        "rho_implied": _op("div", _op("sub", _op("mul", _f("iv_spx"), _f("iv_spx")), _op("div", _f("s_iv2"), n2)), denom_iv),
-        "rho_realized": _op("div", _op("sub", _op("mul", spy_ann, spy_ann), _op("div", _f("s_rv2"), n2)), denom_rv)},
+        "rho_implied": rho(_f("iv_spx"), _f("n"), _f("s_iv"), _f("s_iv2")),
+        "rho_realized": rho(spy_ann, _f("n"), _f("s_rv"), _f("s_rv2"))},
         "Average pairwise correlation implied by an index variance over an equal-weight basket: rho = (sigma_I^2 - sum w^2 sigma^2) / (sum_{i!=j} w w sigma_i sigma_j) with w = 1/n, "
         "so rho = (sigma_I^2 - S2/n^2) / ((S1^2 - S2)/n^2), S1 = sum of vols and S2 = sum of variances. Implied: SPX's 30-day ATM vol and the names' 30-day ATM vols; realized: SPY's and the "
         "names' forward realized vols. EQUAL-WEIGHT PROXY STATED: the basket is the equal-weight tested names, not the index's cap-weighted constituents (no constituent list is "
