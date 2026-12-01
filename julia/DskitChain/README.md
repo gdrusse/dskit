@@ -28,6 +28,9 @@ julia --project=julia/DskitChain julia/DskitChain/test/runtests.jl
   values, the configured program with its exact recompute and guard. An optional
   `settings.arms` (ADR-0338) solves several arms, programs or DskitJuMP rules, on the
   one profit matrix, each scored by the same recompute; without it the solve is unchanged.
+  An optional `settings.scenarios.source` `pricing_law` takes each uniform through the
+  pending forecast's own law (no map), and `settings.placebo` then runs
+  `DskitJuMP.check_placebo` on a book's `reference_profit_matrix` before the arms.
 - `conformance.jl`: the trace the generated conformance checks read.
 - `copula_tasks.jl`: the `copula_terms` task (per-origin copula terms from a joint
   record, read under the run's read_bound) and the `copula_study` task (a seeded

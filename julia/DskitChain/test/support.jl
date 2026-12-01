@@ -334,11 +334,25 @@ struct LinearBook <: DskitChain.ScenarioBook
     table::Symbol
 end
 
-function DskitChain.profit_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick)
+"""The linear book's contracts at the price `price(row)` of each row: the cell's value less it, per scenario."""
+function linear_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick, price)
     rows = [r for r in tick.tables[b.table] if r.cell in values.cells]
-    profit = permutedims(reduce(hcat, [values.values[findfirst(==(r.cell), values.cells), :] .- r.cost for r in rows]))
+    profit = permutedims(reduce(hcat, [values.values[findfirst(==(r.cell), values.cells), :] .- price(r) for r in rows]))
     return (contracts=["row$(i)" for i in eachindex(rows)], profit, upper=[Int(r.size) for r in rows])
 end
+
+DskitChain.profit_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick) = linear_matrix(b, values, tick, r -> r.cost)
+
+"""The linear book at each row's `reference` price with no cost (the placebo's reference, ADR-0338)."""
+DskitChain.reference_profit_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick) =
+    linear_matrix(b, values, tick, r -> r.reference)
+
+"""
+A deliberately biased simulator (ADR-0338 placebo): every uniform is pushed up (u^0.7) before the
+pending forecast's inverse CDF, so the values no longer follow the law that priced the book.
+"""
+struct DriftSource <: DskitChain.ScenarioSource end
+DskitChain.level_map(::DriftSource, levels, row) = u -> u^0.7
 
 """A book type with no `profit_matrix` method: the task refuses it at start."""
 struct NoBook <: DskitChain.ScenarioBook end

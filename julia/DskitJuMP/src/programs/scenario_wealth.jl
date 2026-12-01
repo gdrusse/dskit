@@ -430,6 +430,51 @@ function scale_to_cvar(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVect
     over_cap(b, mean_base_wealth(Float64.(base_wealth)))
 end
 
+"""
+    check_placebo(reference, profit, z; contracts) -> (; reference_gain, standard_error, gain)
+
+The pricing-law placebo (ADR-0338): on equally weighted scenarios drawn from the law that
+priced the contracts, a contract's expected gain per unit at its reference price with no
+cost (a row of `reference`, contracts x scenarios) is zero up to sampling error, and its
+expected gain at execution (the same row of `profit`) is not positive. Returns each
+contract's mean reference gain, its standard error (sample sd / sqrt(n)) and its mean
+execution gain. Refuses (`placebo_failed`, naming the first contract that breaks it) a
+mean reference gain more than `z` standard errors from zero, or a mean execution gain
+above zero; both comparisons allow the record's binding tolerance, relative to the row's
+largest magnitude. `contracts` names the rows (their positions by default).
+
+`bad_data` when the shapes differ, a row has fewer than two scenarios, a value is not
+finite or `contracts` has another length; `bad_request` for a `z` that is not finite and > 0.
+
+# Examples
+
+    check_placebo([1.0 -1.0 1.0 -1.0], [-0.5 -2.5 -0.5 -2.5], 3.0)   # passes: gains 0 and -1.5
+"""
+function check_placebo(reference::AbstractMatrix{<:Real}, profit::AbstractMatrix{<:Real}, z::Real;
+                       contracts=string.(1:size(reference, 1)))
+    (z isa Real && isfinite(z) && z > 0) || refuse("bad_request", "the placebo's standard errors must be finite and > 0, got $(z)")
+    size(reference) == size(profit) ||
+        refuse("bad_data", "the reference profit is $(size(reference)), the execution profit $(size(profit))")
+    na, n = size(reference)
+    n >= 2 || refuse("bad_data", "a placebo needs at least two scenarios, got $(n)")
+    length(contracts) == na || refuse("bad_data", "$(length(contracts)) contract names for $(na) contracts")
+    (all(isfinite, reference) && all(isfinite, profit)) || refuse("bad_data", "every placebo profit must be finite")
+    ref, exe = Float64.(reference), Float64.(profit)
+    mean_of(row) = sum(row) / n
+    reference_gain = [mean_of(ref[c, :]) for c in 1:na]
+    standard_error = [sqrt(sum(abs2, ref[c, :] .- reference_gain[c]) / (n - 1) / n) for c in 1:na]
+    gain = [mean_of(exe[c, :]) for c in 1:na]
+    slack(row) = BINDING_TOL * max(1.0, maximum(abs, row))
+    for c in 1:na
+        abs(reference_gain[c]) <= z * standard_error[c] + slack(ref[c, :]) ||
+            refuse("placebo_failed", "contract $(contracts[c]) gains $(reference_gain[c]) per unit at its reference " *
+                                     "price, more than $(z) standard errors ($(standard_error[c]) each) from zero")
+        gain[c] <= slack(exe[c, :]) ||
+            refuse("placebo_failed", "contract $(contracts[c]) gains $(gain[c]) per unit at execution, above zero")
+    end
+    return (; reference_gain, standard_error, gain)
+end
+
 """Refuse (`bad_data`): even zero units exceed the CVaR target `beta w0`."""
 over_cap(beta, w0) = refuse("bad_data", "even zero units exceed the CVaR target beta w0 = $(beta * w0): " *
                                         "the base wealth alone is over the cap")

@@ -8,9 +8,9 @@
 
 """
 The sections of `settings` the solve-time steps own (the chain task's `SETTINGS_KEYS` adds them);
-`arms` is optional (see `arms_from`).
+`arms` (see `arms_from`) and `placebo` (see `placebo_from`) are optional.
 """
-const SOLVE_KEYS = ("centring", "copula", "scenarios", "program", "book", "arms")
+const SOLVE_KEYS = ("centring", "copula", "scenarios", "program", "book", "arms", "placebo")
 
 """The keys of `settings.program`: the program, its params, its data builders and their `data`, the outcome and the cash."""
 const PROGRAM_KEYS = ("name", "params", "data_builders", "data", "outcome", "cash")
@@ -68,19 +68,20 @@ int_setting(config::RunConfig, minimum::Int, keys::AbstractString...) =
 
 The settings of the solve-time steps over the roster `cells`, checked when the task starts:
 `settings.centring` {alpha}, `settings.copula` (one candidate, as `copula_terms` takes),
-`settings.scenarios` {count, seed}, `settings.program` {name, params, data_builders, data,
-outcome, cash}, `settings.book` {name, ...} and the optional `settings.arms` (`arms_from`).
-Refuses (`bad_config`, or `unknown_program`) a null value, an unknown key, and a program, data
-builder, outcome, book or rule that is not registered, naming it; a book type without
+`settings.scenarios` {count, seed} with an optional `source` (`source_from`), `settings.program`
+{name, params, data_builders, data, outcome, cash}, `settings.book` {name, ...}, the optional
+`settings.arms` (`arms_from`) and the optional `settings.placebo` (`placebo_from`). Refuses
+(`bad_config`, or `unknown_program`) a null value, an unknown key, and a program, data builder,
+outcome, book, rule or source that is not registered, naming it; a book type without
 `profit_matrix` refuses too. Returns a named tuple the run merges into its settings.
 """
 function solve_settings(config::RunConfig, cells::Vector{String})
     object_with("settings.centring", setting(config, "settings", "centring"), ("alpha",))
     alpha = number_in(config, 0, 1, "settings", "centring", "alpha")
     copula = candidate_from(setting(config, "settings", "copula"), cells, "settings.copula")
-    object_with("settings.scenarios", setting(config, "settings", "scenarios"), ("count", "seed"))
+    object_with("settings.scenarios", without_key(setting(config, "settings", "scenarios"), SOURCE_KEY), ("count", "seed"))
     scenarios = (count=int_setting(config, 1, "settings", "scenarios", "count"),
-                 seed=int_setting(config, 0, "settings", "scenarios", "seed"))
+                 seed=int_setting(config, 0, "settings", "scenarios", "seed"), source=source_from(config))
     doc = object_with("settings.program", setting(config, "settings", "program"), PROGRAM_KEYS)
     name = setting(config, "settings", "program", "name")
     name isa String || refuse("bad_config", "settings.program.name must be a program name")
@@ -97,8 +98,134 @@ function solve_settings(config::RunConfig, cells::Vector{String})
     cash = number_in(config, 0, Inf, "settings", "program", "cash")
     program = (name=name, params=params, builders=[b => lookup(DATA_BUILDERS, b) for b in builders],
                outcome=lookup(OUTCOMES, outcome), cash=cash, config=config)
+    book = book_from(setting(config, "settings", "book"))
     return (cells=cells, centring=(alpha=alpha,), copula=copula, scenarios=scenarios, program=program,
-            book=book_from(setting(config, "settings", "book")), arms=arms_from(config, name, params))
+            book=book, arms=arms_from(config, name, params), placebo=placebo_from(config, scenarios.source, book))
+end
+
+"""A copy of the object `value` without `key` (any other value as it is), for a check of its other keys."""
+without_key(value, key::AbstractString) = value isa Dict{String,Any} ? delete!(copy(value), key) : value
+
+# --- the scenario sources and the placebo (ADR-0338 decision item 3) -------------------------------
+
+"""
+    ScenarioSource
+
+How step 9 turns a cell's copula uniform into the level it takes through the cell's pending
+forecast's inverse CDF: one method `level_map(source, levels, map_row) -> (u -> level)` per
+concrete type, and `source_note(source)` for the step's note (empty by default).
+"""
+abstract type ScenarioSource end
+
+"""Today's draw (the default): each uniform through the inverse of the cell's current map."""
+struct CorrectedSource <: ScenarioSource end
+
+"""
+The placebo's draw: each uniform as it is, so a cell's values follow its pending forecast's own
+law, the law that priced a synthetic book; the map is not applied.
+"""
+struct PricingLawSource <: ScenarioSource end
+
+"""
+    level_map(source, levels, map_row) -> (u -> level)
+
+The level a uniform `u` of one cell is taken to under `source`, given the cell's map values
+`map_row` at the thresholds `levels`.
+"""
+function level_map end
+
+level_map(::CorrectedSource, levels, map_row) = (inverse = ThresholdMap(levels, map_row); u -> map_invert(inverse, u))
+level_map(::PricingLawSource, levels, map_row) = identity
+
+"""The words a source adds to step 9's note: none by default."""
+source_note(::ScenarioSource) = ""
+source_note(::PricingLawSource) = " from the pricing law"
+
+"""Whether a source's values follow the law that priced the book: only the pricing law's do."""
+follows_pricing_law(::ScenarioSource) = false
+follows_pricing_law(::PricingLawSource) = true
+
+"""The optional key of `settings.scenarios` that names its source."""
+const SOURCE_KEY = "source"
+
+"""The scenario sources a config may name, by name; without `settings.scenarios.source`, `corrected`."""
+const SCENARIO_SOURCES = ("corrected" => CorrectedSource(), "pricing_law" => PricingLawSource())
+
+"""The source of `settings.scenarios.source`, or `CorrectedSource()` without it; refuses (`bad_config`) another name."""
+function source_from(config::RunConfig)
+    haskey(setting(config, "settings", "scenarios"), SOURCE_KEY) || return CorrectedSource()
+    name = setting(config, "settings", "scenarios", SOURCE_KEY)
+    i = findfirst(entry -> entry.first == name, SCENARIO_SOURCES)
+    i === nothing && refuse("bad_config", "settings.scenarios.source $(repr(name)) is not a source; " *
+                                          "the sources are $(collect(first.(SCENARIO_SOURCES)))")
+    return SCENARIO_SOURCES[i].second
+end
+
+"""
+    reference_profit_matrix(book, values::ScenarioValues, tick) -> (; contracts, profit, upper)
+
+The placebo's reference: `profit_matrix` of `book` with every contract at its reference price
+and no cost, the same contracts in the same order. Optional: a book without a method cannot
+run a placebo (`placebo_from` refuses it at start). No fallback method.
+"""
+function reference_profit_matrix end
+
+"""Whether the solve checks the pricing-law placebo: `NoPlacebo` or `PricingLawPlacebo`, one method of `placebo!` each."""
+abstract type Placebo end
+
+"""No placebo (the default): the solve is unchanged."""
+struct NoPlacebo <: Placebo end
+
+"""
+    PricingLawPlacebo(standard_errors)
+
+Before the arms, `DskitJuMP.check_placebo` on the book's reference and execution profit
+matrices: the solve refuses (`placebo_failed`) when a contract's mean reference gain is more
+than `standard_errors` standard errors from zero, or its mean execution gain is above zero.
+"""
+struct PricingLawPlacebo <: Placebo
+    standard_errors::Float64
+end
+
+"""The keys of `settings.placebo`."""
+const PLACEBO_KEYS = ("standard_errors",)
+
+"""
+    placebo_from(config, source, book)
+
+Without `settings.placebo`, `NoPlacebo()`. With it, {standard_errors} (a number in (0, Inf)):
+`PricingLawPlacebo`, which needs a `source` that follows the pricing law and a `book` with a
+`reference_profit_matrix` method; refuses (`bad_config`) otherwise, naming what is missing.
+"""
+function placebo_from(config::RunConfig, source::ScenarioSource, book)
+    haskey(setting(config, "settings"), "placebo") || return NoPlacebo()
+    object_with("settings.placebo", setting(config, "settings", "placebo"), PLACEBO_KEYS)
+    z = number_in(config, 0, Inf, "settings", "placebo", "standard_errors")
+    follows_pricing_law(source) ||
+        refuse("bad_config", "settings.placebo needs settings.scenarios.source \"pricing_law\": its values must follow the law that priced the book")
+    hasmethod(reference_profit_matrix, Tuple{typeof(book),ScenarioValues,Tick}) ||
+        refuse("bad_config", "settings.placebo needs a book with a reference_profit_matrix method; $(typeof(book)) has none")
+    return PricingLawPlacebo(z)
+end
+
+"""
+    placebo!(placebo, env, tick, step, values, priced)
+
+The placebo of the solve on the scenario `values` and the book's `priced` profit matrix: nothing
+for `NoPlacebo`; for `PricingLawPlacebo`, `DskitJuMP.check_placebo` (refusing as it does) and a
+note with each contract's mean reference gain, its standard error and its mean execution gain.
+"""
+placebo!(::NoPlacebo, env, tick, step, values, priced) = nothing
+
+function placebo!(p::PricingLawPlacebo, env, tick, step, values, priced)
+    reference = reference_profit_matrix(env.settings.book, values, tick)
+    reference.contracts == priced.contracts ||
+        refuse("bad_data", "the book's reference profit matrix names other contracts than its profit matrix")
+    out = DskitJuMP.check_placebo(reference.profit, priced.profit, p.standard_errors; contracts=priced.contracts)
+    note!(env, tick, step, "placebo: passed over $(length(priced.contracts)) contracts within $(p.standard_errors) standard errors",
+          Dict{String,Any}("standard_errors" => p.standard_errors, "reference_gain" => out.reference_gain,
+                           "standard_error" => out.standard_error, "gain" => out.gain))
+    return nothing
 end
 
 # --- the arms of the solve (ADR-0338 decision item 2) ---------------------------------------------
@@ -351,23 +478,24 @@ function cutoff_rng(seed::Integer, session::Integer)
 end
 
 """
-    scenario_values(uniforms, cells, map_values, levels, pending, origin)
+    scenario_values(uniforms, cells, map_values, levels, pending, origin; source = CorrectedSource())
 
 The value of each cell and scenario: the uniform `uniforms[i, s]` of the cell `cells[i]` taken
-through the inverse of the cell's map (`map_values[cell, :]` at the thresholds `levels`), then
-through the inverse CDF of the cell's pending forecast of `origin`. Refuses (`bad_data`) a cell
-with no pending row of that origin.
+to a level by `source` (`level_map`; by default through the inverse of the cell's map,
+`map_values[cell, :]` at the thresholds `levels`), then through the inverse CDF of the cell's
+pending forecast of `origin`. Refuses (`bad_data`) a cell with no pending row of that origin.
 """
-function scenario_values(uniforms::AbstractMatrix, cells::Vector{Int}, map_values::AbstractMatrix, levels, pending, origin::Int)
+function scenario_values(uniforms::AbstractMatrix, cells::Vector{Int}, map_values::AbstractMatrix, levels, pending, origin::Int;
+                         source::ScenarioSource=CorrectedSource())
     size(uniforms, 1) == length(cells) || refuse("bad_data", "one row of uniforms per usable cell")
     values = Matrix{Float64}(undef, size(uniforms))
     for (i, g) in enumerate(cells)
         row = get(pending, (origin, g), nothing)
         row === nothing && refuse("bad_data", "no pending forecast of (origin, cell) = $((origin, g)) for its scenario values")
-        inverse = ThresholdMap(levels, map_values[g, :])
+        level = level_map(source, levels, map_values[g, :])
         forecast = MixtureForecast(row.weights, row.centres, row.widths)
         for s in axes(uniforms, 2)
-            values[i, s] = forecast_quantile(forecast, row.level, row.scale, map_invert(inverse, uniforms[i, s]))
+            values[i, s] = forecast_quantile(forecast, row.level, row.scale, level(uniforms[i, s]))
         end
     end
     return values
@@ -375,8 +503,9 @@ end
 
 """
 Step 9: draw `settings.scenarios.count` uniforms from the fitted copula on the stream of
-(seed, cutoff) and turn them into scenario values with the current map and the pending
-forecasts of the current origin. The working value `:values` is a `ScenarioValues`.
+(seed, cutoff) and turn them into scenario values with the configured source (by default
+through the current map) and the pending forecasts of the current origin. The working value
+`:values` is a `ScenarioValues`.
 """
 function scenarios!(view::StateView, tick::Tick, env::ChainEnv)
     stopped!(env, tick, view.step.id) && return nothing
@@ -386,9 +515,10 @@ function scenarios!(view::StateView, tick::Tick, env::ChainEnv)
     haskey(maps.versions, tick.next) || refuse("bad_data", "no map version for origin $(tick.next)")
     draws = env.settings.scenarios
     uniforms = DskitCopulas.sample_copula(cutoff_rng(draws.seed, tick.next), fit.model, draws.count)
-    values = scenario_values(uniforms, fit.cells, version(maps, tick.next), thresholds(env), pending, tick.next)
+    values = scenario_values(uniforms, fit.cells, version(maps, tick.next), thresholds(env), pending, tick.next;
+                             source=draws.source)
     put_work!(env.scratch, :values, ScenarioValues(fit.cells, values))
-    note!(env, tick, view.step.id, "$(draws.count) scenarios over cells $(fit.cells)")
+    note!(env, tick, view.step.id, "$(draws.count) scenarios$(source_note(draws.source)) over cells $(fit.cells)")
     return nothing
 end
 
@@ -507,7 +637,8 @@ The solve: the value matrix (`work`), the configured book's `profit_matrix`, eac
 data builder (`solve_inputs`), then for each arm of `settings` in order (`arms_from`) its units
 (`choose`: `solver_result(name, data, params)` for a program, `DskitJuMP.rule_units` for a rule),
 the configured outcome function on those units with the shared data and params, and `guard`; one
-note per arm with the units, the objective or rule, the outcome and whether a guard ran. The
+note per arm with the units, the objective or rule, the outcome and whether a guard ran. With
+`settings.placebo`, `placebo!` runs before the arms and notes (or refuses) first. The
 working value `:solution` is the first arm's (units, outcome, record) and `:arms` every arm's
 (name, units, outcome, record). A config without `settings.arms` has the one arm of its program,
 on all the inputs: the one-program solve, unchanged. It reads no carried state. A stopped solve
@@ -523,6 +654,7 @@ function solve!(view::StateView, tick::Tick, env::ChainEnv; solver_result=DskitJ
     n = size(values.values, 2)
     (size(priced.profit) == (length(priced.contracts), n) && length(priced.upper) == length(priced.contracts)) ||
         refuse("bad_data", "the book's profit matrix must be contracts x $(n) scenarios with one bound per contract")
+    placebo!(env.settings.placebo, env, tick, step, values, priced)
     inputs = merge(solve_inputs(program, priced, n), (cutoff=tick.next,))
     solutions = NamedTuple[]
     for arm in env.settings.arms

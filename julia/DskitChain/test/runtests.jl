@@ -1227,6 +1227,122 @@ end
     @test only(solve_notes(arms_doc(Dict("name" => "c", "rule" => "cash", "notes" => "the reference")))[1]).fields["units"] == [0, 0]
 end
 
+"""The mean of the pending law of `pending_row()` (100 exp(0.1 Z), Z standard normal): 100 exp(0.1^2 / 2)."""
+const LAW_MEAN = 100 * exp(0.005)
+
+"""
+`solve_doc()` for the placebo: `count` scenarios from `source`, the placebo at `z` standard errors
+(none when `nothing`) and the linear book of `offers` priced at `cost` with reference price `reference`.
+"""
+function placebo_doc(; count=4000, source="pricing_law", z=3)
+    doc = solve_doc(scenarios=Dict{String,Any}("count" => count, "seed" => 11, "source" => source),
+                    book=Dict{String,Any}("name" => "linear", "table" => "offers"))
+    z === nothing || (doc["placebo"] = Dict{String,Any}("standard_errors" => z))
+    return doc
+end
+
+"""The offers of cells 1 and 2 at cutoff 10: cost `cost`, reference price `reference`, size 3."""
+offers(cost; reference=LAW_MEAN) =
+    Dict{Symbol,Any}(:offers => [(session=10, cell=g, cost=cost, size=3, reference=reference) for g in 1:2])
+
+"""The identity map of the tiny chain's thresholds .25, .5, .75 for two cells."""
+const IDENTITY_MAP = [0.25 0.5 0.75; 0.25 0.5 0.75]
+
+"""
+Steps 8a, 8, 9 and the solve at cutoff 10 under `settings` on the offers `tables`, with the map
+`map` at cutoff 10; returns the environment.
+"""
+function placebo_run(settings, tables; map=IDENTITY_MAP)
+    env, state = centre_and_fit(copula_state(); settings), copula_state()
+    put!(state.Gamma, 10, map)
+    run_step(:scenarios, state, solve_tick(10), env)
+    run_step(:solve, state, solve_tick(10; tables), env)
+    return env
+end
+
+@testset "ADR-0338 3: the pricing_law source takes each uniform through the forecast's own law" begin
+    pending = DskitChain.Keyed(Dict{Tuple{Int,Int},typeof(pending_row())}())
+    put!(pending, (10, 1), pending_row(level=100.0, scale=0.1))
+    corrected = DskitChain.scenario_values([0.35;;], [1], [0.2 0.8], [0.3, 0.7], pending, 10)
+    @test round(corrected[1, 1]; digits=4) == 97.4984   # through the map: u 0.35 -> 0.4 (U5a 3)
+    @test DskitChain.scenario_values([0.35;;], [1], [0.2 0.8], [0.3, 0.7], pending, 10;
+                                     source=DskitChain.CorrectedSource()) == corrected
+    # the pricing law ignores the map: 100 exp(0.1 z) at z = the standard normal quantile of 0.35, -0.3853205
+    law = DskitChain.scenario_values([0.35;;], [1], [0.2 0.8], [0.3, 0.7], pending, 10; source=DskitChain.PricingLawSource())
+    @test law[1, 1] ≈ 100 * exp(0.1 * -0.3853205) atol = 1e-4
+    # the settings: no source is the corrected source (today's draw); a placebo needs the pricing law and a book
+    # with a reference profit matrix
+    @test tiny_settings().scenarios.source isa DskitChain.CorrectedSource
+    @test tiny_settings().placebo isa DskitChain.NoPlacebo
+    @test tiny_settings(placebo_doc(source="corrected", z=nothing)).scenarios.source isa DskitChain.CorrectedSource
+    settings = tiny_settings(placebo_doc())
+    @test settings.scenarios.source isa DskitChain.PricingLawSource && settings.scenarios.count == 4000
+    @test settings.placebo == DskitChain.PricingLawPlacebo(3.0)
+    fixed_book = placebo_doc()
+    fixed_book["book"] = solve_doc()["book"]
+    bad = ((placebo_doc(source="absent_source"), "absent_source"),
+           (placebo_doc(source=nothing), "settings.scenarios.source"),
+           (placebo_doc(source="corrected"), "pricing_law"),
+           (placebo_doc(z=0), "standard_errors"),
+           (placebo_doc(z=-1), "standard_errors"),
+           (placebo_doc(z="3"), "standard_errors"),
+           (fixed_book, "reference_profit_matrix"))
+    for (doc, word) in bad
+        r = refusal_of(() -> tiny_settings(doc))
+        ok = r !== nothing && r.kind == "bad_config" && occursin(word, r.message)
+        @test ok
+        ok || println("$(word): $(r === nothing ? "no refusal" : (r.kind, r.message))")
+    end
+    for edit in (doc -> doc["placebo"]["colour"] = 1, doc -> delete!(doc["placebo"], "standard_errors"))
+        doc = placebo_doc()
+        edit(doc)
+        r = refusal_of(() -> tiny_settings(doc))
+        @test r !== nothing && r.kind == "bad_config" && occursin("settings.placebo", r.message)
+    end
+    # the chain task takes both keys from a run config (case 7: both solves stop at the fit)
+    dir = mktempdir()
+    doc = placebo_doc()
+    path, _ = chain_config(dir, case7_files(dir); solve=doc)
+    plain_dir = mktempdir()
+    plain, _ = chain_config(plain_dir, case7_files(plain_dir))
+    @test run_chain_task(path)["notes"] == run_chain_task(plain)["notes"]
+end
+
+@testset "ADR-0338 3: the placebo passes on the pricing law and catches a biased simulator" begin
+    # 4000 draws of 100 exp(0.1 Z): sd about 10, so a standard error near 0.16; each offer is priced at the
+    # law's mean with a cost one above it (about six standard errors)
+    settings = tiny_settings(placebo_doc())
+    env = placebo_run(settings, offers(LAW_MEAN + 1.0))
+    notes = [n for n in env.notes if n.step === :solve]
+    @test length(notes) == 2 && startswith(notes[1].text, "placebo: passed")
+    f = notes[1].fields
+    @test f["standard_errors"] == 3.0 && length(f["reference_gain"]) == 2
+    @test all(abs(f["reference_gain"][c]) <= 3 * f["standard_error"][c] for c in 1:2)
+    @test all(0.1 < se < 0.25 for se in f["standard_error"])
+    @test f["gain"] ≈ f["reference_gain"] .- 1.0 atol = 1e-9
+    @test notes[2].fields["units"] == [0, 0]   # no arm buys a contract that loses at execution
+    # the same draws without the placebo: only the arm's note, the same units
+    quiet = placebo_run(tiny_settings(placebo_doc(z=nothing)), offers(LAW_MEAN + 1.0))
+    @test [n.fields for n in quiet.notes if n.step === :solve] == [notes[2].fields]
+    # a deliberately biased simulator (every uniform pushed up before the law's inverse CDF) is caught
+    biased = merge(settings, (scenarios=merge(settings.scenarios, (source=DriftSource(),)),))
+    r = refusal_of(() -> placebo_run(biased, offers(LAW_MEAN + 1.0)))
+    @test r !== nothing && r.kind == "placebo_failed" && occursin("reference price", r.message)
+    # the corrected source through the identity map draws the same values and passes; through a map that
+    # is not the identity it is a biased simulator too
+    corrected = merge(settings, (scenarios=merge(settings.scenarios, (source=DskitChain.CorrectedSource(),)),))
+    same = placebo_run(corrected, offers(LAW_MEAN + 1.0))
+    @test [n.fields for n in same.notes if n.step === :solve] == [notes[1].fields, notes[2].fields]
+    r = refusal_of(() -> placebo_run(corrected, offers(LAW_MEAN + 1.0); map=[0.1 0.3 0.6; 0.1 0.3 0.6]))
+    @test r !== nothing && r.kind == "placebo_failed"
+    # a book that earns at execution (cost below the reference price) is caught as well
+    r = refusal_of(() -> placebo_run(settings, offers(LAW_MEAN - 1.0)))
+    @test r !== nothing && r.kind == "placebo_failed" && occursin("at execution", r.message)
+    # and a book whose reference price is not the law's
+    r = refusal_of(() -> placebo_run(settings, offers(LAW_MEAN + 3.0; reference=LAW_MEAN + 2.0)))
+    @test r !== nothing && r.kind == "placebo_failed" && occursin("reference price", r.message)
+end
+
 @testset "U5a 7: the task refuses a book, builder or outcome it cannot run, at start" begin
     for (edit, missing) in ((doc -> doc["book"] = Dict{String,Any}("name" => "nobook"), "NoBook"),
                             (doc -> doc["book"] = Dict{String,Any}("name" => "absent_book"), "absent_book"),

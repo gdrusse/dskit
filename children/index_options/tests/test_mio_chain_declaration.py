@@ -22,6 +22,8 @@ ROOT = CHILD.parents[1]
 DECLARATION = CHILD / "configs/mio-chain.json"
 TEMPLATE = CHILD / "configs/mio-chain-run-template.json"
 SYNTHETIC = CHILD / "configs/mio-chain-run-synthetic.json"
+ABLATION = CHILD / "configs/mio-chain-run-ablation-synthetic.json"
+PLACEBO = CHILD / "configs/mio-chain-run-placebo-synthetic.json"
 TEX = CHILD / "docs/explanations/generated"
 JULIA = CHILD / "julia/MioChain/src/generated"
 STEP_IDS = ("centre", "copula", "scenarios", "solve")
@@ -223,18 +225,18 @@ def config(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("path", [TEMPLATE, SYNTHETIC])
+@pytest.mark.parametrize("path", [TEMPLATE, SYNTHETIC, ABLATION, PLACEBO])
 def test_both_run_configs_pass_the_launchers_shape_check(path):
     assert JuliaRun(path)._shape_problems() == []
 
 
-@pytest.mark.parametrize("path", [TEMPLATE, SYNTHETIC])
+@pytest.mark.parametrize("path", [TEMPLATE, SYNTHETIC, ABLATION, PLACEBO])
 def test_both_run_configs_pin_the_declarations_bytes(path):
     assert config(path)["declaration"]["path"] == DECLARATION.name
     assert not [line for line in JuliaRun(path).problems() if line.startswith("declaration")]
 
 
-@pytest.mark.parametrize("path", [TEMPLATE, SYNTHETIC])
+@pytest.mark.parametrize("path", [TEMPLATE, SYNTHETIC, ABLATION, PLACEBO])
 def test_the_real_data_authorisation_is_null(path):
     boundary = config(path)["boundary"]
     assert "real_data_authorisation" in boundary and boundary["real_data_authorisation"] is None
@@ -267,6 +269,25 @@ def test_the_synthetic_config_settings():
     program = settings["program"]
     assert program["name"] == "mio_chain_envelope" and program["data_builders"] == ["log_envelope"]
     assert program["outcome"] == "scenario_wealth" and settings["book"]["name"] == "option_book"
+
+
+def test_the_ablation_config_is_the_synthetic_run_with_its_arms():
+    doc, base = config(ABLATION), config(SYNTHETIC)
+    arms = doc["settings"].pop("arms")
+    assert [a["name"] for a in arms] == ["envelope", "e_cvar", "e_cvar_scaled", "cash", "equal_risk", "greedy"]
+    assert [a.get("program") for a in arms[:3]] == ["mio_chain_envelope", "mio_chain_mean", "mio_chain_mean"]
+    assert arms[2]["scale_beta"] == 0.04 < base["settings"]["program"]["params"]["beta"]
+    assert [a.get("rule") for a in arms[3:]] == ["cash", "equal_risk", "greedy"]
+    assert {k: v for k, v in doc.items() if k != "notes"} == {k: v for k, v in base.items() if k != "notes"}
+
+
+def test_the_placebo_config_is_the_synthetic_run_on_the_pricing_law():
+    doc, base = config(PLACEBO), config(SYNTHETIC)
+    assert doc["settings"].pop("placebo") == {"standard_errors": 3}
+    scenarios = doc["settings"]["scenarios"]
+    assert scenarios.pop("source") == "pricing_law" and scenarios.pop("count") == 4000
+    base["settings"]["scenarios"].pop("count")
+    assert {k: v for k, v in doc.items() if k != "notes"} == {k: v for k, v in base.items() if k != "notes"}
 
 
 def test_the_template_leaves_the_owner_settings_null():

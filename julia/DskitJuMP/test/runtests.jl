@@ -2098,4 +2098,32 @@ end
 
 include("rules.jl")
 
+@testset "ADR-0338 check_placebo: zero gain at the reference price, none at execution" begin
+    # four scenarios: the mean of [2, 0, 2, 0] is 1, its sample sd sqrt(4/3), its standard error 1/sqrt(3)
+    reference = [1.0 -1.0 1.0 -1.0; 2.0 0.0 2.0 0.0]
+    execution = reference .- [1.5, 1.5]
+    out = D.check_placebo(reference, execution, 2.0)
+    @test out.reference_gain == [0.0, 1.0] && out.gain == [-1.5, -0.5]
+    @test out.standard_error[1] ≈ sqrt(4 / 3) / 2 atol = 1e-12
+    @test out.standard_error[2] ≈ 1 / sqrt(3) atol = 1e-12
+    # 1 / (1 / sqrt 3) = 1.732 standard errors: inside 2, outside 1.5, naming the contract
+    err = refusal(() -> D.check_placebo(reference, execution, 1.5; contracts=["c1", "c2"]))
+    @test err.kind == "placebo_failed" && occursin("c2", err.message) && occursin("standard errors", err.message)
+    # a positive expected gain at execution refuses, even with the reference gain at zero
+    err = refusal(() -> D.check_placebo(reference, reference .- [-0.25, 1.5], 2.0; contracts=["c1", "c2"]))
+    @test err.kind == "placebo_failed" && occursin("c1", err.message) && occursin("execution", err.message)
+    @test D.check_placebo(reference, reference .- [0.0, 1.5], 2.0).gain[1] == 0.0   # zero is not positive
+    # constant rows: zero spread, so any departure refuses and none passes
+    @test D.check_placebo([0.0 0.0 0.0], [-1.0 -1.0 -1.0], 3.0).standard_error == [0.0]
+    @test refusal(() -> D.check_placebo([0.5 0.5 0.5], [-1.0 -1.0 -1.0], 3.0)).kind == "placebo_failed"
+    # shapes, sizes and the stated number of standard errors
+    @test refusal(() -> D.check_placebo(reference, execution[:, 1:3], 2.0)).kind == "bad_data"
+    @test refusal(() -> D.check_placebo(reference[:, 1:1], execution[:, 1:1], 2.0)).kind == "bad_data"
+    @test refusal(() -> D.check_placebo([NaN 0.0], [0.0 0.0], 2.0)).kind == "bad_data"
+    @test refusal(() -> D.check_placebo(reference, execution, 2.0; contracts=["c1"])).kind == "bad_data"
+    for z in (0.0, -1.0, Inf, NaN)
+        @test refusal(() -> D.check_placebo(reference, execution, z)).kind == "bad_request"
+    end
+end
+
 end # testset DskitJuMP

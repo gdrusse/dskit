@@ -302,7 +302,8 @@ log-wealth envelope above a wealth floor, under a CVaR cap), their exact recompu
 `scenario_outcome` and tangents `log_envelope`, and `solve_program`, the wire's
 one-shot `solve` called in process with native Julia data. ADR-0338 adds the solver-free
 `ScenarioRule` arms (`CashRule`, `EqualRiskRule`, `GreedyRule`, via `rule_units`) and
-`scale_to_cvar`, the one integer down-scaling of units to a CVaR target.
+`scale_to_cvar`, the one integer down-scaling of units to a CVaR target, and
+`check_placebo`, the pricing-law placebo on a reference and an execution profit matrix.
 
 ADR-0332 adds `blocked_comparison` (gapped quarter-aligned units summing one declared
 term, Fisher dependence bounds, a bootstrap-t key test at a fixed family level, and a

@@ -20,7 +20,8 @@ neighbourhood search whose base loop fixes, solves and frees the live model in p
 In process, `solve_program` is the one-shot `solve` on native Julia data (ADR-0333); the
 wire op and it share one path, so they give the same solution and record. A
 `ScenarioRule` (`rules.jl`, ADR-0338) sizes the scenario programs' units without a solver
-(cash, equal risk, greedy); `scale_to_cvar` is the one integer down-scaling to a CVaR target.
+(cash, equal risk, greedy); `scale_to_cvar` is the one integer down-scaling to a CVaR target, and
+`check_placebo` the pricing-law placebo on a reference and an execution profit matrix.
 
 Why the build is fast: data is parsed once into a typed struct per program before any
 model is touched; `build!` and `update!` run behind function barriers on concrete
@@ -40,6 +41,7 @@ const MOI = JuMP.MOI
 export Program, Search, register_program!, register_search!, serve
 export solve_program, scenario_outcome, log_envelope, param_names, exact_params, check_outcome
 export ScenarioRule, CashRule, EqualRiskRule, GreedyRule, rule_name, scenario_rule, rule_units, scale_to_cvar
+export check_placebo
 
 """The wire protocol version this worker speaks (`PROTOCOL_VERSION` in jump.py)."""
 const PROTOCOL_VERSION = 2

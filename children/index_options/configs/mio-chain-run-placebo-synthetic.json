@@ -1,0 +1,130 @@
+{
+  "notes": "ADR-0338 decision items 3 and 4: the pricing-law placebo on the synthetic chain. The run of mio-chain-run-synthetic.json with settings.scenarios.source pricing_law (each copula uniform goes through the pending forecast's own inverse CDF, not the map) and settings.placebo: before the solve, DskitJuMP.check_placebo refuses (placebo_failed) when a contract's mean gain at the quote's mid with no fee departs from zero by more than 3 standard errors, or its mean gain at the bid or ask after the fee is above zero. Its synthetic quotes must be priced by the same law (mid = the expected payoff under the pending forecast), written by the caller and listed under boundary.files, and wide enough that each contract's half spread and fee exceed the sampling error of its mean gain over the 4000 scenarios (otherwise it can gain at execution by chance and the placebo refuses); authorisation stays null. Start it only through the launcher: python -m dskit.pipeline.libs.jump run <this file>.",
+  "julia": {
+    "project": "../julia/MioChain",
+    "module": "MioChain"
+  },
+  "task": "chain",
+  "declaration": {
+    "path": "mio-chain.json",
+    "sha256": "c21f2d3f901783d8b5f2e59bcdf6787c2d49abfe5f67ca5715e412cd613db965"
+  },
+  "boundary": {
+    "read_bound": "2020-04-01",
+    "files": {},
+    "calendar_start": "2019-12-26",
+    "availability_lag": 1,
+    "source": "synthetic",
+    "real_data_authorisation": null
+  },
+  "outputs": {
+    "root": null
+  },
+  "chain": {
+    "tables": {
+      "forecasts": "forecasts",
+      "settlements": "settlements",
+      "sessions": "sessions",
+      "books": [
+        "quotes"
+      ]
+    },
+    "cells": [
+      "A:1",
+      "B:1"
+    ],
+    "names": {
+      "counters": "M",
+      "hits": "A",
+      "map": "Gamma",
+      "pending": "pending",
+      "record": "H",
+      "horizon": "hmax"
+    },
+    "sets": {
+      "cells": "C",
+      "thresholds": "Q",
+      "components": "components"
+    },
+    "solve_every": 5,
+    "solve_offset": 8,
+    "checkpoint_every": 1
+  },
+  "settings": {
+    "zeta": 2,
+    "thresholds": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.3,
+      0.5,
+      0.7,
+      0.8,
+      0.9,
+      0.95,
+      0.99
+    ],
+    "centring": {
+      "alpha": 0.05
+    },
+    "copula": {
+      "id": "t",
+      "family": {
+        "id": "selected"
+      },
+      "min_overlap": 2,
+      "shrinkage": 0.2,
+      "eigen_floor": 0.01,
+      "overlap_pseudocount": 0,
+      "df_grid": [
+        4,
+        8
+      ],
+      "epsilon": 1e-06,
+      "score_pairs": [
+        [
+          "A:1",
+          "B:1"
+        ]
+      ]
+    },
+    "scenarios": {
+      "count": 4000,
+      "seed": 11,
+      "source": "pricing_law"
+    },
+    "placebo": {
+      "standard_errors": 3
+    },
+    "program": {
+      "name": "mio_chain_envelope",
+      "params": {
+        "alpha": 0.75,
+        "beta": 0.08
+      },
+      "data_builders": [
+        "log_envelope"
+      ],
+      "data": {
+        "knots": [
+          0.5,
+          0.75,
+          1.0,
+          1.25,
+          1.5
+        ]
+      },
+      "outcome": "scenario_wealth",
+      "cash": 100000
+    },
+    "book": {
+      "name": "option_book",
+      "table": "quotes",
+      "fee_per_contract": 0.65
+    }
+  },
+  "env": {
+    "resume": false
+  }
+}
