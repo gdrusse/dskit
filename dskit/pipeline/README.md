@@ -294,6 +294,9 @@ legacy stage-list grammar (below).
 `dispersion.ImpliedCorrelation` (ADR-0340) adds the correlation an index vol implies over
 members on declared weights, refusing weights off one, a zero denominator and mixed
 expiries; `equal_weight_expression` is its `ComputeFields` closed form at `w = 1/n`.
+`dispersion.DispersionCostBreakEven` sums half-spread, fees and hedge cost (`quote_problems`,
+`StaticDeltaHedge.carry_costs`) over the index and its top-K basket, reporting
+`breakeven_correlation_points`, tracking error and `reject` against a premium upper bound.
 
 [**DskitCopulas**](../../julia/DskitCopulas/README.md) (ADR-0331) is a native Julia
 package for fitting, prospectively scoring and sampling an elliptical copula

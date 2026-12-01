@@ -1,13 +1,15 @@
-"""Weighted implied correlation (ADR-0340 item 1).
+"""Weighted implied correlation and the dispersion cost screen (ADR-0340 items 1 and 2).
 
 Every expected number is worked by hand in the comments, never read back from the module under test.
 """
+
+import math
 
 import pytest
 
 from dskit.pipeline.base import ConfigError
 from dskit.pipeline.conformance import NodeProbe, conformance_suite
-from dskit.pipeline.dispersion import REFUSALS, ImpliedCorrelation
+from dskit.pipeline.dispersion import REFUSALS, DispersionCostBreakEven, ImpliedCorrelation
 from dskit.pipeline.kinds_compute import ComputeFields
 
 PARAMS = {"group_fields": ["date"], "weight_field": "w", "vol_field": "iv", "expiry_field": "exp",
@@ -151,3 +153,166 @@ def _probes(tmp_path):
 TestImpliedCorrelationConformance = conformance_suite(
     registry=(("implied-correlation", ImpliedCorrelation),), module="dskit.pipeline.dispersion", probes=_probes,
     expected_roles={"implied-correlation": "transform"}, name="TestImpliedCorrelationConformance")
+
+
+# == ADR-0340 item 2: the break-even all-in cost of a declared basket ============================
+
+COST = {**PARAMS, "basket_size": 2, "bid_field": "bid", "ask_field": "ask", "bid_size_field": "bsz",
+        "ask_size_field": "asz", "contracts_field": "n", "hedge_shares_field": "hedge", "spot_field": "spot",
+        "days_field": "days", "variance_notional_field": "vn", "premium_upper_field": "prem_hi",
+        "index_side": "sell", "multiplier": 100, "fee_per_contract": 0.5, "hedge_fee_per_share": 0.01,
+        "hedge_half_spread_bps": 10.0, "hedge_borrow_rate": 0.05}
+
+
+def leg(w, iv, bid=None, ask=None, n=None, hedge=0.0, spot=100.0, size=5, date="d1", exp="e1"):
+    row = member(w, iv, date, exp)
+    if bid is not None:
+        row.update({"bid": bid, "ask": ask, "bsz": size, "asz": size, "n": n, "hedge": hedge, "spot": spot})
+    return row
+
+
+def cost_index(iv=0.25, prem_hi=3.0, vn=100_000.0, days=36.5, date="d1", exp="e1", **quote):
+    quote = {"bid": 10.0, "ask": 10.4, "bsz": 5, "asz": 5, "n": 2, "hedge": 100.0, "spot": 200.0, **quote}
+    return {**index(iv, date, exp), **quote, "days": days, "vn": vn, "prem_hi": prem_hi}
+
+
+def cost_members():
+    # the basket at K = 2 is the 0.5 and 0.3 names; the 0.2 name carries no quote
+    return [leg(0.5, 0.2, 5.0, 5.2, 3, hedge=-50.0, spot=100.0), leg(0.3, 0.3, 2.0, 2.1, 4, hedge=0.0, spot=50.0),
+            leg(0.2, 0.5)]
+
+
+def screen(members, indexes, **overrides):
+    return DispersionCostBreakEven("screen", {**COST, **overrides}).run(
+        None, {"records": members, "index": indexes})["records"]
+
+
+def screen_refusal(code, members, indexes, **overrides):
+    assert code in REFUSALS
+    with pytest.raises(ConfigError, match=code):
+        screen(members, indexes, **overrides)
+
+
+# Hand costs (multiplier 100, fee 0.5 per contract, hedge fee 0.01/share, 10 bps, borrow 5 %, 36.5 days):
+#   index : half-spread 0.2*2*100 = 40, fee 1.0, hedge 100*(0.02 + 400*0.001) = 42, long so no borrow
+#   name 1: half-spread 0.1*3*100 = 30, fee 1.5, hedge 50*(0.02 + 200*0.001) = 11, borrow 50*100*0.05*0.1 = 25
+#   name 2: half-spread 0.05*4*100 = 20, fee 2.0, no hedge
+#   total = 83 + 67.5 + 22 = 172.5
+# d sigma_I^2 / d rho = 2 sum_{i<j} w_i w_j s_i s_j = 0.056 (the 43/70 case)
+# break-even = 172.5 / 100000 / 0.056 / 0.01 = 3.0803571... correlation points
+HAND_COST = 172.5
+HAND_POINTS = 172.5 / 100_000 / 0.056 / 0.01
+# tracking error: v = (0.625, 0.375, 0), d = v - w = (0.125, 0.075, -0.2)
+#   own = 0.015625*0.04 + 0.005625*0.09 + 0.04*0.25 = 0.01113125
+#   cross = 2*(0.125*0.075*0.06 - 0.125*0.2*0.1 - 0.075*0.2*0.15) = 2*(-0.0041875) = -0.008375
+HAND_TE = math.sqrt(0.01113125 - 43 / 70 * 0.008375)
+
+
+def test_the_screen_reports_cost_break_even_and_tracking_error_by_hand():
+    out = screen(cost_members(), [cost_index()])
+    assert out == [{"date": "d1", "exp": "e1", "rho": pytest.approx(43 / 70),
+                    "all_in_cost": pytest.approx(HAND_COST), "breakeven_correlation_points": pytest.approx(HAND_POINTS),
+                    "tracking_error": pytest.approx(HAND_TE), "reject": True}]
+
+
+@pytest.mark.parametrize("prem_hi, rejected", [(3.0, True), (3.1, False)])
+def test_reject_when_the_premium_upper_bound_is_below_break_even(prem_hi, rejected):
+    assert screen(cost_members(), [cost_index(prem_hi=prem_hi)])[0]["reject"] is rejected
+
+
+def test_a_premium_upper_bound_at_break_even_is_not_rejected():
+    points = screen(cost_members(), [cost_index()])[0]["breakeven_correlation_points"]
+    assert screen(cost_members(), [cost_index(prem_hi=points)])[0]["reject"] is False
+
+
+def test_the_basket_is_the_top_k_by_weight_whatever_the_input_order():
+    reordered = cost_members()[::-1]
+    out = screen(reordered, [cost_index()])[0]
+    assert out["all_in_cost"] == pytest.approx(HAND_COST)
+    assert out["tracking_error"] == pytest.approx(HAND_TE)
+
+
+def test_a_basket_of_every_name_tracks_the_index_exactly():
+    # K = 3 adds name 3: half-spread 0.05*1*100 = 5, fee 0.5, no hedge -> 178
+    members = cost_members()
+    members[2] = leg(0.2, 0.5, 1.0, 1.1, 1)
+    out = screen(members, [cost_index()], basket_size=3)[0]
+    assert out["tracking_error"] == 0.0
+    assert out["all_in_cost"] == pytest.approx(178.0)
+
+
+def test_a_buy_index_side_sells_the_members():
+    # the index bought, the names sold: the same costs, judged on the other side of each quote
+    assert screen(cost_members(), [cost_index()], index_side="buy")[0]["all_in_cost"] == pytest.approx(HAND_COST)
+    members = cost_members()
+    members[0]["bid"] = 0.0
+    screen(members, [cost_index()])          # buying the name needs only its ask
+    screen_refusal("quote_invalid", members, [cost_index()], index_side="buy")
+
+
+@pytest.mark.parametrize("patch", [{"bid": 5.3}, {"asz": 1}, {"ask": None}])
+def test_a_basket_quote_that_cannot_fill_is_refused(patch):
+    members = cost_members()
+    members[0].update(patch)
+    screen_refusal("quote_invalid", members, [cost_index()])
+
+
+def test_an_index_quote_without_a_bid_cannot_be_sold():
+    screen_refusal("quote_invalid", cost_members(), [cost_index(bid=0.0)])
+
+
+def test_a_basket_larger_than_the_members_is_refused():
+    screen_refusal("group_incomplete", cost_members(), [cost_index()], basket_size=4)
+
+
+@pytest.mark.parametrize("where, patch", [
+    ("member", {"n": 2.5}), ("member", {"n": 0}), ("member", {"spot": 0.0}),
+    ("index", {"days": -1.0}), ("index", {"vn": 0.0}), ("index", {"prem_hi": None}),
+    ("index", {"hedge": float("nan")}),
+])
+def test_an_unusable_leg_or_index_value_is_refused(where, patch):
+    members, idx = cost_members(), cost_index()
+    (members[0] if where == "member" else idx).update(patch)
+    screen_refusal("value_invalid", members, [idx])
+
+
+def test_an_implied_correlation_without_a_tracking_variance_is_refused():
+    # K = 1: d = (0.5, -0.3, -0.2); own = 0.0281, cross = -0.02; sigma_I = 0.4 gives
+    # rho = (0.16 - 0.0281) / 0.056 = 2.355..., so TE^2 = 0.0281 - 0.0471 < 0
+    screen_refusal("variance_negative", cost_members(), [cost_index(iv=0.4)], basket_size=1)
+
+
+def test_the_implied_correlation_refusals_still_apply():
+    members = cost_members()
+    members[2]["w"] = 0.3
+    screen_refusal("weights_not_one", members, [cost_index()])
+
+
+@pytest.mark.parametrize("params, needle", [
+    ({**COST, "basket_size": 0}, "basket_size"),
+    ({**COST, "basket_size": True}, "basket_size"),
+    ({**COST, "index_side": "short"}, "index_side"),
+    ({**COST, "multiplier": 0}, "multiplier"),
+    ({**COST, "fee_per_contract": -0.1}, "fee_per_contract"),
+    ({**COST, "hedge_borrow_rate": 1.0}, "hedge_borrow_rate"),
+    ({k: v for k, v in COST.items() if k != "hedge_fee_per_share"}, "hedge_fee_per_share"),
+    ({k: v for k, v in COST.items() if k != "spot_field"}, "spot_field"),
+    ({**COST, "correlation_field": "reject"}, "correlation_field"),
+    ({**COST, "group_fields": ["all_in_cost"]}, "all_in_cost"),
+    ({**COST, "extra": 1}, "unknown param"),
+])
+def test_bad_screen_params_are_refused(params, needle):
+    problems = DispersionCostBreakEven.validate_params(params)
+    assert any(needle in p for p in problems), problems
+
+
+def _cost_probes(tmp_path):
+    return {"dispersion-cost": NodeProbe(
+        params=dict(COST), required=tuple(COST),
+        inputs={"records": cost_members(), "index": [cost_index()]},
+        stream_ports=("records", "index"), runnable=True)}
+
+
+TestDispersionCostConformance = conformance_suite(
+    registry=(("dispersion-cost", DispersionCostBreakEven),), module="dskit.pipeline.dispersion",
+    probes=_cost_probes, expected_roles={"dispersion-cost": "transform"}, name="TestDispersionCostConformance")

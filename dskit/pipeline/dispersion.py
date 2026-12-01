@@ -16,24 +16,41 @@ Refusals are :class:`~dskit.pipeline.base.ConfigError` whose message starts with
 member, or a zero vol in every pair), members or the index on different expiries, a group without
 exactly one index row and at least one member, and a weight or vol that is not a usable number. The
 formula assumes nothing about the source of the vols or the weights; the caller declares both.
-Import cost: stdlib only.
+
+:class:`DispersionCostBreakEven` screens the trade on a declared top-K basket: its all-in cost in
+correlation points through ``d sigma_I^2 / d rho``, its tracking error, and a ``reject`` when the
+premium's upper bound is below break-even. It reuses the quote rules of
+:func:`~dskit.pipeline.digital_bounds.quote_problems` and the hedge cost of
+:meth:`~dskit.pipeline.option_exposure.StaticDeltaHedge.carry_costs`; it adds two refusals,
+``quote_invalid`` and ``variance_negative``. Import cost: stdlib only.
 """
 
 import math
 
 from dskit.pipeline.base import ConfigError
 from dskit.pipeline.binary_curve import name_ok
-from dskit.pipeline.node import Node, reject_unknown_params
+from dskit.pipeline.digital_bounds import quote_problems
+from dskit.pipeline.node import Node, check_int_param, check_number_param, reject_unknown_params
+from dskit.pipeline.option_exposure import StaticDeltaHedge
 from dskit.pipeline.records import number_ok
 
-__all__ = ["ImpliedCorrelation", "REFUSALS", "DEFAULT_WEIGHT_TOLERANCE"]
+__all__ = ["ImpliedCorrelation", "DispersionCostBreakEven", "REFUSALS", "DEFAULT_WEIGHT_TOLERANCE",
+           "CORRELATION_POINT", "OUTPUT_FIELDS"]
 
 #: How far the weights of one group may sum from one before they are refused.
 DEFAULT_WEIGHT_TOLERANCE = 1e-9
 #: Stable refusal codes; each starts its message.
 WEIGHTS_NOT_ONE, ZERO_DENOMINATOR, EXPIRY_MISMATCH = "weights_not_one", "zero_denominator", "expiry_mismatch"
 GROUP_INCOMPLETE, VALUE_INVALID = "group_incomplete", "value_invalid"
-REFUSALS = (WEIGHTS_NOT_ONE, ZERO_DENOMINATOR, EXPIRY_MISMATCH, GROUP_INCOMPLETE, VALUE_INVALID)
+QUOTE_INVALID, VARIANCE_NEGATIVE = "quote_invalid", "variance_negative"
+REFUSALS = (WEIGHTS_NOT_ONE, ZERO_DENOMINATOR, EXPIRY_MISMATCH, GROUP_INCOMPLETE, VALUE_INVALID, QUOTE_INVALID,
+            VARIANCE_NEGATIVE)
+#: One correlation point, in correlation units: the unit of break-even and of the premium bound.
+CORRELATION_POINT = 0.01
+#: The columns :class:`DispersionCostBreakEven` adds after the implied correlation.
+OUTPUT_FIELDS = ("all_in_cost", "breakeven_correlation_points", "tracking_error", "reject")
+#: The sides a leg trades; the members trade the side the index does not.
+_SIDES = ("sell", "buy")
 
 
 def _refuse(code, message):
@@ -149,16 +166,20 @@ class ImpliedCorrelation(Node):
         total = math.fsum(weights)
         if abs(total - 1.0) > weight_tolerance:
             _refuse(WEIGHTS_NOT_ONE, f"weights sum to {total!r}, not 1 within {weight_tolerance!r}")
+        own, cross = cls._moments(weights, vols)
+        if cross == 0:
+            _refuse(ZERO_DENOMINATOR, f"no weighted pair has a nonzero vol product ({len(weights)} member(s))")
+        return (index_vol * index_vol - own) / cross
+
+    @staticmethod
+    def _moments(weights, vols):
+        """Return ``(sum w^2 sigma^2, 2 sum_{i<j} w_i w_j sigma_i sigma_j)``; the second is d sigma^2 / d rho."""
         scaled = [w * v for w, v in zip(weights, vols)]
-        own = math.fsum(a * a for a in scaled)
         pairs, before = [], 0.0
         for a in scaled:
             pairs.append(a * before)
             before += a
-        cross = 2.0 * math.fsum(pairs)
-        if cross == 0:
-            _refuse(ZERO_DENOMINATOR, f"no weighted pair has a nonzero vol product ({len(scaled)} member(s))")
-        return (index_vol * index_vol - own) / cross
+        return math.fsum(a * a for a in scaled), 2.0 * math.fsum(pairs)
 
     @staticmethod
     def equal_weight_expression(index_vol, count, vol_sum, var_sum):
@@ -236,3 +257,153 @@ class ImpliedCorrelation(Node):
         records = [self._row(key, row, members[key]) for key, row in index.items()]
         self.log.info("implied correlation for %d group(s)", len(records))
         return {"records": records}
+
+
+
+class DispersionCostBreakEven(ImpliedCorrelation):
+    """Screen a dispersion trade: its all-in cost as correlation points, against a premium (role ``transform``).
+
+    Per group, the basket is the ``basket_size`` members of largest weight (ties keep input order),
+    renormalized to sum to one. Every traded leg (the index and each basket member) costs its
+    half-spread ``(ask - bid) / 2 x contracts x multiplier``, ``fee_per_contract x contracts`` and its
+    delta hedge, :meth:`~dskit.pipeline.option_exposure.StaticDeltaHedge.carry_costs` of the leg's held
+    hedge shares at its spot (ex ante: settled at the same spot, held ``days``). A quote must fill its
+    contracts on its side under :func:`~dskit.pipeline.digital_bounds.quote_problems`: the index trades
+    ``index_side`` and every member the other side. The total, divided by the index row's variance
+    notional (dollars per unit of index variance), becomes correlation through
+    ``d sigma_I^2 / d rho = 2 sum_{i<j} w_i w_j sigma_i sigma_j`` on the full declared weights::
+
+        breakeven_correlation_points = all_in_cost / variance_notional / (d sigma_I^2 / d rho) / 0.01
+
+    ``tracking_error`` is the vol of the basket's return less the index's at the implied correlation,
+    ``sqrt(d' Sigma d)`` with ``d`` the basket's weights less the index's. ``reject`` is true when the
+    index row's premium upper bound (correlation points) is below break-even. No optimizer: the basket
+    is declared by its size, never searched.
+
+    Parameters
+    ----------
+    params : dict
+        :class:`ImpliedCorrelation`'s, plus, all REQUIRED: ``basket_size`` (int >= 1); the leg columns
+        ``bid_field``, ``ask_field``, ``bid_size_field``, ``ask_size_field``, ``contracts_field`` (an
+        int >= 1), ``hedge_shares_field`` (held shares, negative = short) and ``spot_field``; the index
+        columns ``days_field``, ``variance_notional_field`` (> 0) and ``premium_upper_field``;
+        ``index_side`` (``"sell"`` or ``"buy"``), ``multiplier`` (> 0), ``fee_per_contract`` (>= 0) and
+        :class:`~dskit.pipeline.option_exposure.StaticDeltaHedge`'s three hedge knobs.
+
+    Examples
+    --------
+    Sell the index and buy its two heaviest names out of three::
+
+        node = DispersionCostBreakEven("screen", {
+            "group_fields": ["date"], "weight_field": "w", "vol_field": "iv", "expiry_field": "exp",
+            "correlation_field": "rho", "basket_size": 2, "bid_field": "bid", "ask_field": "ask",
+            "bid_size_field": "bsz", "ask_size_field": "asz", "contracts_field": "n",
+            "hedge_shares_field": "hedge", "spot_field": "spot", "days_field": "days",
+            "variance_notional_field": "vn", "premium_upper_field": "prem_hi", "index_side": "sell",
+            "multiplier": 100, "fee_per_contract": 0.5, "hedge_fee_per_share": 0.01,
+            "hedge_half_spread_bps": 10.0, "hedge_borrow_rate": 0.05})
+        out = node.run(None, {"records": members, "index": [index_row]})["records"]
+        # -> [{"date": ..., "exp": ..., "rho": ..., "all_in_cost": ..., "breakeven_correlation_points": ...,
+        #      "tracking_error": ..., "reject": ...}]
+    """
+
+    _LEG_COLUMNS = ("bid_field", "ask_field", "bid_size_field", "ask_size_field", "contracts_field",
+                    "hedge_shares_field", "spot_field")
+    _INDEX_COLUMNS = ("days_field", "variance_notional_field", "premium_upper_field")
+    _COLUMNS = (*ImpliedCorrelation._COLUMNS, *_LEG_COLUMNS, *_INDEX_COLUMNS)
+    _HEDGE_PARAMS = StaticDeltaHedge._PARAMS
+    _PARAMS = (*ImpliedCorrelation._PARAMS, *_LEG_COLUMNS, *_INDEX_COLUMNS, "basket_size", "index_side",
+               "multiplier", "fee_per_contract", *_HEDGE_PARAMS)
+
+    @classmethod
+    def validate_params(cls, params):
+        """List problems with ``params``, empty when none.
+
+        Parameters
+        ----------
+        params : dict
+            The node's declared params.
+
+        Returns
+        -------
+        list of str
+            :class:`ImpliedCorrelation`'s problems, plus one per unusable screen or hedge knob.
+        """
+        problems = super().validate_params(params)
+        groups = params.get("group_fields")
+        taken = [*(groups if isinstance(groups, list) else ()), params.get("expiry_field"),
+                 params.get("correlation_field")]
+        clashes = sorted({name for name in taken if name in OUTPUT_FIELDS})
+        if clashes:
+            problems.append(f"group, expiry or correlation_field column(s) {clashes} would overwrite an output column")
+        check_int_param(problems, "basket_size", params.get("basket_size"), ge=1)
+        if params.get("index_side") not in _SIDES:
+            problems.append(f"index_side is required: one of {_SIDES}, got {params.get('index_side')!r}")
+        multiplier = params.get("multiplier")
+        if not number_ok(multiplier) or multiplier <= 0:
+            problems.append(f"multiplier is required: a number > 0, got {multiplier!r}")
+        check_number_param(problems, "fee_per_contract", params.get("fee_per_contract"), lower=0.0, upper=math.inf)
+        problems.extend(StaticDeltaHedge.validate_params({k: params[k] for k in cls._HEDGE_PARAMS if k in params}))
+        return problems
+
+    def _basket(self, members):
+        """Return the top ``basket_size`` members and their renormalized weights, by member position."""
+        p = self.params
+        size = int(p["basket_size"])
+        if size > len(members):
+            _refuse(GROUP_INCOMPLETE, f"basket_size {size} exceeds the group's {len(members)} member(s)")
+        top = sorted(range(len(members)), key=lambda i: -members[i][p["weight_field"]])[:size]
+        total = math.fsum(members[i][p["weight_field"]] for i in top)
+        if not total > 0:
+            _refuse(VALUE_INVALID, f"the basket's weights sum to {total!r}, not above 0")
+        return {i: members[i][p["weight_field"]] / total for i in top}
+
+    def _leg_cost(self, row, side, days, hedge):
+        """Return one leg's half-spread, fee and hedge cost, refusing a quote that cannot fill."""
+        p = self.params
+        bid, ask, count = row.get(p["bid_field"]), row.get(p["ask_field"]), row.get(p["contracts_field"])
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            _refuse(VALUE_INVALID, f"contracts must be an int >= 1, got {count!r}")
+        problems = quote_problems(bid, ask, row.get(p["bid_size_field"]), row.get(p["ask_size_field"]), count,
+                                  side)
+        if problems:
+            _refuse(QUOTE_INVALID, f"a {side} leg cannot fill: {'; '.join(problems)}")
+        try:
+            carry = hedge.carry_costs(row.get(p["hedge_shares_field"]), row.get(p["spot_field"]),
+                                      row.get(p["spot_field"]), days)
+        except ValueError as exc:
+            _refuse(VALUE_INVALID, f"hedge: {exc}")
+        return math.fsum(((ask - bid) / 2 * count * p["multiplier"], p["fee_per_contract"] * count,
+                          carry["trade_costs"], carry["borrow"]))
+
+    def _index_number(self, index_row, name, positive):
+        """Return the index row's ``name`` column, refusing a non-number (or a non-positive one)."""
+        value = index_row.get(self.params[name])
+        if not number_ok(value) or (positive and value <= 0):
+            _refuse(VALUE_INVALID, f"{self.params[name]} must be a number{' > 0' if positive else ''}, got {value!r}")
+        return value
+
+    def _row(self, key, index_row, members):
+        """Return the output row of one group: the implied correlation, then the screen."""
+        p = self.params
+        row = super()._row(key, index_row, members)
+        rho = row[p["correlation_field"]]
+        notional = self._index_number(index_row, "variance_notional_field", True)
+        premium = self._index_number(index_row, "premium_upper_field", False)
+        hedge = StaticDeltaHedge({k: p[k] for k in self._HEDGE_PARAMS})
+        days = index_row.get(p["days_field"])
+        member_side = _SIDES[1 - _SIDES.index(p["index_side"])]
+        basket = self._basket(members)
+        cost = math.fsum([self._leg_cost(index_row, p["index_side"], days, hedge),
+                          *(self._leg_cost(members[i], member_side, days, hedge) for i in basket)])
+        weights = [m[p["weight_field"]] for m in members]
+        vols = [m[p["vol_field"]] for m in members]
+        _, slope = self._moments(weights, vols)
+        own, cross = self._moments([basket.get(i, 0.0) - w for i, w in enumerate(weights)], vols)
+        variance = own + rho * cross
+        if variance < 0:
+            _refuse(VARIANCE_NEGATIVE, f"group {key!r}: implied correlation {rho!r} gives a tracking variance "
+                                       f"{variance!r} below 0")
+        points = cost / notional / slope / CORRELATION_POINT
+        return {**row, "all_in_cost": cost, "breakeven_correlation_points": points,
+                "tracking_error": math.sqrt(variance), "reject": premium < points}
