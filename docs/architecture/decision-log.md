@@ -39683,12 +39683,18 @@ gains `reference_profit_matrix` (every quote at its mid, no fee): the child's bo
 the only owner of mid prices, so the placebo hook lives there; the generic hook is
 declared in `steps_solve.jl`. The pricing law is the pending forecast's own law: a
 `pricing_law` draw keeps the copula's uniforms and skips the correction map. The
-bid/ask clause of `check_placebo` is strict (any positive mean gain after fees
-refuses), so placebo quotes must be wide relative to the sampling error.
+bid/ask clause of `check_placebo` was strict (any positive mean gain after fees
+refused); Amendment 1 below allows sampling error.
 `EqualRiskRule` holds equal counts on every admissible contract, then scales them
 together; rules refuse `bad_data` when zero units already exceed the cap. The two
 child configs are launcher templates (`outputs.root` null, no boundary files); they
 are exercised by the MioChain test suite, not run end to end.
+
+**Amendment 1 (owner approved 2026-12-01).** The bid/ask clause of `check_placebo`
+refuses only when a contract's mean gain at bid/ask after fees exceeds zero by more
+than `z` of its own standard errors, the same stated `z` as the mid-price clause
+(`settings.placebo.standard_errors`; no new parameter). Sampling noise alone no
+longer trips it on narrow quotes; a biased simulator still refuses.
 
 ## ADR-0339 — Hedge policies compared on shared paths: a delta-unit band, full stock-hedge costs and a synthetic path-and-chain source (owner approved 2026-12-01)
 

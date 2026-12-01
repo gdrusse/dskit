@@ -436,12 +436,12 @@ end
 The pricing-law placebo (ADR-0338): on equally weighted scenarios drawn from the law that
 priced the contracts, a contract's expected gain per unit at its reference price with no
 cost (a row of `reference`, contracts x scenarios) is zero up to sampling error, and its
-expected gain at execution (the same row of `profit`) is not positive. Returns each
-contract's mean reference gain, its standard error (sample sd / sqrt(n)) and its mean
-execution gain. Refuses (`placebo_failed`, naming the first contract that breaks it) a
-mean reference gain more than `z` standard errors from zero, or a mean execution gain
-above zero; both comparisons allow the record's binding tolerance, relative to the row's
-largest magnitude. `contracts` names the rows (their positions by default).
+expected gain at execution (the same row of `profit`) is not positive up to sampling error.
+Returns each contract's mean reference gain, its standard error (sample sd / sqrt(n)) and its
+mean execution gain. Refuses (`placebo_failed`, naming the first contract that breaks it) a
+mean reference gain more than `z` standard errors from zero, or a mean execution gain more
+than `z` of its own standard errors above zero (ADR-0338 amendment 1); both comparisons
+allow the record's binding tolerance, relative to the row's largest magnitude. `contracts` names the rows (their positions by default).
 
 `bad_data` when the shapes differ, a row has fewer than two scenarios, a value is not
 finite or `contracts` has another length; `bad_request` for a `z` that is not finite and > 0.
@@ -461,16 +461,19 @@ function check_placebo(reference::AbstractMatrix{<:Real}, profit::AbstractMatrix
     (all(isfinite, reference) && all(isfinite, profit)) || refuse("bad_data", "every placebo profit must be finite")
     ref, exe = Float64.(reference), Float64.(profit)
     mean_of(row) = sum(row) / n
+    error_of(row, mean) = sqrt(sum(abs2, row .- mean) / (n - 1) / n)
     reference_gain = [mean_of(ref[c, :]) for c in 1:na]
-    standard_error = [sqrt(sum(abs2, ref[c, :] .- reference_gain[c]) / (n - 1) / n) for c in 1:na]
+    standard_error = [error_of(ref[c, :], reference_gain[c]) for c in 1:na]
     gain = [mean_of(exe[c, :]) for c in 1:na]
     slack(row) = BINDING_TOL * max(1.0, maximum(abs, row))
     for c in 1:na
         abs(reference_gain[c]) <= z * standard_error[c] + slack(ref[c, :]) ||
             refuse("placebo_failed", "contract $(contracts[c]) gains $(reference_gain[c]) per unit at its reference " *
                                      "price, more than $(z) standard errors ($(standard_error[c]) each) from zero")
-        gain[c] <= slack(exe[c, :]) ||
-            refuse("placebo_failed", "contract $(contracts[c]) gains $(gain[c]) per unit at execution, above zero")
+        gain_error = error_of(exe[c, :], gain[c])
+        gain[c] <= z * gain_error + slack(exe[c, :]) ||
+            refuse("placebo_failed", "contract $(contracts[c]) gains $(gain[c]) per unit at execution, more than " *
+                                     "$(z) standard errors ($(gain_error) each) above zero")
     end
     return (; reference_gain, standard_error, gain)
 end

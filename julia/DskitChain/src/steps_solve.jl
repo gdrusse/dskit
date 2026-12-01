@@ -181,7 +181,8 @@ struct NoPlacebo <: Placebo end
 
 Before the arms, `DskitJuMP.check_placebo` on the book's reference and execution profit
 matrices: the solve refuses (`placebo_failed`) when a contract's mean reference gain is more
-than `standard_errors` standard errors from zero, or its mean execution gain is above zero.
+than `standard_errors` standard errors from zero, or its mean execution gain is more than
+`standard_errors` of its own standard errors above zero (ADR-0338 amendment 1).
 """
 struct PricingLawPlacebo <: Placebo
     standard_errors::Float64

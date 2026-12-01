@@ -2109,10 +2109,17 @@ include("rules.jl")
     # 1 / (1 / sqrt 3) = 1.732 standard errors: inside 2, outside 1.5, naming the contract
     err = refusal(() -> D.check_placebo(reference, execution, 1.5; contracts=["c1", "c2"]))
     @test err.kind == "placebo_failed" && occursin("c2", err.message) && occursin("standard errors", err.message)
-    # a positive expected gain at execution refuses, even with the reference gain at zero
-    err = refusal(() -> D.check_placebo(reference, reference .- [-0.25, 1.5], 2.0; contracts=["c1", "c2"]))
+    # Amendment 1: a mean execution gain refuses only beyond z of its own standard errors; c1's
+    # execution row [1.25, -0.75, 1.25, -0.75] has mean 0.25 and standard error sqrt(4/3)/2 = 0.577,
+    # so 2 standard errors are 1.155: a gain of 0.25 (sampling noise) or 1.0 passes, 1.25 refuses
+    @test D.check_placebo(reference, reference .- [-0.25, 1.5], 2.0).gain[1] == 0.25
+    @test D.check_placebo(reference, reference .- [-1.0, 1.5], 2.0).gain[1] == 1.0
+    err = refusal(() -> D.check_placebo(reference, reference .- [-1.25, 1.5], 2.0; contracts=["c1", "c2"]))
     @test err.kind == "placebo_failed" && occursin("c1", err.message) && occursin("execution", err.message)
-    @test D.check_placebo(reference, reference .- [0.0, 1.5], 2.0).gain[1] == 0.0   # zero is not positive
+    @test occursin("standard errors", err.message)
+    @test D.check_placebo(reference, reference .- [0.0, 1.5], 2.0).gain[1] == 0.0
+    # a constant execution row has no spread: any positive gain refuses
+    @test refusal(() -> D.check_placebo([0.0 0.0 0.0], [0.5 0.5 0.5], 3.0)).kind == "placebo_failed"
     # constant rows: zero spread, so any departure refuses and none passes
     @test D.check_placebo([0.0 0.0 0.0], [-1.0 -1.0 -1.0], 3.0).standard_error == [0.0]
     @test refusal(() -> D.check_placebo([0.5 0.5 0.5], [-1.0 -1.0 -1.0], 3.0)).kind == "placebo_failed"

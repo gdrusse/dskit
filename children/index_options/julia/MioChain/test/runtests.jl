@@ -82,14 +82,14 @@ function law_price(kind, strike; n=100_000)
 end
 
 """
-A quote of `kind` at `strike` on `cell` priced by the law: mid `law_price + shift`, 0.60 wide, so a
-contract's cost (a half spread of 30 and the fee .65) is above three standard errors of its mean
-gain over 4000 scenarios (about 8 per contract at the money); a narrower quote can gain at
-execution by sampling error alone, and the placebo would rightly refuse it.
+A quote of `kind` at `strike` on `cell` priced by the law: mid `law_price + shift`, `width` wide
+(0.60 by default: a contract's cost, a half spread of 30 and the fee .65, is above three standard
+errors of its mean gain over 4000 scenarios, about 8 per contract at the money).
 """
-function law_quote(cell, kind, strike; shift=0.0)
+function law_quote(cell, kind, strike; shift=0.0, width=0.60)
     mid = law_price(kind, strike) + shift
-    return (cell=cell, kind=kind, strike=strike, bid=mid - 0.30, ask=mid + 0.30, bid_size=3, ask_size=4, multiplier=100.0)
+    return (cell=cell, kind=kind, strike=strike, bid=mid - width / 2, ask=mid + width / 2, bid_size=3, ask_size=4,
+            multiplier=100.0)
 end
 
 """
@@ -133,6 +133,16 @@ end
     # quotes not priced by the law (the call's mid 0.5 per share high) are caught, naming the contract
     r = try placebo_solve(settings, [law_quote(1, "call", 100.0; shift=0.5), law_quote(2, "put", 100.0)]); nothing catch e; e end
     @test r isa DskitJuMP.Refusal && r.kind == "placebo_failed" && occursin("1 call 100.0", r.message)
+    # Amendment 1: narrow quotes (0.10 wide, a cost of 5.65 per contract, below one standard error of
+    # about 8) on the unbiased law pass, since sampling noise alone no longer trips the bid/ask clause
+    narrow = [law_quote(1, "call", 100.0; width=0.10), law_quote(2, "put", 100.0; width=0.10)]
+    f = first(n for n in placebo_solve(settings, narrow).notes if n.step === :solve).fields
+    @test all(isapprox.(f["gain"], f["reference_gain"] .- 5.65; atol=1e-6))
+    @test any(g > 0 for g in f["gain"])   # a positive mean gain at bid/ask, within three standard errors
+    @test all(f["gain"][c] <= 3 * f["standard_error"][c] for c in 1:4)
+    # the biased simulator still refuses on the same narrow quotes
+    r = try placebo_solve(settings, narrow; source=DC.CorrectedSource(), map_row=THRESHOLDS .^ 1.5); nothing catch e; e end
+    @test r isa DskitJuMP.Refusal && r.kind == "placebo_failed"
     # the ablation's six arms size the option book on one profit matrix, each scored by the one recompute
     arms = [n for n in placebo_solve(ablation, quotes; source=DC.CorrectedSource()).notes if n.step === :solve]
     @test [split(n.text, ":")[1] for n in arms] == ["envelope", "e_cvar", "e_cvar_scaled", "cash", "equal_risk", "greedy"]
