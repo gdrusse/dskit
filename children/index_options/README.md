@@ -298,6 +298,13 @@ completed MIO claim, or any sealed window.
   Run `python -m dskit.pipeline walkforward configs/run-synthetic-distribution.json --asof 1978-06-01`
   (journal initialized). Swap the `model` node to test another rung; never
   decision-eligible.
+- Implementation survival (ADR-0337, synthetic only):
+  `configs/run-implementation-survival-synthetic.json` runs twenty put credit
+  spreads on a seeded GJR path with literal smile quotes through
+  OptionStructureLedger, ImplementationAttribution and dskit's ControlArms
+  (cash, fixed-size, CVaR-matched, capital-matched; no winner) and records the
+  family `implementation_survival` in `docs/decisioning/attempts.jsonl`. Run
+  `python -m dskit.pipeline run configs/run-implementation-survival-synthetic.json --asof 2001-05-25`.
 - Deployment stress (ADR-0317 Decision A): copy
   `configs/mio-deployment-stress-template.json`, replace every `REPLACE` pin and
   the `methods` / `sessions` zeros from one attested quarter's result, set
@@ -760,6 +767,7 @@ configs/                   # source-fixture.json, suite-fixture.json, run-fixtur
                            # copula-screen-2019.json, copula-confirm-2020q1-2021q2.json (ADR-0332 stages S and C; refuse: nulls),
                            # run-calibrated-market-error-study.json (ADR-0290; retrospective residual study),
                            # run-option-scenario-stress.json (synthetic what-if repricing),
+                           # run-implementation-survival-synthetic.json (ADR-0337: ledger, attribution, control arms),
                            # run-synthetic-distribution.json (ADR-0168 harness),
                            # run-synthetic-har/-lightgbm.json + run-distribution-zoo.json (ADR-0181),
                            # source-cboe-index/-chain.json, run-real-distribution/-har/-lightgbm.json

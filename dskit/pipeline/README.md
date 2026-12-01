@@ -309,6 +309,9 @@ a worse fill positive; zero under `fill: "mid"`). Every existing field is unchan
 `option_exposure.ImplementationAttribution` (by import path) splits each closed trade into
 premium and payout at the mid, fees, execution and account financing (interest and dividend
 lines, total only) and refuses unless they equal net P&L within `tolerance`.
+`control_arms.ControlArms` (by import path) builds cash, fixed-size, CVaR-matched (checked to
+the cent) and capital-matched arms on the treatment's entry dates and reports treatment minus
+each with a session-block interval; it never names a winner.
 
 [**DskitCopulas**](../../julia/DskitCopulas/README.md) (ADR-0331) is a native Julia
 package for fitting, prospectively scoring and sampling an elliptical copula
@@ -1414,6 +1417,8 @@ dskit/pipeline/
 │                      ADR-0337: ImplementationAttribution (five-part P&L identity, refused beyond tolerance)
 │                      ADR-0317: ReverseStress (the largest declared market move that breaches no funding loss limit on any session) and NameShare (the largest name's share of a total)
 │                      ADR-0310 A2 (core): ExpiryDelta (payoff-delta split), ForwardHedge (decision-sized, struck at F_fill), StaticDeltaHedge.carry_costs (the one cost rule), HardToBorrowProxy, Concentration, LegGreeks.delta_f_sh, direction_read
+├── control_arms.py   ControlArms (by import path, ADR-0337): cash, fixed-size, CVaR-matched and capital-matched arms on the treatment's dates,
+│                      treatment minus each with a session-block ClusterBootstrapInterval; optional AttemptRegistry record; no winner
 ├── option_structures.py leg-set algebra graduated from the index_options child (ADR-0265):
 │                      structure_credit (shorts at the bid, longs at the ask), structure_payoff,
 │                      structure_max_loss, leg_intrinsic, quote_defect (coded quote refusals);

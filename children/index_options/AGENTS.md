@@ -175,7 +175,7 @@ index_options/             # __init__.py, contracts.py, observations.py, nodes.p
                            # ADR-0335 zoo: volatility_zoo.py (generator), volatility_zoo_scores.py (evaluator), listed_context.py (listed-strike panel), volatility_zoo_tuner.py; configs/volatility-correction-zoo/ (settings.json, GENERATED stage-N-manifest.json and fit-s*.json, score-*.json); pricing, tail mean and drawdown are dskit's (ADR-0182); quarterly_forecasts.py, panel_extension.py (ADR-0298, proposed: forecasts 2019Q4 and 2020Q1-2025-11-28, scores through 2023 only; docs/plans/quarterly-forecasts-runbook.md)
 configs/                   # source-fixture.json, suite-fixture.json, run-fixture.json,
                            # rl-entry-synthetic.json (tiny pinned PPO/restore/paired MIO smoke),
-                           # run-option-scenario-stress.json (synthetic JSON book and shocks),
+                           # run-option-scenario-stress.json (synthetic JSON book and shocks), run-implementation-survival-synthetic.json (ADR-0337 ledger, attribution, control arms),
                            # run-predictive-cdf-qqq-torch-{zoo,smoke}.json (ADR-0211 generic Torch/local HPO)
                            # run-predictive-cdf-comparison.json (ADR-0189 bounded comparison),
                            # run-predictive-cdf-methods.json (ADR-0191 three-method comparison)
