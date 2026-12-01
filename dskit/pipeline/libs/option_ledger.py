@@ -328,7 +328,7 @@ class _Hedge:
         The dividend interval is advanced even if today's underlying is missing.
         """
         if self.last_day is not None:
-            if self.shares < 0 and self.last_under is not None:
+            if self.last_under is not None:
                 self.fees += self.cost.carry_costs(self.shares, self.last_under, self.last_under,
                                                    (day - self.last_day).days)["borrow"]
             lo = bisect.bisect_right(self.dividend_days, self.last_day)

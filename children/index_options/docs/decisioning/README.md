@@ -53,7 +53,7 @@ Display only: `actions.csv` remains the complete, append-only journal.
 | A1617 | research | strategy-economics/2026-12-01-options-edge | 2026-12-01T03:59:00+00:00 | Options edge beyond forecasting | docs/research/strategy-economics/2026-12-01-options-edge.md | docs/research/strategy-economics/2026-12-01-options-edge.md |  |
 | A1618 | research | strategy-economics-math-notation | 2026-12-01T03:59:49+00:00 | Options edge beyond forecasting: confidence-level notation correction | docs/research/strategy-economics/2026-12-01-options-edge.md | docs/research/strategy-economics/2026-12-01-options-edge.md |  |
 | A1619 | research | strategy-economics-closure | 2026-12-01T04:03:56+00:00 | Options edge beyond forecasting: two independent reviews, notation-only correction and closure evidence | docs/research/strategy-economics/2026-12-01-options-edge.md | docs/research/strategy-economics/2026-12-01-options-edge.md |  |
-| A1621 | execute | hedge-policy-synthetic | 2026-12-01T21:55:26+00:00 | hedge-policy-synthetic | /home/user/wt/adr-0339-hedge/children/index_options/pipeline_runs/hedge-policy-synthetic/runs/hedge-policy-synthetic-2026-12-01-b6a97a34 | /home/user/wt/adr-0339-hedge/children/index_options/pipeline_runs/hedge-policy-synthetic/runs/hedge-policy-synthetic-2026-12-01-b6a97a34 | state=ran hash=b6a97a34 asof=2026-12-01 |
+| A1621 | execute | hedge-policy-synthetic | 2026-12-01T21:55:26+00:00 | hedge-policy-synthetic | pipeline_runs/hedge-policy-synthetic/runs/hedge-policy-synthetic-2026-12-01-b6a97a34 | pipeline_runs/hedge-policy-synthetic/runs/hedge-policy-synthetic-2026-12-01-b6a97a34 | state=ran hash=b6a97a34 asof=2026-12-01 |
 
 ## Path to Production
 

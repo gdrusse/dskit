@@ -1750,6 +1750,23 @@ def test_only_closed_trades_enter_a_policys_moments_and_pairs(ctx):
     assert all(p["n_paired"] == 1 for p in out["pairs"])
 
 
+def test_pairing_uses_only_trades_closed_in_both_arms():
+    # Every arm reads the same chain and orders, so the public node closes the same trades in each
+    # arm; the one-arm case is therefore tested at the pairing seam itself.
+    node = HedgePolicyComparison("compare", COMPARE)
+
+    def trade(pnl, fees):
+        return {"pnl_usd": pnl, "hedge_fees_usd": fees}
+    closed = {"unhedged": {0: trade(1.0, 0.0), 1: trade(3.0, 0.0)},
+              "daily": {0: trade(0.0, 2.0), 1: trade(1.0, 2.0), 2: trade(100.0, 2.0)}}
+    pair = node._pair("daily", "unhedged", closed)
+    assert pair["n_paired"] == 2
+    assert pair["mean_pnl_diff_usd"] == pytest.approx(-1.5)
+    assert pair["hedge_cost_diff_usd"] == pytest.approx(4.0)
+    reverse = node._pair("unhedged", "daily", closed)
+    assert reverse["n_paired"] == 2 and reverse["mean_pnl_diff_usd"] == pytest.approx(1.5)
+
+
 def test_a_policy_sees_only_past_rows(ctx):
     # Replace every row after the cut with another world's rows, in shuffled order: no hedge
     # decision or mark on or before the cut may change, and the later ones must.
