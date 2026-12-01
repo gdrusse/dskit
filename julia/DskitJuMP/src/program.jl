@@ -132,16 +132,20 @@ function param_names end
 
 `raw` itself when its keys are exactly `param_names(p)`; otherwise the refusal
 `bad_request` naming the missing and the extra names. A program opts in by calling it
-from `typed_params` before it reads any value.
+from `typed_params` before it reads any value; a `ScenarioRule` (rules.jl) always does.
+The refusal names `p` by `params_owner(p)`.
 """
-function exact_params(p::Program, raw::Dict{String,Any})
+function exact_params(p, raw::Dict{String,Any})
     names = param_names(p)
     absent = sort!(String[n for n in names if !haskey(raw, n)])
     extra = sort!(String[k for k in keys(raw) if !(k in names)])
     isempty(absent) && isempty(extra) && return raw
-    refuse("bad_request", "$(program_name(p)) params are exactly $(collect(names)): " *
+    refuse("bad_request", "$(params_owner(p)) params are exactly $(collect(names)): " *
                           "missing $(absent), extra $(extra)")
 end
+
+"""The name `exact_params` gives the owner of params `p`: a program's registry name."""
+params_owner(p::Program) = program_name(p)
 
 """
     check_outcome(p, outcome, params)

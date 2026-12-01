@@ -2096,4 +2096,6 @@ end
     @test occursin("missing [\"beta\"]", err.message) && occursin("extra [\"w0\"]", err.message)
 end
 
+include("rules.jl")
+
 end # testset DskitJuMP

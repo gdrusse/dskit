@@ -253,11 +253,15 @@ end
 
 function typed_params(p::ScenarioWealth, raw::Dict{String,Any}, ::Vector{String})
     exact_params(p, raw)
-    alpha = checked_alpha(raw["alpha"])
-    beta = wire_number(raw["beta"])
+    return ScenarioParams(checked_alpha(raw["alpha"]), checked_beta(raw["beta"]), objective_params(p, raw))
+end
+
+"""The allowed tail loss `v` as a `Float64`, finite and >= 0; `bad_request` naming it if not."""
+function checked_beta(v)
+    beta = wire_number(v)
     (beta !== nothing && isfinite(beta) && beta >= 0) ||
-        refuse("bad_request", "beta must be a finite number >= 0, got $(repr(raw["beta"]))")
-    return ScenarioParams(alpha, beta, objective_params(p, raw))
+        refuse("bad_request", "beta must be a finite number >= 0, got $(repr(v))")
+    return beta
 end
 
 function build!(model::Model, p::ScenarioWealth, setup::Setup{<:ScenarioData,<:ScenarioParams})
@@ -384,6 +388,51 @@ function scenario_outcome(profit::AbstractMatrix{<:Real}, base_wealth::AbstractV
     return (; expected_gain=sum(wealth) / n - w0, cvar, eta, mean_log=sum(logs) / n,
             min_wealth=minimum(wealth), w0, beyond_knots=beyond, envelope_gap=gap)
 end
+
+"""
+    within_cvar(cvar, beta, w0)
+
+Whether an exact `cvar` meets the cap `beta w0`, to the record's binding tolerance
+(relative to the cap when it is above one), so a cap met exactly is never lost to rounding.
+"""
+within_cvar(cvar::Real, beta::Real, w0::Real) = cvar <= beta * w0 + BINDING_TOL * max(1.0, abs(beta * w0))
+
+"""
+    scale_to_cvar(profit, base_wealth, units, alpha, beta) -> Vector{Int}
+
+The one owner of integer down-scaling to a CVaR target (ADR-0338): the units
+`floor(s * units)`, one common scale `s` in [0, 1] for every contract, at the largest `s`
+whose exact CVaR at `alpha` (`scenario_outcome`) is at most `beta w0`. Only the scales
+where some contract's count changes (`j / units[a]`) are tried, from the largest down, in
+exact rational arithmetic; `units` that already meet the target come back unchanged. It
+scales and never re-optimises: a vector that is no common scale of `units` is never
+returned, even when it would meet the target. `e_cvar_scaled` is the units of
+`scenario_mean_wealth` solved at one beta, scaled here to a smaller one.
+
+`bad_data` when the shapes disagree (as `scenario_outcome`) or when even zero units exceed
+the target (a base wealth over the cap: nothing scales down to it); `bad_request` for an
+alpha outside (0, 1) or a beta that is not finite and >= 0.
+
+# Examples
+
+    profit = [20.0 20.0 20.0 -40.0]                         # CVaR of k units: 40 k
+    scale_to_cvar(profit, fill(1000.0, 4), [10], 0.75, 0.08)  # [2]
+"""
+function scale_to_cvar(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVector{<:Real},
+                       units::AbstractVector{<:Integer}, alpha::Real, beta::Real)
+    b = checked_beta(beta)
+    scales = sort!(unique!(push!(Rational{Int}[j // u for u in units if u > 0 for j in 0:u], 1 // 1)); rev=true)
+    for s in scales
+        x = Int[fld(s.num * u, s.den) for u in units]
+        out = scenario_outcome(profit, base_wealth, x, alpha)
+        within_cvar(out.cvar, b, out.w0) && return x
+    end
+    over_cap(b, mean_base_wealth(Float64.(base_wealth)))
+end
+
+"""Refuse (`bad_data`): even zero units exceed the CVaR target `beta w0`."""
+over_cap(beta, w0) = refuse("bad_data", "even zero units exceed the CVaR target beta w0 = $(beta * w0): " *
+                                        "the base wealth alone is over the cap")
 
 """
     check_outcome(::ScenarioEnvelopeWealth, outcome, params)
