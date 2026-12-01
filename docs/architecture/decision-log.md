@@ -39678,6 +39678,18 @@ no untested Julia is committed.
 **Owner answer (2026-12-01).** Robust arm deferred: the Wasserstein formulations
 already exist in pyomo under A0010.
 
+**Build clarifications (2026-12-01).** `children/index_options/julia/MioChain/src/option_book.jl`
+gains `reference_profit_matrix` (every quote at its mid, no fee): the child's book is
+the only owner of mid prices, so the placebo hook lives there; the generic hook is
+declared in `steps_solve.jl`. The pricing law is the pending forecast's own law: a
+`pricing_law` draw keeps the copula's uniforms and skips the correction map. The
+bid/ask clause of `check_placebo` is strict (any positive mean gain after fees
+refuses), so placebo quotes must be wide relative to the sampling error.
+`EqualRiskRule` holds equal counts on every admissible contract, then scales them
+together; rules refuse `bad_data` when zero units already exceed the cap. The two
+child configs are launcher templates (`outputs.root` null, no boundary files); they
+are exercised by the MioChain test suite, not run end to end.
+
 ## ADR-0339 — Hedge policies compared on shared paths: a delta-unit band, full stock-hedge costs and a synthetic path-and-chain source (owner approved 2026-12-01)
 
 **Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Source:
