@@ -1512,3 +1512,236 @@ def test_mark_carry_is_a_forward_key_with_two_values(hedge, problem):
     assert any(problem in p for p in OptionStructureLedger.validate_params(params))
     assert not any("mark_carry" in p for p in OptionStructureLedger.validate_params(
         {**params, "hedge": {**FIXED, "mark_carry": "independent"}}))
+
+
+# -- ADR-0336 item 4: account interest, settlement lags and posted lines --------------------------
+# Every figure is written out by hand: act/365 interest on SETTLED cash only, premiums and payouts that
+# settle the Nth eligible calendar session later and fund nothing until then, one dated line per movement,
+# and settled + unsettled cash reconciled to contributions + posted lines each day.
+
+LAG_CALENDAR = ["2019-01-02", "2019-01-03", "2019-01-04", "2019-01-07", "2019-01-08"]
+
+
+def _book(key="a", expiry="2019-01-03", reserve=500., credit=100.):
+    """One synthetic book on symbol X."""
+    return {"id": key, "symbol": "X", "expiry": expiry, "reserve": reserve, "credit": credit}
+
+
+def _account_script(**policy):
+    """Run the pre-ADR scripted sequence; return the account."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 1000., 14, "2019-01-02", **policy)
+    account.advance("2019-01-02", {})
+    limits = [{"members": ["X", "Y"], "upper": 2500.}]
+    account.admit("2019-01-02", [_book("a", "2019-02-01", 2000., 200.)], limits)
+    account.admit("2019-01-02", [_book("e", "2019-03-01", 100., .1)], limits)
+    account.advance("2019-01-16", {})
+    account.close_early("2019-01-16", "e", -.3, close_fees=.2)
+    account.advance("2019-02-01", {"a": -1500.})
+    return account
+
+
+def test_funded_account_defaults_reproduce_pre_adr_results_exactly():
+    """No policy and the explicit zero policy give today's numbers, plus lines that reconcile."""
+    for account in (_account_script(), _account_script(
+            cash_rate=None, premium_settlement_lag_sessions=0, exercise_settlement_lag_sessions=0)):
+        cash = 10000.
+        for move in (200., .1, 1000., -.3-.1, 1000., -1500.-200.):   # today's order of cash moves
+            cash += move
+        assert account.cash == cash
+        assert account.realized == -.3+-1500. and account.funding == 12000.+(-.3+-1500.)
+        assert account.deposits == [{"date": "2019-01-16", "amount": 1000.},
+                                    {"date": "2019-02-01", "amount": 1000.}]
+        assert [(b["id"], b["pnl"], b["close_date"]) for b in account.closed] == [
+            ("e", -.3, "2019-01-16"), ("a", -1500., "2019-02-01")]
+        assert [(line["date"], line["kind"], line["amount"], line["settles"], line["book"])
+                for line in account.lines] == [
+            ("2019-01-02", "premium", 200., "2019-01-02", "a"),
+            ("2019-01-02", "premium", .1, "2019-01-02", "e"),
+            ("2019-01-16", "payout", -.3-.1+.2, "2019-01-16", "e"),
+            ("2019-01-16", "fee", -.2, "2019-01-16", "e"),
+            ("2019-02-01", "payout", -1700., "2019-02-01", "a")]
+        assert not account.pending
+        assert [row["date"] for row in account.reconciliation] == ["2019-01-02", "2019-01-16", "2019-02-01"]
+        last = account.reconciliation[-1]
+        assert last["unsettled"] == 0. and last["reserved"] == 0.
+        assert last["cash"] == account.cash and last["equity"] == pytest.approx(account.cash, abs=1e-9)
+
+
+def test_funded_account_accrues_act365_interest_on_settled_cash():
+    """10000 at 3.65% for 10 days is 10.00; the next 10 days accrue on 10210 (credit banked) = 10.21."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", cash_rate=.0365)
+    account.advance("2019-01-02", {})
+    assert account.lines == []
+    account.advance("2019-01-12", {})
+    assert account.cash == pytest.approx(10010.) and account.funding == pytest.approx(10010.)
+    assert account.lines == [{"date": "2019-01-12", "kind": "interest", "amount": pytest.approx(10.),
+                              "settles": "2019-01-12", "book": None}]
+    assert account.admit("2019-01-12", [_book(expiry="2019-02-01", credit=200.)],
+                         [{"members": ["X"], "upper": 1e6}])
+    account.advance("2019-01-22", {})
+    assert account.lines[-1]["amount"] == pytest.approx(10.21)
+    assert account.cash == pytest.approx(10220.21)
+    assert account.funding == pytest.approx(10020.21)            # the open credit never funds
+
+
+def test_funded_account_premium_lag_funds_nothing_until_it_settles():
+    """T+1 with 01-03 not a settlement date: the 01-02 credit settles 01-04 and earns interest only from then."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", cash_rate=.0365,
+                                  premium_settlement_lag_sessions=1, settlement_sessions=LAG_CALENDAR,
+                                  non_settlement_dates=["2019-01-03"])
+    account.advance("2019-01-02", {})
+    assert account.admit("2019-01-02", [_book(expiry="2019-01-08", credit=200.)],
+                         [{"members": ["X"], "upper": 1e6}])
+    assert account.cash == 10000. and account.funding == 10000.
+    assert account.pending == [{"due": "2019-01-04", "amount": 200., "book": "a"}]
+    assert account.lines == [{"date": "2019-01-02", "kind": "premium", "amount": 200.,
+                              "settles": "2019-01-04", "book": "a"}]
+    assert account.reconciliation[-1]["unsettled"] == 200.
+    account.advance("2019-01-03", {})
+    assert account.cash == pytest.approx(10001.)                  # 10000 x .0001 x 1 day
+    account.advance("2019-01-04", {})
+    assert account.cash == pytest.approx(10001.+1.0001+200.)
+    assert account.pending == []
+
+
+def test_funded_account_refuses_to_skip_a_pending_settlement():
+    """An advance past an unsettled date refuses before any change."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", premium_settlement_lag_sessions=2,
+                                  settlement_sessions=LAG_CALENDAR)
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
+    with pytest.raises(ValueError, match="pending settlement"):
+        account.advance("2019-01-07", {})
+    assert account.day == "2019-01-02" and account.cash == 10000.
+
+
+def test_funded_account_exercise_lag_holds_a_gain_out_of_funding():
+    """Expiry 01-03 at P&L 300 (credit 100 banked): the 200 payout settles T+2 on 01-07 and funds nothing before."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", exercise_settlement_lag_sessions=2,
+                                  settlement_sessions=LAG_CALENDAR)
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [_book()], [{"members": ["X"], "upper": 1e6}])
+    account.advance("2019-01-03", {"a": 300.})
+    assert account.cash == 10100. and account.realized == 300.
+    assert account.funding == 10100. and account.remaining(["X"], 1.) == 10100.
+    assert account.lines[-1] == {"date": "2019-01-03", "kind": "payout", "amount": 200.,
+                                 "settles": "2019-01-07", "book": "a"}
+    account.advance("2019-01-04", {})
+    assert account.cash == 10100.
+    account.advance("2019-01-07", {})
+    assert account.cash == 10300. and account.funding == 10300.
+
+
+def test_funded_account_exercise_lag_payable_binds_at_once():
+    """A 500 loss payout pending T+2 reduces funding at once: 10100 settled less 500 owed funds 9600, not 9650."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", exercise_settlement_lag_sessions=2,
+                                  settlement_sessions=LAG_CALENDAR)
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [_book()], [{"members": ["X"], "upper": 1e6}])
+    account.advance("2019-01-03", {"a": -400.})
+    assert account.cash == 10100. and account.funding == 9600.
+    assert account.reconciliation[-1]["unsettled"] == -500.
+    assert not account.admit("2019-01-03", [_book("b", "2019-01-04", 9650., -9650.)],
+                             [{"members": ["X"], "upper": 1e6}])
+    assert account.admit("2019-01-03", [_book("b", "2019-01-04", 9600., -9600.)], [{"members": ["X"], "upper": 1e6}])
+    assert account.cash == 500. and account.reconciliation[-1]["reserved"] == 9600.
+
+
+def test_funded_account_early_close_posts_payout_and_fee_lines():
+    """Close at P&L 50 after 2 of closing fees: cash moves -50, posted as payout -48 and fee -2."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
+    account.close_early("2019-01-02", "a", 50., close_fees=2.)
+    assert account.cash == 10050.
+    assert [(line["kind"], line["amount"]) for line in account.lines] == [
+        ("premium", 100.), ("payout", -48.), ("fee", -2.)]
+
+
+def test_funded_account_posts_a_dividend_settling_on_its_pay_date():
+    """A 30 dividend dated 01-02 paying 01-07 is unsettled and unfunded until 01-07."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.post("2019-01-02", "dividend", 30., settles="2019-01-07")
+    assert account.cash == 10000. and account.funding == 10000.
+    assert account.lines == [{"date": "2019-01-02", "kind": "dividend", "amount": 30.,
+                              "settles": "2019-01-07", "book": None}]
+    account.advance("2019-01-07", {})
+    assert account.cash == 10030. and account.funding == 10030.
+    account.post("2019-01-07", "fee", -5.)
+    assert account.cash == 10025. and account.funding == 10025.
+
+
+@pytest.mark.parametrize("kind, amount, settles", [
+    ("premium", 1., None), ("interest", 1., None), ("fee", 1., None),
+    ("dividend", math.nan, None), ("dividend", 1., "2019-01-01"), ("dividend", 1., "2019-1-7")])
+def test_funded_account_post_refuses_invalid_lines(kind, amount, settles):
+    """Only fee (never positive) and dividend lines are posted from outside, finite, settling no earlier."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02")
+    with pytest.raises(ValueError):
+        account.post("2019-01-02", kind, amount, settles=settles)
+    assert account.lines == [] and account.cash == 10000.
+
+
+def test_funded_account_refuses_a_day_that_does_not_reconcile():
+    """Cash moved outside a posted line is a mismatch, and the account refuses."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.cash += 1.
+    with pytest.raises(ValueError, match="reconcile"):
+        account.advance("2019-01-03", {})
+
+
+@pytest.mark.parametrize("policy", [
+    {"unknown": 1},
+    {"cash_rate": math.inf},
+    {"cash_rate": "0.05"},
+    {"premium_settlement_lag_sessions": -1, "settlement_sessions": LAG_CALENDAR},
+    {"exercise_settlement_lag_sessions": True, "settlement_sessions": LAG_CALENDAR},
+    {"exercise_settlement_lag_sessions": 1.5, "settlement_sessions": LAG_CALENDAR},
+    {"premium_settlement_lag_sessions": 1},
+    {"premium_settlement_lag_sessions": 1, "settlement_sessions": ["2019-01-03", "2019-01-02"]},
+    {"premium_settlement_lag_sessions": 1, "settlement_sessions": LAG_CALENDAR,
+     "non_settlement_dates": ["2019-01-05"]},
+])
+def test_funded_account_refuses_invalid_policy(policy):
+    """Unknown keys, nonfinite rates, non-integer lags and a missing or disordered calendar are ConfigErrors."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    with pytest.raises(ConfigError):
+        FundedOptionAccount(10000., 0., 14, "2019-01-02", **policy)
+
+
+def test_funded_account_refuses_an_event_off_or_past_the_calendar():
+    """A lagged premium needs the admission date in the calendar and N eligible sessions after it."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-05", premium_settlement_lag_sessions=1,
+                                  settlement_sessions=LAG_CALENDAR)
+    with pytest.raises(ValueError, match="settlement session"):
+        account.admit("2019-01-05", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
+    late = FundedOptionAccount(10000., 0., 14, "2019-01-07", exercise_settlement_lag_sessions=1,
+                               settlement_sessions=LAG_CALENDAR)
+    with pytest.raises(ValueError, match="settlement tail"):
+        late.admit("2019-01-07", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
+    assert not late.open and late.cash == 10000.

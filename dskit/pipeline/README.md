@@ -297,7 +297,11 @@ date and `known_at`) and `DividendSchedule` (ordered, duplicates refused; `known
 without declaration dates must state `assume_known_sessions_before_ex`; such events are
 flagged `declaration_assumed`. `discrete_dividend_forward` is `(S - PV(D)) e^{rT}`.
 `ParityForward` takes an optional `rate`/`years` per call and `implied_dividend_pv`
-reads `S - F e^{-rT}`; rate 0 is unchanged.
+reads `S - F e^{-rT}`; rate 0 is unchanged. `libs.option_ledger.FundedOptionAccount`
+takes optional `cash_rate` (act/365 on settled cash) and premium/exercise settlement
+lags on `DailyStockHedge`'s calendar rule (unsettled cash funds nothing), posts dated
+`lines` (premium, payout, fee, interest; `post` adds fee or dividend) and refuses a
+day whose cash plus unsettled differs from contributions plus lines. Defaults unchanged.
 
 [**DskitCopulas**](../../julia/DskitCopulas/README.md) (ADR-0331) is a native Julia
 package for fitting, prospectively scoring and sampling an elliptical copula

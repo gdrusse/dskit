@@ -60,7 +60,7 @@ from datetime import date
 
 from dskit.pipeline.dividends import EVENT_FIELDS, DividendEvent, DividendSchedule
 from dskit.pipeline.document import is_node_ref
-from dskit.pipeline.node import Node, check_int_param, reject_unknown_params
+from dskit.pipeline.node import ConfigError, Node, check_int_param, reject_unknown_params
 from dskit.pipeline.option_exposure import DAYS_PER_YEAR, StaticDeltaHedge
 from dskit.pipeline.option_pricing import RIGHTS, black76_delta, black76_implied_vol
 from dskit.pipeline.option_structures import (
@@ -192,6 +192,43 @@ class StandardSplitAdjustment:
                 "effective": self.effective.isoformat(), "ratio": self.ratio,
                 "strike_divisor": self.strike_divisor, "multiplier": self.multiplier,
                 "basis_before": self.basis_before, "basis_after": self.basis_after}
+
+
+def _iso_date(value, where):
+    """Return a canonical ISO date string as a date, or refuse in ``where``'s words."""
+    if not isinstance(value, str):
+        raise ValueError(f"{where}: invalid date")
+    try:
+        result = date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{where}: invalid date") from exc
+    if result.isoformat() != value:
+        raise ValueError(f"{where}: invalid date")
+    return result
+
+
+def _settlement_calendar(settlement, sessions, excluded, where):
+    """Validate a strictly increasing settlement calendar extending ``sessions`` and its excluded dates."""
+    if not isinstance(settlement, list) or settlement[:len(sessions)] != sessions:
+        raise ValueError(f"{where}: invalid settlement calendar prefix")
+    settlement_dates = [_iso_date(day, where) for day in settlement]
+    if any(a >= b for a, b in zip(settlement_dates, settlement_dates[1:])):
+        raise ValueError(f"{where}: invalid settlement calendar order")
+    if not isinstance(excluded, list):
+        raise ValueError(f"{where}: invalid non-settlement dates")
+    for day in excluded:
+        _iso_date(day, where)
+    if len(set(excluded)) != len(excluded) or not set(excluded) <= set(settlement):
+        raise ValueError(f"{where}: invalid non-settlement dates")
+    return settlement, set(excluded)
+
+
+def _settlement_due(calendar, index, lag, excluded, where):
+    """Return the ``lag``-th calendar date after ``calendar[index]`` not in ``excluded``, or refuse."""
+    eligible = [day for day in calendar[index+1:] if day not in excluded]
+    if len(eligible) < lag:
+        raise ValueError(f"{where}: incomplete settlement tail")
+    return eligible[lag-1]
 
 
 def _day(value):
@@ -1347,6 +1384,13 @@ class OptionStructureLedger(Node):
 class FundedOptionAccount:
     """Track deposited funds, settled profit and reserved open option books.
 
+    Every cash movement is posted as a dated line (ADR-0336): ``premium`` (a book's entry credit at
+    admission), ``payout`` (its closing cash before any closing fee), ``fee``, ``interest`` and
+    ``dividend``. A line settles on its ``settles`` date; until then it is pending, earns nothing and
+    funds nothing. After every change, settled plus unsettled cash must equal contributions plus all
+    posted lines, or the account refuses; the day's row of :attr:`reconciliation` reports both beside
+    the open reserves.
+
     Parameters
     ----------
     initial, deposit : float
@@ -1355,33 +1399,120 @@ class FundedOptionAccount:
         Positive calendar-day contribution interval.
     start : str
         ISO first account date. The first recurring deposit is one interval later.
-    deposit_end_before : str or None
-        Optional exclusive session cutoff. Due deposits on or after it are skipped.
+    **policy
+        Optional, the names in ``_PARAMS``. ``deposit_end_before`` (ISO exclusive session cutoff; due
+        deposits on or after it are skipped). ``cash_rate`` (finite annual rate, default None: no
+        interest; act/365 simple accrual on signed settled cash for the calendar days since the last
+        advance, posted on the advance date before its deposits). ``premium_settlement_lag_sessions``
+        and ``exercise_settlement_lag_sessions`` (int >= 0, default 0): an entry credit, or a payout at
+        expiry or early close, settles on the Nth ``settlement_sessions`` date strictly after its event
+        that is not in ``non_settlement_dates`` (the rule of :class:`DailyStockHedge`). A nonzero lag
+        requires ``settlement_sessions`` (strictly increasing ISO dates) and every lagged event date must
+        be one of them. With every default, cash, funding and records are exactly those before ADR-0336.
 
     Examples
     --------
     Initialize a research account; no broker or margin model is implied::
 
         account = FundedOptionAccount(10000., 1000., 14, "2019-01-02")
+
+    The same with 5% interest on settled cash and T+1 premium settlement::
+
+        account = FundedOptionAccount(10000., 1000., 14, "2019-01-02", cash_rate=.05,
+                                      premium_settlement_lag_sessions=1,
+                                      settlement_sessions=["2019-01-02", "2019-01-03"])
     """
 
-    def __init__(self, initial, deposit, every_days, start, *, deposit_end_before=None):
+    _PARAMS = ("deposit_end_before", "cash_rate", "premium_settlement_lag_sessions",
+               "exercise_settlement_lag_sessions", "settlement_sessions", "non_settlement_dates")
+    #: The line kinds an account posts; :meth:`post` accepts only the last two from a caller.
+    LINE_KINDS = ("premium", "payout", "interest", "fee", "dividend")
+    _POSTED_KINDS = ("fee", "dividend")
+    _LAGS = ("premium_settlement_lag_sessions", "exercise_settlement_lag_sessions")
+
+    def __init__(self, initial, deposit, every_days, start, **policy):
         from datetime import timedelta
 
         if (not price_ok(initial) or not number_ok(deposit) or deposit < 0
                 or type(every_days) is not int or every_days < 1):
             raise ValueError("invalid account funding policy")
         self._day(start)
+        deposit_end_before = policy.get("deposit_end_before")
         if deposit_end_before is not None:
             self._day(deposit_end_before)
             if deposit_end_before <= start:
                 raise ValueError("deposit cutoff must follow account start")
+        self._settlement_policy(policy)
         self.deposit_end_before = deposit_end_before
         self.initial, self.deposit, self.every_days = float(initial), float(deposit), every_days
         self.contributions, self.realized, self.cash = float(initial), 0., float(initial)
         self.open, self.closed, self.deposits = {}, [], []
+        self.lines, self.pending, self.reconciliation = [], [], []
+        self._posted, self._carried = 0., 0.
         self.day = start
         self.next_deposit = date.fromisoformat(start)+timedelta(days=every_days)
+
+    def _settlement_policy(self, policy):
+        """Validate and keep the interest and settlement-lag policy, refusing with ConfigError."""
+        problems = []
+        reject_unknown_params(problems, policy, self._PARAMS)
+        rate = policy.get("cash_rate")
+        if rate is not None and (type(rate) is bool or not number_ok(rate)):
+            problems.append("cash_rate must be a finite number or null")
+        for name in self._LAGS:
+            lag = policy.get(name, 0)
+            if type(lag) is not int or lag < 0:
+                problems.append(f"{name} must be an integer >= 0")
+        if problems:
+            raise ConfigError(problems)
+        self.cash_rate = rate
+        self.premium_lag, self.exercise_lag = (policy.get(name, 0) for name in self._LAGS)
+        self._sessions, self._index, self._excluded = None, {}, set()
+        if "settlement_sessions" in policy or self.premium_lag or self.exercise_lag:
+            try:
+                self._sessions, self._excluded = _settlement_calendar(
+                    policy.get("settlement_sessions"), [], policy.get("non_settlement_dates", []), "account")
+            except ValueError as exc:
+                raise ConfigError([f"{exc} (a nonzero settlement lag needs settlement_sessions)"]) from exc
+            self._index = {day: index for index, day in enumerate(self._sessions)}
+
+    def _due(self, day, lag):
+        """Return the date a movement on ``day`` settles after ``lag`` eligible sessions."""
+        if not lag:
+            return day
+        if day not in self._index:
+            raise ValueError(f"account: {day} is not a settlement session")
+        return _settlement_due(self._sessions, self._index[day], lag, self._excluded, "account")
+
+    def _post(self, day, due, book, lines):
+        """Append the ``(kind, amount)`` lines of one movement on ``day`` settling on ``due``."""
+        for kind, amount in lines:
+            self.lines.append({"date": day, "kind": kind, "amount": amount, "settles": due, "book": book})
+            self._posted += amount
+
+    def _move(self, day, amount, due, book, lines):
+        """Settle ``amount`` now or hold it pending to ``due``, posting its lines."""
+        if due == day:
+            self.cash += amount
+        else:
+            self.pending.append({"due": due, "amount": amount, "book": book})
+        self._post(day, due, book, lines)
+
+    def _reconcile(self, record=True):
+        """Refuse unless settled plus unsettled cash equals contributions plus posted lines; record the day."""
+        unsettled = math.fsum(p["amount"] for p in self.pending)
+        equity = self.contributions+self._posted
+        if not math.isclose(self.cash+unsettled, equity, rel_tol=1e-9, abs_tol=1e-6):
+            raise ValueError(f"account does not reconcile on {self.day}: cash {self.cash} + unsettled "
+                             f"{unsettled} != equity {equity}")
+        if not record:
+            return
+        row = {"date": self.day, "cash": self.cash, "unsettled": unsettled,
+               "reserved": math.fsum(b["reserve"] for b in self.open.values()), "equity": equity}
+        if self.reconciliation and self.reconciliation[-1]["date"] == self.day:
+            self.reconciliation[-1] = row
+        else:
+            self.reconciliation.append(row)
 
     @staticmethod
     def _day(day):
@@ -1391,8 +1522,14 @@ class FundedOptionAccount:
 
     @property
     def funding(self):
-        """Return deposited funds plus settled profit, excluding open premiums."""
-        return self.contributions+self.realized
+        """Return deposited funds plus settled profit, excluding open premiums and unsettled gains."""
+        value = self.contributions+self.realized
+        if self._carried:
+            value += self._carried
+        unsettled = sum(p["amount"] for p in self.pending if p["amount"] > 0 and p["book"] not in self.open)
+        if unsettled:
+            value -= unsettled
+        return value
 
     def advance(self, day, settlements):
         """Credit due deposits and settle exactly the books expiring today.
@@ -1419,12 +1556,21 @@ class FundedOptionAccount:
         self._day(day)
         if day < self.day or any(b["expiry"] < day for b in self.open.values()):
             raise ValueError("account clock regressed or skipped an open maturity")
+        if any(p["due"] < day for p in self.pending):
+            raise ValueError("account clock skipped a pending settlement")
         due = {key for key, b in self.open.items() if b["expiry"] == day}
         if (not isinstance(settlements, dict) or set(settlements) != due
                 or any(not number_ok(pnl) for pnl in settlements.values())
                 or any(pnl < -self.open[key]["reserve"]-1e-5
                        for key, pnl in settlements.items())):
             raise ValueError("settlements must cover maturities within reserved losses")
+        payout_due = self._due(day, self.exercise_lag) if settlements else day
+        self._reconcile(record=False)
+        elapsed = (date.fromisoformat(day)-date.fromisoformat(self.day)).days
+        if self.cash_rate is not None and elapsed:
+            interest = self.cash*self.cash_rate*elapsed/DAYS_PER_YEAR
+            self._move(day, interest, day, None, [("interest", interest)])
+            self._carried += interest
         contributed = 0.
         while self.next_deposit <= date.fromisoformat(day):
             if self.deposit_end_before is None or day < self.deposit_end_before:
@@ -1434,12 +1580,19 @@ class FundedOptionAccount:
         self.cash += contributed
         if contributed:
             self.deposits.append({"date": day, "amount": contributed})
+        settled = [p for p in self.pending if p["due"] == day]
+        if settled:
+            self.pending = [p for p in self.pending if p["due"] != day]
+            for p in settled:
+                self.cash += p["amount"]
         for key, pnl in settlements.items():
             book = self.open.pop(key)
-            self.cash += float(pnl)-book["credit"]
+            amount = float(pnl)-book["credit"]
+            self._move(day, amount, payout_due, key, [("payout", amount)])
             self.realized += float(pnl)
             self.closed.append({**book, "pnl": float(pnl), "close_date": day})
         self.day = day
+        self._reconcile()
         return contributed
 
     def close_early(self, day, key, pnl, **fields):
@@ -1470,12 +1623,50 @@ class FundedOptionAccount:
         book = self.open.get(key)
         if day != self.day or book is None or book["expiry"] <= day or not number_ok(pnl):
             raise ValueError("early close needs the account date and an open, unexpired book with a finite P&L")
-        if pnl < -book["reserve"]-float(fields.get("close_fees", 0.))-1e-5:
+        fees = float(fields.get("close_fees", 0.))
+        if pnl < -book["reserve"]-fees-1e-5:
             raise ValueError("early close loss exceeds the book's reserve")
+        due = self._due(day, self.exercise_lag)
         self.open.pop(key)
-        self.cash += float(pnl)-book["credit"]
+        amount = float(pnl)-book["credit"]
+        self._move(day, amount, due, key, [("payout", amount+fees), ("fee", -fees)] if fees else [("payout", amount)])
         self.realized += float(pnl)
         self.closed.append({**book, **fields, "pnl": float(pnl), "close_date": day, "closed_early": True})
+        self._reconcile()
+
+    def post(self, day, kind, amount, settles=None):
+        """Post a fee or dividend line on the account date, settling then or on a later date.
+
+        The amount counts in :attr:`funding` once settled; a positive amount funds nothing before.
+        :meth:`advance` refuses to pass its settlement date without visiting it.
+
+        Parameters
+        ----------
+        day : str
+            The account's current date.
+        kind : str
+            ``fee`` (amount <= 0) or ``dividend`` (signed: a short stock position pays one).
+        amount : float
+            Finite cash amount.
+        settles : str or None
+            ISO date on or after ``day`` when the cash moves; None settles on ``day``.
+
+        Raises
+        ------
+        ValueError
+            Not the account date, another kind, a nonfinite or positive fee amount, or an earlier or
+            noncanonical settlement date. Nothing is posted.
+        """
+        self._day(day)
+        settles = day if settles is None else settles
+        self._day(settles)
+        if (day != self.day or kind not in self._POSTED_KINDS or type(amount) is bool or not number_ok(amount)
+                or (kind == "fee" and amount > 0) or settles < day):
+            raise ValueError("a posted line needs the account date, kind fee (<= 0) or dividend, a finite "
+                             "amount and a settlement date no earlier")
+        self._move(day, float(amount), settles, None, [(kind, float(amount))])
+        self._carried += float(amount)
+        self._reconcile()
 
     def remaining(self, members, fraction):
         """Return headroom after all open reserves for the supplied names.
@@ -1557,10 +1748,23 @@ class FundedOptionAccount:
                 or any(sum(b["reserve"] for b in books if b["symbol"] in lim["members"])
                        > lim["upper"]+1e-5 for lim in limits)):
             return False
-        if self.cash+sum(b["credit"] for b in books) < -1e-5:
+        if self.exercise_lag:
+            for b in books:
+                self._due(b["expiry"], self.exercise_lag)
+        due = self._due(day, self.premium_lag)
+        payable = sum(p["amount"] for p in self.pending if p["amount"] < 0)
+        incoming = (sum(b["credit"] for b in books) if due == day
+                    else sum(min(0., b["credit"]) for b in books))
+        if self.cash+payable+incoming < -1e-5:
             raise ValueError("funded reserve cash invariant failed")
         self.open.update({b["id"]: copy.deepcopy(b) for b in books})
-        self.cash += sum(b["credit"] for b in books)
+        if due == day:
+            self.cash += sum(b["credit"] for b in books)
+        else:
+            self.pending.extend({"due": due, "amount": b["credit"], "book": b["id"]} for b in books)
+        for b in books:
+            self._post(day, due, b["id"], [("premium", b["credit"])])
+        self._reconcile()
         return True
 
 
@@ -1665,15 +1869,7 @@ class DailyStockHedge(Node):
     @staticmethod
     def _date(value):
         """Refuse noncanonical dates without coercing their type."""
-        if not isinstance(value, str):
-            raise ValueError("daily_stock: invalid date")
-        try:
-            result = date.fromisoformat(value)
-        except ValueError as exc:
-            raise ValueError("daily_stock: invalid date") from exc
-        if result.isoformat() != value:
-            raise ValueError("daily_stock: invalid date")
-        return result
+        return _iso_date(value, "daily_stock")
 
     @staticmethod
     def _schema(row, fields):
@@ -1684,20 +1880,8 @@ class DailyStockHedge(Node):
     @classmethod
     def settlement_calendar(cls, inputs, sessions):
         """Validate the date-only calendar against validated market sessions."""
-        settlement = inputs.get("settlement_sessions", sessions)
-        if not isinstance(settlement, list) or settlement[:len(sessions)] != sessions:
-            raise ValueError("daily_stock: invalid settlement calendar prefix")
-        settlement_dates = [cls._date(day) for day in settlement]
-        if any(a >= b for a, b in zip(settlement_dates, settlement_dates[1:])):
-            raise ValueError("daily_stock: invalid settlement calendar order")
-        excluded = inputs.get("non_settlement_dates", [])
-        if not isinstance(excluded, list):
-            raise ValueError("daily_stock: invalid non-settlement dates")
-        for day in excluded:
-            cls._date(day)
-        if len(set(excluded)) != len(excluded) or not set(excluded) <= set(settlement):
-            raise ValueError("daily_stock: invalid non-settlement dates")
-        return settlement, set(excluded)
+        return _settlement_calendar(inputs.get("settlement_sessions", sessions), sessions,
+                                    inputs.get("non_settlement_dates", []), "daily_stock")
 
     def _intake(self, inputs):
         """Validate the full replay before producing any state or output."""
@@ -1840,11 +2024,8 @@ class DailyStockHedge(Node):
         """Apply one funded integer trade and schedule its principal settlement."""
         if not change:
             return
-        eligible = [day for day in sessions[index+1:] if day not in state["non_settlement_dates"]]
-        lag = self.params["settlement_lag_sessions"]
-        if len(eligible) < lag:
-            raise ValueError("daily_stock: incomplete settlement tail")
-        due = eligible[lag-1]
+        due = _settlement_due(sessions, index, self.params["settlement_lag_sessions"],
+                              state["non_settlement_dates"], "daily_stock")
         cost = self._cost(change, price)
         debit = cost+max(change, 0)*price
         if not math.isfinite(debit) or baseline+state["cash"] < debit:
