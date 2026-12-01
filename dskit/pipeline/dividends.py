@@ -29,22 +29,33 @@ from dskit.pipeline.node import check_int_param, reject_unknown_params
 from dskit.pipeline.option_exposure import DAYS_PER_YEAR
 from dskit.pipeline.records import number_ok, price_ok
 
-__all__ = ["DividendEvent", "DividendSchedule", "discrete_dividend_forward"]
+__all__ = ["DividendEvent", "DividendSchedule", "canonical_date", "discrete_dividend_forward"]
 
 #: The row fields every event needs, and the ones it may also carry.
 EVENT_FIELDS = ("symbol", "ex_date", "pay_date", "amount")
 OPTIONAL_EVENT_FIELDS = ("record_date", "known_at")
 
 
-def _iso(value, what):
-    """Return ``value`` if it is a canonical ISO date string, else refuse."""
+def canonical_date(value):
+    """Return ``value`` as a ``date`` if it is a canonical ISO ``YYYY-MM-DD`` string, else ``None``.
+
+    The one owner of the canonical-date test; callers phrase their own refusal.
+    """
     if isinstance(value, str):
         try:
-            if date.fromisoformat(value).isoformat() == value:
-                return value
+            parsed = date.fromisoformat(value)
         except ValueError:
-            pass
-    raise ValueError(f"dividend_date_invalid: {what} must be an ISO YYYY-MM-DD date, got {value!r}")
+            return None
+        if parsed.isoformat() == value:
+            return parsed
+    return None
+
+
+def _iso(value, what):
+    """Return ``value`` if it is a canonical ISO date string, else refuse."""
+    if canonical_date(value) is None:
+        raise ValueError(f"dividend_date_invalid: {what} must be an ISO YYYY-MM-DD date, got {value!r}")
+    return value
 
 
 def _days(start, end):

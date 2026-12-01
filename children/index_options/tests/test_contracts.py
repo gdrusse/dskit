@@ -668,6 +668,19 @@ def test_the_call_charge_takes_no_carry_rate_and_the_put_carry_no_short_call():
     assert contracts.american_put_carry(itm, 95.0, "2024-03-01", "2024-03-08", 0.055, 100) == 0.0
 
 
+def test_the_call_charge_ignores_the_order_of_rows_repeating_a_date():
+    """The pre-ex close is the last close strictly before the ex-date, whatever order duplicates arrive in."""
+    base = [{"date": "2024-03-01", "close": 90.0, "dividend_amount": 0.0},
+            {"date": "2024-03-04", "close": 101.0, "dividend_amount": 0.0}]
+    ex = [{"date": "2024-03-05", "close": 50.0, "dividend_amount": 1.0},
+          {"date": "2024-03-05", "close": 120.0, "dividend_amount": 0.5}]
+    charges = set()
+    for rows in (base + ex, base + ex[::-1]):
+        charges.add(contracts.american_call_dividend(rows, _paid(rows), SYMBOL, 100.0, "2024-03-01",
+                                                     "2024-03-08", 100))
+    assert charges == {150.0}
+
+
 #: One refused input per rule of the shared validation, each with the message it must carry.
 BAD_CHARGE_INPUTS = [
     ({"settle_date": "2024-03-01"}, "settle_date 2024-03-01 must follow entry_date 2024-03-01"),

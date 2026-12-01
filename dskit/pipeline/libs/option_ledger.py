@@ -58,7 +58,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 
-from dskit.pipeline.dividends import EVENT_FIELDS, DividendEvent, DividendSchedule
+from dskit.pipeline.dividends import EVENT_FIELDS, DividendEvent, DividendSchedule, canonical_date
 from dskit.pipeline.document import is_node_ref
 from dskit.pipeline.node import ConfigError, Node, check_int_param, reject_unknown_params
 from dskit.pipeline.option_exposure import DAYS_PER_YEAR, StaticDeltaHedge
@@ -197,13 +197,8 @@ class StandardSplitAdjustment:
 
 def _iso_date(value, where):
     """Return a canonical ISO date string as a date, or refuse in ``where``'s words."""
-    if not isinstance(value, str):
-        raise ValueError(f"{where}: invalid date")
-    try:
-        result = date.fromisoformat(value)
-    except ValueError as exc:
-        raise ValueError(f"{where}: invalid date") from exc
-    if result.isoformat() != value:
+    result = canonical_date(value)
+    if result is None:
         raise ValueError(f"{where}: invalid date")
     return result
 
@@ -1557,8 +1552,8 @@ class FundedOptionAccount:
         ------
         ValueError
             Chronology, maturity set or settlement amounts are invalid, a pending settlement date
-            would be skipped, a payout would settle before its own book's premium, or the account
-            does not reconcile.
+            would be skipped, or the account does not reconcile (:meth:`admit` already refused a
+            book whose payout settles before its premium).
         """
         from datetime import timedelta
 
@@ -1574,8 +1569,6 @@ class FundedOptionAccount:
                        for key, pnl in settlements.items())):
             raise ValueError("settlements must cover maturities within reserved losses")
         payout_due = self._due(day, self.exercise_lag) if settlements else day
-        for key in settlements:
-            self._payout_after_premium(key, payout_due)
         self._reconcile(record=False)
         elapsed = (date.fromisoformat(day)-date.fromisoformat(self.day)).days
         if self.cash_rate is not None and elapsed:

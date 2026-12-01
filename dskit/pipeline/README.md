@@ -296,7 +296,7 @@ amount, optional record date and `known_at`) and `DividendSchedule` (ordered, du
 `in_window`, `present_value` discounting known cash from its pay date at act/365, refusing
 an unannounced one). A source
 without declaration dates must state `assume_known_sessions_before_ex`; such events are
-flagged `declaration_assumed` (a `known_at` after the ex-date refuses). `FundedOptionAccount` refuses a payout that would settle before its own book's premium. `discrete_dividend_forward` is `(S - PV(D)) e^{rT}`.
+flagged `declaration_assumed` (a `known_at` after the ex-date refuses). `FundedOptionAccount` refuses a payout that would settle before its own book's premium. `canonical_date` is the one canonical ISO-date test. `discrete_dividend_forward` is `(S - PV(D)) e^{rT}`.
 `ParityForward` takes an optional `rate`/`years` per call and `implied_dividend_pv`
 reads `S - F e^{-rT}`; rate 0 is unchanged. `libs.option_ledger.FundedOptionAccount`
 takes optional `cash_rate` (act/365 on settled cash) and premium/exercise settlement
