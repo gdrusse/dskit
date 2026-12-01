@@ -1549,7 +1549,8 @@ class FundedOptionAccount:
         Raises
         ------
         ValueError
-            Chronology, maturity set or settlement amounts are invalid.
+            Chronology, maturity set or settlement amounts are invalid, a pending settlement date
+            would be skipped, or the account does not reconcile.
         """
         from datetime import timedelta
 
