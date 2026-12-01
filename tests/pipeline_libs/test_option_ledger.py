@@ -1229,6 +1229,66 @@ def test_daily_stock_deferred_dividend_stays_nonspendable(ctx):
     assert out["summary"]["stock_pnl_usd"] == 10.
 
 
+def _daily_stock_schedule_spy(monkeypatch):
+    """Record every DividendSchedule the hedge builds (ADR-0336 decision 3)."""
+    import dskit.pipeline.libs.option_ledger as ledger
+    from dskit.pipeline.dividends import DividendSchedule
+    built = []
+
+    class Spy(DividendSchedule):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            built.append(self)
+
+    monkeypatch.setattr(ledger, "DividendSchedule", Spy, raising=False)
+    return built
+
+
+def test_daily_stock_reads_dated_dividends_through_the_one_schedule(ctx, monkeypatch):
+    built = _daily_stock_schedule_spy(monkeypatch)
+    inputs = _daily_stock_inputs()
+    inputs["dividends"] = [{"symbol": "ABC", "ex_date": "2020-03-04",
+                            "pay_date": "2020-03-06", "amount": 2.}]
+    out = _daily_stock_run(ctx, inputs, fee_per_share=1., half_spread_bps=100.,
+                           capital_charge_rate=.365)
+    assert len(built) == 1
+    assert [(e.symbol, e.ex_date, e.pay_date, e.amount) for e in built[0].events] == [
+        ("ABC", "2020-03-04", "2020-03-06", 2.)]
+    assert out["summary"]["dividend_income_usd"] == 10  # unchanged by the routing
+    assert out["summary"]["stock_pnl_usd"] == 39
+
+
+def test_daily_stock_deferred_dividend_is_not_a_dated_schedule_event(ctx, monkeypatch):
+    built = _daily_stock_schedule_spy(monkeypatch)
+    inputs = _daily_stock_inputs(deltas=(-5, -5, -5, -5, -5), prices=(100,)*5)
+    inputs["dividends"] = [{"symbol": "ABC", "ex_date": "2020-03-04",
+                            "pay_date": None, "amount": 2.}]
+    out = _daily_stock_run(ctx, inputs, defer_unpaid_dividends=True)
+    assert [b.events for b in built] == [()]
+    assert out["summary"]["dividend_receivables"] == 10.
+
+
+@pytest.mark.parametrize("row", [
+    {"symbol": "ABC", "ex_date": "2020-03-04", "pay_date": "2020-03-06", "amount": None},
+    {"symbol": "ABC", "ex_date": "2020-03-04", "pay_date": "2020-03-06", "amount": -1.},
+    {"symbol": "ABC", "ex_date": "2020-03-04", "pay_date": "2020-03-06", "amount": True},
+    {"symbol": "ABC", "ex_date": "2020-03-05", "pay_date": "2020-03-04", "amount": 1.},
+])
+def test_daily_stock_schedule_refusals_keep_the_hedge_message(ctx, row):
+    inputs = _daily_stock_inputs()
+    inputs["dividends"] = [row]
+    with pytest.raises(ValueError, match="^daily_stock: invalid dividend event$"):
+        _daily_stock_run(ctx, inputs)
+
+
+def test_daily_stock_duplicate_ex_date_refuses_with_the_hedge_message(ctx):
+    inputs = _daily_stock_inputs()
+    row = {"symbol": "ABC", "ex_date": "2020-03-04", "pay_date": "2020-03-06", "amount": 1.}
+    inputs["dividends"] = [row, dict(row, pay_date="2020-03-05")]
+    with pytest.raises(ValueError, match="^daily_stock: invalid dividend event$"):
+        _daily_stock_run(ctx, inputs)
+
+
 def test_daily_stock_date_only_settlement_tail(ctx):
     inputs = _daily_stock_inputs(deltas=(-5, -5, -5, 0, 0), prices=(100,)*5)
     inputs["settlement_sessions"] = inputs["sessions"] + ["2020-03-09", "2020-03-10"]
