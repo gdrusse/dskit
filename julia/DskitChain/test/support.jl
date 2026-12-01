@@ -354,11 +354,32 @@ pending forecast's inverse CDF, so the values no longer follow the law that pric
 struct DriftSource <: DskitChain.ScenarioSource end
 DskitChain.level_map(::DriftSource, levels, row) = u -> u^0.7
 
+"""
+    RawBook(contracts, profit, upper, reference_contracts)
+
+A book that returns its fields as given, unchecked (profit and bounds of any shape or element type), with a
+reference matrix over `reference_contracts`: the test of the solve's and the placebo's own refusals.
+"""
+struct RawBook <: DskitChain.ScenarioBook
+    contracts::Vector{String}
+    profit::Matrix{Float64}
+    upper::Vector{<:Real}
+    reference_contracts::Vector{String}
+end
+
+DskitChain.profit_matrix(b::RawBook, values::DskitChain.ScenarioValues, tick) =
+    (contracts=b.contracts, profit=b.profit, upper=b.upper)
+DskitChain.reference_profit_matrix(b::RawBook, values::DskitChain.ScenarioValues, tick) =
+    (contracts=b.reference_contracts, profit=b.profit, upper=b.upper)
+
 """A book type with no `profit_matrix` method: the task refuses it at start."""
 struct NoBook <: DskitChain.ScenarioBook end
 
 DskitChain.register_book!("fixed", fixed_book)
 DskitChain.register_book!("linear", spec -> LinearBook(Symbol(spec["table"])))
+DskitChain.register_book!("raw", spec -> RawBook(String.(spec["contracts"]),
+    permutedims(reduce(hcat, [Float64.(r) for r in spec["profit"]])), Vector{Real}(spec["upper"]),
+    String.(get(spec, "reference_contracts", spec["contracts"]))))
 DskitChain.register_book!("nobook", spec -> NoBook())
 
 """A program that delegates every required hook to `ScenarioMeanWealth` and defines no guard."""

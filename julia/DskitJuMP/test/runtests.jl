@@ -2128,7 +2128,7 @@ include("rules.jl")
     @test refusal(() -> D.check_placebo(reference[:, 1:1], execution[:, 1:1], 2.0)).kind == "bad_data"
     @test refusal(() -> D.check_placebo([NaN 0.0], [0.0 0.0], 2.0)).kind == "bad_data"
     @test refusal(() -> D.check_placebo(reference, execution, 2.0; contracts=["c1"])).kind == "bad_data"
-    for z in (0.0, -1.0, Inf, NaN)
+    for z in (0.0, -1.0, Inf, NaN, true)
         @test refusal(() -> D.check_placebo(reference, execution, z)).kind == "bad_request"
     end
 end

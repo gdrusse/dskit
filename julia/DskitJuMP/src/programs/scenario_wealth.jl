@@ -452,7 +452,7 @@ finite or `contracts` has another length; `bad_request` for a `z` that is not fi
 """
 function check_placebo(reference::AbstractMatrix{<:Real}, profit::AbstractMatrix{<:Real}, z::Real;
                        contracts=string.(1:size(reference, 1)))
-    (z isa Real && isfinite(z) && z > 0) || refuse("bad_request", "the placebo's standard errors must be finite and > 0, got $(z)")
+    (!(z isa Bool) && isfinite(z) && z > 0) || refuse("bad_request", "the placebo's standard errors must be finite and > 0, got $(z)")
     size(reference) == size(profit) ||
         refuse("bad_data", "the reference profit is $(size(reference)), the execution profit $(size(profit))")
     na, n = size(reference)

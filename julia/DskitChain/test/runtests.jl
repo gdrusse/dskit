@@ -1252,6 +1252,24 @@ end
     @test r !== nothing && r.kind == "solve_failed" && occursin("scenario_mean_wealth", r.message)
 end
 
+@testset "ADR-0338 2: the solve refuses a profit matrix of the wrong shape and a rule arm fractional bounds" begin
+    raw(; profit, upper, contracts=["c1", "c2"]) = Dict{String,Any}("name" => "raw", "contracts" => contracts,
+                                                                     "profit" => profit, "upper" => upper)
+    ok = [[1.0, -1.0, 1.0, -1.0], [-1.0, 1.0, -1.0, 1.0]]
+    doc = arms_doc(Dict("name" => "c", "rule" => "cash")); doc["book"] = raw(profit=ok, upper=[3, 3])
+    @test refusal_of(() -> solve_notes(doc)[1]) === nothing
+    # one profit row for two contracts, and three bounds for two contracts
+    for (profit, upper) in ((ok[1:1], [3, 3]), (ok, [3, 3, 3]), ([[1.0, -1.0], [-1.0, 1.0]], [3, 3]))
+        doc = arms_doc(Dict("name" => "c", "rule" => "cash")); doc["book"] = raw(; profit, upper)
+        r = refusal_of(() -> solve_notes(doc))
+        @test r !== nothing && r.kind == "bad_data" && occursin("contracts x 4 scenarios", r.message)
+    end
+    # a rule arm over fractional bounds refuses; a program arm does not read them as integers
+    doc = arms_doc(Dict("name" => "c", "rule" => "cash")); doc["book"] = raw(profit=ok, upper=[3, 2.5])
+    r = refusal_of(() -> solve_notes(doc))
+    @test r !== nothing && r.kind == "bad_data" && occursin("integers for the rule c", r.message)
+end
+
 """The mean of the pending law of `pending_row()` (100 exp(0.1 Z), Z standard normal): 100 exp(0.1^2 / 2)."""
 const LAW_MEAN = 100 * exp(0.005)
 
@@ -1366,6 +1384,14 @@ end
     # and a book whose reference price is not the law's
     r = refusal_of(() -> placebo_run(settings, offers(LAW_MEAN + 3.0; reference=LAW_MEAN + 2.0)))
     @test r !== nothing && r.kind == "placebo_failed" && occursin("reference price", r.message)
+end
+
+@testset "ADR-0338 3: a reference matrix over other contracts than the profit matrix refuses" begin
+    doc = placebo_doc(count=4)
+    doc["book"] = Dict{String,Any}("name" => "raw", "contracts" => ["c1", "c2"], "reference_contracts" => ["c2", "c1"],
+                                   "profit" => [[1.0, -1.0, 1.0, -1.0], [-1.0, 1.0, -1.0, 1.0]], "upper" => [3, 3])
+    r = refusal_of(() -> placebo_run(tiny_settings(doc), offers(LAW_MEAN)))
+    @test r !== nothing && r.kind == "bad_data" && occursin("other contracts", r.message)
 end
 
 @testset "U5a 7: the task refuses a book, builder or outcome it cannot run, at start" begin
