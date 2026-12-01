@@ -1708,6 +1708,33 @@ def test_the_pnl_moments_are_the_closed_trades_and_cvar_is_the_lower_tail_mean(c
     assert pair["se_pnl_diff_usd"] == pytest.approx(abs(diffs[0] - diffs[1]) / 2)
 
 
+def test_alpha_sets_the_cvar_tail_in_policy_rows_and_pairs(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    out = compare(ctx, chain, orders, alpha=0.4)          # tail = ceil(0.6 x 2) = both trades
+    for row_ in out["policies"]:
+        pnls = [t["pnl_usd"] for t in out["trades"] if t["policy"] == row_["policy"]]
+        assert row_["cvar_usd"] == pytest.approx(sum(pnls) / 2)
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    for pair in out["pairs"]:
+        mine = [by[(pair["policy"], i)] for i in (0, 1)]
+        theirs = [by[(pair["baseline"], i)] for i in (0, 1)]
+        assert pair["cvar_diff_usd"] == pytest.approx(sum(mine) / 2 - sum(theirs) / 2)
+
+
+def test_pair_variance_and_cvar_differences_are_policy_minus_baseline(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    out = compare(ctx, chain, synth_orders("short_straddle"))
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    (pair,) = [p for p in out["pairs"] if (p["policy"], p["baseline"]) == ("band", "daily")]
+    mine = [by[("band", i)] for i in (0, 1)]
+    theirs = [by[("daily", i)] for i in (0, 1)]
+    assert pair["pnl_variance_diff"] == pytest.approx(
+        (mine[0] - mine[1]) ** 2 / 2 - (theirs[0] - theirs[1]) ** 2 / 2)
+    assert pair["cvar_diff_usd"] == pytest.approx(min(mine) - min(theirs))
+    assert pair["pnl_variance_diff"] != 0 or pair["cvar_diff_usd"] != 0
+
+
 def test_only_closed_trades_enter_a_policys_moments_and_pairs(ctx):
     chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
     orders = synth_orders("short_straddle")
