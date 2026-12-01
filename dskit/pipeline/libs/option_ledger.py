@@ -25,8 +25,12 @@ The rules, fixed by the node and not by the data:
   is ``unsettled``; one the data ends before is ``open_at_end``. Neither has a realized P&L.
 * **Delta hedge** (optional ``hedge``): Black-76 deltas from each leg's own mid-implied vol
   (:func:`~dskit.pipeline.option_pricing.black76_implied_vol`, forward ``S exp(rate T)``), the
-  hedge held in the underlying column's price and rebalanced by a declared rule. The hedge pays no
-  financing; its P&L is ``shares held * (raw price change + ex-date cash dividend)``.
+  hedge held in the underlying column's price and rebalanced by a declared rule (``band_delta``, ADR-0339:
+  trade to target only when the hedge is off by more than ``band`` delta per contract). Its P&L is ``shares
+  held * (raw price change + ex-date cash dividend)``; its costs are ``StaticDeltaHedge.carry_costs``: each
+  trade pays the fee and the half-spread (``half_spread_bps``, default 0) at that day's underlying, and a
+  short hedge pays borrow (``borrow_rate``, default 0) per calendar day held at the prior close. The zero
+  defaults leave the per-share fee alone, as before ADR-0339.
 * **Fixed forward hedge** (``hedge: {"rebalance": "fixed", "instrument": "forward", ...}``, ADR-0312
   Amendment 1): ONE cash-settled forward of ``hedge_units`` HELD shares (the order's own column, signed:
   negative is sold; the study sizes it from the forward delta, so study and ledger cannot disagree;
@@ -85,7 +89,7 @@ ORDER_FIELDS = ("date", "symbol", "expiration", "strikes", "structure", "exit")
 #: The fill models: the NBBO sides (default) or the mid.
 FILLS = ("nbbo", "mid")
 #: The hedge rebalance rules.
-REBALANCES = ("daily", "every_n", "threshold", "fixed")
+REBALANCES = ("daily", "every_n", "threshold", "fixed", "band_delta")
 #: ADR-0316 Amendment 3: how a forward hedge is marked on a day its option legs carry their last mark (no usable
 #: quote). ``independent`` (the default, every ledger before the amendment) marks the forward at the day's supplied
 #: level, so one row mixes yesterday's options with today's forward; ``with_legs`` carries the forward too (its
@@ -295,6 +299,9 @@ class _Hedge:
         self.spec = spec
         self.rate = float(spec.get("rate", 0.0))
         self.fee = float(spec.get("fee_per_share", 0.0))
+        self.cost = StaticDeltaHedge({"hedge_fee_per_share": self.fee,
+                                      "hedge_half_spread_bps": float(spec.get("half_spread_bps", 0.0)),
+                                      "hedge_borrow_rate": float(spec.get("borrow_rate", 0.0))})
         self.year_days = year_days
         self.scale = multiplier * contracts
         self.shares = 0.0
@@ -314,6 +321,9 @@ class _Hedge:
         The dividend interval is advanced even if today's underlying is missing.
         """
         if self.last_day is not None:
+            if self.shares < 0 and self.last_under is not None:
+                self.fees += self.cost.carry_costs(self.shares, self.last_under, self.last_under,
+                                                   (day - self.last_day).days)["borrow"]
             lo = bisect.bisect_right(self.dividend_days, self.last_day)
             hi = bisect.bisect_right(self.dividend_days, day)
             cash = self.shares * math.fsum(self.dividend_amounts[lo:hi])
@@ -332,16 +342,24 @@ class _Hedge:
             return True
         if rule == "every_n":
             return self.steps % int(self.spec["every_n"]) == 0
+        if rule == "band_delta":
+            return abs(target - self.shares) / self.scale > self.spec["band"]
         return abs(target - self.shares) > self.spec["threshold"]
 
+    def _trade(self, change):
+        """Return one trade's cost at the last underlying: half of ``carry_costs``' round trip."""
+        if change == 0:
+            return 0.0
+        return self.cost.carry_costs(change, self.last_under, self.last_under, 0)["trade_costs"] / 2.0
+
     def rebalance(self, target):
-        """Trade to ``target`` shares, paying the per-share fee on the change."""
-        self.fees += self.fee * abs(target - self.shares)
+        """Trade to ``target`` shares, paying the fee and half-spread on the change."""
+        self.fees += self._trade(target - self.shares)
         self.shares = target
 
     def flatten(self):
-        """Close the hedge at the last underlying, paying the fee."""
-        self.fees += self.fee * abs(self.shares)
+        """Close the hedge at the last underlying, paying the fee and half-spread."""
+        self.fees += self._trade(self.shares)
         self.shares = 0.0
 
     def priced(self, day):
@@ -392,9 +410,6 @@ class _FixedForwardHedge(_Hedge):
         self.units = float(math.trunc(units)) if spec.get("round_units", False) else float(units)
         self.order, self.forwards = order, forwards
         self.days = (order.expiration - order.opened).days
-        self.cost = StaticDeltaHedge({"hedge_fee_per_share": spec["fee_per_share"],
-                                      "hedge_half_spread_bps": spec["half_spread_bps"],
-                                      "hedge_borrow_rate": 0.0})
         self.reference = self.forwards[order.opened][0] if order.opened in forwards else None
         self.level = self.reference
         self.entered = False
@@ -842,11 +857,13 @@ class OptionStructureLedger(Node):
         ``year_days`` (int >= 1, default 365), ``exit_zero_bid`` (one of :data:`EXIT_ZERO_BID`, default
         ``refuse``) and ``hedge``: ``{"rebalance": one of
         :data:`REBALANCES`, "every_n": int (with ``every_n``), "threshold": shares (with
-        ``threshold``), "rate": float, "fee_per_share": >= 0, "instrument": one of
-        :data:`INSTRUMENTS`}``. ``instrument: "forward"`` goes with ``rebalance: "fixed"`` and takes
-        ``fee_per_share`` and ``half_spread_bps`` (both REQUIRED, >= 0) and ``round_units`` (bool,
-        default false: truncate the order's ``hedge_units`` toward zero); it takes no ``rate``, and its
-        ``order_fields`` name the extra column ``hedge_units``.
+        ``threshold``), "band": delta per contract >= 0 (with ``band_delta``), "rate": float,
+        "fee_per_share": >= 0, "half_spread_bps": >= 0, "borrow_rate": in [0, 1) (stock only),
+        "instrument": one of :data:`INSTRUMENTS`}``. ``instrument: "forward"`` goes with ``rebalance:
+        "fixed"`` and takes ``fee_per_share`` and ``half_spread_bps`` (both REQUIRED, >= 0) and
+        ``round_units`` (bool, default false: truncate the order's ``hedge_units`` toward zero); it takes
+        no ``rate`` and no ``borrow_rate``, and its ``order_fields`` name the extra column ``hedge_units``.
+        ``hedge_fees_usd`` is every hedge cost: fee, half-spread and (stock) short borrow.
 
     Examples
     --------
@@ -873,8 +890,8 @@ class OptionStructureLedger(Node):
                "fee_per_contract", "settle_fee_per_contract", "fill", "close_rule", "year_days",
                "hedge", "exit_zero_bid")
     _REQUIRED = ("chain_fields", "order_fields", "structures", "multiplier")
-    _HEDGE_KEYS = ("rebalance", "every_n", "threshold", "rate", "fee_per_share", "instrument",
-                   "half_spread_bps", "round_units", "mark_carry")
+    _HEDGE_KEYS = ("rebalance", "every_n", "threshold", "band", "rate", "fee_per_share", "instrument",
+                   "half_spread_bps", "borrow_rate", "round_units", "mark_carry")
 
     @staticmethod
     def _fields_problems(name, value, allowed, required):
@@ -934,6 +951,12 @@ class OptionStructureLedger(Node):
                 problems.append(f"hedge.threshold must be a number >= 0, got {hedge.get('threshold')!r}")
         elif "threshold" in hedge:
             problems.append("hedge.threshold is only for rebalance 'threshold'")
+        if rule == "band_delta":
+            band = hedge.get("band")
+            if not (number_ok(band) and not isinstance(band, bool) and band >= 0):
+                problems.append(f"hedge.band must be a number >= 0 (delta per contract), got {band!r}")
+        elif "band" in hedge:
+            problems.append("hedge.band is only for rebalance 'band_delta'")
         if "rate" in hedge and not number_ok(hedge["rate"]):
             problems.append(f"hedge.rate must be a finite number, got {hedge['rate']!r}")
         fee = hedge.get("fee_per_share", 0.0)
@@ -952,18 +975,21 @@ class OptionStructureLedger(Node):
         problems = []
         if (rule == "fixed") != forward:
             problems.append("hedge: rebalance 'fixed' and instrument 'forward' go together")
-        for key in ("half_spread_bps", "round_units"):
-            if key in hedge and not forward:
-                problems.append(f"hedge.{key} is only for instrument 'forward'")
+        if "round_units" in hedge and not forward:
+            problems.append("hedge.round_units is only for instrument 'forward'")
         if forward:
-            if "rate" in hedge:
-                problems.append("hedge.rate is only for instrument 'stock' (the forward is supplied)")
+            for key in ("rate", "borrow_rate"):
+                if key in hedge:
+                    problems.append(f"hedge.{key} is only for instrument 'stock' (the forward is supplied)")
             for key in ("fee_per_share", "half_spread_bps"):
                 if key not in hedge:
                     problems.append(f"hedge.{key} is required for instrument 'forward' (a default would hide a cost)")
-            bps = hedge.get("half_spread_bps", 0.0)
-            if not (number_ok(bps) and not isinstance(bps, bool) and bps >= 0):
-                problems.append(f"hedge.half_spread_bps must be a number >= 0, got {bps!r}")
+        bps = hedge.get("half_spread_bps", 0.0)
+        if not (number_ok(bps) and not isinstance(bps, bool) and bps >= 0):
+            problems.append(f"hedge.half_spread_bps must be a number >= 0, got {bps!r}")
+        borrow = hedge.get("borrow_rate", 0.0)
+        if not (number_ok(borrow) and not isinstance(borrow, bool) and 0 <= borrow < 1):
+            problems.append(f"hedge.borrow_rate must be a number in [0, 1), got {borrow!r}")
         if not isinstance(hedge.get("round_units", False), bool):
             problems.append(f"hedge.round_units must be a bool, got {hedge['round_units']!r}")
         if "mark_carry" in hedge and (not forward or hedge["mark_carry"] not in MARK_CARRIES):

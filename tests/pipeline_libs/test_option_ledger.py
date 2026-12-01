@@ -408,6 +408,110 @@ def test_the_rebalance_rules_every_n_and_threshold(ctx):
     assert 0 < some["summary"]["hedge"]["rebalances"] < DAYS
 
 
+# -- ADR-0339 item 1: the delta-unit band and the full stock-hedge costs -------------------------
+
+def _book(out):
+    """The trade records and mark rows, the parts two hedge rules must agree on."""
+    return {key: out[key] for key in ("trades", "marks")}
+
+
+def test_a_band_wide_enough_never_to_trade_equals_the_unhedged_arm(ctx):
+    chain, _ = hedge_world(up_days=21)
+    unhedged = run(ctx, chain, [HEDGE_ORDER], contracts=1)
+    wide = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+               hedge={"rebalance": "band_delta", "band": 1e9, "rate": RATE, "fee_per_share": 0.01})
+    assert wide["summary"]["hedge"]["rebalances"] == 0
+    assert wide["trades"][0]["pnl_usd"] == unhedged["trades"][0]["pnl_usd"]
+    assert [m["pnl_usd"] for m in wide["marks"]] == [m["pnl_usd"] for m in unhedged["marks"]]
+    assert all(m["hedge_shares"] == 0.0 for m in wide["marks"])
+
+
+def test_a_zero_band_equals_daily(ctx):
+    chain, _ = hedge_world(up_days=21)
+    costs = {"rate": RATE, "fee_per_share": 0.01, "half_spread_bps": 3.0, "borrow_rate": 0.02}
+    daily = run(ctx, chain, [HEDGE_ORDER], contracts=2, hedge={"rebalance": "daily", **costs})
+    zero = run(ctx, chain, [HEDGE_ORDER], contracts=2,
+               hedge={"rebalance": "band_delta", "band": 0.0, **costs})
+    assert _book(zero) == _book(daily)
+    assert zero["summary"]["hedge"] == daily["summary"]["hedge"]
+
+
+def test_the_band_trades_to_target_only_when_off_by_more_than_band_delta_per_contract(ctx):
+    chain, _ = hedge_world(up_days=21)
+    targets = [m["hedge_shares"] for m in run(ctx, chain, [HEDGE_ORDER], contracts=2,
+                                              hedge={"rebalance": "daily", "rate": RATE})["marks"][:-1]]
+    band, scale = 0.05, 100 * 2                          # 0.05 delta per contract, 2 contracts of 100
+    held, expected = 0.0, []
+    for target in targets:                               # restated by hand, not read from the node
+        if abs(target - held) > band * scale:
+            held = target
+        expected.append(held)
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=2,
+              hedge={"rebalance": "band_delta", "band": band, "rate": RATE})
+    assert [m["hedge_shares"] for m in out["marks"][:-1]] == expected
+    assert 0 < out["summary"]["hedge"]["rebalances"] < len(set(targets))
+
+
+def test_zero_stock_costs_reproduce_the_per_share_fee_exactly(ctx):
+    chain, _ = hedge_world(up_days=21)
+    plain = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+                hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": 0.01})
+    zero = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+               hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": 0.01,
+                      "half_spread_bps": 0.0, "borrow_rate": 0.0})
+    assert zero == plain
+    fees, held = 0.0, 0.0
+    for mark in plain["marks"]:                          # today's rule: fee x |shares traded|
+        fees += 0.01 * abs(mark["hedge_shares"] - held)
+        held = mark["hedge_shares"]
+    assert plain["trades"][0]["hedge_fees_usd"] == fees
+
+
+def test_stock_hedge_trades_pay_half_spread_and_shorts_pay_borrow_by_carry_costs(ctx):
+    chain, _ = hedge_world(up_days=21)
+    fee, bps, borrow = 0.01, 4.0, 0.03
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+              hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": fee,
+                     "half_spread_bps": bps, "borrow_rate": borrow})
+    marks = out["marks"]
+    assert any(m["hedge_shares"] < 0 for m in marks)     # the up path makes the hedge short
+    trade = carry = 0.0
+    held, last = 0.0, None
+    for mark in marks:
+        price = mark["underlying"]
+        if last is not None:                             # one calendar day short at the prior close
+            carry += max(-held, 0.0) * last * borrow * 1 / 365
+        trade += abs(mark["hedge_shares"] - held) * (fee + price * bps / 1e4)
+        held, last = mark["hedge_shares"], price
+    assert out["trades"][0]["hedge_fees_usd"] == pytest.approx(trade + carry, rel=1e-12)
+    assert carry > 0.0
+    free = run(ctx, chain, [HEDGE_ORDER], contracts=1, hedge={"rebalance": "daily", "rate": RATE})
+    assert out["trades"][0]["pnl_usd"] == pytest.approx(free["trades"][0]["pnl_usd"] - trade - carry)
+
+
+@pytest.mark.parametrize("hedge", [
+    {"rebalance": "band_delta"},                                     # the band is required
+    {"rebalance": "band_delta", "band": -0.1},
+    {"rebalance": "band_delta", "band": float("nan")},
+    {"rebalance": "band_delta", "band": True},
+    {"rebalance": "daily", "band": 0.1},                             # band only for band_delta
+    {"rebalance": "daily", "half_spread_bps": -1.0},
+    {"rebalance": "daily", "borrow_rate": -0.01},
+    {"rebalance": "daily", "borrow_rate": 1.0},
+    {"rebalance": "daily", "borrow_rate": "x"}])
+def test_bad_band_or_stock_cost_params_are_rejected(hedge):
+    params = {**BASE, "hedge": hedge}
+    assert OptionStructureLedger.validate_params(params)
+    with pytest.raises(ConfigError):
+        OptionStructureLedger("ledger", params)
+
+
+def test_band_and_stock_costs_are_accepted():
+    for hedge in ({"rebalance": "band_delta", "band": 0.0},
+                  {"rebalance": "daily", "half_spread_bps": 2.0, "borrow_rate": 0.01}):
+        assert OptionStructureLedger.validate_params({**BASE, "hedge": hedge}) == []
+
+
 def test_a_day_the_hedge_cannot_be_priced_keeps_the_old_hedge_and_is_counted(ctx):
     chain, _ = hedge_world(up_days=21)
     chain = [r for r in chain if not (r["date"] == day(10).isoformat() and r["right"] == "put")]
