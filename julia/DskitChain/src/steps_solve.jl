@@ -6,8 +6,11 @@
 
 # --- the settings of the solve-time steps -------------------------------------------------------
 
-"""The sections of `settings` the solve-time steps own (the chain task's `SETTINGS_KEYS` adds them)."""
-const SOLVE_KEYS = ("centring", "copula", "scenarios", "program", "book")
+"""
+The sections of `settings` the solve-time steps own (the chain task's `SETTINGS_KEYS` adds them);
+`arms` is optional (see `arms_from`).
+"""
+const SOLVE_KEYS = ("centring", "copula", "scenarios", "program", "book", "arms")
 
 """The keys of `settings.program`: the program, its params, its data builders and their `data`, the outcome and the cash."""
 const PROGRAM_KEYS = ("name", "params", "data_builders", "data", "outcome", "cash")
@@ -45,6 +48,9 @@ const ENVELOPE_DATA = (intercept="tangent_intercept", slope="tangent_slope")
 """The tail-level param the scenario wealth recompute takes (one of DskitJuMP's CVaR params, pinned by a test)."""
 const TAIL_PARAM = "alpha"
 
+"""The allowed-loss param a scaled arm's `scale_beta` stays below (one of DskitJuMP's CVaR params, pinned by a test)."""
+const CAP_PARAM = "beta"
+
 """`setting(config, keys...)` as a number in `(lo, hi)` (open bounds); refuses (`bad_config`) naming the path."""
 function number_in(config::RunConfig, lo::Real, hi::Real, keys::AbstractString...)
     value = setting(config, keys...)
@@ -63,10 +69,10 @@ int_setting(config::RunConfig, minimum::Int, keys::AbstractString...) =
 The settings of the solve-time steps over the roster `cells`, checked when the task starts:
 `settings.centring` {alpha}, `settings.copula` (one candidate, as `copula_terms` takes),
 `settings.scenarios` {count, seed}, `settings.program` {name, params, data_builders, data,
-outcome, cash} and `settings.book` {name, ...}. Refuses (`bad_config`, or `unknown_program`)
-a null value, an unknown key, and a program, data builder, outcome or book that is not
-registered, naming it; a book type without `profit_matrix` refuses too. Returns a named tuple
-the run merges into its settings.
+outcome, cash}, `settings.book` {name, ...} and the optional `settings.arms` (`arms_from`).
+Refuses (`bad_config`, or `unknown_program`) a null value, an unknown key, and a program, data
+builder, outcome, book or rule that is not registered, naming it; a book type without
+`profit_matrix` refuses too. Returns a named tuple the run merges into its settings.
 """
 function solve_settings(config::RunConfig, cells::Vector{String})
     object_with("settings.centring", setting(config, "settings", "centring"), ("alpha",))
@@ -92,7 +98,130 @@ function solve_settings(config::RunConfig, cells::Vector{String})
     program = (name=name, params=params, builders=[b => lookup(DATA_BUILDERS, b) for b in builders],
                outcome=lookup(OUTCOMES, outcome), cash=cash, config=config)
     return (cells=cells, centring=(alpha=alpha,), copula=copula, scenarios=scenarios, program=program,
-            book=book_from(setting(config, "settings", "book")))
+            book=book_from(setting(config, "settings", "book")), arms=arms_from(config, name, params))
+end
+
+# --- the arms of the solve (ADR-0338 decision item 2) ---------------------------------------------
+
+"""
+    SolveArm
+
+One way the solve chooses integer units on the cutoff's one profit matrix. Every arm of a solve
+shares the value matrix, the book's `profit_matrix`, the data builders' data, the params (so
+alpha and beta), the cash and the outcome function, and is scored by that one outcome. A
+concrete arm supplies `choose(arm, inputs, solver_result) -> (; units, record, check)`,
+`guard(arm, chosen, outcome)` (which reads `check`) and `arm_note(arm, chosen, guards) -> (text, fields)`.
+
+# Examples
+
+    ProgramArm("e_cvar", "scenario_mean_wealth", OwnInputs(), nothing)
+    RuleArm("cash", DskitJuMP.CashRule())
+"""
+abstract type SolveArm end
+
+"""Which of the solve's data and params a program arm hands its program: `AllInputs` or `OwnInputs`."""
+abstract type InputScope end
+
+"""Every data field and param the solve built: the program of `settings.program` alone (today's solve)."""
+struct AllInputs <: InputScope end
+
+"""Only the data fields of the program's schema and the params of its `param_names`: an arm beside others."""
+struct OwnInputs <: InputScope end
+
+"""
+    ProgramArm(name, program, scope, scale_beta)
+
+The arm `name`: the registered `program` solved on its `scope` of the inputs; with `scale_beta`
+(a number below the solve's beta) its units are then scaled by `DskitJuMP.scale_to_cvar` to
+that smaller beta (`e_cvar_scaled`), and with `nothing` they are kept.
+
+# Examples
+
+    ProgramArm("e_cvar_scaled", "scenario_mean_wealth", OwnInputs(), 0.04)
+"""
+struct ProgramArm{S<:Union{Nothing,Float64}} <: SolveArm
+    name::String
+    program::String
+    scope::InputScope
+    scale_beta::S
+end
+
+"""
+    RuleArm(name, rule)
+
+The arm `name`: the units of `DskitJuMP.rule_units(rule, ...)` on the solve's profit matrix, base
+wealth and bounds, with the params the rule names.
+
+# Examples
+
+    RuleArm("greedy", DskitJuMP.GreedyRule())
+"""
+struct RuleArm <: SolveArm
+    name::String
+    rule::DskitJuMP.ScenarioRule
+end
+
+"""The keys of one object of `settings.arms`: its name, exactly one of program or rule, and a program arm's optional `scale_beta`."""
+const ARM_KEYS = ("name", "program", "rule", "scale_beta")
+
+"""The keys that say what an arm is, each with the parser of `(what, name, object, params)` into its arm."""
+const ARM_KINDS = ("program" => (args...) -> program_arm(args...), "rule" => (args...) -> rule_arm(args...))
+
+"""
+    arms_from(config, program, params)
+
+The arms of the solve. Without `settings.arms`, the one arm `program` (`settings.program.name`)
+on all the inputs: today's solve. With it, a non-empty list of objects {name, program} (with an
+optional `scale_beta`) or {name, rule}, solved in order, each named once; `settings.program`
+still supplies the params, data builders, data, outcome and cash, and the first arm's solution
+is the cutoff's `:solution`. Refuses (`bad_config`, or `unknown_program`) naming the arm.
+"""
+function arms_from(config::RunConfig, program::String, params::Dict{String,Any})
+    haskey(setting(config, "settings"), "arms") || return SolveArm[ProgramArm(program, program, AllInputs(), nothing)]
+    list = setting(config, "settings", "arms")
+    (list isa Vector{Any} && !isempty(list)) || refuse("bad_config", "settings.arms must be a non-empty list of arms")
+    arms = SolveArm[]
+    for (i, a) in enumerate(list)
+        what = "settings.arms[$(i)]"
+        a isa Dict{String,Any} || refuse("bad_config", "$(what) must be an object")
+        for key in sort!(collect(keys(a)))
+            (key in ARM_KEYS || key == NOTES_KEY) || refuse("bad_config", "unknown key $(what).$(key)")
+        end
+        name = get(a, "name", nothing)
+        (name isa String && !isempty(name)) || refuse("bad_config", "$(what).name must be a non-empty name")
+        any(arm -> arm.name == name, arms) && refuse("bad_config", "settings.arms repeats the arm name $(repr(name))")
+        kinds = [parse for (key, parse) in ARM_KINDS if haskey(a, key)]
+        length(kinds) == 1 ||
+            refuse("bad_config", "$(what) holds exactly one of $(join(first.(ARM_KINDS), ", "))")
+        push!(arms, only(kinds)(what, name, a, params))
+    end
+    return arms
+end
+
+"""The program arm of the object `a` at `what`: a registered program with `param_names`, and an optional `scale_beta` in [0, beta)."""
+function program_arm(what::AbstractString, name::String, a::Dict{String,Any}, params::Dict{String,Any})
+    program = a["program"]
+    program isa String || refuse("bad_config", "$(what).program must be a program name")
+    p = DskitJuMP.lookup_program(program)
+    hasmethod(DskitJuMP.param_names, Tuple{typeof(p)}) ||
+        refuse("bad_config", "$(what): the program $(program) declares no param_names, so an arm cannot select its params")
+    haskey(a, "scale_beta") || return ProgramArm(name, program, OwnInputs(), nothing)
+    beta, cap = a["scale_beta"], get(params, CAP_PARAM, nothing)
+    (cap isa Real && !(cap isa Bool)) ||
+        refuse("bad_config", "$(what).scale_beta needs settings.program.params.$(CAP_PARAM) as a number")
+    (beta isa Real && !(beta isa Bool) && isfinite(beta) && 0 <= beta < cap) ||
+        refuse("bad_config", "$(what).scale_beta must be a number in [0, $(cap)), below settings.program.params.$(CAP_PARAM)")
+    return ProgramArm(name, program, OwnInputs(), Float64(beta))
+end
+
+"""The rule arm of the object `a` at `what`: a rule `DskitJuMP.scenario_rule` knows; `scale_beta` refuses."""
+function rule_arm(what::AbstractString, name::String, a::Dict{String,Any}, ::Dict{String,Any})
+    haskey(a, "scale_beta") && refuse("bad_config", "$(what).scale_beta applies to a program arm only")
+    rule = a["rule"]
+    known = [DskitJuMP.rule_name(r) for r in DskitJuMP.SCENARIO_RULES]
+    (rule isa String && rule in known) ||
+        refuse("bad_config", "$(what).rule $(repr(rule)) is not a rule; the rules are $(known)")
+    return RuleArm(name, DskitJuMP.scenario_rule(rule))
 end
 
 # --- step 8a: centring ---------------------------------------------------------------------------
@@ -274,24 +403,13 @@ has_guard(p::DskitJuMP.Program, outcome, params) =
     which(DskitJuMP.check_outcome, Tuple{DskitJuMP.Program,Any,Any})
 
 """
-    solve!(view, tick, env; solver_result = DskitJuMP.solve_program)
+    solve_inputs(program, priced, n)
 
-The solve: the value matrix (`work`), the configured book's `profit_matrix`, each configured
-data builder, `solver_result(name, data, params)`, the configured outcome function on the
-returned units, and `check_outcome` of the program with its own typed params; the working value
-`:solution` and a note with the units, the objective, the outcome and whether a guard ran. It
-reads no carried state. A stopped solve logs and returns; a missing value matrix refuses.
-`solver_result` is private (a test's stand-in for the solver); no config key reaches it.
+The inputs every arm of a solve shares: the data of the book's `priced` profit matrix over `n`
+scenarios at the configured cash, then each configured data builder's data and params, and the
+keywords the builders hand the outcome function: `(; data, params, options)`.
 """
-function solve!(view::StateView, tick::Tick, env::ChainEnv; solver_result=DskitJuMP.solve_program)
-    step = view.step.id
-    stopped!(env, tick, step) && return nothing
-    values = work(env.scratch, :values)
-    program = env.settings.program
-    priced = profit_matrix(env.settings.book, values, tick)
-    n = size(values.values, 2)
-    (size(priced.profit) == (length(priced.contracts), n) && length(priced.upper) == length(priced.contracts)) ||
-        refuse("bad_data", "the book's profit matrix must be contracts x $(n) scenarios with one bound per contract")
+function solve_inputs(program, priced, n::Integer)
     data = Dict{String,Any}(SCENARIO_DATA.contracts => priced.contracts, SCENARIO_DATA.profit => priced.profit,
                             SCENARIO_DATA.base_wealth => fill(program.cash, n), SCENARIO_DATA.upper => priced.upper)
     params = Dict{String,Any}(program.params)
@@ -302,20 +420,124 @@ function solve!(view::StateView, tick::Tick, env::ChainEnv; solver_result=DskitJ
         merge!(params, added.params)
         options = merge(options, added.outcome_options)
     end
-    result = solver_result(program.name, data, params)
-    units = result.solution["units"]
-    units === nothing && refuse("solve_failed", "$(program.name) at cutoff $(tick.next) returned no point")
-    outcome = program.outcome(data, units, params; options...)
-    p = DskitJuMP.lookup_program(program.name)
-    typed = DskitJuMP.typed_params(p, params, String[])
+    return (; data, params, options)
+end
+
+"""The data and params of the inputs program `p` reads under `scope` (see `AllInputs`, `OwnInputs`)."""
+scoped(::AllInputs, p, data, params) = (data, params)
+function scoped(::OwnInputs, p, data, params)
+    fields = Set(f.name for f in DskitJuMP.schema(p).fields)
+    return (Dict{String,Any}(k => v for (k, v) in data if k in fields), own_params(p, params))
+end
+
+"""The params of `params` that `owner` (a program or a rule) names in its `param_names`."""
+own_params(owner, params) = Dict{String,Any}(k => params[k] for k in DskitJuMP.param_names(owner) if haskey(params, k))
+
+"""The arm's units after its scale: kept without `scale_beta`; `DskitJuMP.scale_to_cvar` to it with one."""
+scaled_units(::Nothing, units, data, params) = units
+scaled_units(beta::Float64, units, data, params) =
+    DskitJuMP.scale_to_cvar(data[SCENARIO_DATA.profit], data[SCENARIO_DATA.base_wealth], units, params[TAIL_PARAM], beta)
+
+"""
+    choose(arm, inputs, solver_result) -> (; units, record, check)
+
+The units `arm` holds on the solve's shared `inputs`, the solver record (`nothing` for a rule) and
+what `guard` reads. A program that returns no point refuses (`solve_failed`).
+"""
+function choose(arm::ProgramArm, inputs, solver_result)
+    p = DskitJuMP.lookup_program(arm.program)
+    data, params = scoped(arm.scope, p, inputs.data, inputs.params)
+    result = solver_result(arm.program, data, params)
+    solved = result.solution["units"]
+    solved === nothing && refuse("solve_failed", "$(arm.program) at cutoff $(inputs.cutoff) returned no point")
+    units = scaled_units(arm.scale_beta, solved, data, params)
+    return (units=units, record=result.record, check=(program=p, params=params, solved=solved))
+end
+
+function choose(arm::RuleArm, inputs, solver_result)
+    data = inputs.data
+    upper = data[SCENARIO_DATA.upper]
+    all(u -> u isa Integer, upper) || refuse("bad_data", "the book's bounds must be integers for the rule $(arm.name)")
+    units = DskitJuMP.rule_units(arm.rule, data[SCENARIO_DATA.profit], data[SCENARIO_DATA.base_wealth],
+                                 collect(Int, upper), own_params(arm.rule, inputs.params))
+    return (units=units, record=nothing, check=nothing)
+end
+
+"""
+    guard(arm, chosen, outcome) -> "passed" or "none"
+
+A program arm's `check_outcome` with the program's own typed params (refusing as it does), and
+whether a guard of the program's own ran; a rule meets its CVaR target by construction: "none".
+"""
+function guard(::ProgramArm, chosen, outcome)
+    p = chosen.check.program
+    typed = DskitJuMP.typed_params(p, chosen.check.params, String[])
     DskitJuMP.check_outcome(p, outcome, typed)
-    guards = has_guard(p, outcome, typed) ? "passed" : "none"
-    put_work!(env.scratch, :solution, (units=units, outcome=outcome, record=result.record))
-    fields = Dict{String,Any}("units" => units, "objective" => result.record["objective"], "guards" => guards)
-    for (key, value) in pairs(outcome)
-        fields[String(key)] = value
+    return has_guard(p, outcome, typed) ? "passed" : "none"
+end
+
+guard(::RuleArm, chosen, outcome) = "none"
+
+"""The scale part of a program arm's note: nothing unscaled; the solved units and the beta when scaled."""
+scale_note(::Nothing, solved) = ("", Dict{String,Any}())
+scale_note(beta::Float64, solved) =
+    (" (solved $(solved), scaled to beta $(beta))", Dict{String,Any}("solved_units" => solved, "scale_beta" => beta))
+
+"""
+    arm_note(arm, chosen, guards) -> (text, fields)
+
+The note of one arm before its outcome fields: a program arm's units, objective and guards (as
+the one-program solve always wrote them), a rule arm's units and rule.
+"""
+function arm_note(arm::ProgramArm, chosen, guards)
+    objective = chosen.record["objective"]
+    detail, extra = scale_note(arm.scale_beta, chosen.check.solved)
+    fields = merge(Dict{String,Any}("units" => chosen.units, "objective" => objective, "guards" => guards), extra)
+    return "$(arm.name): units $(chosen.units)$(detail), objective $(objective); guards: $(guards)", fields
+end
+
+arm_note(arm::RuleArm, chosen, guards) =
+    ("$(arm.name): units $(chosen.units), rule $(DskitJuMP.rule_name(arm.rule)); guards: $(guards)",
+     Dict{String,Any}("units" => chosen.units, "rule" => DskitJuMP.rule_name(arm.rule), "guards" => guards))
+
+"""
+    solve!(view, tick, env; solver_result = DskitJuMP.solve_program)
+
+The solve: the value matrix (`work`), the configured book's `profit_matrix`, each configured
+data builder (`solve_inputs`), then for each arm of `settings` in order (`arms_from`) its units
+(`choose`: `solver_result(name, data, params)` for a program, `DskitJuMP.rule_units` for a rule),
+the configured outcome function on those units with the shared data and params, and `guard`; one
+note per arm with the units, the objective or rule, the outcome and whether a guard ran. The
+working value `:solution` is the first arm's (units, outcome, record) and `:arms` every arm's
+(name, units, outcome, record). A config without `settings.arms` has the one arm of its program,
+on all the inputs: the one-program solve, unchanged. It reads no carried state. A stopped solve
+logs and returns; a missing value matrix refuses. `solver_result` is private (a test's stand-in
+for the solver); no config key reaches it.
+"""
+function solve!(view::StateView, tick::Tick, env::ChainEnv; solver_result=DskitJuMP.solve_program)
+    step = view.step.id
+    stopped!(env, tick, step) && return nothing
+    values = work(env.scratch, :values)
+    program = env.settings.program
+    priced = profit_matrix(env.settings.book, values, tick)
+    n = size(values.values, 2)
+    (size(priced.profit) == (length(priced.contracts), n) && length(priced.upper) == length(priced.contracts)) ||
+        refuse("bad_data", "the book's profit matrix must be contracts x $(n) scenarios with one bound per contract")
+    inputs = merge(solve_inputs(program, priced, n), (cutoff=tick.next,))
+    solutions = NamedTuple[]
+    for arm in env.settings.arms
+        chosen = choose(arm, inputs, solver_result)
+        outcome = program.outcome(inputs.data, chosen.units, inputs.params; inputs.options...)
+        text, fields = arm_note(arm, chosen, guard(arm, chosen, outcome))
+        for (key, value) in pairs(outcome)
+            fields[String(key)] = value
+        end
+        push!(solutions, (name=arm.name, units=chosen.units, outcome=outcome, record=chosen.record))
+        note!(env, tick, step, text, fields)
     end
-    note!(env, tick, step, "$(program.name): units $(units), objective $(result.record["objective"]); guards: $(guards)", fields)
+    first_arm = first(solutions)
+    put_work!(env.scratch, :solution, (units=first_arm.units, outcome=first_arm.outcome, record=first_arm.record))
+    put_work!(env.scratch, :arms, solutions)
     return nothing
 end
 

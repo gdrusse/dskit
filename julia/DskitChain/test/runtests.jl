@@ -1120,6 +1120,113 @@ end
     @test note.fields["units"] == [9, 10] && note.fields["guards"] == "none" && occursin("guards: none", note.text)
 end
 
+"""`solve_doc()` with `settings.arms` set to `arms` (each a Dict of an arm's keys)."""
+function arms_doc(arms...; doc=solve_doc())
+    doc["arms"] = Any[Dict{String,Any}(a) for a in arms]
+    return doc
+end
+
+"""The solve notes and the environment of one solve at cutoff 10 under `doc` (values injected)."""
+function solve_notes(doc; cells=[1, 2])
+    state, env = kernel_state(), kernel_env(tiny_settings(doc))
+    DskitChain.put_work!(env.scratch, :values, DskitChain.ScenarioValues(cells, zeros(length(cells), 4)))
+    run_step(:solve, state, solve_tick(10), env)
+    return [n for n in env.notes if n.step === :solve], env
+end
+
+@testset "ADR-0338 2: arms on one profit matrix, and one program arm is today's solve" begin
+    # compatibility: one program arm gives today's note and solution exactly
+    today, env0 = solve_notes(solve_doc())
+    one, env1 = solve_notes(arms_doc(Dict("name" => "scenario_mean_wealth", "program" => "scenario_mean_wealth")))
+    @test length(one) == 1 && one[1].text == only(today).text && one[1].fields == only(today).fields
+    sol0, sol1 = DskitChain.work(env0.scratch, :solution), DskitChain.work(env1.scratch, :solution)
+    timeless(record) = Dict(k => v for (k, v) in record if k != "seconds")   # the solver's clock differs run to run
+    @test sol1.units == sol0.units && sol1.outcome == sol0.outcome && timeless(sol1.record) == timeless(sol0.record)
+    # case 4's book (c1 = [20, 20, 20, -40], c2 = [-5, -5, -5, 30], upper 10 each), alpha .75, beta .08, cash
+    # 1000: at four scenarios the CVaR is the worst loss, so the cap is 80 and a unit gains 5 (c1), 3.75 (c2)
+    notes, env = solve_notes(arms_doc(Dict("name" => "e_cvar", "program" => "scenario_mean_wealth"),
+                                      Dict("name" => "e_cvar_scaled", "program" => "scenario_mean_wealth", "scale_beta" => 0.04),
+                                      Dict("name" => "cash", "rule" => "cash"),
+                                      Dict("name" => "equal", "rule" => "equal_risk"),
+                                      Dict("name" => "greedy", "rule" => "greedy")))
+    by = Dict(split(n.text, ":")[1] => n for n in notes)
+    @test [split(n.text, ":")[1] for n in notes] == ["e_cvar", "e_cvar_scaled", "cash", "equal", "greedy"]
+    @test by["e_cvar"].fields["units"] == [9, 10] && by["e_cvar"].fields["expected_gain"] ≈ 82.5
+    # [9, 10] has worst loss 60; scaled to a cap of 40 the largest common scale is 8/10: [7, 8], loss 40
+    s = by["e_cvar_scaled"].fields
+    @test s["units"] == [7, 8] && s["solved_units"] == [9, 10] && s["scale_beta"] == 0.04
+    @test s["expected_gain"] ≈ 65.0
+    @test s["cvar"] ≈ 40.0
+    @test s["guards"] == by["e_cvar"].fields["guards"] == "none"   # scenario_mean_wealth defines no guard of its own
+    @test occursin("scaled to beta 0.04", by["e_cvar_scaled"].text)
+    @test by["cash"].fields["units"] == [0, 0] && by["cash"].fields["expected_gain"] == 0.0 && by["cash"].fields["cvar"] == 0.0
+    # equal risk: [10, 10] loses 100 > 80; k on both loses 10 k, so [8, 8], gain 8 (5 + 3.75) = 70
+    @test by["equal"].fields["units"] == [8, 8] && by["equal"].fields["expected_gain"] ≈ 70.0 && by["equal"].fields["cvar"] ≈ 80.0
+    params = Dict{String,Any}("alpha" => 0.75, "beta" => 0.08)
+    profit = [20.0 20.0 20.0 -40.0; -5.0 -5.0 -5.0 30.0]
+    greedy = DskitJuMP.rule_units(DskitJuMP.GreedyRule(), profit, fill(1000.0, 4), [10, 10], params)
+    @test by["greedy"].fields["units"] == greedy && by["greedy"].fields["cvar"] <= 80.0 + 1e-9
+    @test all(by[k].fields["rule"] == r for (k, r) in (("cash", "cash"), ("equal", "equal_risk"), ("greedy", "greedy")))
+    @test all(by[k].fields["guards"] == "none" && !haskey(by[k].fields, "objective") for k in ("cash", "equal", "greedy"))
+    # every arm is scored by the one recompute on the same data at the same alpha
+    for n in notes
+        o = DskitJuMP.scenario_outcome(profit, fill(1000.0, 4), n.fields["units"], 0.75)
+        @test n.fields["cvar"] ≈ o.cvar && n.fields["expected_gain"] ≈ o.expected_gain && n.fields["w0"] == 1000.0
+    end
+    arms = DskitChain.work(env.scratch, :arms)
+    @test [a.name for a in arms] == ["e_cvar", "e_cvar_scaled", "cash", "equal", "greedy"]
+    @test DskitChain.work(env.scratch, :solution).units == [9, 10] && arms[3].units == [0, 0]
+end
+
+@testset "ADR-0338 2: a program arm takes only its own data and params; the arms' refusals" begin
+    # beside the envelope program (data from log_envelope), the mean arm reads only its own fields and
+    # params; at beta 1 (cap 1000) a unit of c1 = [4000, -100, -100, -100] gains 925 and loses at most
+    # 100, so the mean arm takes the bound 9, while the envelope takes 1; both are scored with the knots
+    doc = envelope_settings("scenario_envelope_wealth").program.config.doc["settings"]
+    doc["arms"] = Any[Dict{String,Any}("name" => "envelope", "program" => "scenario_envelope_wealth"),
+                      Dict{String,Any}("name" => "mean", "program" => "scenario_mean_wealth"),
+                      Dict{String,Any}("name" => "greedy", "rule" => "greedy")]
+    notes, _ = solve_notes(doc; cells=[1])
+    @test [n.fields["units"] for n in notes] == [[1], [9], [9]]
+    @test all(n.fields["beyond_knots"] isa Int for n in notes)
+    # refusals at start, naming the arm
+    bad = ((Any[], "bad_config", "settings.arms"),
+           (Any[Dict{String,Any}("name" => "a")], "bad_config", "exactly one of"),
+           (Any[Dict{String,Any}("name" => "a", "program" => "scenario_mean_wealth", "rule" => "cash")], "bad_config", "exactly one of"),
+           (Any[Dict{String,Any}("program" => "scenario_mean_wealth")], "bad_config", "name"),
+           (Any[Dict{String,Any}("name" => "a", "rule" => "absent_rule")], "bad_config", "absent_rule"),
+           (Any[Dict{String,Any}("name" => "a", "program" => "absent_program")], "unknown_program", "absent_program"),
+           (Any[Dict{String,Any}("name" => "a", "rule" => "cash"), Dict{String,Any}("name" => "a", "rule" => "greedy")],
+            "bad_config", "repeats"),
+           (Any[Dict{String,Any}("name" => "a", "rule" => "cash", "colour" => 1)], "bad_config", "colour"),
+           (Any[Dict{String,Any}("name" => "a", "rule" => "cash", "scale_beta" => 0.01)], "bad_config", "scale_beta"),
+           (Any[Dict{String,Any}("name" => "a", "program" => "scenario_mean_wealth", "scale_beta" => 0.08)], "bad_config", "scale_beta"),
+           (Any[Dict{String,Any}("name" => "a", "program" => "scenario_mean_wealth", "scale_beta" => -0.01)], "bad_config", "scale_beta"),
+           ("cash", "bad_config", "settings.arms"),
+           (nothing, "bad_config", "settings.arms"))
+    for (arms, kind, word) in bad
+        doc = solve_doc()
+        doc["arms"] = arms
+        r = refusal_of(() -> tiny_settings(doc))
+        ok = r !== nothing && r.kind == kind && occursin(word, r.message)
+        @test ok
+        ok || println("arms $(repr(arms)): $(r === nothing ? "no refusal" : (r.kind, r.message))")
+    end
+    # the chain task takes settings.arms from a run config (case 7: both solves stop at the fit), and
+    # refuses a bad arm at start, before any file is read
+    dir = mktempdir()
+    path, _ = chain_config(dir, case7_files(dir); solve=arms_doc(Dict("name" => "c", "rule" => "cash")))
+    plain_dir = mktempdir()
+    plain, _ = chain_config(plain_dir, case7_files(plain_dir))
+    @test run_chain_task(path)["notes"] == run_chain_task(plain)["notes"]
+    dir = mktempdir()
+    path, out = chain_config(dir, case7_files(dir); solve=arms_doc(Dict("name" => "c", "rule" => "absent_rule")))
+    r = refusal_of(() -> run_chain_task(path))
+    @test r !== nothing && occursin("absent_rule", r.message) && !isdir(joinpath(out, DskitChain.RECORD_DIR))
+    # a note-only key passes
+    @test only(solve_notes(arms_doc(Dict("name" => "c", "rule" => "cash", "notes" => "the reference")))[1]).fields["units"] == [0, 0]
+end
+
 @testset "U5a 7: the task refuses a book, builder or outcome it cannot run, at start" begin
     for (edit, missing) in ((doc -> doc["book"] = Dict{String,Any}("name" => "nobook"), "NoBook"),
                             (doc -> doc["book"] = Dict{String,Any}("name" => "absent_book"), "absent_book"),
@@ -1211,7 +1318,7 @@ end
 @testset "U5a: the solve's field and param names are DskitJuMP's" begin
     @test collect(values(DskitChain.SCENARIO_DATA)) == [f.name for f in DskitJuMP.SCENARIO_FIELDS]
     @test collect(values(DskitChain.ENVELOPE_DATA)) == [f.name for f in DskitJuMP.ENVELOPE_FIELDS]
-    @test DskitChain.TAIL_PARAM in DskitJuMP.CVAR_PARAMS
+    @test DskitChain.TAIL_PARAM in DskitJuMP.CVAR_PARAMS && DskitChain.CAP_PARAM in DskitJuMP.CVAR_PARAMS
     @test DskitChain.lookup(DskitChain.OUTCOMES, "scenario_wealth") === DskitChain.scenario_wealth
     @test DskitChain.lookup(DskitChain.DATA_BUILDERS, "log_envelope") === DskitChain.envelope_data
     # a null setting refuses through `setting`, naming the path
