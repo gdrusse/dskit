@@ -44,7 +44,7 @@ import re
 from types import MappingProxyType
 
 from dskit.onboarding.base import parse_utc
-from dskit.pipeline.dividends import DividendEvent, DividendSchedule
+from dskit.pipeline.dividends import DividendEvent, DividendSchedule, canonical_date
 from dskit.pipeline.node import check_int_param, reject_unknown_params
 from dskit.pipeline.option_structures import (
     is_amount,
@@ -155,14 +155,9 @@ def _instant(value, name):
 
 def _day(value, name):
     """Require an explicit ISO calendar date, not a guessed expiry."""
-    if not isinstance(value, str):
-        raise ValueError(f"{name} must be an ISO date")
-    try:
-        parsed = date.fromisoformat(value)
-    except ValueError as exc:
-        raise ValueError(f"{name} must be an ISO date") from exc
-    if parsed.isoformat() != value:
-        raise ValueError(f"{name} must use YYYY-MM-DD")
+    parsed = canonical_date(value)
+    if parsed is None:
+        raise ValueError(f"{name} must be an ISO date written YYYY-MM-DD")
     return parsed
 
 

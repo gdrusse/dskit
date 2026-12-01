@@ -1519,7 +1519,7 @@ class FundedOptionAccount:
     @staticmethod
     def _day(day):
         """Validate a canonical ISO date."""
-        if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
+        if canonical_date(day) is None:
             raise ValueError("date must be canonical ISO")
 
     @property
@@ -1627,7 +1627,10 @@ class FundedOptionAccount:
         book = self.open.get(key)
         if day != self.day or book is None or book["expiry"] <= day or not number_ok(pnl):
             raise ValueError("early close needs the account date and an open, unexpired book with a finite P&L")
-        fees = float(fields.get("close_fees", 0.))
+        fees = fields.get("close_fees", 0.)
+        if type(fees) is bool or not number_ok(fees):
+            raise ValueError("early close fees must be a finite number")
+        fees = float(fees)
         if pnl < -book["reserve"]-fees-1e-5:
             raise ValueError("early close loss exceeds the book's reserve")
         due = self._due(day, self.exercise_lag)

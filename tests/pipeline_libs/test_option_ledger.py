@@ -1792,3 +1792,19 @@ def test_funded_account_refuses_an_event_off_or_past_the_calendar():
     with pytest.raises(ValueError, match="settlement tail"):
         late.admit("2019-01-07", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
     assert not late.open and late.cash == 10000.
+
+
+def test_close_early_refuses_nonfinite_fees_without_mutating():
+    """ADR-0336 C2N1: a refused early close leaves the account untouched and reconcilable."""
+    import pytest
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+    account = FundedOptionAccount(1000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [{"id": "a", "symbol": "X", "expiry": "2019-01-10", "reserve": 100., "credit": 50.}],
+                  [{"members": ["X"], "upper": 1e9}])
+    for bad in (float("nan"), float("inf"), True, "1"):
+        before = (dict(account.open), account.cash)
+        with pytest.raises(ValueError):
+            account.close_early("2019-01-02", "a", 10., close_fees=bad)
+        assert (dict(account.open), account.cash) == before
+    account.close_early("2019-01-02", "a", 10., close_fees=1.)
