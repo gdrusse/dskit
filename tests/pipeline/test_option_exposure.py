@@ -79,6 +79,59 @@ def test_parity_forward_needs_min_pairs_and_a_positive_spot():
         ParityForward(PARITY).from_chain(rows, 0.0)
 
 
+# ---- parity forward with a rate (ADR-0336) ---------------------------------------------
+RATED = [{"right": "call", "strike": 100, "bid": 4.9, "ask": 5.1},
+         {"right": "put", "strike": 100, "bid": 2.9, "ask": 3.1}]
+
+
+def test_parity_forward_with_a_rate_compounds_the_pair_by_hand():
+    pf = ParityForward({**PARITY, "min_pairs": 1})
+    # C - P = 2 = (F - K) exp(-rT): F = 100 + 2 * exp(0.05 * 0.5) = 100 + 2 * 1.0253151205244289
+    forward, source = pf.from_chain(RATED, 101.0, rate=0.05, years=0.5)
+    assert source == "parity" and forward == pytest.approx(102.05063024104886, abs=1e-12)
+    assert pf.pairs(RATED, 101.0, rate=0.05, years=0.5) == [forward]
+
+
+def test_parity_forward_default_and_rate_zero_are_byte_identical():
+    pf = ParityForward(PARITY)
+    rows = chain(101.5, [96, 98, 100, 102, 104, 106])
+    base = pf.from_chain(rows, 100.3)
+    assert pf.from_chain(rows, 100.3, rate=0.0, years=0.25) == base
+    assert pf.from_chain(rows, 100.3, rate=0.0) == base
+    assert pf.pairs(rows, 100.3) == pf.pairs(rows, 100.3, rate=0.0, years=0.25)
+
+
+@pytest.mark.parametrize("kwargs,code", [
+    ({"rate": 0.05}, "parity_years_invalid"),
+    ({"rate": 0.05, "years": -0.1}, "parity_years_invalid"),
+    ({"rate": float("nan"), "years": 0.5}, "parity_rate_invalid"),
+    ({"rate": True, "years": 0.5}, "parity_rate_invalid"),
+])
+def test_parity_forward_refuses_a_bad_rate_or_years(kwargs, code):
+    with pytest.raises(ValueError, match=code):
+        ParityForward(PARITY).from_chain(RATED, 101.0, **kwargs)
+
+
+def test_implied_dividend_pv_by_hand():
+    # S - F exp(-rT) with F = 100 + 2 exp(0.025): 101 - (100 exp(-0.025) + 2) = 1.46900879716674
+    forward = 100 + 2 * math.exp(0.025)
+    assert ParityForward.implied_dividend_pv(101.0, forward, 0.05, 0.5) == pytest.approx(
+        1.4690087971667367, abs=1e-12)
+    assert ParityForward.implied_dividend_pv(101.0, 99.5) == 1.5          # rate 0: S - F
+    with pytest.raises(ValueError, match="spot"):
+        ParityForward.implied_dividend_pv(0.0, 99.5)
+    with pytest.raises(ValueError, match="forward"):
+        ParityForward.implied_dividend_pv(101.0, float("nan"))
+    with pytest.raises(ValueError, match="parity_years_invalid"):
+        ParityForward.implied_dividend_pv(101.0, 99.5, 0.05)
+
+
+def test_implied_dividend_pv_inverts_the_discrete_dividend_forward():
+    from dskit.pipeline.dividends import discrete_dividend_forward
+    forward = discrete_dividend_forward(100.0, 2.0, 0.05, 0.5)
+    assert ParityForward.implied_dividend_pv(100.0, forward, 0.05, 0.5) == pytest.approx(2.0, abs=1e-12)
+
+
 # ---- leg and book greeks --------------------------------------------------------------
 def test_spot_delta_and_gamma_follow_the_chain_rule():
     spot, rate, div, vol, strike = 100.0, 0.03, 0.02, 0.3, 105.0

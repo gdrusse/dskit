@@ -140,8 +140,11 @@ class ParityForward(_Configured):
     """Chain-implied forward from put-call parity, with a flagged spot fallback.
 
     Per strike with a usable call AND put quote, ``F = K + C_mid - P_mid``
-    (rate 0: rate, dividend and borrow are absorbed into F). The forward is
-    the median over the ``parity_strikes`` pairs nearest the spot.
+    (rate 0, the default: rate, dividend and borrow are absorbed into F), or
+    ``F = K + (C_mid - P_mid) * exp(rate * years)`` when a call states a
+    nonzero ``rate`` (ADR-0336). The forward is the median over the
+    ``parity_strikes`` pairs nearest the spot; :meth:`implied_dividend_pv`
+    reads the dividends a parity forward implies.
 
     Parameters
     ----------
@@ -160,11 +163,13 @@ class ParityForward(_Configured):
         rows = [{"right": "call", "strike": 100, "bid": 4.9, "ask": 5.1},
                 {"right": "put", "strike": 100, "bid": 3.9, "ask": 4.1}]
         pf.from_chain(rows, 100.5)   # -> (101.0, "parity")
+        pf.implied_dividend_pv(100.5, 101.0)   # -0.5 (rate 0: S - F)
     """
 
     _PARAMS = ("parity_strikes", "min_pairs", "max_pair_spread_frac")
     SOURCE_PARITY, SOURCE_SPOT = FORWARD_SOURCES
     DUPLICATE_QUOTE = "duplicate_quote"
+    RATE_INVALID, YEARS_INVALID = "parity_rate_invalid", "parity_years_invalid"
 
     @classmethod
     def _check(cls, problems, params):
@@ -196,7 +201,19 @@ class ParityForward(_Configured):
                        if r.get("right") in RIGHTS and _is_positive(r.get("strike")))
         return sorted(key for key, n in seen.items() if n > 1)
 
-    def pairs(self, rows, spot, exclude_strikes=()):
+    @classmethod
+    def _growth(cls, rate, years):
+        """Return ``exp(rate * years)``, or ``None`` for rate 0 (the undiscounted default)."""
+        if not number_ok(rate):
+            raise ValueError(f"{cls.RATE_INVALID}: rate must be a finite number, got {rate!r}")
+        if rate == 0:
+            return None
+        if not number_ok(years) or years < 0:
+            raise ValueError(f"{cls.YEARS_INVALID}: a nonzero rate needs years, a finite number "
+                             f">= 0, got {years!r}")
+        return math.exp(rate * years)
+
+    def pairs(self, rows, spot, exclude_strikes=(), rate=0.0, years=None):
         """Return the pair forwards ``K + C_mid - P_mid``, nearest the spot first.
 
         The one owner of the parity pairs (ADR-0310 A2.11, ADR-0311 A1 part A,
@@ -213,6 +230,13 @@ class ParityForward(_Configured):
             Strikes whose pairs are dropped BEFORE the ``parity_strikes``
             nearest are taken (a mark excludes the book's own strikes), so the
             next-nearest pairs take their place.
+        rate : float, optional
+            Continuously compounded rate (ADR-0336); with a nonzero rate each
+            pair is ``K + (C_mid - P_mid) * exp(rate * years)``. Default 0:
+            the undiscounted pair, computed exactly as before.
+        years : float, optional
+            Time to expiry in years (finite, ``>= 0``); required with a
+            nonzero ``rate``, ignored at rate 0.
 
         Returns
         -------
@@ -223,8 +247,10 @@ class ParityForward(_Configured):
         Raises
         ------
         ValueError
-            As :meth:`from_chain`: a non-positive ``spot`` or a duplicate quote.
+            As :meth:`from_chain`: a non-positive ``spot``, a duplicate quote,
+            ``parity_rate_invalid`` or ``parity_years_invalid``.
         """
+        growth = self._growth(rate, years)
         if not _is_positive(spot):
             raise ValueError(f"spot must be a positive finite number, got {spot!r}")
         duplicated = self.duplicates(rows)
@@ -240,10 +266,13 @@ class ParityForward(_Configured):
                     mids.setdefault(strike, {})[right] = mid
         ranked = sorted((k for k, legs in mids.items() if len(legs) == len(RIGHTS)),
                         key=lambda k: (abs(k - spot), k))
-        return [k + mids[k]["call"] - mids[k]["put"]
+        if growth is None:
+            return [k + mids[k]["call"] - mids[k]["put"]
+                    for k in ranked[:self.params["parity_strikes"]]]
+        return [k + (mids[k]["call"] - mids[k]["put"]) * growth
                 for k in ranked[:self.params["parity_strikes"]]]
 
-    def from_chain(self, rows, spot, exclude_strikes=()):
+    def from_chain(self, rows, spot, exclude_strikes=(), rate=0.0, years=None):
         """Return ``(forward, source)`` for one expiry's chain rows.
 
         Parameters
@@ -255,6 +284,9 @@ class ParityForward(_Configured):
             Positive underlying price: the fallback forward and the centre.
         exclude_strikes : iterable of float, optional
             Strikes whose pairs are left out (see :meth:`pairs`); default none.
+        rate, years : float, optional
+            As :meth:`pairs`; default rate 0 (output unchanged). The spot
+            fallback stays the spot whatever the rate.
 
         Returns
         -------
@@ -264,16 +296,51 @@ class ParityForward(_Configured):
         Raises
         ------
         ValueError
-            When ``spot`` is not a positive finite number, or (starting
-            ``duplicate_quote``) when a right and strike is quoted twice.
+            When ``spot`` is not a positive finite number, (starting
+            ``duplicate_quote``) when a right and strike is quoted twice, or
+            ``parity_rate_invalid`` / ``parity_years_invalid``.
         """
-        forwards = self.pairs(rows, spot, exclude_strikes)
+        forwards = self.pairs(rows, spot, exclude_strikes, rate, years)
         if len(forwards) < self.params["min_pairs"]:
             return float(spot), self.SOURCE_SPOT
         forward = median(forwards)
         if not _is_positive(forward):
             return float(spot), self.SOURCE_SPOT
         return float(forward), self.SOURCE_PARITY
+
+    @classmethod
+    def implied_dividend_pv(cls, spot, forward, rate=0.0, years=None):
+        """Return the dividend present value a forward implies: ``S - F * exp(-rate * years)``.
+
+        The inverse of :func:`~dskit.pipeline.dividends.discrete_dividend_forward`
+        (ADR-0336). Meaningful for a ``"parity"`` forward only: the ``"spot"``
+        fallback implies nothing. Borrow is not separated, so it is included.
+
+        Parameters
+        ----------
+        spot, forward : float
+            Positive finite prices.
+        rate, years : float, optional
+            As :meth:`pairs`; default rate 0 gives ``S - F``.
+
+        Returns
+        -------
+        float
+            The implied PV per share; negative when the forward is above the
+            carry-free level.
+
+        Raises
+        ------
+        ValueError
+            A non-positive ``spot`` or ``forward``, ``parity_rate_invalid`` or
+            ``parity_years_invalid``.
+        """
+        growth = cls._growth(rate, years)
+        if not _is_positive(spot):
+            raise ValueError(f"spot must be a positive finite number, got {spot!r}")
+        if not _is_positive(forward):
+            raise ValueError(f"forward must be a positive finite number, got {forward!r}")
+        return spot - (forward if growth is None else forward / growth)
 
 
 class LegGreeks(_Configured):
