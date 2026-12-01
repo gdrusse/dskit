@@ -44,7 +44,6 @@ Display only: `actions.csv` remains the complete, append-only journal.
 
 | ID | Category | Step | Execution Date | Relevant Inputs | Relevant Outputs | Database Location | Notes |
 |---|---|---|---|---|---|---|---|
-| A1609 | execute | volatility-zoo-20261129-scores-s1-i1-le | 2026-11-30T15:49:10+00:00 | volatility-zoo-20261129-scores-s1-i1-le | /mnt/d/volatility-zoo-20261129/zoo-2019/scores/run-s1-i1-le/volatility-zoo-20261129-scores-s1-i1-le-2019-12-31-a2b89335 | /mnt/d/volatility-zoo-20261129/zoo-2019/scores/run-s1-i1-le/volatility-zoo-20261129-scores-s1-i1-le-2019-12-31-a2b89335 | state=ran hash=a2b89335 asof=2019-12-31 |
 | A1610 | execute | volatility-zoo-20261129-scores-s1-i3-lb | 2026-11-30T15:57:08+00:00 | volatility-zoo-20261129-scores-s1-i3-lb | /mnt/d/volatility-zoo-20261129/zoo-2019/scores/run-s1-i3-lb/volatility-zoo-20261129-scores-s1-i3-lb-2019-12-31-1b8a7b31 | /mnt/d/volatility-zoo-20261129/zoo-2019/scores/run-s1-i3-lb/volatility-zoo-20261129-scores-s1-i3-lb-2019-12-31-1b8a7b31 | state=ran hash=1b8a7b31 asof=2019-12-31 |
 | A1611 | execute | volatility-zoo-20261129-scores-s1-i2-lb | 2026-11-30T15:57:09+00:00 | volatility-zoo-20261129-scores-s1-i2-lb | /mnt/d/volatility-zoo-20261129/zoo-2019/scores/run-s1-i2-lb/volatility-zoo-20261129-scores-s1-i2-lb-2019-12-31-2115f8ad | /mnt/d/volatility-zoo-20261129/zoo-2019/scores/run-s1-i2-lb/volatility-zoo-20261129-scores-s1-i2-lb-2019-12-31-2115f8ad | state=ran hash=2115f8ad asof=2019-12-31 |
 | A1612 | execute | volatility-zoo-20261129-scores-s1-i2-le | 2026-11-30T16:05:21+00:00 | volatility-zoo-20261129-scores-s1-i2-le | /mnt/d/volatility-zoo-20261129/zoo-2019/scores/run-s1-i2-le/volatility-zoo-20261129-scores-s1-i2-le-2019-12-31-57ea2fbc | /mnt/d/volatility-zoo-20261129/zoo-2019/scores/run-s1-i2-le/volatility-zoo-20261129-scores-s1-i2-le-2019-12-31-57ea2fbc | state=ran hash=57ea2fbc asof=2019-12-31 |
@@ -54,6 +53,7 @@ Display only: `actions.csv` remains the complete, append-only journal.
 | A1616 | research | mio-objective/2026-11-29-synthesis | 2026-11-29T18:05:23+00:00 | MIO objective: Kelly with a CVaR cap, minimal first form | docs/research/mio-objective/2026-11-29-synthesis.md | docs/research/mio-objective/2026-11-29-synthesis.md |  |
 | A1617 | research | strategy-economics/2026-12-01-options-edge | 2026-12-01T03:59:00+00:00 | Options edge beyond forecasting | docs/research/strategy-economics/2026-12-01-options-edge.md | docs/research/strategy-economics/2026-12-01-options-edge.md |  |
 | A1618 | research | strategy-economics-math-notation | 2026-12-01T03:59:49+00:00 | Options edge beyond forecasting: confidence-level notation correction | docs/research/strategy-economics/2026-12-01-options-edge.md | docs/research/strategy-economics/2026-12-01-options-edge.md |  |
+| A1619 | research | strategy-economics-closure | 2026-12-01T04:03:56+00:00 | Options edge beyond forecasting: two independent reviews, notation-only correction and closure evidence | docs/research/strategy-economics/2026-12-01-options-edge.md | docs/research/strategy-economics/2026-12-01-options-edge.md |  |
 
 ## Path to Production
 

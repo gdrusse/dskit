@@ -75,7 +75,7 @@ Here $\alpha\in(0,1)$ is a confidence level, so $1-\alpha$ is the upper-loss-tai
 
 ```math
 \operatorname{CVaR}_{\alpha}(L)=
-\min_\eta\left[\eta+\frac{1}{1-\alpha}\sum_s p_s z_s\right],
+\min_{\eta,z}\left[\eta+\frac{1}{1-\alpha}\sum_s p_s z_s\right],
 \qquad z_s\ge L_s-\eta,\quad z_s\ge0.
 ```
 
@@ -150,3 +150,11 @@ The linked works above are primary papers, institutional research records, offic
 The remaining limits are consequential: this study has no measured DSKit net return, current broker-cost calibration, current margin verification, live fill evidence or validated capacity estimate. The cited institutional methods do not reveal private signals. Historical compensation does not establish today's accessible opportunity. The work's acceptance result is a sourced, bounded research agenda with explicit falsifiers; implementation and deployment remain separate decisions.
 
 Research receipt: prepared 2026-11-30 for the owner's autonomous study request; repository base `24df08cf867b0497ef5fdd0cb6d4137931461961`. Research notes are retained in `/home/russell/research_notes/Options edge beyond forecasting/`; the standalone report is `/home/russell/reports/Options edge beyond forecasting.md`. This documentation slice adds no code, configuration, market data, forecast metric or Path change.
+
+## Closure evidence
+
+Reviewed candidate: `1f6fd16cea07738cda3e2c8356d0dd82ca4e060b` (base `24df08cf867b0497ef5fdd0cb6d4137931461961`). On 2026-12-01 UTC, GPT-6 `/root/study_factual_review` checked financial reasoning, formulas and six dated primary sources: zero Critical/Major, one Minor F1. GPT-6 `/root/study_scope_review` checked the six-file documentation slice, owner-file identity, journal/archive preservation and boundaries: zero Critical/Major/Minor/Nit. Retained reports: `/home/russell/research_notes/Options edge beyond forecasting/factual_review.md` and `scope_review.md`.
+
+F1 is resolved by the reviewer's agreed notation-only change from `\min_\eta` to `\min_{\eta,z}` in the auxiliary CVaR display. A byte comparison verified that the research body equals the reviewed candidate with exactly that substitution; the standalone copy matches the repository report. This receipt adds evidence only. No hypotheses, economic assumptions, gates or authority changed.
+
+Checks on the reviewed documentation candidate: `tests/docs/test_budgets.py` **4 passed**; `git diff --check` clean. Checks apply to the intentional sparse documentation checkout, not the full repository suite. No model, replay or empirical execution ran. The disclosed later-period exposure and all source-access, contemporary-profitability and execution limitations above remain unchanged.
