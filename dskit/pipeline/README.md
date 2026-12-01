@@ -1326,6 +1326,8 @@ dskit/pipeline/
 │                      relative_scale hook (ADR-0168); ScaleModelLocationScale +
 │                      LinearScaleLocationScale (log-HAR) fitted-scale rungs (ADR-0181)
 ├── synthetic_paths.py SynthGjrPaths: seeded GJR-GARCH-t price path, known truth (ADR-0168)
+│                      SynthGbmPaths: seeded antithetic GBM paths with close and iv; SynthSmileChain:
+│                      their bid/ask chain rows via VolIndexSmileQuotes (ADR-0339)
 ├── metrics.py         logloss / brier / squared_error / absolute_error / pinball + register_metric
 ├── trainlog.py        per-epoch TrainingCurve + probability metrics (logloss/brier/ECE)
 ├── stats.py           cluster bootstraps (plain, studentized-t); correction
