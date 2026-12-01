@@ -21,6 +21,8 @@ accounting, so no P&L, mark, reserve or size is computed from a Greek.
   cannot be borrowed; :class:`Concentration` — top shares and leave-one-out signs.
 * :class:`CellAttribution` — sums and shares of those parts per cell, with a
   gross share that cannot explode and a net share that is ``None`` near zero.
+* :class:`ImplementationAttribution` — each closed trade's net P&L as premium and payout at the
+  mid, fees, execution against the mid and account financing, refused unless they add up (ADR-0337).
 * :class:`ExposureSnapshot` — beta-weighted dollar delta, vega and dollar
   gamma of open books by remaining-DTE bucket, plus the top-k concentration.
 * :func:`fit_betas` — each name's beta on the equal-weight basket of the names.
@@ -55,7 +57,7 @@ from dskit.pipeline.stats import sample_quantile
 __all__ = ["BookGreeks", "BookGreeksReport", "CellAttribution", "Concentration", "ExpiryDelta",
            "ExposureSnapshot", "ForwardHedge", "HardToBorrowProxy", "LegGreeks", "ParityForward",
            "StaticDeltaHedge", "StockEquivalent", "fit_betas", "ExposureLimits", "DirectionEdge",
-           "NameShare", "ReverseStress"]
+           "NameShare", "ReverseStress", "ImplementationAttribution"]
 
 #: Calendar days per year: the one divisor for years-to-expiry and per-day theta.
 DAYS_PER_YEAR = 365
@@ -1322,6 +1324,141 @@ class CellAttribution(_Configured):
                         loo_sign_stable_hedge_pnl=hedge["loo_sign_stable_hedge_pnl"],
                         small_cell=book["small_cell"])
         return cell
+
+
+class ImplementationAttribution(Node):
+    """Split each closed option trade's net P&L into five parts that must add up (ADR-0337).
+
+    Per closed trade and in total: ``premium_usd`` (the entry cash at the mid, ``open_mid_usd``),
+    ``payout_usd`` (the closing cash at the mid, ``close_mid_usd``; a settlement's is its
+    intrinsic cash), ``fees_usd`` (minus every fee, ``fees_usd`` of the trade), ``execution_usd``
+    (minus ``execution_cost_usd``, what the fills gave up against the mid) and ``financing_usd``.
+    Their sum must equal ``net_pnl_usd`` (the trade's ``pnl_usd``) within ``tolerance``, or the
+    node refuses: a part that is wrong is never absorbed into a residual. A hedged trade's
+    hedge P&L is none of the five parts, so a trade with nonzero ``hedge_pnl_usd`` refuses.
+
+    Financing is the ``interest`` and ``dividend`` lines of a
+    :class:`~dskit.pipeline.libs.option_ledger.FundedOptionAccount` (ADR-0336) when ``lines``
+    are supplied, and zero when they are not. Those lines are posted to the account, not to a
+    book, so they enter the total only; each trade's financing is zero. Trades not closed
+    (``open_at_end``, ``unsettled``) have no net P&L and are counted in ``n_not_closed``.
+
+    Parameters
+    ----------
+    key : str
+        Pipeline node key.
+    params : dict
+        ``tolerance`` (finite number >= 0, required): the largest absolute dollar residual
+        allowed per trade and in total.
+
+    Inputs
+    ------
+    ``trades``
+        OptionStructureLedger trade rows (``order_index``, ``status``, ``open_mid_usd``,
+        ``close_mid_usd``, ``fees_usd``, ``execution_cost_usd``, ``hedge_pnl_usd``, ``pnl_usd``).
+    ``lines`` (optional)
+        The account's posted lines (``kind``, ``amount``); kinds other than financing are ignored.
+
+    Outputs
+    -------
+    ``trades``, ``total``
+        One row per closed trade and the total row, each carrying the five parts,
+        ``net_pnl_usd`` and ``residual_usd`` (net less the parts).
+
+    Examples
+    --------
+    Attribute a ledger's trades with its account's lines::
+
+        node = ImplementationAttribution("attr", {"tolerance": 0.005})
+        out = node.run(None, {"trades": ledger_out["trades"], "lines": account.lines})
+    """
+
+    role = "transform"
+    kind = "implementation_attribution"
+    outputs = ("trades", "total")
+    _PARAMS = ("tolerance",)
+    IDENTITY_BROKEN = "identity_broken"
+    COMPONENT_NOT_FINITE = "component_not_finite"
+    LINE_MALFORMED = "line_malformed"
+    REFUSALS = (IDENTITY_BROKEN, COMPONENT_NOT_FINITE, LINE_MALFORMED)
+    #: ``FundedOptionAccount.LINE_KINDS`` (a tier-2 pack; equality pinned by test) and those that are financing.
+    ACCOUNT_LINE_KINDS = ("premium", "payout", "interest", "fee", "dividend")
+    FINANCING_KINDS = ("interest", "dividend")
+    PARTS = ("premium_usd", "payout_usd", "fees_usd", "execution_usd", "financing_usd")
+    #: The trade fields read, in the order of the parts they give (financing is the account's).
+    _FIELDS = ("open_mid_usd", "close_mid_usd", "fees_usd", "execution_cost_usd", "hedge_pnl_usd",
+               "pnl_usd")
+    _CLOSED = "closed"
+
+    @classmethod
+    def validate_params(cls, params):
+        """Return every problem ``params`` has (default-deny, ``tolerance`` required)."""
+        if not isinstance(params, dict):
+            return [f"params must be a mapping, got {type(params).__name__}"]
+        problems = []
+        reject_unknown_params(problems, params, cls._PARAMS)
+        for name in _required(problems, params, cls._PARAMS):
+            check_number_param(problems, name, params[name], lower=0.0, upper=_INF)
+        return problems
+
+    def run(self, ctx, inputs):
+        """Return the per-trade rows and the total, refusing a broken identity.
+
+        Raises
+        ------
+        ValueError
+            Starting ``component_not_finite`` (a closed trade lacks a finite field),
+            ``line_malformed`` (a line is not a mapping with a known kind and a finite amount) or
+            ``identity_broken`` (a trade's or the total's residual exceeds ``tolerance``).
+        """
+        financing = self._financing(inputs.get("lines") or [])
+        rows, not_closed = [], 0
+        for trade in inputs["trades"]:
+            if trade.get("status") != self._CLOSED:
+                not_closed += 1
+                continue
+            rows.append(self._trade(trade))
+        total = {"n_trades": len(rows), "n_not_closed": not_closed, "n_financing_lines": len(financing),
+                 **{part: math.fsum(r[part] for r in rows) for part in self.PARTS}}
+        total["financing_usd"] = math.fsum(financing)
+        total["net_pnl_usd"] = math.fsum(r["net_pnl_usd"] for r in rows) + total["financing_usd"]
+        total["residual_usd"] = self._residual(total, "total")
+        return {"trades": rows, "total": total}
+
+    def _financing(self, lines):
+        """Return the financing amounts of the account lines, refusing a malformed line."""
+        amounts = []
+        for line in lines:
+            if (not isinstance(line, dict) or not isinstance(line.get("kind"), str)
+                    or type(line.get("amount")) is bool or not number_ok(line.get("amount"))):
+                raise ValueError(f"{self.LINE_MALFORMED}: {line!r}")
+            if line["kind"] in self.FINANCING_KINDS:
+                amounts.append(float(line["amount"]))
+            elif line["kind"] not in self.ACCOUNT_LINE_KINDS:
+                raise ValueError(f"{self.LINE_MALFORMED}: unknown kind {line['kind']!r}")
+        return amounts
+
+    def _trade(self, trade):
+        """Return one closed trade's five parts, net P&L and residual."""
+        index = trade.get("order_index")
+        values = [trade.get(f) for f in self._FIELDS]
+        if not all(type(v) is not bool and number_ok(v) for v in values):
+            raise ValueError(f"{self.COMPONENT_NOT_FINITE}: trade {index} "
+                             f"{dict(zip(self._FIELDS, values, strict=True))}")
+        open_mid, close_mid, fees, execution, _hedge, pnl = values
+        row = {"order_index": index, "premium_usd": open_mid, "payout_usd": close_mid,
+               "fees_usd": -fees, "execution_usd": -execution, "financing_usd": 0.0,
+               "net_pnl_usd": pnl}
+        row["residual_usd"] = self._residual(row, f"trade {index}")
+        return row
+
+    def _residual(self, row, label):
+        """Return net P&L less the five parts, refusing beyond ``tolerance``."""
+        residual = row["net_pnl_usd"] - math.fsum(row[part] for part in self.PARTS)
+        if abs(residual) > self.params["tolerance"]:
+            raise ValueError(f"{self.IDENTITY_BROKEN}: {label} net {row['net_pnl_usd']!r} differs from "
+                             f"the five parts by {residual!r} (tolerance {self.params['tolerance']!r})")
+        return residual
 
 
 class ExposureSnapshot(_Configured):

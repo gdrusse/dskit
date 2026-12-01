@@ -37,7 +37,7 @@ def test_all_exports():
         ["ParityForward", "LegGreeks", "BookGreeks", "StockEquivalent", "CellAttribution", "DirectionEdge",
          "ExposureSnapshot", "fit_betas", "BookGreeksReport", "StaticDeltaHedge",
          "ExpiryDelta", "ForwardHedge", "Concentration", "HardToBorrowProxy",
-         "ExposureLimits", "ReverseStress", "NameShare"])
+         "ExposureLimits", "ReverseStress", "NameShare", "ImplementationAttribution"])
 
 
 # ---- parity forward -------------------------------------------------------------------
@@ -2372,3 +2372,117 @@ def test_name_share_is_the_largest_summed_name_over_the_total():
             share.largest(amounts, total)
     with pytest.raises(ConfigError):
         ox.NameShare({"typo": 1})
+
+
+# -- the five-part implementation attribution (ADR-0337 item 2) --------------------------------
+
+def _trade(index, premium, open_mid, payout, close_mid, open_fees, close_fees, status="closed"):
+    """One hand-built ledger trade row; P&L as OptionStructureLedger computes it (no hedge)."""
+    closed = status == "closed"
+    return {"order_index": index, "status": status, "premium_usd": premium, "open_mid_usd": open_mid,
+            "close_cash_usd": payout if closed else None, "close_mid_usd": close_mid if closed else None,
+            "execution_cost_usd": open_mid - premium + ((close_mid - payout) if closed else 0.0),
+            "fees_usd": open_fees + close_fees if closed else None, "hedge_pnl_usd": 0.0,
+            "pnl_usd": premium + payout - open_fees - close_fees if closed else None}
+
+
+def _ledger():
+    """A settled put spread, an early exit and a book still open at the end."""
+    return [_trade(0, 180.0, 220.0, -600.0, -600.0, 2.6, 0.0),
+            _trade(1, 180.0, 220.0, -160.0, -120.0, 2.6, 2.6),
+            _trade(2, 180.0, 220.0, None, None, 2.6, 0.0, status="open_at_end")]
+
+
+LINES = [{"date": "2019-01-02", "kind": "premium", "amount": 177.4, "settles": "2019-01-02", "book": "a"},
+         {"date": "2019-01-09", "kind": "interest", "amount": 3.5, "settles": "2019-01-09", "book": None},
+         {"date": "2019-01-09", "kind": "dividend", "amount": -1.25, "settles": "2019-01-09", "book": None},
+         {"date": "2019-01-18", "kind": "payout", "amount": -600.0, "settles": "2019-01-18", "book": "a"},
+         {"date": "2019-01-18", "kind": "fee", "amount": -2.6, "settles": "2019-01-18", "book": None}]
+
+
+def _attribution(**params):
+    return ox.ImplementationAttribution("attr", {"tolerance": 1e-6, **params})
+
+
+def test_implementation_attribution_splits_each_closed_trade_into_five_known_parts():
+    out = _attribution().run(None, {"trades": _ledger()})
+    first, second = out["trades"]
+    # settled: mid open 220, intrinsic payout -600, fees 2.6, open half-spreads 40 -> net -422.6
+    assert first == pytest.approx({"order_index": 0, "premium_usd": 220.0, "payout_usd": -600.0,
+                                   "fees_usd": -2.6, "execution_usd": -40.0, "financing_usd": 0.0,
+                                   "net_pnl_usd": -422.6, "residual_usd": 0.0})
+    # exit: mid close -120 filled -160, so execution 40 + 40; fees 5.2 -> net 14.8
+    assert second == pytest.approx({"order_index": 1, "premium_usd": 220.0, "payout_usd": -120.0,
+                                    "fees_usd": -5.2, "execution_usd": -80.0, "financing_usd": 0.0,
+                                    "net_pnl_usd": 14.8, "residual_usd": 0.0})
+    total = out["total"]
+    assert total == pytest.approx({"n_trades": 2, "n_not_closed": 1, "n_financing_lines": 0,
+                                   "premium_usd": 440.0, "payout_usd": -720.0, "fees_usd": -7.8,
+                                   "execution_usd": -120.0, "financing_usd": 0.0,
+                                   "net_pnl_usd": -407.8, "residual_usd": 0.0})
+
+
+def test_implementation_attribution_reads_the_account_interest_and_dividend_lines_as_financing():
+    total = _attribution().run(None, {"trades": _ledger(), "lines": LINES})["total"]
+    # interest 3.5 and a dividend -1.25; premium, payout and fee lines are the ledger's, not financing
+    assert total["n_financing_lines"] == 2
+    assert total["financing_usd"] == pytest.approx(2.25)
+    assert total["net_pnl_usd"] == pytest.approx(-407.8 + 2.25)
+    assert total["premium_usd"] + total["payout_usd"] + total["fees_usd"] + total["execution_usd"] \
+        + total["financing_usd"] == pytest.approx(total["net_pnl_usd"])
+
+
+def test_implementation_attribution_financing_kinds_are_account_line_kinds():
+    assert set(ox.ImplementationAttribution.FINANCING_KINDS) == {"interest", "dividend"}
+
+
+@pytest.mark.parametrize("field, delta", [("execution_cost_usd", 1.0), ("fees_usd", -0.5),
+                                          ("open_mid_usd", 0.01), ("close_mid_usd", -3.0),
+                                          ("pnl_usd", 2.0)])
+def test_implementation_attribution_refuses_a_corrupted_component(field, delta):
+    ledger = _ledger()
+    ledger[1][field] += delta
+    with pytest.raises(ValueError, match=r"^identity_broken: trade 1"):
+        _attribution().run(None, {"trades": ledger})
+
+
+def test_implementation_attribution_tolerance_is_the_refusal_bound():
+    ledger = _ledger()
+    ledger[0]["execution_cost_usd"] += 0.004
+    out = _attribution(tolerance=0.005).run(None, {"trades": ledger})
+    assert out["trades"][0]["residual_usd"] == pytest.approx(0.004)
+    with pytest.raises(ValueError, match="identity_broken"):
+        _attribution(tolerance=0.003).run(None, {"trades": ledger})
+
+
+@pytest.mark.parametrize("field", ["open_mid_usd", "close_mid_usd", "fees_usd", "execution_cost_usd",
+                                   "pnl_usd"])
+def test_implementation_attribution_refuses_a_missing_or_nonfinite_component(field):
+    for bad in (math.nan, None):
+        ledger = _ledger()
+        ledger[0][field] = bad
+        with pytest.raises(ValueError, match=r"^component_not_finite: trade 0"):
+            _attribution().run(None, {"trades": ledger})
+
+
+def test_implementation_attribution_refuses_a_hedged_trade_whose_hedge_pnl_is_no_part():
+    ledger = _ledger()
+    ledger[0]["hedge_pnl_usd"] = 12.0
+    ledger[0]["pnl_usd"] += 12.0
+    with pytest.raises(ValueError, match=r"^identity_broken: trade 0"):
+        _attribution().run(None, {"trades": ledger})
+
+
+@pytest.mark.parametrize("line", [{"kind": "interest", "amount": math.inf},
+                                  {"kind": "interest", "amount": True},
+                                  {"kind": "loan", "amount": 1.0}, "interest"])
+def test_implementation_attribution_refuses_a_malformed_account_line(line):
+    with pytest.raises(ValueError, match=r"^line_malformed"):
+        _attribution().run(None, {"trades": _ledger(), "lines": [line]})
+
+
+@pytest.mark.parametrize("params", [{}, {"tolerance": -0.01}, {"tolerance": math.inf},
+                                    {"tolerance": "0.01"}, {"tolerance": 0.01, "cell_by": ["x"]}])
+def test_implementation_attribution_params_are_default_deny(params):
+    with pytest.raises(ConfigError):
+        ox.ImplementationAttribution("attr", params)

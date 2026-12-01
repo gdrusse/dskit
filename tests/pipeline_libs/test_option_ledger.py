@@ -11,7 +11,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from dskit.pipeline.libs.option_ledger import NODE_KINDS, OptionStructureLedger
+from dskit.pipeline.libs.option_ledger import NODE_KINDS, FundedOptionAccount, OptionStructureLedger
 from dskit.pipeline.node import DEFAULT_NODE_KINDS, ConfigError, NodeContext
 from dskit.pipeline.option_pricing import black76, black76_delta
 
@@ -164,6 +164,40 @@ def test_a_trade_open_at_the_end_has_its_open_cost_and_no_close_mid(ctx):
     (trade,) = run(ctx, chain, [order()])["trades"]
     assert trade["close_mid_usd"] is None
     assert trade["execution_cost_usd"] == pytest.approx(40.0)
+
+
+
+def test_the_ledgers_trades_close_the_five_part_attribution_identity(ctx):
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    trades = (run(ctx, spread_chain(), [order()], settle_fee_per_contract=1.0)["trades"]
+              + run(ctx, exit_chain(), [order(exit_date=day(3).isoformat())], **EXIT)["trades"])
+    out = ImplementationAttribution("attr", {"tolerance": 1e-9}).run(None, {"trades": trades})
+    assert out["total"]["n_trades"] == 2
+    # settled: 220 at the mid, -600 intrinsic, fees 2 x 2 x 0.65 + 2 x 1.0 ITM-leg settle fees, open spread 40
+    assert out["trades"][0]["fees_usd"] == pytest.approx(-(2.6 + 2.0))
+    assert out["trades"][0]["execution_usd"] == pytest.approx(-40.0)
+    assert out["total"]["execution_usd"] == pytest.approx(-120.0)
+
+
+def test_attribution_account_line_kinds_are_the_accounts():
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    assert ImplementationAttribution.ACCOUNT_LINE_KINDS == FundedOptionAccount.LINE_KINDS
+    assert set(ImplementationAttribution.FINANCING_KINDS) <= set(FundedOptionAccount.LINE_KINDS)
+
+
+def test_attribution_financing_reads_an_accounts_interest_and_dividend_lines():
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", cash_rate=0.0365)
+    account.advance("2019-01-12", {})  # 10 days at 3.65% on 10000: interest 10.0
+    account.post("2019-01-12", "dividend", -4.0)
+    total = ImplementationAttribution("attr", {"tolerance": 1e-9}).run(
+        None, {"trades": [], "lines": account.lines})["total"]
+    assert total["n_financing_lines"] == 2
+    assert total["financing_usd"] == pytest.approx(6.0)
+    assert total["net_pnl_usd"] == pytest.approx(6.0)
 
 
 # -- a declared exit ---------------------------------------------------------------------------
