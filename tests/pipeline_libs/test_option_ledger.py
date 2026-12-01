@@ -489,6 +489,37 @@ def test_stock_hedge_trades_pay_half_spread_and_shorts_pay_borrow_by_carry_costs
     assert out["trades"][0]["pnl_usd"] == pytest.approx(free["trades"][0]["pnl_usd"] - trade - carry)
 
 
+def test_borrow_accrues_per_calendar_day_across_a_gap_in_the_quotes(ctx):
+    chain, _ = hedge_world(up_days=21)
+    gap = {day(i).isoformat() for i in (12, 13, 14)}     # three missing quote days mid-life
+    chain = [r for r in chain if r["date"] not in gap]
+    borrow = 0.03
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+              hedge={"rebalance": "daily", "rate": RATE, "borrow_rate": borrow})
+    free = run(ctx, chain, [HEDGE_ORDER], contracts=1, hedge={"rebalance": "daily", "rate": RATE})
+    carry, held, last = 0.0, 0.0, None
+    spans = []
+    for mark in out["marks"]:
+        when = date.fromisoformat(mark["date"])
+        if last is not None:
+            spans.append((when - last[0]).days)
+            carry += max(-held, 0.0) * last[1] * borrow * (when - last[0]).days / 365
+        held, last = mark["hedge_shares"], (when, mark["underlying"])
+    assert max(spans) == 4                               # the gap is charged for all four days
+    assert carry > 0.0
+    assert out["trades"][0]["hedge_fees_usd"] == pytest.approx(carry, rel=1e-12)
+    assert out["trades"][0]["pnl_usd"] == pytest.approx(free["trades"][0]["pnl_usd"] - carry)
+
+
+def test_a_deviation_of_exactly_the_band_does_not_trade():
+    from dskit.pipeline.libs.option_ledger import _Hedge
+    hedge = _Hedge({"rebalance": "band_delta", "band": 0.5}, 365, 100, 1)
+    assert hedge.due(50.0) is False                      # exactly 0.5 delta per contract: no trade
+    assert hedge.due(-50.0) is False
+    assert hedge.due(50.0 + 1e-9) is True
+    assert hedge.due(-50.0 - 1e-9) is True
+
+
 @pytest.mark.parametrize("hedge", [
     {"rebalance": "band_delta"},                                     # the band is required
     {"rebalance": "band_delta", "band": -0.1},
@@ -1675,6 +1706,21 @@ def test_the_pnl_moments_are_the_closed_trades_and_cvar_is_the_lower_tail_mean(c
     diffs = [by[("band", i)] - by[("daily", i)] for i in (0, 1)]
     assert pair["mean_pnl_diff_usd"] == pytest.approx(sum(diffs) / 2)
     assert pair["se_pnl_diff_usd"] == pytest.approx(abs(diffs[0] - diffs[1]) / 2)
+
+
+def test_only_closed_trades_enter_a_policys_moments_and_pairs(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    orders[1] = {**orders[1], "expiration": (OPEN + timedelta(days=28)).isoformat()}   # past the data
+    out = compare(ctx, chain, orders)
+    assert {t["status"] for t in out["trades"]} == {"closed", "open_at_end"}
+    for row_ in out["policies"]:
+        mine = [t for t in out["trades"] if t["policy"] == row_["policy"]]
+        closed = [t for t in mine if t["status"] == "closed"]
+        assert (row_["trades_opened"], row_["trades_closed"]) == (2, 1) == (len(mine), len(closed))
+        assert row_["mean_pnl_usd"] == closed[0]["pnl_usd"]
+        assert row_["hedge_cost_usd"] == closed[0]["hedge_fees_usd"]
+    assert all(p["n_paired"] == 1 for p in out["pairs"])
 
 
 def test_a_policy_sees_only_past_rows(ctx):

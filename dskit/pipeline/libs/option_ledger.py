@@ -862,7 +862,7 @@ class OptionStructureLedger(Node):
         (int >= 1, default 1), ``fee_per_contract`` (>= 0, per contract of each leg quantity on open and exit),
         ``settle_fee_per_contract`` (>= 0, per contract of each in-the-money leg quantity at settlement), ``fill`` (one of
         :data:`FILLS`, default ``nbbo``), ``close_rule`` (``expiry`` default, or ``exit``),
-        ``year_days`` (int >= 1, default 365), ``exit_zero_bid`` (one of :data:`EXIT_ZERO_BID`, default
+        ``year_days`` (int >= 1, default 365; the option's years to expiry only, the stock hedge's borrow uses ``StaticDeltaHedge.carry_costs``' own 365-day year), ``exit_zero_bid`` (one of :data:`EXIT_ZERO_BID`, default
         ``refuse``) and ``hedge``: ``{"rebalance": one of
         :data:`REBALANCES`, "every_n": int (with ``every_n``), "threshold": shares (with
         ``threshold``), "band": delta per contract >= 0 (with ``band_delta``), "rate": float,
