@@ -12,8 +12,10 @@ is :meth:`GridCDFMethod.grid_score_rows`; the left generalized inverse is
 histogram and Berkowitz's test are :mod:`dskit.pipeline.distribution_scores`'; the calibration slope and the
 cross-sectional rank correlations are :mod:`dskit.pipeline.ordering`'s; the Student-t critical value and the
 percentile convention are :mod:`dskit.pipeline.stats`'. What is new is how they are paired, aggregated and
-given uncertainty. One deliberate exception: the jackknife re-tests thousands of Berkowitz sequences, so
-``_BerkowitzEstimator`` evaluates the owner's formulas in batch, and tests pin it to the owner per sequence.
+given uncertainty. Two deliberate exceptions: the jackknife re-tests thousands of Berkowitz sequences and
+re-ranks thousands of cross-sections, so ``_BerkowitzEstimator`` and ``_CrossSectionEstimator`` evaluate their
+owners' formulas in batch (the latter hands a partial near the owner's floor to the owner), and tests pin each
+to its owner per sequence or cross-section.
 
 Uncertainty comes in two forms beside every value. The cluster interval is two-way (expiry and symbol) with
 the intersection subtracted and a finite-cluster factor per term, Student-t on ``min(G) - 1`` degrees of
@@ -385,8 +387,13 @@ class _Entry:
 
 # ------------------------------------------------------------------------------------------- estimators
 
-#: Most rows handed to one ``cross_section_by_stamp`` call when deletions are batched (bounds list memory).
+#: Most cross-section slots laid out in one batched pass of :meth:`_CrossSectionEstimator._rhos`, and most rows
+#: handed to one ``cross_section_by_stamp`` call (bounds memory).
 _CROSS_SECTION_BATCH = 200_000
+
+#: A partial whose residual spread ``(1 - r_vc^2)(1 - r_yc^2)`` is positive but at most this sits near the
+#: owner's floor; ``partial_spearman`` itself decides it. At or below zero it is undefined for any floor.
+_CROSS_SECTION_OWNER_SPREAD = 1e-6
 
 
 class _DeletionEstimator(ABC):
@@ -406,7 +413,19 @@ class _DeletionEstimator(ABC):
 
 
 class _CrossSectionEstimator(_DeletionEstimator):
-    """R1: Spearman of ``v`` with ``y^2`` per (quote date, horizon), averaged within date, then over dates."""
+    """R1: Spearman of ``v`` with ``y^2`` per (quote date, horizon), averaged within date, then over dates.
+
+    :func:`~dskit.pipeline.ordering.cross_section_by_stamp` owns the statistic: a row whose ``y^2``, ``v`` or
+    control is not finite is left out, a cross-section below ``USABLE_NAMES`` rows is skipped, and the rest take
+    ``spearman`` or, with a control, ``partial_spearman``. Here every cross-section, and every one a deletion
+    leaves, is ranked in batched passes: each cross-section's slots are sorted once per column, a deletion only
+    empties slots, and each average rank follows from counts of the filled slots around its tie run. Average
+    ranks are half-integers, so below about 3x10^5 rows in one cross-section the owner's Pearson sums are exact
+    in any order and rho is the owner's to the bit; above it the sums round (rho then agrees to about 1e-11). A
+    constant column is decided exactly at any size (a sum of squares is zero only when every term is), and a
+    partial whose residual spread is near the owner's floor (:data:`_CROSS_SECTION_OWNER_SPREAD`) goes to the
+    owner itself. Tests pin the agreement on randomized cross-sections.
+    """
 
     def __init__(self, state, scope, v, control):
         import numpy as np
@@ -425,12 +444,114 @@ class _CrossSectionEstimator(_DeletionEstimator):
         self.cell_date[self.cell] = state.codes["date"][rows]
         self.cell_month = np.zeros(cells, dtype=int)
         self.cell_month[self.cell] = state.codes["month"][rows]
-        self.members = [np.flatnonzero(self.cell == c) for c in range(cells)]
         self.dates = int(self.cell_date.max() + 1) if cells else 0
-        self._memo = {}
-        self.rho = self._rhos(self.members)
+        # Slots: the rows by cross-section, in row order within one (the order the owner is handed them).
+        self.order = np.argsort(self.cell, kind="stable")
+        self.slot = np.empty(len(rows), dtype=int)
+        self.slot[self.order] = np.arange(len(rows))
+        self.start = np.searchsorted(self.cell[self.order], np.arange(cells + 1))
+        columns = [self.v, self.y2] + ([] if self.control is None else [self.control])
+        self.finite = np.logical_and.reduce([np.isfinite(c) for c in columns])[self.order]
+        self.usable = np.bincount(self.cell[self.order][self.finite], minlength=cells)
+        self.sorted = [self._ties(c[self.order]) for c in columns]
+        self.date_cells = np.argsort(self.cell_date, kind="stable")
+        self.date_start = np.searchsorted(self.cell_date[self.date_cells], np.arange(self.dates + 1))
+        # The rho of each slot's cross-section without that slot, once asked for (``known``).
+        self.single = np.full(len(rows), np.nan)
+        self.known = np.zeros(len(rows), dtype=bool)
+        self.rho = self._rhos(np.arange(cells), np.zeros(0, dtype=int), np.zeros(0, dtype=int))
+        self.means, self.seen = self._dated(self.rho)
 
-    def _rhos(self, tasks):
+    def _ties(self, values):
+        """Return the slots sorted by cross-section then ``values``, and each sorted place's tie run bounds.
+
+        The bounds (first, end exclusive) are relative to the cross-section's first slot; unequal values never
+        share a run, so a NaN is a run of its own.
+        """
+        import numpy as np
+
+        cell = self.cell[self.order]
+        ordered = np.lexsort((values, cell))
+        ranked = values[ordered]
+        new = np.ones(len(ranked), dtype=bool)
+        new[1:] = (ranked[1:] != ranked[:-1]) | (cell[1:] != cell[:-1])
+        bounds = np.append(np.flatnonzero(new), len(ranked))
+        run = np.cumsum(new) - 1
+        first = self.start[cell]
+        return ordered, bounds[run] - first, bounds[run + 1] - first
+
+    def _rhos(self, cell, hole_task, hole_slot):
+        """Return the owner's rho of each task, NaN where the owner skips it.
+
+        Task ``t`` is cross-section ``cell[t]`` with the slots ``hole_slot[hole_task == t]`` emptied. Tasks are
+        laid end to end, at most :data:`_CROSS_SECTION_BATCH` slots per pass of :meth:`_batch`.
+        """
+        import numpy as np
+
+        size = self.start[cell + 1] - self.start[cell]
+        offset = np.concatenate([[0], np.cumsum(size)]).astype(int)
+        holes = np.sort(offset[hole_task] + hole_slot - self.start[cell[hole_task]])
+        out = np.full(len(cell), np.nan)
+        lo = 0
+        while lo < len(cell):
+            hi = max(lo + 1, int(np.searchsorted(offset, offset[lo] + _CROSS_SECTION_BATCH, side="right")) - 1)
+            a, b = np.searchsorted(holes, [offset[lo], offset[hi]])
+            out[lo:hi] = self._batch(cell[lo:hi], holes[a:b] - offset[lo])
+            lo = hi
+        return out
+
+    def _batch(self, cell, holes):
+        """Return the rho of each cross-section in ``cell``, laid end to end, less the layout places ``holes``."""
+        import numpy as np
+
+        size = self.start[cell + 1] - self.start[cell]
+        first = np.concatenate([[0], np.cumsum(size)]).astype(int)
+        task = np.repeat(np.arange(len(cell)), size)
+        base = np.repeat(first[:-1], size)
+        shift = np.repeat(self.start[cell], size) - base
+        slot = np.arange(first[-1]) + shift
+        kept = self.finite[slot]
+        kept[holes] = False
+        names = np.bincount(task, weights=kept, minlength=len(cell))
+        total = lambda a, b: np.bincount(task, weights=a * b, minlength=len(cell))  # noqa: E731
+        centred = []
+        for ordered, run_first, run_end in self.sorted:
+            place = ordered[slot] - shift  # the layout place of each cross-section's k-th smallest value
+            filled = np.concatenate([[0], np.cumsum(kept[place])])
+            a, b = base + run_first[slot], base + run_end[slot]
+            rank = np.empty(len(slot))
+            rank[place] = (filled[a] - filled[base]) + (filled[b] - filled[a] + 1) / 2.0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                mean = np.bincount(task, weights=np.where(kept, rank, 0.0), minlength=len(cell)) / names
+            centred.append(np.where(kept, rank - mean[task], 0.0))
+        # Centred average ranks are multiples of 1/2: every sum below is exact below about 3x10^5 rows in a
+        # cross-section (rounds above), and is zero only for a constant column at any size.
+        squares = [total(c, c) for c in centred]
+
+        def corr(i, j):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return np.where((squares[i] > 0.0) & (squares[j] > 0.0),
+                                total(centred[i], centred[j]) / np.sqrt(squares[i] * squares[j]), np.nan)
+
+        rho = corr(0, 1)
+        thin = names < self.min_names
+        if self.control is not None:
+            xz, yz = corr(0, 2), corr(1, 2)
+            with np.errstate(invalid="ignore"):
+                residual = (1.0 - xz * xz) * (1.0 - yz * yz)
+                clear = residual > _CROSS_SECTION_OWNER_SPREAD
+                partial = np.clip((rho - xz * yz) / np.sqrt(np.where(clear, residual, 1.0)), -1.0, 1.0)
+                near = np.flatnonzero((residual > 0.0) & ~clear & np.isfinite(rho) & ~thin)
+            rho = np.where(clear, partial, np.nan)
+            if len(near):
+                hole = np.zeros(len(slot), dtype=bool)
+                hole[holes] = True
+                rows = [self.order[slot[first[t]:first[t + 1]][~hole[first[t]:first[t + 1]]]] for t in near.tolist()]
+                rho[near] = self._owner(rows)
+        rho[thin] = np.nan
+        return rho
+
+    def _owner(self, tasks):
         """Return the owner's rho of each task (row positions of one cross-section), NaN where it skips one.
 
         Tasks are batched into few owner calls, :data:`_CROSS_SECTION_BATCH` rows at most per call; a task
@@ -457,60 +578,116 @@ class _CrossSectionEstimator(_DeletionEstimator):
             out[np.asarray(chunk, dtype=int)[np.asarray(found["stamps"], dtype=int)]] = found["rho"]
         return out
 
-    def _aggregate(self, rho):
-        """Average the finite cells within each date, then the dates equally."""
+    def _dated(self, rho):
+        """Return each date's mean over its finite cross-sections, summed in cell order, and whether it has one."""
         import numpy as np
 
         ok = np.isfinite(rho)
-        if not ok.any():
-            return math.nan
         total = np.bincount(self.cell_date[ok], weights=rho[ok], minlength=self.dates)
         count = np.bincount(self.cell_date[ok], minlength=self.dates)
-        seen = count > 0
-        return float((total[seen] / count[seen]).mean())
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return total / count, count > 0
+
+    @staticmethod
+    def _mean(means, seen):
+        """Average the dates that have a finite cross-section equally (NaN when none has)."""
+        return float(means[seen].mean()) if seen.any() else math.nan
 
     def value(self):
         """Return the full-scope estimate."""
-        return self._aggregate(self.rho)
+        return self._mean(self.means, self.seen)
 
     def delete(self, rows):
         """Return the estimate recomputed without ``rows`` (state row indices)."""
         return self.deletions([rows])[0]
 
     def deletions(self, groups):
-        """Return the estimate after each deletion, recomputing only the cross-sections a deletion touches.
+        """Return the estimate after each deletion, re-ranking only the cross-sections a deletion touches.
 
-        A cross-section minus the same rows is one owner call for the estimator's lifetime, however many
-        deletions ask for it: a symbol's deletion and each (expiry, symbol) deletion remove the same row
-        from a cell, and the jackknife asks once per dimension.
+        Each (deletion, touched cross-section) pair is that cross-section less the deleted rows. A pair left
+        below the minimum names is skipped unranked, as the owner skips it. A pair removing one row repeats
+        across dimensions (a symbol's deletion and each (expiry, symbol)'s remove the same row from a cell),
+        so its rho is kept per slot for the estimator's lifetime.
         """
         import numpy as np
 
-        mask = np.zeros(len(self.rows), dtype=bool)
-        keys, tasks, touched = [], [], []
-        for rows in groups:
-            drop = np.searchsorted(self.rows, rows)
-            mask[drop] = True
-            cells = np.unique(self.cell[drop])
-            wanted = []
-            for c in cells:
-                members = self.members[c]
-                gone = mask[members]
-                key = (int(c), members[gone].tobytes())
-                if key not in self._memo:
-                    self._memo[key] = None
-                    keys.append(key)
-                    tasks.append(members[~gone])
-                wanted.append(key)
-            touched.append((cells, wanted))
-            mask[drop] = False
-        for key, rho in zip(keys, self._rhos(tasks).tolist()):
-            self._memo[key] = rho
+        if not len(groups):
+            return []
+        n, cells = len(self.rows), len(self.rho)
+        asked = np.concatenate([np.asarray(rows, dtype=int).reshape(-1) for rows in groups])
+        drop = np.searchsorted(self.rows, asked)
+        inside = drop < n
+        if not inside.all() or (self.rows[drop[inside]] != asked[inside]).any():
+            raise ValueError("a deletion names a row outside the estimator's scope")
+        if not n:
+            return [math.nan] * len(groups)
+        unique =np.unique(np.repeat(np.arange(len(groups)), [len(rows) for rows in groups]) * n + drop)
+        group, position = unique // n, unique % n
+        slot = self.slot[position]
+        pairs, pair = np.unique(group * cells + self.cell[position], return_inverse=True)
+        pair = pair.reshape(-1)
+        removed = np.bincount(pair, minlength=len(pairs))
+        left = self.usable[pairs % cells] - np.bincount(pair, weights=self.finite[slot], minlength=len(pairs))
+        new = np.full(len(pairs), np.nan)
+        lone = np.zeros(len(pairs), dtype=int)
+        lone[pair] = slot
+        single = (removed == 1) & (left >= self.min_names)
+        fresh = np.unique(lone[single & ~self.known[lone]])
+        if len(fresh):
+            self.single[fresh] = self._rhos(self.cell[self.order[fresh]], np.arange(len(fresh)), fresh)
+            self.known[fresh] = True
+        new[single] = self.single[lone[single]]
+        multi = np.flatnonzero((removed > 1) & (left >= self.min_names))
+        if len(multi):
+            task = np.full(len(pairs), -1)
+            task[multi] = np.arange(len(multi))
+            hit = task[pair] >= 0
+            new[multi] = self._rhos(pairs[multi] % cells, task[pair][hit], slot[hit])
+        return self._aggregates(pairs, new, len(groups))
+
+    def _aggregates(self, pairs, new, count):
+        """Return the estimate of each of ``count`` deletions, given each touched (deletion, cell) pair's rho.
+
+        ``pairs`` are sorted keys ``deletion * cells + cell``. Each (deletion, date) touched is re-summed over all
+        the date's cells in cell order, the order :meth:`_dated` sums in, so the estimate is the one a fresh
+        estimator over the remaining rows gives; at most :data:`_CROSS_SECTION_BATCH` cells per pass.
+        """
+        import numpy as np
+
+        cells, dates = len(self.rho), self.dates
+        touched = np.unique(pairs // cells * dates + self.cell_date[pairs % cells])
+        day = touched % dates
+        size = self.date_start[day + 1] - self.date_start[day]
+        offset = np.concatenate([[0], np.cumsum(size)]).astype(int)
+        bounds = np.searchsorted(touched // dates, np.arange(count + 1))
         out = []
-        for cells, wanted in touched:
-            rho = self.rho.copy()
-            rho[cells] = [self._memo[key] for key in wanted]
-            out.append(self._aggregate(rho))
+        lo = 0
+        while lo < count:
+            hi = lo + 1
+            while hi < count and offset[bounds[hi + 1]] - offset[bounds[lo]] <= _CROSS_SECTION_BATCH:
+                hi += 1
+            a, b = bounds[lo], bounds[hi]
+            which = np.repeat(np.arange(b - a), size[a:b])
+            place = np.arange(offset[b] - offset[a]) + np.repeat(self.date_start[day[a:b]] - offset[a:b] + offset[a],
+                                                                 size[a:b])
+            member = self.date_cells[place]
+            value = self.rho[member]
+            key = np.repeat(touched[a:b] // dates, size[a:b]) * cells + member
+            at = np.minimum(np.searchsorted(pairs, key), max(len(pairs) - 1, 0))
+            hit = pairs[at] == key if len(pairs) else np.zeros(len(key), dtype=bool)
+            value[hit] = new[at[hit]]
+            ok = np.isfinite(value)
+            total = np.bincount(which[ok], weights=value[ok], minlength=b - a)
+            tally = np.bincount(which[ok], minlength=b - a)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                mean = total / tally
+            for g in range(lo, hi):
+                means, seen = self.means.copy(), self.seen.copy()
+                part = slice(bounds[g] - a, bounds[g + 1] - a)
+                means[day[bounds[g]:bounds[g + 1]]] = mean[part]
+                seen[day[bounds[g]:bounds[g + 1]]] = tally[part] > 0
+                out.append(self._mean(means, seen))
+            lo = hi
         return out
 
     def draws(self, scope):
@@ -536,7 +713,7 @@ class _CrossSectionEstimator(_DeletionEstimator):
         import numpy as np
 
         ok = np.isfinite(self.rho)
-        sparse = np.array([len(m) < self.min_names for m in self.members], dtype=bool)
+        sparse = np.diff(self.start) < self.min_names
         return {"cross_sections": int(ok.sum()), "cross_sections_seen": len(self.rho),
                 "excluded_sparse": int(sparse.sum()), "excluded_undefined": int((~ok & ~sparse).sum()),
                 "dates": int(len(np.unique(self.cell_date[ok]))),
