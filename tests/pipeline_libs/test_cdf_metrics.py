@@ -583,6 +583,265 @@ def test_r1_jackknife_scales_to_twenty_thousand_rows():
     assert sum(elapsed.values()) < 30.0
 
 
+#: Shapes of one cross-section's values; ``non_finite`` puts NaN or +-inf in v, y^2 and the control.
+RANK_SHAPES = ("random", "ties", "const_v", "const_y2", "const_control", "control_is_v", "control_reversed",
+               "control_tracks_y2", "signed_zeros", "non_finite")
+
+
+def rank_edge_cells(seed):
+    """One cross-section per (shape, size), dates of one to three horizons, in shuffled order.
+
+    Returns the frame, ``y2`` (non-finite where the shape says, so it is set on the state after scoring), ``v``
+    and the control, all aligned with the frame rows.
+    """
+    from dskit.pipeline.ordering import USABLE_NAMES
+
+    rng = np.random.default_rng(seed)
+    sizes = (1, 2, 3, USABLE_NAMES - 1, USABLE_NAMES, USABLE_NAMES + 1, 8, 13, 21)
+    shapes = [(kind, n) for kind in RANK_SHAPES for n in sizes]
+    shapes = [shapes[i] for i in rng.permutation(len(shapes))]
+    rows, y2, v, control = [], [], [], []
+    date, h = 0, 5
+    for kind, n in shapes:
+        if h > 7 or rng.uniform() < 0.5:
+            date, h = date + 1, 5
+        names = rng.choice(21, n, replace=False)
+        a, y, c = rng.uniform(0.1, 1.0, n), rng.normal(0.0, 1.0, n), rng.uniform(0.1, 1.0, n)
+        if kind == "ties":
+            a, y, c = 0.5 + 0.25 * rng.integers(0, 3, n), rng.choice([-1.0, 0.0, 1.0, 2.0], n), \
+                0.5 + 0.5 * rng.integers(0, 2, n)
+        elif kind == "const_v":
+            a = np.full(n, 0.7)
+        elif kind == "const_y2":
+            y = rng.choice([-0.9, 0.9], n)
+        elif kind == "const_control":
+            c = np.full(n, 0.3)
+        elif kind == "control_is_v":
+            c = a.copy()
+        elif kind == "control_reversed":
+            c = 2.0 - a
+        elif kind == "control_tracks_y2":
+            c = 3.0 * y * y + 0.1
+        elif kind == "signed_zeros":
+            a, c = rng.choice([-0.0, 0.0, 0.5], n), rng.choice([-0.0, 0.0, 1.0], n)
+        square = y * y
+        if kind == "non_finite":
+            for values in (a, square, c):
+                values[rng.choice(n, min(n, int(rng.integers(1, 3))), replace=False)] = \
+                    rng.choice([np.nan, np.inf, -np.inf])
+        for i in range(n):
+            rows.append({"key": f"{date}-{h}-{names[i]}", "quote_date": f"d{date:03d}", "h": h,
+                         "symbol": f"s{names[i]:02d}", "expiry": f"e{(date + h) % 4}", "month": f"m{date // 10}",
+                         "y": float(y[i])})
+        y2.append(square)
+        v.append(a)
+        control.append(c)
+        h += 1
+    return pd.DataFrame(rows), np.concatenate(y2), np.concatenate(v), np.concatenate(control)
+
+
+def rank_estimator(frame, y2, v, control, rows=None):
+    """``(state, estimator)`` over ``rows`` (default all) with ``y2`` set on the state."""
+    from dskit.pipeline.libs.cdf_metrics import _CrossSectionEstimator, _Scope, _State
+
+    state = _State(config(), frame, {"cand": uniform_rows(len(frame)), "ref": uniform_rows(len(frame))}, None)
+    state.y2 = y2
+    rows = np.arange(len(frame)) if rows is None else rows
+    return state, _CrossSectionEstimator(state, _Scope(state, rows, "all", "all"), v, control)
+
+
+def owner_cells(frame, y2, v, control, kept=None):
+    """``{(date, horizon): (rows, rho)}`` from cross_section_by_stamp on each cell's kept rows (NaN: skipped)."""
+    from dskit.pipeline.ordering import USABLE_NAMES, cross_section_by_stamp
+
+    data = frame.assign(y2=y2, v=v, c=control if control is not None else 0.0)
+    if kept is not None:
+        data = data[kept]
+    out = {}
+    for (date, h), cell in data.groupby(["quote_date", "h"]):
+        found = cross_section_by_stamp([0] * len(cell), cell["symbol"].tolist(), cell["y2"].tolist(),
+                                       cell["v"].tolist(), min_names=USABLE_NAMES,
+                                       control=None if control is None else cell["c"].tolist())
+        out[(date, h)] = (len(cell), found["rho"][0] if found["rho"] else math.nan)
+    return out
+
+
+def owner_r1(cells):
+    """Mean of the defined cross-sections within each date, then over the dates that have one."""
+    dates = {}
+    for (date, _), (_, rho) in sorted(cells.items()):
+        if math.isfinite(rho):
+            dates.setdefault(date, []).append(rho)
+    return float(np.mean([sum(r) / len(r) for r in dates.values()])) if dates else math.nan
+
+
+@pytest.mark.parametrize("control", [False, True])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_r1_cross_sections_equal_the_owner(seed, control):
+    """Per cross-section rho is cross_section_by_stamp's to 1e-9, NaN exactly where it skips; so is the aggregate."""
+    from dskit.pipeline.ordering import USABLE_NAMES
+
+    frame, y2, v, c = rank_edge_cells(seed)
+    c = c if control else None
+    expected = owner_cells(frame, y2, v, c)
+    rhos = [rho for _, rho in expected.values()]
+    assert sum(math.isfinite(r) for r in rhos) > 10 and sum(math.isnan(r) for r in rhos) > 10
+    for (date, h), (_, rho) in expected.items():
+        rows = np.flatnonzero((frame["quote_date"] == date).to_numpy() & (frame["h"] == h).to_numpy())
+        one = rank_estimator(frame, y2, v, c, rows)[1]
+        np.testing.assert_allclose(one.value(), rho, rtol=1e-9, atol=0, err_msg=f"{date} h={h}")
+    _, estimator = rank_estimator(frame, y2, v, c)
+    np.testing.assert_allclose(estimator.value(), owner_r1(expected), rtol=1e-9, atol=0)
+    details = estimator.details()
+    sparse = sum(n < USABLE_NAMES for n, _ in expected.values())
+    assert details["cross_sections"] == sum(math.isfinite(r) for r in rhos)
+    assert details["cross_sections_seen"] == len(expected)
+    assert details["excluded_sparse"] == sparse
+    assert details["excluded_undefined"] == len(expected) - sparse - details["cross_sections"]
+    assert details["dates"] == len({date for (date, _), (_, r) in expected.items() if math.isfinite(r)})
+
+
+def rank_deletion_groups(frame, y2, v, c, rng):
+    """Deletions of every shape: single rows, several rows of one cell, repeats, non-finite rows, whole cells
+    and dates, a cell brought to and just below the minimum names, nothing, and everything."""
+    from dskit.pipeline.ordering import USABLE_NAMES
+
+    n = len(frame)
+    cell = frame["quote_date"] + "|" + frame["h"].astype(str)
+    sizes = cell.map(cell.value_counts())
+    groups = [rng.choice(n, 1) for _ in range(6)] + [rng.choice(n, k) for k in (2, 5, 40)]  # with repeats
+    wide = cell[sizes >= USABLE_NAMES + 2].iloc[0]
+    members = np.flatnonzero(cell == wide)
+    groups += [members[:2], members[:2].repeat(3), members[: len(members) - USABLE_NAMES + 1],
+               members[: len(members) - USABLE_NAMES], members]
+    bad = ~(np.isfinite(y2) & np.isfinite(v) & (np.isfinite(c) if c is not None else True))
+    groups += [np.flatnonzero(bad)[:3], np.flatnonzero(frame["quote_date"] == frame["quote_date"].iloc[0]),
+               np.flatnonzero(frame["symbol"] == "s03"), np.array([], dtype=int), np.arange(n)]
+    return groups
+
+
+@pytest.mark.parametrize("control", [False, True])
+@pytest.mark.parametrize("seed, batch", [(0, None), (1, None), (2, None), (0, 1), (1, 37)])
+def test_r1_deletions_equal_the_owner_on_the_remaining_rows(seed, batch, control, monkeypatch):
+    """Batched deletions, a repeat of them, and ``delete`` alone equal the owner over what each leaves.
+
+    A small ``batch`` splits the layout over many passes, one cross-section per pass at the extreme.
+    """
+    if batch is not None:
+        monkeypatch.setattr("dskit.pipeline.libs.cdf_metrics._CROSS_SECTION_BATCH", batch)
+    frame, y2, v, c = rank_edge_cells(seed)
+    c = c if control else None
+    _, estimator = rank_estimator(frame, y2, v, c)
+    groups = rank_deletion_groups(frame, y2, v, c, np.random.default_rng(seed + 100))
+    fast = estimator.deletions(groups)
+    slow = []
+    for rows in groups:
+        kept = np.ones(len(frame), dtype=bool)
+        kept[rows] = False
+        slow.append(owner_r1(owner_cells(frame, y2, v, c, kept)))
+    np.testing.assert_allclose(np.asarray(fast, dtype=float), np.asarray(slow, dtype=float), rtol=1e-9, atol=0)
+    np.testing.assert_array_equal(estimator.deletions(groups), fast)
+    np.testing.assert_array_equal([estimator.delete(rows) for rows in groups[:4]], fast[:4])
+    assert math.isnan(fast[-1]) and fast[-2] == estimator.value()
+
+
+@pytest.mark.parametrize("n", [280, 288, 289, 300])
+def test_r1_partial_at_the_owner_spread_floor_equals_the_owner(n):
+    """One adjacent swap between v and the control and another between y^2 and the control leave a residual
+    spread of about 576/n^6, which crosses the owner's floor near n = 288: the owner decides both sides."""
+    a = np.arange(n, dtype=float)
+    c = a.copy()
+    c[[10, 11]] = c[[11, 10]]
+    square = c.copy()
+    square[[100, 101]] = square[[101, 100]]
+    frame = pd.DataFrame({"key": [f"k{i}" for i in range(n)], "quote_date": "2020-01-02", "h": 5,
+                          "symbol": [f"s{i:03d}" for i in range(n)], "expiry": "e1", "month": "2020-01",
+                          "y": np.sqrt(square)})
+    expected = owner_cells(frame, square, 1.0 + a, 1.0 + c)
+    _, estimator = rank_estimator(frame, square, 1.0 + a, 1.0 + c)
+    np.testing.assert_allclose(estimator.value(), owner_r1(expected), rtol=1e-9, atol=0)
+    groups = [np.array([0]), np.array([10]), np.array([n - 1])]
+    slow = []
+    for rows in groups:
+        kept = np.ones(n, dtype=bool)
+        kept[rows] = False
+        slow.append(owner_r1(owner_cells(frame, square, 1.0 + a, 1.0 + c, kept)))
+    np.testing.assert_allclose(estimator.deletions(groups), slow, rtol=1e-9, atol=0)
+    assert math.isfinite(owner_r1(expected)) == (n < 289)
+
+
+def test_r1_owner_spread_band_holds_the_owner_floor_with_room():
+    """Partials near the owner's floor go to the owner: the band must contain the floor well inside it."""
+    from dskit.pipeline import ordering
+    from dskit.pipeline.libs.cdf_metrics import _CROSS_SECTION_OWNER_SPREAD
+
+    assert 0.0 <= ordering._PARTIAL_EPS and 1e3 * ordering._PARTIAL_EPS <= _CROSS_SECTION_OWNER_SPREAD < 1.0
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_r1_owner_route_equals_the_batched_route(seed, monkeypatch):
+    """With every partial routed to the owner (band above any spread), value and deletions are unchanged."""
+    frame, y2, v, c = rank_edge_cells(seed)
+    groups = rank_deletion_groups(frame, y2, v, c, np.random.default_rng(seed + 100))
+    _, batched = rank_estimator(frame, y2, v, c)
+    monkeypatch.setattr("dskit.pipeline.libs.cdf_metrics._CROSS_SECTION_OWNER_SPREAD", 2.0)
+    _, owner = rank_estimator(frame, y2, v, c)
+    np.testing.assert_allclose(owner.value(), batched.value(), rtol=1e-9, atol=0)
+    np.testing.assert_allclose(owner.deletions(groups), batched.deletions(groups), rtol=1e-9, atol=0)
+
+
+@pytest.mark.parametrize("outside", ["past_the_last", "between", "negative"])
+def test_r1_deletion_of_a_row_outside_the_scope_is_refused(outside):
+    """A deletion naming a state row the scope does not hold is refused, never read as some other row."""
+    frame, y2, v, c = rank_edge_cells(0)
+    rows = np.arange(0, len(frame) - 1, 2)  # every other row; the last state row is outside
+    _, estimator = rank_estimator(frame, y2, v, c, rows)
+    row = {"past_the_last": len(frame) - 1, "between": 1, "negative": -1}[outside]
+    with pytest.raises(ValueError, match="outside the estimator's scope"):
+        estimator.deletions([rows[:1], np.array([rows[2], row])])
+    assert math.isfinite(estimator.delete(rows[:1]))
+
+
+def production_panel(n_dates, n_symbols, seed=0):
+    """Weekly expiries quoted 1 to 30 sessions ahead, about 2% of rows missing: some six cross-sections a date."""
+    rng = np.random.default_rng(seed)
+    day = np.arange(n_dates)
+    expiries = np.arange(0, n_dates + 31, 5)
+    on, listed = np.nonzero((expiries[None, :] > day[:, None]) & (expiries[None, :] <= day[:, None] + 30))
+    cell = np.repeat(np.arange(len(on)), n_symbols)
+    symbol = np.tile(np.arange(n_symbols), len(on))
+    keep = rng.uniform(size=len(cell)) > 0.02
+    cell, symbol = cell[keep], symbol[keep]
+    date, expiry = on[cell], expiries[listed[cell]]
+    frame = pd.DataFrame({"key": np.arange(len(cell)).astype(str), "quote_date": pd.Series(date).map("d{:05d}".format),
+                          "h": expiry - date, "symbol": pd.Series(symbol).map("s{:02d}".format),
+                          "expiry": pd.Series(expiry).map("e{:05d}".format),
+                          "month": pd.Series(date // 21).map("m{:04d}".format), "y": rng.normal(0.0, 0.8, len(cell))})
+    a = rng.uniform(0.02, 0.4, len(frame))
+    return frame, spread_rows(a), spread_rows(np.clip(a + rng.normal(0.0, 0.05, len(a)), 0.02, 0.4))
+
+
+def test_r1_jackknife_scales_to_a_production_shaped_panel():
+    """About 188,000 rows, 6,000 cross-sections of 32 names, 205 expiries and 6,560 intersection clusters."""
+    import time
+
+    from dskit.pipeline.libs.cdf_metrics import _CrossSectionEstimator, _Jackknife, _Scope, _State
+
+    frame, cand, ref = production_panel(n_dates=1000, n_symbols=32)
+    state = _State(config(), frame, {"cand": cand, "ref": ref}, None)
+    scope = _Scope(state, np.arange(len(state.y)), "all", "all")
+    assert len(scope.rows) > 180_000
+    elapsed = {}
+    for control in (None, state.per_curve["ref"]["V_v"]):
+        start = time.perf_counter()
+        estimator = _CrossSectionEstimator(state, scope, state.per_curve["cand"]["V_v"], control)
+        interval = _Jackknife.interval(estimator, scope, 0.95)
+        elapsed[control is None] = time.perf_counter() - start
+        assert interval["status"] == "ok"
+    print(f"R1 jackknife on {len(scope.rows):,} rows: plain {elapsed[True]:.2f} s, partial {elapsed[False]:.2f} s")
+    assert sum(elapsed.values()) < 15.0
+
+
 def berkowitz_estimator(frame, cand, ref):
     from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator, _Scope, _State
 
@@ -617,6 +876,170 @@ def test_berkowitz_jackknife_scales_to_twenty_thousand_rows():
     elapsed = time.perf_counter() - start
     print(f"Berkowitz jackknife on 20,000 rows: {elapsed:.2f} s")
     assert interval["status"] == "ok" and elapsed < 60.0
+
+
+def sequence_frame(outcomes):
+    """One (symbol, horizon) sequence per array of outcomes, one row per quote date, horizons 5 and 6 alternating.
+
+    Under the uniform curve the PIT is ``(y + 2) / 4`` inside the closure and exactly 0 or 1 beyond it.
+    """
+    rows = []
+    for s, values in enumerate(outcomes):
+        symbol, h = f"s{s // 2:03d}", 5 + s % 2
+        for d, y in enumerate(values):
+            rows.append({"key": f"{s}-{d}", "quote_date": f"d{d:05d}", "h": h, "symbol": symbol,
+                         "expiry": f"e{d + h}", "month": f"m{d // 21:04d}", "y": float(y)})
+    return pd.DataFrame(rows)
+
+
+def edge_outcomes(seed):
+    """Random sequences mixed with every case the owner refuses or nearly refuses, in shuffled order."""
+    rng = np.random.default_rng(seed)
+    out = [rng.uniform(-1.9, 1.9, int(rng.integers(5, 40))) for _ in range(12)]
+    out += [rng.uniform(-1.9, 1.9, k) for k in (1, 2, 3, 4)]  # below and at MIN_PITS
+    for where in (0, 7, -1):  # one PIT of exactly 0 or 1, first, inside, last
+        y = rng.uniform(-1.9, 1.9, 15)
+        y[where] = rng.choice([-3.0, 3.0])
+        out.append(y)
+    out += [np.full(10, 0.3), np.zeros(6), np.full(4, -1.2)]  # constant PITs: sxx <= 0
+    out += [np.tile([0.7, -0.4], 6), np.tile([1.1, -0.9], 2), np.r_[np.tile([0.2, -1.5], 2), 0.2]]  # exact AR(1)
+    out += [0.3 + scale * rng.standard_normal(20) for scale in (1e-12, 1e-7, 1e-4, 1e-2)]  # nearly constant
+    return [out[i] for i in rng.permutation(len(out))]
+
+
+def owner_sequence(u):
+    """``(statistic, reason)`` of one chronological PIT sequence, restated from BerkowitzTest by hand."""
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+
+    u = [float(v) for v in u]
+    if any(v <= 0.0 or v >= 1.0 for v in u):
+        return math.nan, "boundary_pit"
+    if len(u) < BerkowitzTest.MIN_PITS:
+        return math.nan, "too_few_pits"
+    stat = BerkowitzTest().evaluate(u)["statistic"]
+    return (math.nan, "degenerate_fit") if stat is None else (stat, None)
+
+
+def owner_sequences(frame, pit, kept=None):
+    """The owner's result per (symbol, horizon) sequence of the kept rows, in the estimator's sequence order."""
+    data = frame.assign(pit=pit) if kept is None else frame.assign(pit=pit)[kept]
+    return [owner_sequence(part.sort_values("quote_date")["pit"]) for _, part in data.groupby(["symbol", "h"])]
+
+
+def owner_mean(results):
+    values = [s for s, reason in results if reason is None]
+    return sum(values) / len(values) if values else math.nan
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_berkowitz_sequences_equal_the_owner_test(seed):
+    """Per sequence the statistic is BerkowitzTest's to 1e-9 and the reason is the owner's, in sequence order."""
+    from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator, _Scope
+
+    frame = sequence_frame(edge_outcomes(seed))
+    state, scope, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    expected = owner_sequences(frame, pit)
+    assert {reason for _, reason in expected} == {None, "boundary_pit", "too_few_pits", "degenerate_fit"}
+    for (_, part), (stat, reason) in zip(frame.groupby(["symbol", "h"]), expected):
+        one = _BerkowitzEstimator(state, _Scope(state, part.index.to_numpy(), "all", "all"), pit)
+        assert one.details()["undefined"] == ({} if reason is None else {reason: 1})
+        if reason is None:
+            assert one.value() == pytest.approx(stat, rel=1e-9, abs=1e-9)
+        else:
+            assert math.isnan(one.value())
+    first_seen = {}
+    for _, reason in expected:
+        if reason is not None:
+            first_seen[reason] = first_seen.get(reason, 0) + 1
+    details = estimator.details()
+    assert list(details["undefined"].items()) == list(first_seen.items())
+    assert details["sequences"] == len(expected)
+    assert details["defined"] == sum(reason is None for _, reason in expected)
+    assert details["boundary_pits"] == int(((pit <= 0.0) | (pit >= 1.0)).sum())
+    assert estimator.value() == pytest.approx(owner_mean(expected), rel=1e-9)
+
+
+@pytest.mark.parametrize("seed, batch", [(0, None), (1, None), (0, 1), (1, 37)])
+def test_berkowitz_deletions_equal_the_owner_test_on_the_remaining_rows(seed, batch, monkeypatch):
+    """Batched deletions, and ``delete`` alone, equal the owner's mean over what each deletion leaves.
+
+    A small ``batch`` splits the deletions over many passes, one sequence per pass at the extreme.
+    """
+    if batch is not None:
+        monkeypatch.setattr("dskit.pipeline.libs.cdf_metrics._BERKOWITZ_BATCH", batch)
+    frame = sequence_frame(edge_outcomes(seed))
+    state, scope, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    rng = np.random.default_rng(seed + 100)
+    boundary = np.flatnonzero((pit <= 0.0) | (pit >= 1.0))
+    groups = [rng.choice(len(frame), k, replace=False) for k in (1, 1, 2, 5, 25, len(frame) // 2)]
+    groups += [boundary[:1], boundary, np.flatnonzero(frame["symbol"] == "s000"), np.array([], dtype=int),
+               np.arange(len(frame))]
+    fast = estimator.deletions(groups)
+    slow = []
+    for rows in groups:
+        kept = np.ones(len(frame), dtype=bool)
+        kept[rows] = False
+        slow.append(owner_mean(owner_sequences(frame, pit, kept)))
+    np.testing.assert_allclose(np.asarray(fast, dtype=float), np.asarray(slow, dtype=float), rtol=1e-9)
+    assert [estimator.delete(rows) for rows in groups[:3]] == fast[:3]
+
+
+def single_sequence(outcomes):
+    """The estimator over one sequence of outcomes, and the owner's ``(statistic, reason)`` for it."""
+    frame = sequence_frame([outcomes])
+    _, _, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    return estimator, owner_sequence(pit)
+
+
+@pytest.mark.parametrize("outcomes", [[0.1, 3.0], [3.0, -0.4], [-3.0, 0.2, 0.9]])
+def test_berkowitz_boundary_pit_outranks_too_few_pits(outcomes):
+    """A sequence shorter than MIN_PITS that holds a PIT of exactly 0 or 1 is a boundary_pit, as the owner says."""
+    estimator, (_, reason) = single_sequence(outcomes)
+    assert reason == "boundary_pit"
+    assert estimator.details()["undefined"] == {"boundary_pit": 1}
+
+
+@pytest.mark.parametrize("ratio, intercept, n", [(0.5, 0.0, 12), (0.9, 0.0, 6), (-0.8, 0.1, 12), (0.3, 0.1, 30),
+                                                 (0.75, 0.0, 12)])
+def test_berkowitz_exact_ar1_chain_equals_the_owner(ratio, intercept, n):
+    """z_t = intercept + ratio z_{t-1} fits with only rounding left; the near-zero residual goes to the owner."""
+    from statistics import NormalDist
+
+    z = [1.0]
+    for _ in range(n - 1):
+        z.append(intercept + ratio * z[-1])
+    estimator, (stat, reason) = single_sequence([4.0 * NormalDist().cdf(v) - 2.0 for v in z])
+    if reason is None:
+        assert estimator.value() == pytest.approx(stat, rel=1e-9)
+    else:
+        assert math.isnan(estimator.value()) and estimator.details()["undefined"] == {reason: 1}
+
+
+@pytest.mark.parametrize("spread", [1e-3, 1e-2])
+def test_berkowitz_long_nearly_constant_sequence_equals_the_owner(spread):
+    """3,000 PITs at z near 5: the owner decides the tighter one, the batch computes the other under cancellation."""
+    from statistics import NormalDist
+
+    z = 5.0 + spread * np.random.default_rng(3).standard_normal(3000)
+    estimator, (stat, reason) = single_sequence([4.0 * NormalDist().cdf(v) - 2.0 for v in z])
+    assert reason is None
+    assert estimator.value() == pytest.approx(stat, rel=1e-9)
+
+
+def test_berkowitz_jackknife_scales_to_long_sequences():
+    """Sixteen sequences of 1,000 quote dates: every expiry deletion re-tests all sixteen, each 1,000 long."""
+    import time
+
+    from dskit.pipeline.libs.cdf_metrics import _Jackknife
+
+    rng = np.random.default_rng(0)
+    frame = sequence_frame([rng.uniform(-1.8, 1.8, 1000) for _ in range(16)])
+    _, scope, estimator, _ = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    start = time.perf_counter()
+    interval = _Jackknife.interval(estimator, scope, 0.95)
+    elapsed = time.perf_counter() - start
+    print(f"Berkowitz jackknife on 16 sequences of 1,000 dates: {elapsed:.2f} s")
+    assert interval["status"] == "ok" and elapsed < 15.0
 
 
 # =========================================================================================== eligibility layer
