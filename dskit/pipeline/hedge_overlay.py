@@ -114,7 +114,7 @@ def forward_leg_one_way_cost(record, trade, price):
     """Return the cost of ONE trade of ``trade`` shares at ``price``: half the shared round-trip rule at that price."""
     if not trade:
         return 0.0
-    return forward_leg_rule(record).carry_costs(trade, price, price, 0)["trade_costs"] / 2.0
+    return forward_leg_rule(record).one_way_trade_cost(trade, price)
 
 
 def forward_leg_rehedged_value(record, level, day=None):

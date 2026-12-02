@@ -1,0 +1,154 @@
+{
+  "notes": "ADR-0332 stage C (U6b): the one-shot confirmation over 2020Q1-2021Q2 under read_bound 2021-07-01, opened only if step F passes. Forecasts come from the quarterly retrains (PipelineSource). Its result is a promotion on development evidence or the control kept. Every hash, zeta and certified value is null, so it refuses; the real-data authorisation stays null and only the owner fills it. The lineage statement is identity material: changing it changes the hash.",
+  "julia": {
+    "project": "../julia/MioChain",
+    "module": "MioChain"
+  },
+  "task": "chain",
+  "declaration": {
+    "path": "mio-chain.json",
+    "sha256": "c21f2d3f901783d8b5f2e59bcdf6787c2d49abfe5f67ca5715e412cd613db965"
+  },
+  "boundary": {
+    "read_bound": "2021-07-01",
+    "files": {},
+    "calendar_start": null,
+    "availability_lag": null,
+    "source": "pipeline",
+    "real_data_authorisation": null
+  },
+  "outputs": {
+    "root": null
+  },
+  "chain": {
+    "tables": {
+      "forecasts": "forecasts",
+      "settlements": "settlements",
+      "sessions": "sessions",
+      "books": [
+        "quotes"
+      ]
+    },
+    "cells": null,
+    "names": {
+      "counters": "M",
+      "hits": "A",
+      "map": "Gamma",
+      "pending": "pending",
+      "record": "H",
+      "horizon": "hmax"
+    },
+    "sets": {
+      "cells": "C",
+      "thresholds": "Q",
+      "components": "components"
+    },
+    "solve_every": null,
+    "solve_offset": null,
+    "checkpoint_every": 5
+  },
+  "settings": {
+    "zeta": null,
+    "thresholds": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.3,
+      0.5,
+      0.7,
+      0.8,
+      0.9,
+      0.95,
+      0.99
+    ],
+    "centring": {
+      "alpha": null
+    },
+    "copula": null,
+    "scenarios": {
+      "count": null,
+      "seed": 11
+    },
+    "program": {
+      "name": "mio_chain_envelope",
+      "params": {
+        "alpha": null,
+        "beta": null
+      },
+      "data_builders": [
+        "log_envelope"
+      ],
+      "data": {
+        "knots": null
+      },
+      "outcome": "scenario_wealth",
+      "cash": null
+    },
+    "book": {
+      "name": "option_book",
+      "table": "quotes",
+      "fee_per_contract": 0.65
+    }
+  },
+  "env": {
+    "resume": false
+  },
+  "procedure": {
+    "stage": "C",
+    "windows": [
+      "2020Q1",
+      "2020Q2",
+      "2020Q3",
+      "2020Q4",
+      "2021Q1",
+      "2021Q2"
+    ],
+    "scored_windows": [
+      "2020Q1",
+      "2020Q2",
+      "2020Q3",
+      "2020Q4",
+      "2021Q1",
+      "2021Q2"
+    ],
+    "term": "full",
+    "hashes": {
+      "recipe_sha256": null,
+      "panel_sha256": null,
+      "fold_table_sha256": null
+    },
+    "blocks": {
+      "block_sessions": 20,
+      "gap_sessions": 10,
+      "blocks_per_period": 2
+    },
+    "feasibility": {
+      "certification": null,
+      "rho_cert": null,
+      "phi_cert": null,
+      "min_power": 0.8
+    },
+    "target_nu": 10,
+    "band": 10,
+    "ladder": {
+      "alpha_family": 0.05,
+      "resolution_factor": 20,
+      "n_boot": 1999,
+      "seed": null
+    },
+    "comparisons": null,
+    "lineage_overlap": {
+      "recipe_sha256": null,
+      "quarters": [
+        "2020Q1",
+        "2020Q2",
+        "2020Q3",
+        "2020Q4",
+        "2021Q1",
+        "2021Q2"
+      ],
+      "statement": "The recipe that forecasts these quarters was selected with them read. A0008 records that the locked recipe was chosen by the full-span zoo on 2020-2023 and then tuned on 2019, and the re-tuned recipe of 29 November 2026 descends from the same fixed_loc design; its quarterly scores for 2020-2023 were read while its lock was being decided. The marginal PITs of 2020Q1-2021Q2 are therefore selected-on, which tends to make them look better calibrated and the measured dependence weaker. The result is graded development evidence."
+    }
+  }
+}

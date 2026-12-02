@@ -1,4 +1,182 @@
-## Archived 2026-12-02: replaced by the option-mispricing note
+## Archived 2026-12-02: performance-pass note (options-edge build, MIO chain), merged into the combined note
+
+# RE-ENTRY - index_options
+
+Updated 2026-12-02 by Claude Fable 5.2 (performance pass over the options-edge Python and the MIO Julia chain: audited by Fable, built by Claude Opus 5.5, reviewed and fixed by Claude Sonnet 5.5). The options-edge, MIO chain and zoo state below is carried over unchanged.
+
+## Now
+
+- **Performance pass, merged. Python measured; Julia NEVER RUN.** Behavior-preserving: outputs, refusals and their order equal base `fe030b93`. Two Sonnet lenses per side, zero Critical/Major; every Minor fixed.
+  - Python (`82556b7f`, fixes `e537701e`): `HedgePolicyComparison` reads its intake once for all arms (1.73 s to 0.55 s); `DividendSchedule` validates the calendar once (0.72 s to 0.017 s at 212 names x 756 sessions); `DailyStockHedge` re-sums gross only after a fill, one cost model, forward settlement walk, set intake (5.28 s to 1.71 s at 756 x 212); `SynthSmileChain` hoists per-record work and uses the new `VolIndexSmileQuotes.quote_pair` (0.73 s to 0.58 s). The charge-window slice has one owner, `contracts._charge_index`/`_charge_slice` (nodes and mio_greeks call it). Timings are this container's, synthetic inputs.
+  - Python evidence: several thousand base-versus-new differential runs equal; 48 mutants, every behavior-changing one killed; the `DailyStockHedge` sha256 pin reproduces on base. Touched test files, docs and purity gates: 948 passed, 6 skipped. Full suites: no new failures versus base (base failures are missing scipy, pyomo, exchange_calendars and owner-machine paths).
+  - Julia (`baaf72fb`, fixes `44efdce9`), written without a runtime: `scenario_outcome` split into `scenario_inputs`/`units_wealth`/`wealth_cvar` with `scenario_cvar` for greedy and `scale_to_cvar` (no logs per candidate); one Cholesky per observed pattern in `_origin_terms`; `contract_matrix` typed kernel `contract_row!`; `rows_by_session` groups book rows once; `mixture_quantile` bounds without allocation. New equivalence tests are in the four Julia test files.
+- **Options-edge build (ADR-0336..0340), MIO chain (ADR-0333/0334 addendum 1), volatility zoo (ADR-0335):** unchanged; everything synthetic; zoo HPO halted.
+
+## Next (in order)
+
+1. **Run the Julia suites** (DskitJuMP, DskitCopulas, DskitChain, MioChain) on a machine with Julia 1.13.4. Until they pass, treat the Julia changes as unverified; revert `baaf72fb` and `44efdce9` if they cannot be made green.
+2. Time the Julia changes there. Greedy is only a constant factor faster: the O(N)-per-candidate incremental wealth update was left out because it is not bit-identical and could flip a near-tie. Owner decides whether to accept that.
+3. Owner: the economic protocol for study card 1, then survival accounting on real quotes.
+4. A writer for synthetic boundary tables so the ADR-0338 ablation and placebo configs run end to end.
+5. Resume zoo HPO as archived (`docs/archive/re-entry/index_options.md`, entry "replaced by the MIO Julia chain wrap", Next 1-3).
+6. MIO chain on real inputs only after the owner names the window and stage C's standing.
+
+## Blocked / owner decisions
+
+- Deferred Julia performance items (audit only, not built): `ChainEnv` function barriers and `centre!` re-bucketing, checkpoint and index rewrite per cutoff, search rounds re-fixing every variable, `binding_row` reads, model `update!` and warm starts for the scenario programs, threading.
+- Deferred Python items: per (order, day) implied-vol cache across hedged arms; `FundedOptionAccount.remaining`/`admit` list scans; `SynthSmileChain` per-call validation (the remaining cost, kept because it owns the refusals).
+- Dividend declaration dates: synthetic or assumed until the owner names a vendor (ADR-0336 question a).
+- Dispersion: point-in-time index weights are not onboarded (ADR-0265 B6); screen is synthetic only.
+- Not built (need approval): forecast-panel dividend flags, rate/dividend terms in the Julia chain, robust Julia arm, broker margin, simulated assignment.
+- Carried over: two recorders enabled at boot (owner's word to stop); zoo source pins skip; load-sensitive `test_uncertainty_set` end-to-end.
+
+## Read first
+
+- [Options edge study](research/strategy-economics/2026-12-01-options-edge.md)
+- ADR-0336 to ADR-0340 (with amendments) at the end of `docs/architecture/decision-log.md`
+- [Locked Path](decisioning/path.csv)
+- `dskit/pipeline/README.md` "What ships"; `julia/DskitChain/README.md`
+
+## Do not
+
+- Rely on the Julia performance changes before their suites have run.
+- Read anything dated 2024 or later, sealed data, or the locked quarterly forecasts and their scores. Impute a model input.
+- Tune or rank on twCRPS. Use profit, prices or costs to select a forecast (A0002).
+- Treat any synthetic run here as evidence of profit, or run these studies on real data before the owner's economic protocol.
+- Post a dividend already inside a ledger hedge's P&L as an account dividend line (double count).
+- Edit a Path row, the locked ticker list or Current Work; hand-edit generated LaTeX/Julia or decisioning READMEs.
+
+## Archived 2026-12-02: replaced by the performance pass wrap (Python and Julia hot paths)
+
+# RE-ENTRY - index_options
+
+Updated 2026-12-02 by Claude Opus 5.5 (options-edge build: ADR-0336..0340 designed by Claude Fable 5.2, built by Opus, reviewed and fixed by Sonnet, merged to main). The MIO chain and volatility-zoo state below is carried over unchanged.
+
+## Now
+
+- **Options-edge build, merged, synthetic only.** From the [options edge study](research/strategy-economics/2026-12-01-options-edge.md). Each ADR passed two Sonnet skeptic lenses; every deferred Minor/Nit was then fixed and re-reviewed; the integrated branch passed two more lenses plus a final delta review: zero open Critical/Major.
+  - ADR-0336 dividends: `dskit/pipeline/dividends.py` (DividendEvent, DividendSchedule with point-in-time `known_at`, discrete-dividend forward); `FundedOptionAccount` cash interest, premium/exercise settlement lags, dated lines, daily reconciliation; `contracts.american_call_dividend`/`dividends_paid` read the schedule (`session_dividends`).
+  - ADR-0337 survival accounting: per-trade `execution_cost_usd`; six-part `ImplementationAttribution` (premium, payout, fees, execution, financing, hedge); `control_arms.ControlArms` (cash, fixed, CVaR-matched, capital-matched). Run A1622.
+  - ADR-0338 Julia arms (cash, equal-risk, greedy, e_cvar, e_cvar_scaled) on one profit matrix, `scale_to_cvar`, pricing-law placebo (both clauses allow z standard errors). Configs are launcher templates; no end-to-end run.
+  - ADR-0339 `band_delta` hedge, full stock-hedge costs (one owner `StaticDeltaHedge.one_way_trade_cost`), `SynthGbmPaths`/`SynthSmileChain`, `HedgePolicyComparison`. Run A1621.
+  - ADR-0340 `dispersion.ImpliedCorrelation` (H6 delegates) and `DispersionCostBreakEven`. Run A1620.
+- **Checks at merge:** see the merge commit message on main (core, child and Julia suites versus origin/main a50c720a; no new failures). This container lacks scipy, pyomo and exchange_calendars, so paths needing them (weekly portfolio study, `cdf_study` caller of the dividend charge) are unverified here.
+- **MIO chain (ADR-0333/0334 addendum 1) and volatility zoo (ADR-0335):** unchanged from the 2026-11-30 notes; everything synthetic; zoo HPO halted.
+
+## Next (in order)
+
+1. Owner: write the economic protocol for study card 1 (structure family, window through 2023 as development evidence only, one primary metric, cost assumptions, variants, stop thresholds), then run survival accounting on real quotes.
+2. A writer that produces synthetic boundary tables so the ADR-0338 ablation and placebo configs run end to end.
+3. Resume zoo HPO as archived (`docs/archive/re-entry/index_options.md`, entry "replaced by the MIO Julia chain wrap", Next 1-3).
+4. MIO chain on real inputs only after the owner names the window and stage C's standing.
+
+## Blocked / owner decisions
+
+- Dividend declaration dates: synthetic or assumed (`assume_known_sessions_before_ex`) until the owner names a vendor (ADR-0336 question a).
+- Dispersion: point-in-time index weights are not onboarded (ADR-0265 B6); screen is synthetic only.
+- Not built (non-goals needing approval): forecast-panel dividend flags, rate/dividend terms in the Julia chain, robust Julia arm, broker margin, simulated assignment.
+- Carried over: two recorders enabled at boot (owner's word to stop); zoo source pins skip; load-sensitive `test_uncertainty_set` end-to-end.
+
+## Read first
+
+- [Options edge study](research/strategy-economics/2026-12-01-options-edge.md)
+- ADR-0336 to ADR-0340 (with amendments) at the end of `docs/architecture/decision-log.md`
+- [Locked Path](decisioning/path.csv)
+- `dskit/pipeline/README.md` "What ships"; `julia/DskitChain/README.md`
+
+## Do not
+
+- Read anything dated 2024 or later, sealed data, or the locked quarterly forecasts and their scores. Impute a model input.
+- Tune or rank on twCRPS. Use profit, prices or costs to select a forecast (A0002).
+- Treat any synthetic run here as evidence of profit, or run these studies on real data before the owner's economic protocol.
+- Post a dividend already inside a ledger hedge's P&L as an account dividend line (double count).
+- Edit a Path row, the locked ticker list or Current Work; hand-edit generated LaTeX/Julia or decisioning READMEs.
+
+## Archived 2026-12-02: replaced by the options-edge build wrap (ADR-0336..0340)
+
+# RE-ENTRY - index_options
+
+Updated 2026-11-30 by GPT-6 (options economic literature study; research-only). MIO and zoo status below is preserved from the preceding wrap; no empirical work ran in this study.
+
+## Now
+
+- **Economic research:** [Options edge beyond forecasting](research/strategy-economics/2026-12-01-options-edge.md), journal A1617-A1619; reviewed `1f6fd16c` (two lenses, zero Critical/Major; CVaR notation Minor corrected), 4 scoped docs checks passed. Compares risk compensation, relative value, execution and optimization. Five falsifiable study proposals; no demonstrated profit or new run authorization. Evidence through 2023; the report discloses and excludes accidental later-period exposure in an older project note.
+- **MIO chain, merged (main f95e956a, then the test-fix commit):** ADR-0333 (E/K scenario wealth programs with CVaR, Julia), ADR-0328 amendment 2 (launcher), ADR-0329 v2 (declaration grammar; `dskit.pipeline.formulation_build` writes the LaTeX and the Julia), ADR-0331 amendment 1, ADR-0332 (copula validation: strength and nominating screens, feasibility gate, confirmation ladder, centring check) and ADR-0334 addendum 1 (DskitChain solve-time kernels, the child's `mio_chain.py` with OptionBook, generic boundary writers `dskit/pipeline/libs/boundary_writer.py`, the combined document `docs/explanations/mio-forecast-to-scenarios.tex` reading the generated fragments, PDF rebuilt). Ten design units, each built by Opus and reviewed by two Sonnet lenses, then a two-lens whole-branch review: zero open Critical/Major.
+- **Checks at merge:** DskitChain, DskitJuMP and DskitCopulas Julia tests pass; `formulation_build check examples/pipeline/formulation-chain-tiny.json` exits 0; `tests/pipeline` 0 failures after the test fixes (seal pins at the owner's 2024-01-01 cap, the formulation examples accounted for in the hash test, parquet reads manifests through the onboarding read seam).
+- **Everything synthetic.** No chain run has touched real data; the 2020-2023 confirmation (ADR-0332 stage C) is weakened because those scores have been read once (owner point).
+- **Volatility zoo (ADR-0335, merged earlier):** 25 cells on 2019, no cell passes G3; QLIKE leaders s1-i0-lc/la tied; HPO on QLIKE vs market° halted at the zoo wrap; quarterly retrain not run. Outputs `/mnt/d/volatility-zoo-20261129/`. Purpose: improve the volatility forecast, never twCRPS.
+
+## Next (in order)
+
+1. Resume zoo HPO as the archived zoo note says (`docs/archive/re-entry/index_options.md`, section "Archived 2026-11-30: replaced by the MIO Julia chain wrap", Next 1-3).
+2. MIO chain on real inputs: only after the owner names the window and confirms stage C's standing; the run configs are `configs/mio-chain*.json`, the launcher is ADR-0328 amendment 2's.
+3. Minor backlog worth doing first: narrow `refit_copula!`'s ArgumentError catch to data-support errors; pin the scenario RNG stream in a test; run one committed test through the full solve path (real kernels, OptionBook, log_envelope); OptionBook should refuse quotes with no scenario values or bid > ask; tie the committed PDF to its .tex.
+
+4. For the new economic direction, agree a separate small implementation-survival/optimizer-ablation protocol before any empirical work; forecast selection remains statistical-only.
+
+## Blocked / owner decisions
+
+- **Zoo source pins (owner, 2026-11-30: skip, retire):** the 5 zoo tests that regenerate documents now skip while `source_pins.root` (`/home/russell/wt/fable-volatility-zoo-20261129`, deleted) is missing (`zoo_source_root` fixture in `tests/conftest.py`); the child's exact file-manifest test is retired, the CLAUDE/AGENTS parity check kept.
+- `tests/pipeline/test_uncertainty_set.py` end-to-end failed once under a 17-minute combined run and passed twice alone and in the full suite: likely load-sensitive.
+- Two recorders still enabled at boot (from the zoo note); stopping them needs the owner's word.
+- Full Minor backlog (about 35 items): `/home/russell/mnt/mio-ls-runs/projects/index_options/scratch/mio-julia-chain/handoff/workflow-3-result.json` (`units[].minor`, `finalMinor`); design: `design-r5-final.json` in the same directory.
+
+## Read first
+
+- [Economic mechanisms, optimization sketch and proposed study cards](research/strategy-economics/2026-12-01-options-edge.md)
+- ADR-0334 addendum 1, ADR-0332, ADR-0333 and ADR-0335 in `docs/architecture/decision-log.md`
+- `docs/explanations/mio-forecast-to-scenarios.tex` (and its PDF) and the [locked Path](decisioning/path.csv)
+- `julia/DskitChain/README.md`
+
+## Do not
+
+- Read anything dated 2024 or later, sealed data, or the locked quarterly forecasts and their scores. Impute a model input.
+- Tune or rank on twCRPS. Use profit, prices or costs to select a forecast.
+- Edit the generated LaTeX/Julia by hand: change the declaration and rerun `formulation_build`.
+- Edit a Path row, the locked ticker list or Current Work; restart or stop a recorder without the owner's word.
+- Run the child's tests without the worktree on `PYTHONPATH`: the shared venv's editable install points at another worktree.
+
+## Archived 2026-11-30: replaced by the options economic research wrap
+
+# RE-ENTRY - index_options
+
+Updated 2026-11-30 by Claude Opus 5.5 (MIO Julia chain: built, reviewed, merged to main). The volatility-zoo state below is carried over unchanged from the zoo wrap of the same day.
+
+## Now
+
+- **MIO chain, merged (main f95e956a, then the test-fix commit):** ADR-0333 (E/K scenario wealth programs with CVaR, Julia), ADR-0328 amendment 2 (launcher), ADR-0329 v2 (declaration grammar; `dskit.pipeline.formulation_build` writes the LaTeX and the Julia), ADR-0331 amendment 1, ADR-0332 (copula validation: strength and nominating screens, feasibility gate, confirmation ladder, centring check) and ADR-0334 addendum 1 (DskitChain solve-time kernels, the child's `mio_chain.py` with OptionBook, generic boundary writers `dskit/pipeline/libs/boundary_writer.py`, the combined document `docs/explanations/mio-forecast-to-scenarios.tex` reading the generated fragments, PDF rebuilt). Ten design units, each built by Opus and reviewed by two Sonnet lenses, then a two-lens whole-branch review: zero open Critical/Major.
+- **Checks at merge:** DskitChain, DskitJuMP and DskitCopulas Julia tests pass; `formulation_build check examples/pipeline/formulation-chain-tiny.json` exits 0; `tests/pipeline` 0 failures after the test fixes (seal pins at the owner's 2024-01-01 cap, the formulation examples accounted for in the hash test, parquet reads manifests through the onboarding read seam).
+- **Everything synthetic.** No chain run has touched real data; the 2020-2023 confirmation (ADR-0332 stage C) is weakened because those scores have been read once (owner point).
+- **Volatility zoo (ADR-0335, merged earlier):** 25 cells on 2019, no cell passes G3; QLIKE leaders s1-i0-lc/la tied; HPO on QLIKE vs market° halted at the zoo wrap; quarterly retrain not run. Outputs `/mnt/d/volatility-zoo-20261129/`. Purpose: improve the volatility forecast, never twCRPS.
+
+## Next (in order)
+
+1. Resume zoo HPO as the archived zoo note says (`docs/archive/re-entry/index_options.md`, top entry, Next 1-3).
+2. MIO chain on real inputs: only after the owner names the window and confirms stage C's standing; the run configs are `configs/mio-chain*.json`, the launcher is ADR-0328 amendment 2's.
+3. Minor backlog worth doing first: narrow `refit_copula!`'s ArgumentError catch to data-support errors; pin the scenario RNG stream in a test; run one committed test through the full solve path (real kernels, OptionBook, log_envelope); OptionBook should refuse quotes with no scenario values or bid > ask; tie the committed PDF to its .tex.
+
+## Blocked / owner decisions
+
+- **Zoo source pins (owner, 2026-11-30: skip, retire):** the 5 zoo tests that regenerate documents now skip while `source_pins.root` (`/home/russell/wt/fable-volatility-zoo-20261129`, deleted) is missing (`zoo_source_root` fixture in `tests/conftest.py`); the child's exact file-manifest test is retired, the CLAUDE/AGENTS parity check kept.
+- `tests/pipeline/test_uncertainty_set.py` end-to-end failed once under a 17-minute combined run and passed twice alone and in the full suite: likely load-sensitive.
+- Two recorders still enabled at boot (from the zoo note); stopping them needs the owner's word.
+- Full Minor backlog (about 35 items): `/home/russell/mnt/mio-ls-runs/projects/index_options/scratch/mio-julia-chain/handoff/workflow-3-result.json` (`units[].minor`, `finalMinor`); design: `design-r5-final.json` in the same directory.
+
+## Read first
+
+- ADR-0334 addendum 1, ADR-0332, ADR-0333 and ADR-0335 in `docs/architecture/decision-log.md`
+- `docs/explanations/mio-forecast-to-scenarios.tex` (and its PDF) and the [locked Path](decisioning/path.csv)
+- `julia/DskitChain/README.md`
+
+## Do not
+
+- Read anything dated 2024 or later, sealed data, or the locked quarterly forecasts and their scores. Impute a model input.
+- Tune or rank on twCRPS. Use profit, prices or costs to select a forecast.
+- Edit the generated LaTeX/Julia by hand: change the declaration and rerun `formulation_build`.
+- Edit a Path row, the locked ticker list or Current Work; restart or stop a recorder without the owner's word.
+- Run the child's tests without the worktree on `PYTHONPATH`: the shared venv's editable install points at another worktree.
+
+## Archived 2026-11-30: replaced by the MIO Julia chain wrap
 
 # RE-ENTRY - index_options
 

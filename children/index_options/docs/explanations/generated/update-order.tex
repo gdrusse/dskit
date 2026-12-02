@@ -1,0 +1,22 @@
+% Generated from declaration 'mio_chain' (sha256 590c673e2a61dd6e3438dbd246ee36c9bef1f037858ea25f21385e24f97511fb). Do not edit.
+\paragraph{Order of one update.} One update runs per session cutoff d, from the previous cutoff to the next d'; every session is processed, so d' = d + 1. The cutoff is $d$ and the next is $d'$.
+\begin{description}
+\item[Python] \hfill\begin{itemize}
+\item[1.] Read the sessions, the usable outcomes and the quotes. (at every cutoff.) Reads nothing; writes \texttt{sessions}, \texttt{settlements}, \texttt{quotes}.
+\item[2.] Compute the scales and the model inputs. (at every cutoff.) Reads nothing; writes nothing.
+\item[6.] Refit the networks for the quarter. (at the start of each quarter.) Reads nothing; writes nothing.
+\item[7.] Issue the raw forecasts. (at every cutoff.) Reads nothing; writes \texttt{forecasts}.
+\end{itemize}
+\item[Julia] \hfill\begin{itemize}
+\item[3.] Settle the forecasts that became usable. (at a cutoff where a forecast settles.) Reads $P_{a,g}$, $\widehat\Gamma_{g,d}(\beta_{q})$ (its version for the row's origin), $h^{\max}_{g,d}$; writes $\mathcal{H}$ (appends a row $(a,\allowbreak g,\allowbreak u,\allowbreak w)$), $h^{\max}_{g,d'}$.
+\item[4.] Count the settled rows. (at a cutoff where a forecast settles.) Reads $M_{g,d}$, $A_{g,d}(\beta_{q})$; writes $M_{g,d'}$, $A_{g,d'}(\beta_{q})$.
+\item[5.] Recompute the correction map. (at every cutoff.) Reads $M_{g,d'}$, $A_{g,d'}(\beta_{q})$; writes $\widehat\Gamma_{g,d'}(\beta_{q})$.
+\item[5a.] Admit the new forecasts. (at every cutoff.) Reads nothing; writes $P_{a,g}$ (puts a row $(reason,\allowbreak weights,\allowbreak centres,\allowbreak widths,\allowbreak level,\allowbreak scale)$).
+\item[8a.] Test each cell for centring. (at a cutoff where the book is solved.) Reads $\mathcal{H}$, $M_{g,d'}$, $h^{\max}_{g,d'}$; writes nothing.
+\item[8.] Refit the copula on the usable cells. (at a cutoff where the book is solved.) Reads $\mathcal{H}$, $P_{a,g}$; writes nothing.
+\item[9.] Draw the scenario prices. (at a cutoff where the book is solved.) Reads $\widehat\Gamma_{g,d'}(\beta_{q})$ (its version for the row's origin), $P_{a,g}$; writes nothing.
+\end{itemize}
+\item[JuMP] \hfill\begin{itemize}
+\item[12.] Size the option book. (at a cutoff where the book is solved.) Reads nothing; writes nothing.
+\end{itemize}
+\end{description}

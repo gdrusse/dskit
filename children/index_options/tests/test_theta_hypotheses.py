@@ -397,6 +397,22 @@ def test_h4_regime_readings_are_volregimesignals_own_on_a_single_name():
         assert theirs["vix_term_ratio"] == pytest.approx(mine["term_ratio"])
 
 
+@pytest.mark.parametrize("name", ["run-theta-h6-dispersion.json", "run-theta-h6-dispersion-validation.json"])
+def test_h6_correlations_are_implied_correlations_own_at_equal_weights(name):
+    """ADR-0340: H6's equal-weight rho is ImpliedCorrelation's weighted formula at w = 1/n, so the two cannot drift."""
+    from dskit.pipeline.dispersion import ImpliedCorrelation
+    from dskit.pipeline.kinds_compute import ComputeFields
+    fields = _doc(name)["pipeline"]["rho"]["params"]["fields"]
+    ivs, rvs, ann = [0.1, 0.2, 0.3, 0.4], [0.25, 0.15, 0.35, 0.2], 252 ** 0.5
+    row = {"n": 4, "s_iv": sum(ivs), "s_iv2": sum(v * v for v in ivs), "s_rv": sum(rvs), "s_rv2": sum(v * v for v in rvs),
+           "iv_spx": 0.2, "spy_rv": 0.22 / ann}
+    out = ComputeFields("rho", {"fields": fields}).run(None, {"records": [row]})["records"][0]
+    # by hand: rho_implied = (0.04 - 0.30/16) / ((1.0 - 0.30)/16) = 17/35
+    assert out["rho_implied"] == pytest.approx(17 / 35)
+    assert out["rho_implied"] == pytest.approx(ImpliedCorrelation.correlation(0.2, [0.25] * 4, ivs))
+    assert out["rho_realized"] == pytest.approx(ImpliedCorrelation.correlation(0.22, [0.25] * 4, rvs))
+
+
 def test_every_document_the_run_book_names_exists_and_every_document_is_in_the_run_book():
     log = (Path(__file__).resolve().parents[3] / "docs" / "architecture" / "decision-log.md").read_text()
     book = log[log.index("**Amendment 5 (2026-10-13"):log.index("## ADR-0266")]

@@ -1,0 +1,1913 @@
+{
+  "schema_version": 2,
+  "name": "tiny",
+  "purpose": "A neutral chain: a correction map updated from settled forecasts, and a scenario book sized by a CVaR-capped program.",
+  "sets": [
+    {
+      "id": "G",
+      "indices": [
+        "g"
+      ],
+      "size": 2,
+      "tex": "\\mathcal{G}",
+      "definition": "The forecast cells (the example has cells A and B)."
+    },
+    {
+      "id": "Q",
+      "indices": [
+        "q"
+      ],
+      "size": 3,
+      "tex": "\\mathcal{Q}",
+      "definition": "The probability thresholds the correction map is stated at."
+    },
+    {
+      "id": "K",
+      "indices": [
+        "k"
+      ],
+      "size": {
+        "at_most": 4
+      },
+      "tex": "\\mathcal{K}",
+      "definition": "The mixture components of one issued forecast."
+    },
+    {
+      "id": "origin",
+      "indices": [
+        "o"
+      ],
+      "size": null,
+      "tex": "\\mathcal{O}",
+      "definition": "The sessions at which a forecast was issued."
+    },
+    {
+      "id": "J",
+      "indices": [
+        "j",
+        "i"
+      ],
+      "size": null,
+      "tex": "\\mathcal{J}",
+      "definition": "The issued forecasts that settle at the cutoff (d < d* <= d'): the rows the joint record gains."
+    },
+    {
+      "id": "contract",
+      "indices": [
+        "c"
+      ],
+      "size": 2,
+      "labels": "contracts",
+      "tex": "\\mathcal{C}",
+      "definition": "The contracts: one side of one quote each."
+    },
+    {
+      "id": "scenario",
+      "indices": [
+        "s"
+      ],
+      "size": 4,
+      "tex": "\\mathcal{S}",
+      "definition": "The equally weighted scenarios."
+    },
+    {
+      "id": "knot",
+      "indices": [
+        "r"
+      ],
+      "size": 3,
+      "tex": "\\mathcal{R}",
+      "definition": "The tangent points of the log envelope."
+    }
+  ],
+  "given": [
+    {
+      "id": "contracts",
+      "axes": [
+        "c"
+      ],
+      "domain": "string",
+      "units": "1",
+      "type": "string",
+      "tex": "\\mathrm{label}_{@1}",
+      "definition": "The contract labels, in order."
+    },
+    {
+      "id": "profit",
+      "axes": [
+        "c",
+        "s"
+      ],
+      "domain": "real",
+      "units": "currency",
+      "type": "float64",
+      "tex": "\\pi_{@1,@2}",
+      "definition": "Profit of one unit of contract c held to expiry in scenario s."
+    },
+    {
+      "id": "base_wealth",
+      "axes": [
+        "s"
+      ],
+      "domain": "real",
+      "units": "currency",
+      "type": "float64",
+      "tex": "b_{@1}",
+      "definition": "Base wealth in scenario s."
+    },
+    {
+      "id": "upper",
+      "axes": [
+        "c"
+      ],
+      "domain": "int64",
+      "units": "units",
+      "type": "int64",
+      "range": {
+        "min": 0
+      },
+      "tex": "\\bar{x}_{@1}",
+      "definition": "The displayed size of contract c."
+    },
+    {
+      "id": "tangent_intercept",
+      "axes": [
+        "r"
+      ],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "tex": "a_{@1}",
+      "definition": "Intercept of tangent r in wealth units."
+    },
+    {
+      "id": "tangent_slope",
+      "axes": [
+        "r"
+      ],
+      "domain": "real",
+      "units": "1/currency",
+      "type": "float64",
+      "range": {
+        "min": 0,
+        "min_open": true
+      },
+      "tex": "m_{@1}",
+      "definition": "Slope of tangent r in 1/currency."
+    },
+    {
+      "id": "alpha",
+      "axes": [],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "role": "param",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "min_open": true,
+        "max_open": true
+      },
+      "tex": "\\alpha",
+      "definition": "The tail level of the CVaR cap."
+    },
+    {
+      "id": "beta",
+      "axes": [],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "role": "param",
+      "range": {
+        "min": 0
+      },
+      "tex": "\\beta",
+      "definition": "The allowed tail loss as a fraction of w0."
+    },
+    {
+      "id": "wealth_floor",
+      "axes": [],
+      "domain": "real",
+      "units": "currency",
+      "type": "float64",
+      "role": "param",
+      "range": {
+        "min": 0,
+        "min_open": true
+      },
+      "tex": "\\underline{W}",
+      "definition": "The least wealth any scenario may end with."
+    },
+    {
+      "id": "utility_cap",
+      "axes": [],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "role": "param",
+      "tex": "\\bar{u}",
+      "definition": "The most utility any scenario may count."
+    },
+    {
+      "id": "zeta",
+      "axes": [],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "tex": "\\zeta",
+      "definition": "The prior weight of the correction map (in forecasts).",
+      "role": "data"
+    },
+    {
+      "id": "theta",
+      "axes": [
+        "q"
+      ],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "tex": "\\theta_{@1}",
+      "definition": "The nominal level of threshold q.",
+      "role": "data"
+    },
+    {
+      "id": "settled_cell",
+      "axes": [
+        "j"
+      ],
+      "domain": "int64",
+      "units": "1",
+      "type": "int64",
+      "tex": "g_{@1}",
+      "definition": "The cell of settled forecast j.",
+      "role": "data",
+      "column": {
+        "state": "H",
+        "field": "g"
+      }
+    },
+    {
+      "id": "settled_u",
+      "axes": [
+        "j"
+      ],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "tex": "u_{@1}",
+      "definition": "The raw probability integral transform of settled forecast j: its own origin's forecast at its outcome.",
+      "role": "data",
+      "column": {
+        "state": "H",
+        "field": "u"
+      }
+    },
+    {
+      "id": "settled_origin",
+      "axes": [
+        "j"
+      ],
+      "domain": "int64",
+      "units": "session",
+      "type": "int64",
+      "column": {
+        "state": "H",
+        "field": "a"
+      },
+      "tex": "a_{@1}",
+      "definition": "The origin session of settled forecast j.",
+      "role": "data"
+    },
+    {
+      "id": "settled_w",
+      "axes": [
+        "j"
+      ],
+      "domain": "real",
+      "units": "1",
+      "type": "float64",
+      "column": {
+        "state": "H",
+        "field": "w"
+      },
+      "tex": "w_{@1}",
+      "definition": "The corrected probability integral transform of settled forecast j.",
+      "role": "data"
+    },
+    {
+      "id": "settled_outcome",
+      "axes": [
+        "j"
+      ],
+      "domain": "real",
+      "units": "outcome",
+      "type": "float64",
+      "tex": "y_{@1}",
+      "definition": "The observed outcome of settled forecast j (the settlements table).",
+      "role": "data"
+    },
+    {
+      "id": "settled_known",
+      "axes": [
+        "j"
+      ],
+      "domain": "int64",
+      "units": "session",
+      "type": "int64",
+      "tex": "d^{*}_{@1}",
+      "definition": "The session d* from which the outcome of settled forecast j is usable (the settlements table).",
+      "role": "data"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "units",
+      "axes": [
+        "c"
+      ],
+      "domain": "integer",
+      "units": "units",
+      "lower": 0,
+      "upper": {
+        "algebra": {
+          "ref": "upper",
+          "at": [
+            "c"
+          ]
+        }
+      },
+      "report": true,
+      "tex": "x_{@1}",
+      "definition": "Units of contract c to hold."
+    },
+    {
+      "id": "wealth",
+      "axes": [
+        "s"
+      ],
+      "domain": "real",
+      "units": "currency",
+      "lower": null,
+      "upper": null,
+      "tex": "W_{@1}",
+      "definition": "Wealth in scenario s."
+    },
+    {
+      "id": "eta",
+      "axes": [],
+      "domain": "real",
+      "units": "currency",
+      "lower": null,
+      "upper": null,
+      "tex": "\\eta",
+      "definition": "The CVaR threshold of the Rockafellar-Uryasev form."
+    },
+    {
+      "id": "excess",
+      "axes": [
+        "s"
+      ],
+      "domain": "real",
+      "units": "currency",
+      "lower": 0,
+      "upper": null,
+      "tex": "z_{@1}",
+      "definition": "The loss beyond eta in scenario s."
+    },
+    {
+      "id": "utility",
+      "axes": [
+        "s"
+      ],
+      "domain": "real",
+      "units": "1",
+      "lower": null,
+      "upper": null,
+      "component": "envelope",
+      "tex": "v_{@1}",
+      "definition": "The envelope utility of scenario s."
+    }
+  ],
+  "derived": [
+    {
+      "id": "w0",
+      "axes": [],
+      "units": "currency",
+      "tex": "w_0",
+      "expression": {
+        "algebra": {
+          "op": "*",
+          "args": [
+            {
+              "op": "/",
+              "args": [
+                {
+                  "num": 1
+                },
+                {
+                  "size": "scenario"
+                }
+              ]
+            },
+            {
+              "sum": {
+                "ref": "base_wealth",
+                "at": [
+                  "s"
+                ]
+              },
+              "over": [
+                "s"
+              ]
+            }
+          ]
+        }
+      },
+      "range": {
+        "min": 0,
+        "min_open": true
+      }
+    }
+  ],
+  "objectives": [
+    {
+      "id": "mean",
+      "sense": "max",
+      "units": "currency",
+      "expression": {
+        "algebra": {
+          "op": "-",
+          "args": [
+            {
+              "op": "*",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "num": 1
+                    },
+                    {
+                      "size": "scenario"
+                    }
+                  ]
+                },
+                {
+                  "sum": {
+                    "ref": "wealth",
+                    "at": [
+                      "s"
+                    ]
+                  },
+                  "over": [
+                    "s"
+                  ]
+                }
+              ]
+            },
+            {
+              "ref": "w0"
+            }
+          ]
+        }
+      },
+      "definition": "The expected wealth gain.",
+      "components": []
+    },
+    {
+      "id": "envelope",
+      "sense": "max",
+      "units": "1",
+      "expression": {
+        "algebra": {
+          "op": "*",
+          "args": [
+            {
+              "op": "/",
+              "args": [
+                {
+                  "num": 1
+                },
+                {
+                  "size": "scenario"
+                }
+              ]
+            },
+            {
+              "sum": {
+                "ref": "utility",
+                "at": [
+                  "s"
+                ]
+              },
+              "over": [
+                "s"
+              ]
+            }
+          ]
+        }
+      },
+      "definition": "The mean envelope utility of log wealth.",
+      "components": [
+        "envelope"
+      ],
+      "guards": [
+        {
+          "id": "floor_held",
+          "check": {
+            "cmp": ">=",
+            "args": [
+              {
+                "outcome": "min_wealth"
+              },
+              {
+                "ref": "wealth_floor"
+              }
+            ]
+          },
+          "definition": "The exact least scenario wealth is not below the floor.",
+          "slack": 1e-09
+        }
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "wealth_balance",
+      "forall": [
+        "s"
+      ],
+      "lhs": {
+        "algebra": {
+          "ref": "wealth",
+          "at": [
+            "s"
+          ]
+        }
+      },
+      "relation": "=",
+      "rhs": {
+        "algebra": {
+          "op": "+",
+          "args": [
+            {
+              "ref": "base_wealth",
+              "at": [
+                "s"
+              ]
+            },
+            {
+              "sum": {
+                "op": "*",
+                "args": [
+                  {
+                    "ref": "profit",
+                    "at": [
+                      "c",
+                      "s"
+                    ]
+                  },
+                  {
+                    "ref": "units",
+                    "at": [
+                      "c"
+                    ]
+                  }
+                ]
+              },
+              "over": [
+                "c"
+              ]
+            }
+          ]
+        }
+      },
+      "definition": "Wealth is base wealth plus the profit of the held units."
+    },
+    {
+      "id": "tail",
+      "forall": [
+        "s"
+      ],
+      "lhs": {
+        "algebra": {
+          "ref": "excess",
+          "at": [
+            "s"
+          ]
+        }
+      },
+      "relation": ">=",
+      "rhs": {
+        "algebra": {
+          "op": "-",
+          "args": [
+            {
+              "op": "-",
+              "args": [
+                {
+                  "ref": "w0"
+                },
+                {
+                  "ref": "wealth",
+                  "at": [
+                    "s"
+                  ]
+                }
+              ]
+            },
+            {
+              "ref": "eta"
+            }
+          ]
+        }
+      },
+      "definition": "The excess covers the loss beyond eta."
+    },
+    {
+      "id": "cvar",
+      "forall": [],
+      "lhs": {
+        "algebra": {
+          "op": "+",
+          "args": [
+            {
+              "ref": "eta"
+            },
+            {
+              "op": "*",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "num": 1
+                    },
+                    {
+                      "op": "*",
+                      "args": [
+                        {
+                          "op": "-",
+                          "args": [
+                            {
+                              "num": 1
+                            },
+                            {
+                              "ref": "alpha"
+                            }
+                          ]
+                        },
+                        {
+                          "size": "scenario"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "sum": {
+                    "ref": "excess",
+                    "at": [
+                      "s"
+                    ]
+                  },
+                  "over": [
+                    "s"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "relation": "<=",
+      "rhs": {
+        "algebra": {
+          "op": "*",
+          "args": [
+            {
+              "ref": "beta"
+            },
+            {
+              "ref": "w0"
+            }
+          ]
+        }
+      },
+      "record": true,
+      "definition": "The CVaR of the loss stays within beta w0."
+    },
+    {
+      "id": "envelope",
+      "forall": [
+        "s",
+        "r"
+      ],
+      "lhs": {
+        "algebra": {
+          "ref": "utility",
+          "at": [
+            "s"
+          ]
+        }
+      },
+      "relation": "<=",
+      "rhs": {
+        "algebra": {
+          "op": "+",
+          "args": [
+            {
+              "ref": "tangent_intercept",
+              "at": [
+                "r"
+              ]
+            },
+            {
+              "op": "*",
+              "args": [
+                {
+                  "ref": "tangent_slope",
+                  "at": [
+                    "r"
+                  ]
+                },
+                {
+                  "ref": "wealth",
+                  "at": [
+                    "s"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "component": "envelope",
+      "record": true,
+      "definition": "Each tangent bounds the utility from above."
+    },
+    {
+      "id": "floor",
+      "forall": [
+        "s"
+      ],
+      "lhs": {
+        "algebra": {
+          "ref": "wealth",
+          "at": [
+            "s"
+          ]
+        }
+      },
+      "relation": ">=",
+      "rhs": {
+        "algebra": {
+          "ref": "wealth_floor"
+        }
+      },
+      "component": "envelope",
+      "record": true,
+      "definition": "No scenario ends below the floor."
+    },
+    {
+      "id": "cap",
+      "forall": [
+        "s"
+      ],
+      "lhs": {
+        "algebra": {
+          "ref": "utility",
+          "at": [
+            "s"
+          ]
+        }
+      },
+      "relation": "<=",
+      "rhs": {
+        "algebra": {
+          "ref": "utility_cap"
+        }
+      },
+      "component": "envelope",
+      "record": true,
+      "definition": "No scenario counts more utility than the cap."
+    }
+  ],
+  "components": [
+    {
+      "id": "envelope",
+      "definition": "The tangent envelope of log utility with its floor and cap."
+    }
+  ],
+  "counts": [
+    {
+      "id": "counters",
+      "value": {
+        "op": "*",
+        "args": [
+          {
+            "op": "+",
+            "args": [
+              {
+                "num": 1
+              },
+              {
+                "size": "Q"
+              }
+            ]
+          },
+          {
+            "size": "G"
+          }
+        ]
+      },
+      "bound": "exact",
+      "definition": "The counters: M per cell and A per cell and threshold."
+    },
+    {
+      "id": "map_values",
+      "value": {
+        "op": "*",
+        "args": [
+          {
+            "size": "Q"
+          },
+          {
+            "size": "G"
+          }
+        ]
+      },
+      "bound": "exact",
+      "definition": "The values of one correction map."
+    }
+  ],
+  "clock": {
+    "cutoff": "d",
+    "next": "d'",
+    "periods": [
+      {
+        "id": "quarter",
+        "definition": "A calendar quarter; the refit runs at its start."
+      }
+    ],
+    "solve": {
+      "definition": "A cutoff at which the book is sized."
+    },
+    "definition": "One update runs per session cutoff d, from the previous cutoff to the next d'."
+  },
+  "state": [
+    {
+      "id": "M",
+      "axes": [
+        "g"
+      ],
+      "domain": "integer",
+      "units": "1",
+      "init": 0,
+      "retention": "carried",
+      "tex": "M_{@1}^{(@t)}",
+      "definition": "Count of settled forecasts of cell g."
+    },
+    {
+      "id": "A",
+      "axes": [
+        "g",
+        "q"
+      ],
+      "domain": "integer",
+      "units": "1",
+      "init": 0,
+      "retention": "carried",
+      "tex": "A_{@1,@2}^{(@t)}",
+      "definition": "Count of settled forecasts of cell g with u at most the level of threshold q."
+    },
+    {
+      "id": "pending",
+      "axes": [
+        "o",
+        "g"
+      ],
+      "domain": "record",
+      "units": "1",
+      "init": null,
+      "retention": "keyed",
+      "key": [
+        "o",
+        "g"
+      ],
+      "fields": [
+        {
+          "id": "reason",
+          "type": "string"
+        },
+        {
+          "id": "weights",
+          "type": "list_float64"
+        },
+        {
+          "id": "centres",
+          "type": "list_float64"
+        },
+        {
+          "id": "widths",
+          "type": "list_float64"
+        },
+        {
+          "id": "level",
+          "type": "float64"
+        },
+        {
+          "id": "scale",
+          "type": "float64"
+        }
+      ],
+      "retire_when": {
+        "rule": "settled"
+      },
+      "tex": "P_{@1,@2}",
+      "definition": "The forecasts waiting to settle, one row per origin and cell."
+    },
+    {
+      "id": "Gamma",
+      "axes": [
+        "g",
+        "q"
+      ],
+      "domain": "real",
+      "units": "1",
+      "init": null,
+      "retention": "versioned",
+      "version_by": "origin",
+      "retire_when": {
+        "rule": "no_pending_key",
+        "state": "pending",
+        "axis": "o"
+      },
+      "tex": "\\Gamma_{@1,@2}^{(@t)}",
+      "definition": "The correction map, stamped by the origin it was taken at."
+    },
+    {
+      "id": "H",
+      "axes": [],
+      "domain": "record",
+      "units": "1",
+      "init": null,
+      "retention": "append_only",
+      "fields": [
+        {
+          "id": "a",
+          "type": "int64"
+        },
+        {
+          "id": "g",
+          "type": "int64"
+        },
+        {
+          "id": "u",
+          "type": "float64"
+        },
+        {
+          "id": "w",
+          "type": "float64"
+        }
+      ],
+      "tex": "H",
+      "definition": "The joint record: origin, cell, raw and corrected probability integral transform."
+    },
+    {
+      "id": "hmax",
+      "axes": [
+        "g"
+      ],
+      "domain": "integer",
+      "units": "1",
+      "init": 0,
+      "retention": "carried",
+      "tex": "h_{@1}^{(@t)}",
+      "definition": "The longest settled horizon of cell g."
+    }
+  ],
+  "kernels": [
+    {
+      "id": "observe_sessions",
+      "language": "python",
+      "ref": "dskit.example.observe",
+      "definition": "Read the day's sessions and settlements."
+    },
+    {
+      "id": "preprocess_cells",
+      "language": "python",
+      "ref": "dskit.example.preprocess",
+      "definition": "Clean and align the observed series."
+    },
+    {
+      "id": "refit_models",
+      "language": "python",
+      "ref": "dskit.example.refit",
+      "definition": "Refit the forecasting models for the quarter."
+    },
+    {
+      "id": "forecast_cells",
+      "language": "python",
+      "ref": "dskit.example.forecast",
+      "definition": "Issue the raw forecast of each cell."
+    },
+    {
+      "id": "settle_rows",
+      "language": "julia",
+      "ref": "DskitChain.settle!",
+      "definition": "Settle the forecasts that became usable and append their joint record rows."
+    },
+    {
+      "id": "pit_of_origin",
+      "language": "julia",
+      "ref": "DskitChain.forecast_cdf",
+      "definition": "The CDF at outcome y of the pending forecast of origin a and cell g: its mixture, level and scale."
+    },
+    {
+      "id": "map_of_origin",
+      "language": "julia",
+      "ref": "DskitChain.map_apply",
+      "definition": "The value at u of cell g's row of the correction map version stamped at origin a."
+    },
+    {
+      "id": "count_rows",
+      "language": "julia",
+      "ref": "DskitChain.count!",
+      "definition": "Add the settled rows to the counters."
+    },
+    {
+      "id": "map_values",
+      "language": "julia",
+      "ref": "DskitChain.remap!",
+      "definition": "Recompute the correction map from the counters."
+    },
+    {
+      "id": "admit_rows",
+      "language": "julia",
+      "ref": "DskitChain.admit!",
+      "definition": "Admit the forecast rows of the origin to the pending store."
+    },
+    {
+      "id": "centre_cells",
+      "language": "julia",
+      "ref": "DskitChain.centre!",
+      "definition": "Run the sign test of each cell on its centring sample and keep the cells it does not refuse."
+    },
+    {
+      "id": "copula_fit",
+      "language": "julia",
+      "ref": "DskitChain.refit_copula!",
+      "definition": "Refit the copula on the joint record over the usable cells, or stop the solve with its reason."
+    },
+    {
+      "id": "draw_scenarios",
+      "language": "julia",
+      "ref": "DskitChain.scenarios!",
+      "definition": "Draw the copula's uniforms and take each through the current map's inverse and the pending forecast's inverse CDF."
+    },
+    {
+      "id": "size_book",
+      "language": "julia",
+      "ref": "DskitChain.solve!",
+      "definition": "Price the scenarios with the configured book, solve the configured program and check its exact outcome."
+    }
+  ],
+  "boundary": [
+    {
+      "id": "forecasts",
+      "writer": "python",
+      "keys": [
+        "origin",
+        "cell"
+      ],
+      "date_fields": [
+        "origin_date",
+        "settle_date"
+      ],
+      "bounded_date_fields": [
+        "origin_date"
+      ],
+      "fields": [
+        {
+          "id": "origin",
+          "type": "int64",
+          "definition": "The origin session index."
+        },
+        {
+          "id": "origin_date",
+          "type": "date",
+          "definition": "The date of the origin session."
+        },
+        {
+          "id": "cell",
+          "type": "int64",
+          "definition": "The cell: its 1-based position in the run's roster."
+        },
+        {
+          "id": "settle_date",
+          "type": "date",
+          "definition": "The planned settlement date (a calendar fact, not bounded)."
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "definition": "Why the row has or lacks parameters.",
+          "values": [
+            {
+              "id": "issued",
+              "disposition": "issued",
+              "definition": "The row carries a usable forecast."
+            },
+            {
+              "id": "no_inputs",
+              "disposition": "held",
+              "definition": "The forecast could not be issued: an input was missing."
+            },
+            {
+              "id": "settles_past_seal",
+              "disposition": "dropped",
+              "definition": "The settlement would fall at or past the seal."
+            }
+          ]
+        },
+        {
+          "id": "weights",
+          "type": "list_float64",
+          "definition": "The mixture weights."
+        },
+        {
+          "id": "centres",
+          "type": "list_float64",
+          "definition": "The mixture centres."
+        },
+        {
+          "id": "widths",
+          "type": "list_float64",
+          "definition": "The mixture widths."
+        },
+        {
+          "id": "level",
+          "type": "float64",
+          "definition": "The level of the forecast."
+        },
+        {
+          "id": "scale",
+          "type": "float64",
+          "definition": "The scale of the forecast."
+        }
+      ],
+      "definition": "One row per origin and cell, written by Python."
+    },
+    {
+      "id": "settlements",
+      "writer": "python",
+      "keys": [
+        "origin",
+        "cell"
+      ],
+      "date_fields": [
+        "settle_date",
+        "known_date"
+      ],
+      "bounded_date_fields": [
+        "settle_date",
+        "known_date"
+      ],
+      "fields": [
+        {
+          "id": "origin",
+          "type": "int64",
+          "definition": "The origin session index of the forecast this outcome settles."
+        },
+        {
+          "id": "cell",
+          "type": "int64",
+          "definition": "The cell of that forecast."
+        },
+        {
+          "id": "outcome",
+          "type": "float64",
+          "definition": "The observed outcome."
+        },
+        {
+          "id": "settle_session",
+          "type": "int64",
+          "definition": "The settlement session index."
+        },
+        {
+          "id": "settle_date",
+          "type": "date",
+          "definition": "The settlement date."
+        },
+        {
+          "id": "known_session",
+          "type": "int64",
+          "definition": "The session d* from which the outcome is usable: the settlement session plus the availability lag."
+        },
+        {
+          "id": "known_date",
+          "type": "date",
+          "definition": "The date of session d* in the bounded calendar."
+        }
+      ],
+      "definition": "One row per observed outcome, filed in the quarter of its d* date, written by Python."
+    },
+    {
+      "id": "sessions",
+      "writer": "python",
+      "keys": [
+        "session"
+      ],
+      "date_fields": [
+        "session_date"
+      ],
+      "bounded_date_fields": [
+        "session_date"
+      ],
+      "fields": [
+        {
+          "id": "session",
+          "type": "int64",
+          "definition": "The session index."
+        },
+        {
+          "id": "session_date",
+          "type": "date",
+          "definition": "The session date."
+        },
+        {
+          "id": "quarter",
+          "type": "bool",
+          "definition": "True at the first session of a quarter (the clock period)."
+        }
+      ],
+      "definition": "The bounded calendar: one row per session, written by Python."
+    },
+    {
+      "id": "offers",
+      "writer": "python",
+      "keys": [
+        "session",
+        "cell"
+      ],
+      "date_fields": [
+        "session_date"
+      ],
+      "bounded_date_fields": [
+        "session_date"
+      ],
+      "fields": [
+        {
+          "id": "session",
+          "type": "int64",
+          "definition": "The session index."
+        },
+        {
+          "id": "session_date",
+          "type": "date",
+          "definition": "The session date."
+        },
+        {
+          "id": "cell",
+          "type": "int64",
+          "definition": "The cell an offer is on."
+        },
+        {
+          "id": "cost",
+          "type": "float64",
+          "definition": "The cost of one unit."
+        },
+        {
+          "id": "size",
+          "type": "int64",
+          "definition": "The units offered."
+        }
+      ],
+      "definition": "A neutral book table: the offers at each solve session, handed to the scenario book."
+    }
+  ],
+  "updates": [
+    {
+      "id": "observe",
+      "label": "1",
+      "stage": "1",
+      "owner": "python",
+      "trigger": {
+        "on": "every_cutoff"
+      },
+      "forall": [],
+      "reads": [],
+      "writes": [
+        "sessions",
+        "settlements",
+        "offers"
+      ],
+      "assign": [],
+      "implementation": {
+        "ref": "observe_sessions"
+      },
+      "definition": "Python reads the day's sessions, the settlements that have become observable and the offers, and writes the sessions, settlements and offers tables.",
+      "tex": {
+        "lead": "Read the day's sessions and settlements.",
+        "after": ""
+      }
+    },
+    {
+      "id": "preprocess",
+      "label": "2",
+      "stage": "2",
+      "owner": "python",
+      "trigger": {
+        "on": "every_cutoff"
+      },
+      "forall": [],
+      "reads": [],
+      "writes": [],
+      "assign": [],
+      "implementation": {
+        "ref": "preprocess_cells"
+      },
+      "definition": "Python cleans and aligns the observed series.",
+      "tex": {
+        "lead": "Clean and align the series.",
+        "after": ""
+      }
+    },
+    {
+      "id": "refit",
+      "label": "6",
+      "stage": "6",
+      "owner": "python",
+      "trigger": {
+        "on": "at_period_start",
+        "period": "quarter"
+      },
+      "forall": [],
+      "reads": [],
+      "writes": [],
+      "assign": [],
+      "implementation": {
+        "ref": "refit_models"
+      },
+      "definition": "Python refits the forecasting models at the start of a quarter.",
+      "tex": {
+        "lead": "Refit the models.",
+        "after": ""
+      }
+    },
+    {
+      "id": "forecast",
+      "label": "7",
+      "stage": "7",
+      "owner": "python",
+      "trigger": {
+        "on": "every_cutoff"
+      },
+      "forall": [],
+      "reads": [],
+      "writes": [
+        "forecasts"
+      ],
+      "assign": [],
+      "implementation": {
+        "ref": "forecast_cells"
+      },
+      "definition": "Python issues the raw forecast of every cell and writes the forecasts file.",
+      "tex": {
+        "lead": "Issue the raw forecasts.",
+        "after": ""
+      }
+    },
+    {
+      "id": "settle",
+      "label": "3",
+      "stage": "3",
+      "owner": "julia",
+      "trigger": {
+        "on": "at_settlement"
+      },
+      "forall": [
+        "j",
+        "g"
+      ],
+      "reads": [
+        {
+          "id": "pending",
+          "at": "cut"
+        },
+        {
+          "id": "Gamma",
+          "at": "cut"
+        },
+        {
+          "id": "hmax",
+          "at": "cut"
+        }
+      ],
+      "writes": [
+        "H",
+        "hmax"
+      ],
+      "assign": [
+        {
+          "target": {
+            "ref": "settled_u",
+            "at": [
+              "j"
+            ]
+          },
+          "value": {
+            "call": "pit_of_origin",
+            "args": [
+              {
+                "ref": "settled_origin",
+                "at": [
+                  "j"
+                ]
+              },
+              {
+                "ref": "settled_cell",
+                "at": [
+                  "j"
+                ]
+              },
+              {
+                "ref": "settled_outcome",
+                "at": [
+                  "j"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "target": {
+            "ref": "settled_w",
+            "at": [
+              "j"
+            ]
+          },
+          "value": {
+            "call": "map_of_origin",
+            "args": [
+              {
+                "ref": "settled_origin",
+                "at": [
+                  "j"
+                ]
+              },
+              {
+                "ref": "settled_cell",
+                "at": [
+                  "j"
+                ]
+              },
+              {
+                "ref": "settled_u",
+                "at": [
+                  "j"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "target": {
+            "ref": "hmax",
+            "at": [
+              "g"
+            ]
+          },
+          "value": {
+            "call": "max",
+            "args": [
+              {
+                "ref": "hmax",
+                "at": [
+                  "g"
+                ],
+                "when": "cut"
+              },
+              {
+                "rows": {
+                  "op": "-",
+                  "args": [
+                    {
+                      "ref": "settled_known",
+                      "at": [
+                        "i"
+                      ]
+                    },
+                    {
+                      "ref": "settled_origin",
+                      "at": [
+                        "i"
+                      ]
+                    }
+                  ]
+                },
+                "over": [
+                  "i"
+                ],
+                "where": {
+                  "cmp": "=",
+                  "args": [
+                    {
+                      "ref": "settled_cell",
+                      "at": [
+                        "i"
+                      ]
+                    },
+                    {
+                      "ref": "g"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "implementation": {
+        "ref": "settle_rows"
+      },
+      "definition": "Each settlement is matched to the pending row of its own origin and cell. An issued row is settled with the forecast of that origin and the map version stamped at that origin, and its joint record row is appended. A held row is counted by its reason and skipped: it changes no counter and appends nothing. A settlement with no pending row refuses.",
+      "tex": {
+        "lead": "Settle the forecasts that became usable.",
+        "after": ""
+      }
+    },
+    {
+      "id": "count",
+      "label": "4",
+      "stage": "4",
+      "owner": "julia",
+      "trigger": {
+        "on": "at_settlement"
+      },
+      "forall": [
+        "g",
+        "q"
+      ],
+      "reads": [
+        {
+          "id": "M",
+          "at": "cut"
+        },
+        {
+          "id": "A",
+          "at": "cut"
+        }
+      ],
+      "writes": [
+        "M",
+        "A"
+      ],
+      "assign": [
+        {
+          "target": {
+            "ref": "M",
+            "at": [
+              "g"
+            ]
+          },
+          "value": {
+            "op": "+",
+            "args": [
+              {
+                "ref": "M",
+                "at": [
+                  "g"
+                ],
+                "when": "cut"
+              },
+              {
+                "count": {
+                  "cmp": "=",
+                  "args": [
+                    {
+                      "ref": "settled_cell",
+                      "at": [
+                        "j"
+                      ]
+                    },
+                    {
+                      "ref": "g"
+                    }
+                  ]
+                },
+                "over": [
+                  "j"
+                ]
+              }
+            ]
+          },
+          "check": "elementwise"
+        },
+        {
+          "target": {
+            "ref": "A",
+            "at": [
+              "g",
+              "q"
+            ]
+          },
+          "value": {
+            "op": "+",
+            "args": [
+              {
+                "ref": "A",
+                "at": [
+                  "g",
+                  "q"
+                ],
+                "when": "cut"
+              },
+              {
+                "count": {
+                  "and": [
+                    {
+                      "cmp": "=",
+                      "args": [
+                        {
+                          "ref": "settled_cell",
+                          "at": [
+                            "j"
+                          ]
+                        },
+                        {
+                          "ref": "g"
+                        }
+                      ]
+                    },
+                    {
+                      "cmp": "<=",
+                      "args": [
+                        {
+                          "ref": "settled_u",
+                          "at": [
+                            "j"
+                          ]
+                        },
+                        {
+                          "ref": "theta",
+                          "at": [
+                            "q"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "over": [
+                  "j"
+                ]
+              }
+            ]
+          },
+          "check": "elementwise"
+        }
+      ],
+      "implementation": {
+        "ref": "count_rows"
+      },
+      "definition": "The settled rows are added to the counters.",
+      "tex": {
+        "lead": "Count the settled rows.",
+        "after": ""
+      }
+    },
+    {
+      "id": "map",
+      "label": "5",
+      "stage": "5",
+      "owner": "julia",
+      "trigger": {
+        "on": "every_cutoff"
+      },
+      "forall": [
+        "g",
+        "q"
+      ],
+      "reads": [
+        {
+          "id": "M",
+          "at": "next"
+        },
+        {
+          "id": "A",
+          "at": "next"
+        }
+      ],
+      "writes": [
+        "Gamma"
+      ],
+      "assign": [
+        {
+          "target": {
+            "ref": "Gamma",
+            "at": [
+              "g",
+              "q"
+            ]
+          },
+          "value": {
+            "op": "/",
+            "args": [
+              {
+                "op": "+",
+                "args": [
+                  {
+                    "ref": "A",
+                    "at": [
+                      "g",
+                      "q"
+                    ],
+                    "when": "next"
+                  },
+                  {
+                    "op": "*",
+                    "args": [
+                      {
+                        "ref": "zeta"
+                      },
+                      {
+                        "ref": "theta",
+                        "at": [
+                          "q"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "op": "+",
+                "args": [
+                  {
+                    "ref": "M",
+                    "at": [
+                      "g"
+                    ],
+                    "when": "next"
+                  },
+                  {
+                    "ref": "zeta"
+                  }
+                ]
+              }
+            ]
+          },
+          "check": "elementwise"
+        }
+      ],
+      "implementation": {
+        "ref": "map_values"
+      },
+      "definition": "The correction map is recomputed from the counters and stamped with the origin d'.",
+      "tex": {
+        "lead": "Recompute the correction map.",
+        "after": ""
+      }
+    },
+    {
+      "id": "admit",
+      "label": "5a",
+      "stage": "5a",
+      "owner": "julia",
+      "trigger": {
+        "on": "every_cutoff"
+      },
+      "forall": [],
+      "reads": [],
+      "writes": [
+        "pending"
+      ],
+      "assign": [],
+      "implementation": {
+        "ref": "admit_rows"
+      },
+      "definition": "The forecast rows issued at d' are admitted by the disposition of their reason: an issued row is kept with its mixture, level and scale; a held row is kept without parameters until its settlement arrives; a dropped row is counted by its reason and never kept.",
+      "tex": {
+        "lead": "Admit the new forecasts.",
+        "after": ""
+      }
+    },
+    {
+      "id": "centre",
+      "label": "8a",
+      "stage": "8a",
+      "owner": "julia",
+      "trigger": {
+        "on": "at_solve"
+      },
+      "forall": [],
+      "reads": [
+        {
+          "id": "H",
+          "at": "next"
+        },
+        {
+          "id": "M",
+          "at": "next"
+        },
+        {
+          "id": "hmax",
+          "at": "next"
+        }
+      ],
+      "writes": [],
+      "assign": [],
+      "implementation": {
+        "ref": "centre_cells"
+      },
+      "definition": "Each cell is tested for centring with a sign test on a sample of its joint record rows. The sample is the cell's rows in origin order, kept at positions 1, 1 + hmax, ..., 1 + (n - 1) hmax, where M is the cell's settled count and hmax its longest settled horizon; kept origins are at least hmax sessions apart, so their forecast windows do not overlap, and a kept row stays kept as M grows. k counts the kept rows whose corrected PIT w is above 1/2; a w equal to 1/2 counts on the lower side. The cell is refused for this solve when p is below alpha. A cell whose row count in the joint record differs from M refuses the run.",
+      "tex": {
+        "lead": "Test each cell for centring.",
+        "after": "\\begin{equation}\nn_{g} = \\left\\lfloor M_{g} / h_{g} \\right\\rfloor \\quad (n_{g} = 0 \\text{ when } h_{g} = 0)\n\\end{equation}\n\\begin{equation}\np_{g} = \\min\\left(1, 2 \\Pr\\left[X \\le \\min(k_{g}, n_{g} - k_{g})\\right]\\right), \\quad X \\sim \\mathrm{Binomial}(n_{g}, 1/2), \\quad p_{g} = 1 \\text{ when } n_{g} = 0\n\\end{equation}"
+      }
+    },
+    {
+      "id": "copula",
+      "label": "8",
+      "stage": "8",
+      "owner": "julia",
+      "trigger": {
+        "on": "at_solve"
+      },
+      "forall": [],
+      "reads": [
+        {
+          "id": "H",
+          "at": "next"
+        },
+        {
+          "id": "pending",
+          "at": "next"
+        }
+      ],
+      "writes": [],
+      "assign": [],
+      "implementation": {
+        "ref": "copula_fit"
+      },
+      "definition": "The copula is refitted on the joint record over the usable cells: those that hold an issued pending forecast of the current origin and passed step 8a. A held row does not make a cell usable. If the fit stops, no solve is made at this cutoff and the reason is logged.",
+      "tex": {
+        "lead": "Refit the copula on the usable cells.",
+        "after": ""
+      }
+    },
+    {
+      "id": "scenarios",
+      "label": "9",
+      "stage": "9",
+      "owner": "julia",
+      "trigger": {
+        "on": "at_solve"
+      },
+      "forall": [],
+      "reads": [
+        {
+          "id": "Gamma",
+          "at": "next"
+        },
+        {
+          "id": "pending",
+          "at": "next"
+        }
+      ],
+      "writes": [],
+      "assign": [],
+      "implementation": {
+        "ref": "draw_scenarios"
+      },
+      "definition": "Uniforms are drawn from the fitted copula. Each is taken through the inverse of its cell's current map and then through the inverse CDF of the cell's pending forecast of the current origin: one value per usable cell and scenario.",
+      "tex": {
+        "lead": "Draw the scenario values.",
+        "after": ""
+      }
+    },
+    {
+      "id": "solve",
+      "label": "11",
+      "stage": "11",
+      "owner": "jump",
+      "trigger": {
+        "on": "at_solve"
+      },
+      "forall": [],
+      "reads": [],
+      "writes": [],
+      "assign": [],
+      "implementation": {
+        "ref": "size_book"
+      },
+      "definition": "The configured book turns the scenario values into a profit matrix, the configured data builders add their data and params, the configured program is solved, the configured outcome function recomputes the exact outcome from the data and the units, and the program's own guard checks it. It reads no carried state.",
+      "tex": {
+        "lead": "Size the book.",
+        "after": ""
+      }
+    }
+  ]
+}

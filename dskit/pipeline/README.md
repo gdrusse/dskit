@@ -291,6 +291,58 @@ legacy stage-list grammar (below).
 
 ## What ships
 
+`dividends` (ADR-0336, core): `DividendEvent` (symbol, ex, pay (`None`: not announced),
+amount, optional record date and `known_at`) and `DividendSchedule` (ordered, duplicates refused; `known(asof)`,
+`in_window`, `present_value` discounting known cash from its pay date at act/365, refusing
+an unannounced one). A source
+without declaration dates must state `assume_known_sessions_before_ex`; such events are
+flagged `declaration_assumed` (a `known_at` after the ex-date refuses). `FundedOptionAccount` refuses a payout that would settle before its own book's premium. `canonical_date` is the one canonical ISO-date test. `discrete_dividend_forward` is `(S - PV(D)) e^{rT}`.
+`ParityForward` takes an optional `rate`/`years` per call and `implied_dividend_pv`
+reads `S - F e^{-rT}`; rate 0 is unchanged. `libs.option_ledger.FundedOptionAccount`
+takes optional `cash_rate` (act/365 on settled cash) and premium/exercise settlement
+lags on `DailyStockHedge`'s calendar rule (unsettled cash funds nothing), posts dated
+`lines` (premium, payout, fee, interest; `post` adds fee or dividend) and refuses a
+day whose cash plus unsettled differs from contributions plus lines. Defaults unchanged.
+ADR-0337: `OptionStructureLedger` trades add `open_mid_usd`, `close_mid_usd` (cash at the
+mid; a settlement's is its intrinsic) and `execution_cost_usd` (mid less fill, both sides,
+a worse fill positive; zero under `fill: "mid"`). Every existing field is unchanged.
+`option_exposure.ImplementationAttribution` (by import path) splits each closed trade into
+premium and payout at the mid, fees, execution, account financing (interest and dividend
+lines, total only) and the stock hedge's P&L (amendment 1; hedge fees stay in fees, counted
+once) and refuses unless they equal net P&L within `tolerance`.
+`control_arms.ControlArms` (by import path) builds cash, fixed-size, CVaR-matched (checked to
+the cent) and capital-matched arms on the treatment's entry dates and reports treatment minus
+each with a session-block interval; it never names a winner.
+`dispersion.ImpliedCorrelation` (ADR-0340) adds the correlation an index vol implies over
+members on declared weights, refusing weights off one, a zero denominator and mixed
+expiries; `equal_weight_expression` is its `ComputeFields` closed form at `w = 1/n`.
+`dispersion.DispersionCostBreakEven` sums half-spread, fees and hedge cost (`quote_problems`,
+`StaticDeltaHedge.carry_costs`) over the index and its top-K basket, reporting
+`breakeven_correlation_points`, tracking error and `reject` against a premium upper bound.
+
+[**DskitCopulas**](../../julia/DskitCopulas/README.md) (ADR-0331) is a native Julia
+package for fitting, prospectively scoring and sampling an elliptical copula
+from settled PITs. Its ordered draw matrix composes with caller-owned marginal
+inverses in Julia.
+
+**DskitJuMP** (ADR-0333) also ships the scenario wealth programs
+`scenario_mean_wealth` and `scenario_envelope_wealth` (expected wealth, or a capped
+log-wealth envelope above a wealth floor, under a CVaR cap), their exact recompute
+`scenario_outcome` and tangents `log_envelope`, and `solve_program`, the wire's
+one-shot `solve` called in process with native Julia data. ADR-0338 adds the solver-free
+`ScenarioRule` arms (`CashRule`, `EqualRiskRule`, `GreedyRule`, via `rule_units`) and
+`scale_to_cvar`, the one integer down-scaling of units to a CVaR target, and
+`check_placebo`, the pricing-law placebo on a reference and an execution profit matrix.
+
+ADR-0332 adds `blocked_comparison` (gapped quarter-aligned units summing one declared
+term, Fisher dependence bounds, a bootstrap-t key test at a fixed family level, and a
+synthetic certification with its pass limit in code) and the public
+`kinds_split.PinnedFoldTable` reader that the fold plan now uses. Its procedure
+ships as `copula_selection` (`StrengthScreen` on `ThresholdBrier`, `NominatingScreen`,
+`FeasibilityGate`, `ConfirmationLadder`), `copula_diagnostics` (`PitCentringCheck`,
+the Julia kernel's sample rule; `CoExceedanceReport`; `BreadthScore`) and the
+**copula** pack `libs/copula.py`: bounded `ChainRecordFile` and `CopulaTermsFile`
+readers, kinds `copula-screen` and `copula-confirm`, `chain_config`, `terms_config`.
 
 ADR-0314 adds opt-in `libs.option_ledger.DailyStockHedge`: prior-close option delta
 sets next-session long-stock inventory on non-decision days. Explicit settled
@@ -818,7 +870,19 @@ directory, pyarrow imported only then; `LiveModel.search` runs a search register
 the worker, Python holding none; the worker is `julia/DskitJuMP`: every op, Arrow
 references read and sha256-checked, the `Search` seam with `fix_and_reoptimise`; one
 conformance class runs the same scenarios on the fake and the real worker, and
-`tools/jump/benchmark.py` times build, update and solve against pyomo); **numpy** registers no kinds — subclass `ArrayMap`/`ArrayFeatures`
+`tools/jump/benchmark.py` times build, update and solve against pyomo; batch entry
+(ADR-0328 amendment 2): `JuliaRun` and `python -m dskit.pipeline.libs.jump plan|run
+CONFIG` hash a JSON run config, check `boundary.read_bound` and every manifest against
+`DEVELOPMENT_SEAL` and every `{path, sha256}`, write `launch.json` and start one Julia
+task, which refuses without it); **boundary writers** (ADR-0334 D3, addendum 1 item 5):
+`libs/parquet.py:write_arrow_file` is the one atomic Arrow IPC table writer (the jump handoff
+uses it) and `ArrowBoundaryFile(spec, read_bound, cells)` writes one declared boundary table plus
+its manifest, refusing any bounded date at or past the bound; `libs/boundary_writer.py` holds the
+`BoundarySource` hook (`window`, `calendar`, `frames`, `authorisation_problems`),
+`SyntheticSource`, `AuthorisedReaderSource`, `SessionCalendar` (the only object that dates a
+session, d* included), `AvailabilityRule`, `BoundaryWindow`, `RealDataAuthorisation`, the table
+files (`MixtureForecastFile`, `SettlementFile`, `SessionFile`, `BookFile`) and `ChainBoundary`,
+which writes one window and counts `deferred_past_bound` and `carried_forward`; **numpy** registers no kinds — subclass `ArrayMap`/`ArrayFeatures`
 (or the concrete `ReturnWindows`) and wire by import path. Heavy imports live
 inside `run()` — the tier rule.
 
@@ -1213,6 +1277,7 @@ dskit/pipeline/
 ├── document.py        PipelineDocument / NodeSpec / ROLES + MODES / splits + walkforward
 │                      + foreach specs / refs / the foreach expansion
 ├── formulation.py     static optimization declarations and validator (ADR-0329)
+├── formulation_build.py  writes the LaTeX and Julia of a version 2 declaration (ADR-0334)
 ├── node.py            Node + TrainableNode ABCs, NodeContext, NodeKindRegistry, register_node_kind
 ├── planner.py         document -> Plan: topo order, role rules, wire checks
 ├── driver.py          LOAD -> IMPORT -> PLAN -> RESOLVE -> EXECUTE -> RECORD; run dirs;
@@ -1293,6 +1358,8 @@ dskit/pipeline/
 │                      relative_scale hook (ADR-0168); ScaleModelLocationScale +
 │                      LinearScaleLocationScale (log-HAR) fitted-scale rungs (ADR-0181)
 ├── synthetic_paths.py SynthGjrPaths: seeded GJR-GARCH-t price path, known truth (ADR-0168)
+│                      SynthGbmPaths: seeded antithetic GBM paths with close and iv; SynthSmileChain:
+│                      their bid/ask chain rows via VolIndexSmileQuotes (ADR-0339)
 ├── metrics.py         logloss / brier / squared_error / absolute_error / pinball + register_metric
 ├── trainlog.py        per-epoch TrainingCurve + probability metrics (logloss/brier/ECE)
 ├── stats.py           cluster bootstraps (plain, studentized-t); correction
@@ -1354,13 +1421,19 @@ dskit/pipeline/
 │                      proxy leg bid/ask from a vol-index close, IV clamped
 │                      to [floor, ceiling], a smile that dips below zero refused
 │                      (ADR-0182 tier placement); black76_implied_vol: the vol that
-│                      reprices a price, None outside the model's range (ADR-0265)
+│                      reprices a price, None outside the model's range (ADR-0265);
+│                      VolIndexSmileQuotes.quote_pair: put and call of one strike in one call, equal to two quote calls
 ├── option_exposure.py ParityForward, LegGreeks, BookGreeks, StockEquivalent, StaticDeltaHedge, CellAttribution, ExposureSnapshot, fit_betas (ADR-0310): chain-implied forward,
 │                      spot-term Greeks per book, delta-equivalent stock vs residual P&L split, static delta-hedge P&L (costs, short borrow, dividends; params required), per-cell shares, beta-weighted exposure by DTE bucket;
 │                      BookGreeksReport (kind book_greeks_report, by import path): composes all of them over books/quotes/bars via four hooks (_load_books, _load_quotes, _cell_key, and the optional _hedge_dividend);
 │                      option_pricing also gains black76_gamma + black76_theta (per year, forward fixed)
+│                      ADR-0337: ImplementationAttribution (six-part P&L identity, refused beyond tolerance)
 │                      ADR-0317: ReverseStress (the largest declared market move that breaches no funding loss limit on any session) and NameShare (the largest name's share of a total)
 │                      ADR-0310 A2 (core): ExpiryDelta (payoff-delta split), ForwardHedge (decision-sized, struck at F_fill), StaticDeltaHedge.carry_costs (the one cost rule), HardToBorrowProxy, Concentration, LegGreeks.delta_f_sh, direction_read
+├── control_arms.py   ControlArms (by import path, ADR-0337): cash, fixed-size, CVaR-matched and capital-matched arms on the treatment's dates,
+│                      treatment minus each with a session-block ClusterBootstrapInterval; optional AttemptRegistry record; no winner
+├── dividends.py      DividendEvent, DividendSchedule, discrete_dividend_forward (ADR-0336): dated cash dividends, point-in-time `known_at`, discrete-dividend forward
+├── dispersion.py     ImpliedCorrelation, DispersionCostBreakEven (ADR-0340): index-implied correlation; cost screen
 ├── option_structures.py leg-set algebra graduated from the index_options child (ADR-0265):
 │                      structure_credit (shorts at the bid, longs at the ask), structure_payoff,
 │                      structure_max_loss, leg_intrinsic, quote_defect (coded quote refusals);
@@ -1427,7 +1500,7 @@ dskit/pipeline/
 │                      observation_tables (observation-tables: keyed onboarded tables attached onto a stream, exact or as-of, ADR-0226 amendment),
 │                      parquet_series (ParquetSeries: many day-named parquet files of one stream, a strictly-prior as-of read; stream-manifests node; ADR-0243),
 │                      vol_estimators (VolEstimatorFeatures: per-bar rms / EWMA / high-low variance with a gap rule, by import path, ADR-0244),
-│                      option_ledger (OptionStructureLedger: open a leg set at NBBO sides, mark at the mid, settle or exit by a declared rule, optional Black-76 delta hedge or fixed forward hedge on child-supplied forwards (ADR-0312); refusals counted; by import path, ADR-0265),
+│                      option_ledger (OptionStructureLedger: open a leg set at NBBO sides, mark at the mid, settle or exit by a declared rule, optional Black-76 delta hedge (daily, every_n, share threshold or delta-per-contract band_delta; fee, half-spread and short borrow by StaticDeltaHedge.carry_costs, ADR-0339) or fixed forward hedge on child-supplied forwards (ADR-0312); refusals counted; by import path, ADR-0265; HedgePolicyComparison: one book under several hedge blocks on identical paths, per-policy hedge cost, P&L variance, CVaR, peak capital and closeout cost, paired differences from the unhedged and fixed-cadence arms, ADR-0339),
 │                      array_panel, horizon_cdf, panel_score, panel_torch (the panel zoo: one memory-mapped panel, per-horizon CDF heads on one common grid, walk-forward lanes; by import path, ADR-0260)
 │                      binary_market_rows (BinaryMarketRows / QuoteBarRows / FeeScheduleRows over the observations seam, every
 │                      field name a param; FeeColumns over fee_mechanics; by import path, ADR-0256),

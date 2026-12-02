@@ -16,4 +16,4 @@ Rows: 327,488 market-eligible rows (zoo/scores/s1-i0-la rows: fold 1 fit 2017-20
 
 ## Sources
 
-Internal data only. Context: A1648, A1649 and the 2026-12-01 knot-level calibration audit.
+Internal data only. Context: A1656, A1657 and the 2026-12-01 knot-level calibration audit.

@@ -13,13 +13,14 @@
 \newcommand{\head}[1]{\vspace{5pt}{\large\textbf{#1}}\par}
 \pagestyle{plain}
 \raggedbottom
+\input{generated/counts}
 \begin{document}
 {\LARGE\textbf{MIO: from forecasts to joint scenarios}}\par
-{\large One document, one notation: stages 1 to 11, with the copula of stage 10 defined (29 November 2026)}\par
+{\large One document, one notation: stages 1 to 12, with the copula of stage 10 defined (29 November 2026) and the chain's update generated from its declaration (30 November)}\par
 
 Owner: Russell. Stages 1 to 9 and 11, the update order and the recipe check: Claude Fable 5.2, 27 November. Stage 10's method and code: Codex (GPT-6.2-Sol), branch \texttt{codex/t-copula-20261127}, ADR-0331. This edition merges the two write-ups and restates the copula in the notation of the chain; it changes no definition of either. Each stage from the model's inputs to joint scenarios is written as it would read in the MIO formulation: its definition, the sets its indices run over, its dimension and, where it is carried forward, its update, with a why for each step that is not obvious.
 
-Sources. Stages 1 and 4 to 7 restate definitions agreed on 25 November. Stages 2 and 3 describe the locked recipe (A0008); their symbols marked new, stages 8 and 9 and the update lines are the 27 November proposal, still awaiting confirmation. A0002, A0006, A0008 and A0009 are locked rows of the Path, the owner's decision ledger: the score, the cell definition, the forecast recipe and the stock list. ``Step 1'' is the earlier proposal of 27 November that introduced \(\mathcal E\), \(d^\star\), \(w\), \(\mathcal C_a\), \(\mathcal O_{a,d}\) and \(\mathcal H_d\); its four choices are still open. ``The Page'' and ``the Working Draft'' are the owner's MIO working draft. Stage 10 is the method of \emph{A Student t copula for MIO scenarios} (27 November), whose code is the Julia package \texttt{DskitCopulas}. The copula has been checked on synthetic data only: no market fit has been run, and nothing here says which dependence family is best.
+Sources. Stages 1 and 4 to 7 restate definitions agreed on 25 November. Stages 2 and 3 describe the locked recipe (A0008); their symbols marked new, stages 8 and 9 are the 27 November proposal, taken with the decisions at the end. Every Update paragraph, the order of one update, the carried state, the boundary tables, the solve program of stage 12 and every count are generated from one declaration, \texttt{configs/mio-chain.json}, which also generates the Julia that runs the chain (ADR-0334 and its addendum 1). A0002, A0006, A0008 and A0009 are locked rows of the Path, the owner's decision ledger: the score, the cell definition, the forecast recipe and the stock list. ``Step 1'' is the earlier proposal of 27 November that introduced \(\mathcal E\), \(d^\star\), \(w\), \(\mathcal C_a\), \(\mathcal O_{a,d}\) and \(\mathcal H_d\); its four choices were taken as proposed (owner delegated, 29 November 2026). ``The Page'' and ``the Working Draft'' are the owner's MIO working draft. Stage 10 is the method of \emph{A Student t copula for MIO scenarios} (27 November), whose code is the Julia package \texttt{DskitCopulas}. The copula has been checked on synthetic data only: no market fit has been run, and nothing here says which dependence family is best.
 
 What changed in the merge. Most of the companion's symbols were already taken in the chain and are renamed here (table at the end), among them its \(K\), \(b\), \(T_\nu\), \(y\), \(q\), \(Q\) and \(s_0\). Its cost bounds and its paragraph on what identifies a reusable result are not repeated; they remain in the companion. Its sections are folded into stage 10 (fit), stage 11 (draw) and three closing sections (code, tests and review, how to judge it).
 
@@ -138,7 +139,7 @@ y&\in Y, &&Y:\ \text{mixture components of one seed},\\
 
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item \(\mathcal R_n\) (proposed in step 1): the ranks used for stock \(n\). A0006 sets ranks 1 to 8 for a stock with weekly expiries and positions 1 to 3 for a stock with monthly expiries only.
-\item \(\mathcal C\) (new): the set of all cells. A cell \((n,\rho)\) is one stock with one rank: the group whose forecasts are counted and calibrated together. It has at most 32 x 8 = 256 members.
+\item \(\mathcal C\) (new): the set of all cells. A cell \((n,\rho)\) is one stock with one rank: the group whose forecasts are counted and calibrated together. It has \sizeC\ members: \sizeN\ stocks with at most 8 ranks each.
 \item \(\mathcal Q^{\text{market}}\) (new): the probability levels at which the option market's quantiles are read; \(\beta\) in it is one level. The word market is a typed-out label, not an index. There are 19 levels: 0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.975 and 0.99. It is a different grid from the calibration thresholds \(\mathcal Q\); in both, \(\beta\) is a probability level.
 \item \(e\), \(\mathcal E\) (new): one seed, and the set of seeds. A seed fixes the random start of one trained network. There are 5: 11, 29, 47, 53 and 71.
 \item \(y\), \(Y\) (new): one mixture component of a seed's network, and the set of them. There are 3.
@@ -167,33 +168,37 @@ Z_{nt}&:=\frac{\ln(p_{nt}/S_{n,d})}{\kappa_{nt}}.
 \item \(r_{n,d}\): the log return of stock \(n\) over session \(d\).
 \item \(\ell\): a counter that steps back over the last 22 sessions. The subscript \(d-\ell\) is the session \(\ell\) sessions before \(d\), so 0 is session \(d\) itself. The superscript 2 is a square.
 \item \(\chi_{n,d}\): the root mean square of the last 22 one-session log returns of stock \(n\), ending at session \(d\). It is zero or positive. Code field \texttt{rv\_22}.
-\item \(\eta_{nt}\): for stock \(n\) and the expiry \(t\) calendar days after \(d\), the number of trading sessions from session \(d\) to the session whose close is the expiry price. A positive integer. Code field \texttt{sessions\_to\_expiry}.
+\item \(\eta_{nt}\): for stock \(n\) and the expiry \(t\) calendar days after \(d\), the number of trading sessions from session \(d\) to the session whose close is the expiry price, counted on the calendar planned at the origin, as the recipe was trained. A positive integer. Code field \texttt{sessions\_to\_expiry}. The session that turns out to hold the expiry price is a separate fact, read at settlement (stage 5).
 \item \(\kappa_{nt}\): the scale that the return of stock \(n\) to expiry \(t\) is divided by. It is positive. Code field \texttt{reference\_scale}.
 \item \(p_{nt}\): the price of stock \(n\) at the expiry \(t\) calendar days after \(d\). It is not known at \(d\).
 \item \(Z_{nt}\): the normalized log return of stock \(n\) to expiry \(t\). This is what the model forecasts.
 \end{itemize}
 
-\textbf{Indices and dimension.} The first two lines hold for every stock \(n\in N\) and every session \(d\): one \(r\) and one \(\chi\) per stock and session, so \(\lvert N\rvert\) = 32 of each at a cutoff. The last two hold for every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\): one \(\eta\), \(\kappa\) and \(Z\) per forecast. At an earlier origin \(a\) they read \(\chi_{n,a}\), \(\eta_{nt\mid a}\), \(\kappa_{nt\mid a}\) and \(Z_{nt\mid a}\).
+\textbf{Indices and dimension.} The first two lines hold for every stock \(n\in N\) and every session \(d\): one \(r\) and one \(\chi\) per stock and session, so \(\lvert N\rvert\) = \sizeN\ of each at a cutoff. The last two hold for every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\): one \(\eta\), \(\kappa\) and \(Z\) per forecast. At an earlier origin \(a\) they read \(\chi_{n,a}\), \(\eta_{nt\mid a}\), \(\kappa_{nt\mid a}\) and \(Z_{nt\mid a}\).
 
 \textbf{Why.}
 
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item \textbf{What the scale measures.} The root mean square of the last 22 daily log returns says how much the stock has typically moved in one session lately. It uses only past prices, so it is known at the origin.
-\item \textbf{Why divide the return by a scale.} Stocks differ widely in how much they move, and a two-month return moves more than a one-week return. Dividing by a scale known at the origin puts every forecast in comparable units, so one network can serve all 166 stocks and every expiry. The earlier comparison memo also gives numerical stability as the reason.
+\item \textbf{Why divide the return by a scale.} Stocks differ widely in how much they move, and a two-month return moves more than a one-week return. Dividing by a scale known at the origin puts every forecast in comparable units, so one network can serve all \sizeN\ stocks and every expiry. The earlier comparison memo also gives numerical stability as the reason.
 \item \textbf{Why 22.} It is the look-back window of the scale, about one trading month. It is not the forecast horizon: the horizon enters through \(\eta_{nt}\).
 \item \textbf{Why the square root of the session count.} The typical size of a return grows roughly with the square root of the number of sessions it covers. Multiplying the one-session scale by that root stretches it to the forecast's own horizon.
 \item \textbf{Why the floor of 0.001.} It keeps the scale positive for a stock that has barely moved, so the division is always defined.
 \item \textbf{Why these exact numbers.} 22 and 0.001 are the preprocessing the locked model was trained with. Changing either would change what the trained networks expect, so they are restated here, not chosen.
 \end{itemize}
 
-\textbf{Update (agreed, restated).} When the next session is observed, for every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d'\):
+\input{generated/update-1}
+
+\input{generated/update-2}
+
+In the symbols of this stage (agreed, restated), for every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d'\):
 
 \[
 \chi_{n,d'}\ \leftarrow\ \sqrt{\frac{1}{22}\sum_{\ell=0}^{21} r_{n,d'-\ell}^{2}},\qquad
 \kappa_{nt}\ \leftarrow\ \max\left(\chi_{n,d'},\ 0.001\right)\sqrt{\eta_{nt}}
 \]
 
-Here \(d'\) is the next cutoff session, \(r_{n,d'-\ell}\) is the log return of stock \(n\), \(\ell\) sessions before it, and \(\eta_{nt}\) and \(\kappa_{nt}\) are now counted from the origin \(d'\). The window slides by one session: the oldest squared return leaves and the newest enters. Carried state: each stock's last 22 squared returns, 22 x \(\lvert N\rvert\) = 3,652 numbers.
+Here \(d'\) is the next cutoff session, \(r_{n,d'-\ell}\) is the log return of stock \(n\), \(\ell\) sessions before it, and \(\eta_{nt}\) and \(\kappa_{nt}\) are now counted from the origin \(d'\). The window slides by one session: the oldest squared return leaves and the newest enters. Carried state: each stock's last 22 squared returns, 22 x \(\lvert N\rvert\) = \countReturnWindow\ numbers.
 
 \head{Stage 2. Model input (new symbols)}
 
@@ -639,7 +644,9 @@ For every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\), it ret
 \item \textbf{Why 64, 64 and 8.} The encoder's hidden layer of 64 and output of 64 are the values tuned on 2019 on 29 November (the status section above; 64 and 8 before). The head's 8 is the code's setting and was not tuned.
 \end{itemize}
 
-\textbf{Update (locked, A0008).} For every seed \(e\in\mathcal E\):
+\input{generated/update-6}
+
+In the symbols of this stage, for every seed \(e\in\mathcal E\):
 
 \[
 \left(\operatorname{enc}_{d'}^{e},\ \operatorname{head}_{d'}^{e}\right)\ \leftarrow\
@@ -649,7 +656,7 @@ For every stock \(n\in N\) and every expiry \(t\in T\) forecast at \(d\), it ret
 \end{cases}
 \]
 
-Here \(d'\) is the next cutoff session and \(\operatorname{fit}^{e}\) is the training procedure run with seed \(e\) (tuned settings of 29 November: learning rate 0.0002, dropout 0.10, weight decay 0.05, 5 epochs; A0008 as written carries the 5 November values 0.0001, 0.11, 0.045 and 6). It returns that seed's trained encoder and head, with the centres \(\text{loc}_{d'}^{ey}\) and the standardization constants inside them. Mature history means forecasts whose outcome had settled.
+Here \(d'\) is the next cutoff session and \(\operatorname{fit}^{e}\) is the training procedure of the recipe pinned by A0008, recipe SHA-256 \texttt{b10d67deebb5be51fd2dd7fcf2a5f527c28aa7a84cd39ebc3ecd3a503e9e6bdc}, run with seed \(e\). A0008's locked values are learning rate 0.0001, dropout 0.11, weight decay 0.045, hidden size 64, encoder output 8 and 6 epochs. The re-tune of 29 November (learning rate 0.0002, dropout 0.10, weight decay 0.05, encoder output 64, 5 epochs; the status section above) is pending the owner's rewrite of A0008, and carries no pinned hash until then. The fit returns that seed's trained encoder and head, with the centres \(\text{loc}_{d'}^{ey}\) and the standardization constants inside them. Mature history means forecasts whose outcome settled before the quarter's first calendar day (A0003's label\_reaches rule).
 
 \textbf{Why each quarter, and why only mature history.} Retraining each quarter lets the networks learn from the newest outcomes. Using only outcomes settled before the quarter starts means no forecast in the quarter is trained on its own future.
 
@@ -691,7 +698,11 @@ In price coordinates, as agreed:
 \item \textbf{Why 13 saved points.} They are the grid on which A0002 scores forecasts. The PIT of stage 5 needs the curve at the exact realized price, which the 45 numbers give.
 \end{itemize}
 
-\textbf{No update.} A forecast is evaluated once, at its origin, and kept as issued.
+\input{generated/update-7}
+
+\input{generated/update-5a}
+
+A forecast is evaluated once, at its origin, and kept as issued: the pending store holds its mixture, level and scale until it settles. A forecast issued without inputs is kept there too, as a held row without parameters.
 
 \head{Stage 5. Raw PIT (agreed)}
 
@@ -699,9 +710,10 @@ In price coordinates, as agreed:
 \begin{aligned}
 E_{n\rho\mid a}&:=\text{the expiry that holds rank }\rho\text{ for stock }n\text{ at origin }a,\\
 t_{n\rho\mid a}&:=\text{calendar days from }a\text{ to }E_{n\rho\mid a},\\
-\eta_{n\rho\mid a}&:=\text{trading sessions from }a\text{ to the session whose close is the expiry price},\\
-d^{\star}_{n\rho\mid a}&:=\min\lbrace\, d\ge a+\eta_{n\rho\mid a} :\ \text{the expiry-price record is available by cutoff }d \,\rbrace,\\
-u_{n\rho\mid a}&:=\widehat\Psi_{nt}\left(S_{n,\,a+\eta_{n\rho\mid a}}\mid\mathcal F_a\right)\in[0,1],\qquad t=t_{n\rho\mid a}.
+\eta_{n\rho\mid a}&:=\text{trading sessions from }a\text{ to the expiry-price session, on the calendar planned at }a,\\
+\sigma_{n\rho\mid a}&:=\text{the session whose close is the expiry price, on the realised calendar},\\
+d^{\star}_{n\rho\mid a}&:=\sigma_{n\rho\mid a}+\text{lag},\\
+u_{n\rho\mid a}&:=\widehat\Psi_{nt}\left(S_{n,\,\sigma_{n\rho\mid a}}\mid\mathcal F_a\right)\in[0,1],\qquad t=t_{n\rho\mid a}.
 \end{aligned}
 \]
 
@@ -710,9 +722,11 @@ u_{n\rho\mid a}&:=\widehat\Psi_{nt}\left(S_{n,\,a+\eta_{n\rho\mid a}}\mid\mathca
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item \(n\), \(\rho\), \(a\): the stock, the original expiry rank, and the origin session of a past forecast. In every subscript of this stage they appear in that order, with the origin after the bar.
 \item \(E_{n\rho\mid a}\) (proposed in step 1): the expiry date of that forecast.
-\item \(t_{n\rho\mid a}\), \(\eta_{n\rho\mid a}\): its calendar days and its trading sessions to expiry, counted at its origin.
-\item \(d^{\star}_{n\rho\mid a}\) (proposed in step 1): the earliest usable cutoff, the first cutoff session at which the forecast's outcome may be used. The star is a mark that names this cutoff, not an index.
-\item \(S_{n,\,a+\eta_{n\rho\mid a}}\): the closing price of stock \(n\) at the session reached \(\eta_{n\rho\mid a}\) sessions after \(a\), which is the expiry-price session. It is the realized expiry price.
+\item \(t_{n\rho\mid a}\), \(\eta_{n\rho\mid a}\): its calendar days and its trading sessions to expiry, counted at its origin on the calendar planned then, as the recipe was trained. \(\eta\) enters the forecast (stages 1 and 2) and nothing after it.
+\item \(\sigma_{n\rho\mid a}\) (new): the session whose close is the expiry price, on the calendar as it was realised. Python reads it from the market record and writes it to the settlements table (\texttt{settle\_session}). It is usually \(a+\eta_{n\rho\mid a}\), and differs when the calendar changed after the origin.
+\item \(\text{lag}\) (a setting, \texttt{boundary.availability\_lag}): the sessions from the expiry-price session to the first cutoff at which its record may be used.
+\item \(d^{\star}_{n\rho\mid a}\) (proposed in step 1): the earliest usable cutoff, the first cutoff session at which the forecast's outcome may be used. The star is a mark that names this cutoff, not an index. Python computes it and dates it on the calendar read under the run's read bound only: an outcome whose \(d^{\star}\) has no date there is deferred and counted, not written.
+\item \(S_{n,\,\sigma_{n\rho\mid a}}\): the closing price of stock \(n\) at the session \(\sigma_{n\rho\mid a}\). It is the realized expiry price.
 \item \(\mathcal F_a\): the information available by the cutoff of session \(a\).
 \item \(\widehat\Psi_{nt}(\cdot\mid\mathcal F_a)\): the forecast CDF of stage 4 in price terms, exactly as issued at origin \(a\).
 \item \(u_{n\rho\mid a}\): the raw PIT of that forecast, a number from 0 to 1. PIT is short for probability integral transform.
@@ -729,7 +743,9 @@ u_{n\rho\mid a}&:=\widehat\Psi_{nt}\left(S_{n,\,a+\eta_{n\rho\mid a}}\mid\mathca
 \item \textbf{Why the rank is fixed at issue.} A0006 groups forecasts by the rank the expiry had when the forecast was made, so a group always holds forecasts of a similar horizon.
 \end{itemize}
 
-\textbf{Update.} Created once, at the first cutoff \(d'\) with \(d^{\star}_{n\rho\mid a}\le d'\). Never revised.
+\input{generated/update-3}
+
+In the symbols of this stage: \(u_{n\rho\mid a}\) is created once, at the first cutoff \(d'\) with \(d^{\star}_{n\rho\mid a}\le d'\), from the forecast exactly as issued at \(a\), and never revised. In the generated lines \(\mathcal B\) is the batch of settlements usable since \(d\), \(j\) one of them and \(y_j\) its expiry price; \(h^{\max}\) is the longest settled horizon of a cell, the most sessions from an origin to its \(d^{\star}\).
 
 \head{Stage 6. Counters (agreed)}
 
@@ -752,7 +768,7 @@ A_{n,\rho,d}(\beta) &:= \#\lbrace a<d :\ d^{\star}_{n\rho\mid a}\le d,\ u_{n\rho
 \item \(A_{n,\rho,d}(\beta)\): for the same cell and cutoff, the number of those whose raw PIT is at or below the threshold \(\beta\).
 \end{itemize}
 
-\textbf{Indices and dimension.} One \(M\) for every cell \((n,\rho)\in\mathcal C\) and one \(A\) for every cell and every threshold \(\beta\in\mathcal Q\), at each cutoff \(d\). That is \(1+\lvert\mathcal Q\rvert\) = 12 integers per cell and \((1+\lvert\mathcal Q\rvert)\,\lvert\mathcal C\rvert\), at most 15,936, in all.
+\textbf{Indices and dimension.} One \(M\) for every cell \((n,\rho)\in\mathcal C\) and one \(A\) for every cell and every threshold \(\beta\in\mathcal Q\), at each cutoff \(d\). That is \(1+\lvert\mathcal Q\rvert\) = 12 integers per cell and \((1+\lvert\mathcal Q\rvert)\,\lvert\mathcal C\rvert\), \countCounters, in all.
 
 \textbf{Why.}
 
@@ -762,16 +778,9 @@ A_{n,\rho,d}(\beta) &:= \#\lbrace a<d :\ d^{\star}_{n\rho\mid a}\le d,\ u_{n\rho
 \item \textbf{What the counts cannot do.} They do not record which scores occurred together, so they cannot supply the dependence between cells. Stage 9 keeps that record.
 \end{itemize}
 
-\textbf{Update.} For every cell \((n,\rho)\in\mathcal C\):
+\input{generated/update-4}
 
-\[
-\begin{aligned}
-M_{n,\rho,d'} &\leftarrow M_{n,\rho,d}+\#\lbrace a :\ d<d^{\star}_{n\rho\mid a}\le d' \rbrace,\\
-A_{n,\rho,d'}(\beta) &\leftarrow A_{n,\rho,d}(\beta)+\#\lbrace a :\ d<d^{\star}_{n\rho\mid a}\le d',\ u_{n\rho\mid a}\le\beta \rbrace,\qquad \beta\in\mathcal Q.
-\end{aligned}
-\]
-
-Here \(d'\) is the next cutoff session, and the condition \(d<d^{\star}_{n\rho\mid a}\le d'\) picks the forecasts whose outcome became usable since \(d\). Both counters start at zero. Only those forecasts are read; no PIT history is scanned again.
+In the symbols of this stage, the batch \(\mathcal B\) holds the issued forecasts with \(d<d^{\star}_{n\rho\mid a}\le d'\): those whose outcome became usable since \(d\). \(g=(n,\rho)\) is the cell, \(\beta_q\) the \(q\)-th threshold of \(\mathcal Q\), and \(M_{g,d}\), \(A_{g,d}(\beta_q)\) are \(M_{n,\rho,d}\), \(A_{n,\rho,d}(\beta)\). Both counters start at zero. Only those forecasts are read; no PIT history is scanned again. A held forecast's outcome changes no counter.
 
 \head{Stage 7. Correction map (agreed working map)}
 
@@ -798,7 +807,7 @@ Between two neighbouring points the map is a straight line:
 \item \(\beta_{-}\), \(\beta_{+}\): the neighbouring points just below and just above \(u\), among the 11 thresholds and the two ends 0 and 1. The signs are labels, not indices.
 \end{itemize}
 
-\textbf{Indices and dimension.} One map for every cell \((n,\rho)\in\mathcal C\) at each cutoff \(d\). It is fixed by its values at the thresholds: \(\lvert\mathcal Q\rvert\) = 11 numbers per cell and \(\lvert\mathcal Q\rvert\,\lvert\mathcal C\rvert\), at most 14,608, per cutoff.
+\textbf{Indices and dimension.} One map for every cell \((n,\rho)\in\mathcal C\) at each cutoff \(d\). It is fixed by its values at the thresholds: \(\lvert\mathcal Q\rvert\) = 11 numbers per cell and \(\lvert\mathcal Q\rvert\,\lvert\mathcal C\rvert\), \countMapValues, per cutoff.
 
 \textbf{Why.}
 
@@ -817,13 +826,9 @@ Between two neighbouring points the map is a straight line:
 \item \textbf{What 11 thresholds can fix.} They split the scores into twelve bands. The map corrects how much probability each band holds, not the shape inside a band, so it cannot repair a wrong far tail.
 \end{itemize}
 
-\textbf{Update.} After the counters, for every cell \((n,\rho)\in\mathcal C\):
+\input{generated/update-5}
 
-\[
-\widehat\Gamma_{n,\rho,d'}(\beta)\ \leftarrow\ \frac{A_{n,\rho,d'}(\beta)+\zeta\beta}{M_{n,\rho,d'}+\zeta},\qquad \beta\in\mathcal Q
-\]
-
-Here \(d'\) is the next cutoff session and the counters on the right are the updated ones of stage 6. The map issued at \(d\) is kept, not overwritten, until every forecast issued with it has settled.
+Here \(d'\) is the next cutoff session and the counters on the right are the updated ones of stage 6. The map is stamped with its origin \(d'\); the version issued at \(d\) is kept, not overwritten, until the pending store holds no forecast of that origin.
 
 \textbf{Why keep the issued map.} A forecast must be corrected with what was known at its own origin. Using a later map would let later outcomes into an earlier score.
 
@@ -859,7 +864,7 @@ w_{n\rho\mid a} &:= \widehat\Gamma_{n,\rho,a}\left(u_{n\rho\mid a}\right)\in[0,1
 \item \textbf{Why the corrected PIT.} Scenarios are drawn through the corrected CDFs, so dependence must be measured on scores made the same way.
 \end{itemize}
 
-\textbf{Update.} \(w_{n\rho\mid a}\) is computed once, at settlement, with the stored map of origin \(a\).
+\textbf{Update.} None of its own: \(w_{n\rho\mid a}\) is computed once, at settlement, by update 3 (stage 5), with the stored map of origin \(a\).
 
 \head{Stage 9. Joint observation and joint record (proposed in step 1; one new symbol)}
 
@@ -885,7 +890,7 @@ w_{n\rho\mid a} &:= \widehat\Gamma_{n,\rho,a}\left(u_{n\rho\mid a}\right)\in[0,1
 \item \(\mathcal H_d\) (new): the joint record at cutoff \(d\): every settled row.
 \end{itemize}
 
-\textbf{Indices and dimension.} One joint observation for every origin \(a<d\), with \(\lvert\mathcal C_a\rvert\) entries, at most \(\lvert\mathcal C\rvert\) = 256. The joint record has one row for every origin \(a<d\) and every cell in \(\mathcal O_{a,d}\). The 2020Q1 forecast receipt records 69,687 rows over 62 sessions, about 1,120 per session, so every session is an origin. Over the roughly 1,070 sessions of open forecasts that is about 1.2 million rows, and never more than about 1.4 million.
+\textbf{Indices and dimension.} One joint observation for every origin \(a<d\), with \(\lvert\mathcal C_a\rvert\) entries, at most \(\lvert\mathcal C\rvert\) = 256. The joint record has one row for every origin \(a<d\) and every cell in \(\mathcal O_{a,d}\). Every session is an origin. With \(\lvert\mathcal C\rvert\) \sizeC\ and \sizeOpenSessions\ sessions of open forecasts the record holds \countJointRecord\ rows.
 
 \textbf{Why.}
 
@@ -895,16 +900,11 @@ w_{n\rho\mid a} &:= \widehat\Gamma_{n,\rho,a}\left(u_{n\rho\mid a}\right)\in[0,1
 \item \textbf{Why keep every row.} Dependence needs to know which scores occurred together. The counters of stage 6 discard that.
 \end{itemize}
 
-\textbf{Update.} For every origin \(a<d'\):
-
+\textbf{Update.} Update 3 (stage 5, step 3 of the order below) appends to \(\mathcal H\) one row \(\left(a,\ n,\ \rho,\ u_{n\rho\mid a},\ w_{n\rho\mid a}\right)\) for every issued forecast whose outcome became usable since \(d\); the code stores the cell \((n,\rho)\) as its position \(g\) in the run's roster, so a row reads \((a, g, u, w)\). \(\mathcal O_{a,d'}\) is the set of cells of origin \(a\) with a row in \(\mathcal H_{d'}\), so the same append is its update:
 \[
-\begin{aligned}
-\mathcal O_{a,d'} &\leftarrow \mathcal O_{a,d}\cup\lbrace (n,\rho)\in\mathcal C_a :\ d<d^{\star}_{n\rho\mid a}\le d' \rbrace,\\
-\mathcal H_{d'} &\leftarrow \mathcal H_d\cup\lbrace \left(a,\ n,\ \rho,\ u_{n\rho\mid a},\ w_{n\rho\mid a}\right) :\ d<d^{\star}_{n\rho\mid a}\le d' \rbrace.
-\end{aligned}
+\mathcal O_{a,d'}\leftarrow \mathcal O_{a,d}\cup\lbrace (n,\rho)\in\mathcal C_a :\ d<d^{\star}_{n\rho\mid a}\le d' \rbrace .
 \]
-
-Here \(d'\) is the next cutoff session, and the condition picks the forecasts whose outcome became usable since \(d\). Rows are appended, never rewritten, because a settled score does not change.
+Rows are appended, never rewritten, because a settled score does not change. A held forecast appends no row.
 
 \head{Stage 10. Copula (Student t or Gaussian; fitted from the joint record)}
 
@@ -999,7 +999,11 @@ with values on the boundary by limits.
 \item \textbf{Letters that differ only by type.} \(\mathcal J_d\) is not the option types \(J\); \(\mathcal V\) is not the payoff \(V\); \(\mathrm I\) is not the sides \(I\); \(F_{\nu,R}\) is not the information \(\mathcal F_d\); \(R\) and \(\widehat R_d\) are not the real numbers \(\mathbb R\) or the ranks \(\mathcal R_n\).
 \end{itemize}
 
-\textbf{Update.} Nothing is incremented. At every cutoff \(d'\) at which scenarios are needed, steps 10a to 10c are run again on \(\mathcal H_{d'}\) with \(\mathcal C_{d'}\):
+\input{generated/update-8a}
+
+\input{generated/update-8}
+
+Nothing is incremented. In the symbols of this stage, at every solve cutoff \(d'\) steps 10a to 10c are run again on \(\mathcal H_{d'}\) with \(\mathcal C_{d'}\) taken as the usable cells of update 8:
 
 \[
 \left(\widehat R_{d'},\ L_{d'},\ \widehat\nu_{d'}\right)\leftarrow\text{fit}\left(\mathcal H_{d'},\ \mathcal C_{d'};\ \text{cnt}_{\min},\ \text{shr}_0,\ \delta,\ \mathcal V,\ \mathcal P,\ \varepsilon\right).
@@ -1077,57 +1081,58 @@ V_{knt}^{ip}(\omega)&:=m\left(s_{knt}^{ip}-\tilde p_{nt}(\omega)\right)\mathbf 1
 
 It is zero for the Gaussian copula and positive for any finite \(\nu\), even for a thin pair set to \(R_{gg'}=0\).
 
-\textbf{No update.} Scenarios are drawn again at every solve, because the forecasts, the maps, the cells and the copula state change with the cutoff.
+\input{generated/update-9}
+
+Scenarios are drawn again at every solve, because the forecasts, the maps, the cells and the copula state change with the cutoff. The stream of draws is fixed by the configured seed and the cutoff, so a rerun repeats it.
+
+\head{Stage 12. The solve (ADR-0333)}
+
+\input{generated/update-12}
+
+The two programs of ADR-0333, as the declaration states them. The book's profit matrix is built from the scenario prices of stage 11 and the quotes of the solve session; the program sees only that matrix.
+
+\input{generated/program}
+
+\textbf{Symbols.} These are used only in this stage; several letters mean something else elsewhere, as noted.
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(\Omega\), \(s\): the scenarios of stage 11 and one of them. Here \(s\) is a scenario, not a strike or the sell side.
+\item \(\mathcal K\), \(c\): the contracts of the book, one buy and one sell contract per quote, and one of them. Here \(c\) is a contract, not the call type.
+\item \(\pi_{c,s}\): the profit of one unit of contract \(c\) held to expiry in scenario \(s\): payoff less the ask and the fee to buy, the bid less the payoff and the fee to sell.
+\item \(x_c\): the units of contract \(c\), a whole number from 0 to the displayed size.
+\item \(b_s\), \(w_0\): base wealth in scenario \(s\), and its mean over the scenarios. In this first form base wealth is the configured cash.
+\item \(W_s\): wealth in scenario \(s\). \(z_s\): the loss beyond \(\eta\) in scenario \(s\). \(\eta\): the free threshold of the CVaR rows; here \(\eta\) is not the session count of stage 1.
+\item \(\alpha\), \(\bar\beta\): the CVaR level and the cap on the CVaR of the loss as a fraction of \(w_0\). The bar keeps \(\bar\beta\) apart from the thresholds \(\beta\).
+\item \(v_s\), \(a_r\), \(m_r\): the envelope utility in scenario \(s\), and the intercept and slope of tangent \(r\) of the logarithm. Here \(a_r\) is not an origin and \(m_r\) not the multiplier.
+\item \(\underline{W}\), \(\bar u\): the wealth floor, the lowest tangent point times \(w_0\), and the utility cap, the logarithm of the highest tangent point.
+\end{itemize}
+
+\textbf{Why the floor and the cap.} The tangents equal the logarithm only at their points. Below the lowest the envelope stays finite where the logarithm falls without bound, and above the highest it keeps rising where the logarithm flattens. The floor keeps every scenario inside the range, and the cap stops the program from buying utility the logarithm would not give.
 
 \head{Order of one update}
 
-Names in the block: \texttt{R\_hat}, \texttt{L} and \texttt{nu\_hat} are the copula's dispersion, its factor and its degrees of freedom; \texttt{cnt}, \texttt{con} and \texttt{obs} and \texttt{sgn} are the usable-entry and side marks; \texttt{eig}, \texttt{shr}, \texttt{shr\_0}, \texttt{cnt\_min} and \texttt{delta} are the smallest eigenvalue, the shrinkage applied and the three settings; \texttt{I} is the identity matrix; \texttt{raw} are the pair counts, the sign sums and the unrepaired matrix of stage 10; \texttt{chi}, \texttt{eta}, \texttt{kappa}, \texttt{zeta}, \texttt{beta} and \texttt{rho} are the Greek letters above; \texttt{d\_star} is the earliest usable cutoff; \texttt{Psi\_hat} and \texttt{Gamma\_hat} are the forecast CDF and the correction map; \texttt{F[a]} is the information at origin \texttt{a}; \texttt{S[n, session]} is the closing price of stock \texttt{n} at that session; \texttt{M} and \texttt{A} are the counters; \texttt{u} and \texttt{w} are the raw and the corrected PIT; \texttt{H} is the joint record; \texttt{enc[e]} and \texttt{head[e]} are the encoder and head of seed \texttt{e}; \texttt{q[n,t](beta)} is the market-implied quantile; \texttt{wt}, \texttt{loc} and \texttt{sd} are the mixture weights, centres and standard deviations, indexed by seed \texttt{e} and component \texttt{y}; \texttt{\textless{}-} is the assignment.
+\input{generated/update-order}
 
-\begin{Verbatim}[fontsize=\footnotesize]
-UPDATE from cutoff d to the next cutoff d'
+\textbf{Why this order.}
 
-1. Observe returns, expiry-price records and option quotes through d'.
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Python first, then Julia.} Steps 1, 2, 6 and 7 need only market data dated by the cutoff. Python runs them and writes the sessions, settlements, quotes and forecasts tables of a quarter, each read under the run's read bound; it computes \(d^{\star}\) and dates it on that bounded calendar only. Julia then runs steps 3, 4, 5 and 5a at every session and steps 8a, 8 and 9 and the solve only at a solve cutoff.
+\item \textbf{Settle before counting.} Step 3 comes before steps 4 and 5 so that every new score is made before its outcome changes any counter. A forecast settles with the parameters and the map of its own origin: the pending store holds the mixture, level and scale it was issued with, and the map version stamped at its origin.
+\item \textbf{The stamp, then the admission.} Step 5 stamps the new map with the origin \(d'\); step 5a then admits the forecasts issued at \(d'\) into the pending store, so each waits with the map of its own origin. A map version is kept until no pending forecast of its origin remains.
+\item \textbf{Held forecasts.} A forecast issued without inputs is held: step 5a keeps it in the pending store without parameters. When its settlement arrives its outcome is skipped and counted by reason; it changes no counter, map or record row. A forecast whose settlement would fall at or past the seal is dropped at admission and counted.
+\item \textbf{One settlement per key.} An origin and cell settles at most once: a second settlement of the same key, or one with no pending row, refuses the run.
+\item \textbf{Solve-time steps last.} At a solve cutoff step 8a tests each cell's centring on the record as updated at this cutoff, step 8 refits the copula on the cells that passed and hold an issued forecast of this origin, and step 9 draws through the newest map and that forecast. If the copula fit stops, no solve is made at that cutoff and the run goes on.
+\end{itemize}
 
-2. Preprocess. FOR each stock n: chi[n,d'] <- 22-session RMS.
-               FOR each forecast (n,t): recount eta[n,t]; kappa[n,t] <- scale.
+\head{Carried state and boundary tables}
 
-3. Settle. FOR each (a, n, rho) with d < d_star[n,rho|a] <= d':
-       u[n,rho|a] <- Psi_hat[n,t](S[n, a + eta[n,rho|a]] | F[a])    (Appendix C)
-       w[n,rho|a] <- Gamma_hat[n,rho,a](u[n,rho|a])                 (map of origin a)
-       APPEND row (a, n, rho, u, w, and the step 1 fields) to H.
+\textbf{Carried from one cutoff to the next.} Generated from the declaration's state.
 
-4. Count. FOR each cell (n,rho), each threshold beta:
-       M[n,rho,d']       <- M[n,rho,d]       + new rows of the cell
-       A[n,rho,d'](beta) <- A[n,rho,d](beta) + new rows with u <= beta
+\input{generated/carried-state}
 
-5. Map. FOR each cell (n,rho), each threshold beta:
-       Gamma_hat[n,rho,d'](beta) <-
-           (A[n,rho,d'](beta) + zeta * beta) / (M[n,rho,d'] + zeta)
-       Store it as version d'. Keep earlier versions that open forecasts use.
+\textbf{The tables Python writes for Julia.} One Arrow file per table and quarter, each with a manifest that names its read bound, its seal and its date range.
 
-6. At a quarter start only. FOR each seed e:
-       (enc[e], head[e]) <- fit[e](mature history)       (locked, A0008)
-
-7. Forecast. FOR each cell (n,rho) with valid inputs at d', t its calendar days:
-       Build the inputs q[n,t](beta), ln eta[n,t], t / eta[n,t].
-       FOR each seed e, component y: evaluate wt[e,y,n,t], loc[e,y], sd[e,y,n,t].
-       Save Psi_hat[n,t](. | F[d']) with map version d'.
-
-8. Copula state (stage 10), refitted from H:
-       FOR each origin a < d', each cell g of C[d']: obs[a,g], sgn[a,g]
-       cnt <- obs' obs;  con <- sgn' sgn
-       raw[g,g] <- 1
-       raw[g,g'] <- sin(pi/2 * con[g,g'] / cnt[g,g'])  if cnt[g,g'] >= cnt_min, else 0
-       eig <- smallest eigenvalue of raw
-       shr <- max(shr_0, (delta - eig) / (1 - eig)) if eig < delta, else shr_0
-       R_hat <- (1 - shr) * raw + shr * I;   L <- lower factor of R_hat
-       nu_hat <- candidate with the largest mean pair log density
-                 (a tie: the Gaussian, then the larger nu)
-
-9. Solve with the forecasts and maps of d'.
-\end{Verbatim}
-
-\textbf{Why this order.} Step 3 comes before steps 4 and 5 so that every new score is made with the map of its own origin before its outcome changes any counter. Step 7 comes after step 5 so that each new forecast is issued with the newest map.
+\input{generated/boundary}
 
 \head{Sizes at a glance}
 
@@ -1137,32 +1142,34 @@ UPDATE from cutoff d to the next cutoff d'
 \textbf{Stage} & \textbf{Object} & \textbf{One for every} & \textbf{Size in general} & \textbf{Size now} \\
 \hline
 
-1 & Return window & stock & 22 per stock & 704 \\
+1 & Return window & stock & 22 per stock & \countReturnWindow \\
 
 2 & Model input & stock and expiry & \(\lvert\mathcal Q^{\text{market}}\rvert+2\) numbers & 21 \\
 
-3 & Network & seed & 1,969 weights per seed & 9,845 \\
+3 & Network & seed & 6,057 weights per seed & 30,285 \\
 
 4 & Forecast CDF & stock and expiry & \(3\lvert\mathcal E\rvert\,\lvert Y\rvert\) numbers & 45 \\
 
 5 & Raw PIT & cell and settled origin & 1 number & 1 \\
 
-6 & Counters & cell & \(1+\lvert\mathcal Q\rvert\) integers & 12 per cell, at most 3,072 \\
+6 & Counters & cell & \(1+\lvert\mathcal Q\rvert\) integers & 12 per cell, \countCounters \\
 
-7 & Correction map & cell and cutoff & \(\lvert\mathcal Q\rvert\) numbers & 11 per cell, at most 2,816 \\
+7 & Correction map & cell and cutoff & \(\lvert\mathcal Q\rvert\) numbers & 11 per cell, \countMapValues \\
 
 8 & Corrected PIT & cell and settled origin & 1 number & 1 \\
 
-9 & Joint record & settled cell and origin & 1 row & about 0.2 million rows \\
+9 & Joint record & settled cell and origin & 1 row & \countJointRecord\ rows \\
 
 10 & Copula & cutoff & one \(\lvert\mathcal C_d\rvert\) by \(\lvert\mathcal C_d\rvert\) matrix, its factor and one number \(\widehat\nu_d\) & at most 256 by 256 \\
 
 11 & Scenario prices & scenario and cell & \(\lvert\Omega\rvert\,\lvert\mathcal C_d\rvert\) prices & not chosen \\
 
+12 & Solve & solve cutoff & units per contract & not chosen \\
+
 \hline
 \end{tabular}}
 
-Carried to the next cutoff: the return window (every session), the networks (refitted each quarter), the counters (incremented), the correction maps (recomputed, old versions kept while in use) and the joint record (appended). Rebuilt each time: the model input, the forecast CDF, the copula state (refitted from the joint record) and the scenarios. The raw and corrected PIT are created once, at settlement.
+Carried to the next cutoff: the return window (every session), the networks (refitted each quarter), the counters (incremented), the correction maps (recomputed, old versions kept while in use), the pending store (forecasts waiting to settle), the longest settled horizon of each cell and the joint record (appended); the section above lists the chain's part. Rebuilt each time: the model input, the forecast CDF, the copula state (refitted from the joint record) and the scenarios. The raw and corrected PIT are created once, at settlement.
 
 \head{Check of the recipe choice against the raw outputs (the 5 November zoo, before the data corrections)}
 
@@ -1229,12 +1236,13 @@ row(a, g, k, w) = (origin=a, coordinate=cells[g], known_at=k, pit=w)
 records = [row(1,1,4,.15), row(1,2,6,.10), row(2,1,5,.72), row(2,2,7,.65), row(3,1,6,.25),
            row(3,2,8,.75), row(4,1,7,.82), row(4,2,11,.78), row(5,1,8,.45)]
 fit = fit_copula(records, 10, cells; score_pairs=[(1, 2)], min_overlap=2, shrinkage=0.2,
-                 eigen_floor=0.01, df_grid=[4.0, 8.0], epsilon=1e-8)
+                 eigen_floor=0.01, df_grid=[4.0, 8.0], epsilon=1e-8, family=SelectedDf(),
+                 overlap_pseudocount=0)
 W = sample_copula(Xoshiro(71), fit.model, 256; batch_size=64)        # the draws of stage 11
 later = score_copula(fit.model, [row(10,1,14,.40), row(10,2,16,.70)], 30)
 \end{Verbatim}
 
-\texttt{score\_copula} scores a frozen fit on origins from the fit's cutoff up to a later cutoff, with the selected \(\nu\), the Gaussian and independence on the same terms. The inverse maps of stage 11 are not in the package; an MIO adapter that applies \(\widehat\Gamma^{-1}\) and \(\widehat\Psi^{-1}\) and feeds the optimizer is not built.
+\texttt{score\_copula} scores a frozen fit on origins from the fit's cutoff up to a later cutoff, with the selected \(\nu\), the Gaussian and independence on the same terms. The inverse maps of stage 11 are not in the package; the chain's step 9 (\texttt{DskitChain}, ADR-0334) applies \(\widehat\Gamma^{-1}\) and \(\widehat\Psi^{-1}\) and feeds the solve of stage 12. It has run on synthetic data only.
 
 \head{Tests and timing (synthetic data only)}
 
@@ -1316,21 +1324,21 @@ Kept from the chain: \(n\), \(\rho\), \(t\), \(\eta\), \(a\), \(d\), \(d^\star\)
 \item Patton (2006), \emph{Modelling asymmetric exchange rate dependence}, International Economic Review 47: asymmetric alternatives.
 \end{itemize}
 
-\head{To confirm}
+\head{Decisions taken for the owner (owner delegated, 29 Nov 2026; recommended option taken)}
 
-With (a) recommended in each:
+The eight questions this document put, each with option (a) taken (ADR-0334 addendum 1):
 
 \begin{enumerate}\setlength{\itemsep}{2pt}
-\item Names and indices of the network's parts: (a) roman words with the seed and the component as superscripts, as in \(\text{wt}_{nt}^{ey}\), following bid and ask and the \((\cdot)_{knt}^{ij}\) placement; (b) single letters of your choice.
-\item Update clock: (a) counters, maps and the joint record update at every session even when the solve is weekly, as the agreed daily variance update already does; (b) they update only at solves.
-\item Issued maps: (a) keep each version until its forecasts settle, since older versions can be rebuilt from the joint record; (b) keep every version.
-\item New sets and symbols of stages 2 to 9 and 11 (\(\mathcal Q^{\text{market}}\), \(\mathcal E\), \(Y\), \(\Omega\) with their members \(e\), \(y\) and \(\omega\); the market quantile \(q_{nt}(\beta)\) and the names used to build it; \(\mathcal C\), \(\mathcal H_d\), \(d'\), bold for a list, the tilde and Cop): (a) accept; (b) rename.
-\item Scenario payoff lines of stage 11: (a) keep them as the shape of the agreed payoff under a scenario; (b) leave them out until joint scenarios are agreed.
-\item Stage 10's names (the cell label \(g\); the roman words obs, sgn, cnt, con, raw, eig, shr, lat, quad, lc, score, rad; \(\text{St}_\nu\); \(\boldsymbol\xi\)): (a) accept; (b) rename.
-\item The centring check of Finding 1: (a) the MIO adapter refuses a cell whose corrected PITs are not centred on one half; (b) report only.
-\item Copula refit clock: (a) at every solve, since a fit takes about half a second; (b) quarterly, with the networks.
+\item Names and indices of the network's parts: roman words with the seed and the component as superscripts, as in \(\text{wt}_{nt}^{ey}\).
+\item Update clock: counters, maps and the joint record update at every session, even when the solve is less frequent.
+\item Issued maps: each version is kept until its forecasts settle.
+\item The new sets and symbols of stages 2 to 9 and 11 are accepted.
+\item The scenario payoff lines of stage 11 stay.
+\item Stage 10's names are accepted.
+\item The centring check of Finding 1: the chain refuses, for that solve, a cell whose corrected PITs are not centred on one half (step 8a).
+\item The copula is refitted at every solve.
 \end{enumerate}
 
-The four choices of step 1 (the earlier proposal named in the opening) stay open. The copula's settings, a market fit and the MIO adapter are not authorized by this document.
+The four choices of step 1 are taken as proposed. The copula's settings and any market fit are not authorized by this document; the chain has run on synthetic data only.
 
 \end{document}

@@ -38135,6 +38135,529 @@ This authorizes the fifth panel and focused correction/review work. Any model co
 the 2020–2023 validation and 2024+ sealed windows remain outside this continuation's run scope. The owner-only
 Path is unchanged. No production trading or deployment is authorized.
 
+## ADR-0331 — Fit and sample an elliptical copula from issued, settled PITs (2026-11-27)
+
+**Scope and ownership.** Russell requested design and implementation on base `13068c94`. This is a generic Julia research primitive in the standalone project `julia/DskitCopulas`. Julia callers compose it with DskitJuMP in-process without loading a solver for a statistical fit. The worked application follows stages 9–11 in the 23-page *MIO Forecast-to-Scenario Chain* (source SHA-256 `9596de611c5e44f468055ae8258b79d7df2c1ad957219de70532359be1cc9ef4`, PDF `b9337db8378cb68b81ec3ac0c938a6e20ccf15bd680ffe29c9f2cb80f385dea0`). The owner authorizes synthetic engineering checks only. A0001–A0010, especially the issuance clock, expiry ranks, roster, frozen marginal forecasts, sealed windows and account selection, govern any separate data study. Existing Python empirical-return and fixed-df factor samplers have different estimands and callers.
+
+**Statistical decision.** A finite-df Student copula is a challenger for joint extremes. It imposes one radial shock per scenario and equal upper and lower asymptotic pair dependence. A Gaussian with the same dispersion provides a lighter-tail control. Independence supplies a second control with unit copula density. Even diagonal dispersion in a finite-df Student copula retains common radial dependence. The parameters describe latent dispersion in copula space. The input forecasts and marginal calibration determine the shape and units of the prices. At the chain's upper limit of 1,328 cells there are 881,128 pairs and roughly 1,070 overlapping origins. Pair estimates require explicit coverage and regularization. An unrestricted joint likelihood with complete rows would discard usable joint observations. [Demarta and McNeil, §§2–4](https://doi.org/10.1111/j.1751-5823.2005.tb00254.x)
+
+**Data contract.** Fit at least two declared, ordered, distinct current coordinates, mapped in the example to cells (stock, original issuance rank). An observed value is keyed by unique (origin, coordinate) and carries its earliest usable cutoff and corrected PIT from that origin's issued model/map. The caller certifies forecast, settlement and immutable origin-map provenance. The kernel enforces the two clock comparisons, origin before cutoff and earliest usable cutoff at or before it. A delayed outcome enters when known. Each cell may have its own target expiry. Missing outcomes or missing issued maps supply no PIT. Distinct cells pair only within an origin. Refuse conflicting/duplicate eligible keys, malformed or nonfinite PITs and inconsistent clocks. Preserve the original values in the caller's records. Use a declared numerical interior bound strictly between zero and one half when evaluating densities, count affected observations and disclose the finite precision convention. Validate and record the exact coordinate order. The kernel does not reconstruct calibration from ranks of the supplied PITs. [Diebold, Gunther and Tay](https://users.ssc.wisc.edu/~behansen/718/DieboldGuntherTay1998.pdf), [Knüppel, §1](https://www.bundesbank.de/resource/blob/635436/766e285ef812d86d49c02dd8033d7333/472B63F073F071307366337C94F8C870/2012-06-01-eltville-02-knueppel-paper-data.pdf)
+
+**Dispersion estimation.** For each origin and cell, O is one for a usable PIT and zero otherwise. The signed matrix S is zero for missing entries and minus/plus one for observed PITs at or below/above one half. Report median ties and marginal side counts. For an off-diagonal pair let H=(O' O), B=(S' S) and A[j,k]=sin(pi B[j,k]/(2 H[j,k])). Set A[j,j]=1. Declare a minimum overlap of at least two origins. Refuse a coordinate or scoring edge below that support, and identify it and its count. For other pairs below the floor, assign zero to A[j,k] as a prior location and return the full overlap matrix and number of prior-only pairs. These pairs inherit the fitted global scale in simulations. Calibration to a uniform marginal is an assumption of this fixed-threshold estimator. Systematic median bias, ties and selective missingness can bias it. At the population level the sign concordance of continuously uniform coordinates in any elliptical copula equals (2/pi)arcsin(R[j,k]). The common radial scale drops out of the signs, so they cannot estimate df. [Schmid and Schmidt, proposition 8](https://wisostat.uni-koeln.de/fileadmin/sites/statistik/pdf_publikationen/SchmidSchmidtBlomqvistsBeta.pdf)
+
+**Positive definiteness.** Inputs are a base shrinkage s in [0,1] and a strictly positive eigenvalue floor e below 1. Let b be the smallest eigenvalue of symmetric A. Use effective shrinkage h=max(s,(e-b)/(1-b)) when b<e, otherwise h=s. Set R=(1-h)A+hI. This gives a unit diagonal and eigenvalues at least e in exact arithmetic. Validate the Cholesky factor R=L L' and disclose b and h. This interpolation provides a reproducible repair and a tunable regularizer. Neither the pairwise moment nor this interpolation establishes optimal shrinkage or adequate support. A zero latent pair coefficient still allows dependent extremes. [Higham](https://doi.org/10.1093/imanum/22.3.329)
+
+**Degrees of freedom and scoring.** Use a declared finite positive df grid and the exact Gaussian limit. A declared set of distinct unordered coordinate pairs identifies the scoring edges. Use the same eligible pair observations, weights and interior convention in every candidate. The fixed-pair pooled objective is the sum of bivariate log copula densities over eligible (origin, edge) observations divided by their number. A pair's marginal Student density is the centered bivariate t density at its two inverse-t PITs divided by the product of the two standard univariate t densities. The Gaussian branch uses inverse normal PITs and its corresponding density ratio. For exact score ties prefer Gaussian, then larger df, report all candidate scores and contributing counts and include the independence score zero as a diagnostic. The maximizer estimates the family/df on that training sample. This composite criterion measures bivariate fit on the declared edges and gives no higher-order or portfolio validation. Clipped scores approximate the interior density criterion. A static vector of terminal values at several horizons supplies one joint draw; it establishes neither conditional transitions nor a martingale process. Out-of-time comparisons need later origins with frozen fit, identical eligible coordinates, separately assessed upper and lower co-exceedances and uncertainty that respects overlapping targets. Informative coverage restricts interpretation to observed pairs. [Demarta and McNeil](https://doi.org/10.1111/j.1751-5823.2005.tb00254.x), [Patton](https://public.econ.duke.edu/~ap172/Patton_IER_2006.pdf)
+
+**Output and scenario interface.** Retain ordered coordinate IDs, selected df/family, fitted dispersion and its lower factor, fit cutoff, coverage, numerical and candidate-score diagnostics. For each independent scenario draw independent standard normal entries Z and a single independent chi-square Q with the fitted finite df. Its uniforms are the componentwise t CDF of LZ times sqrt(df/Q). For Gaussian draws apply the normal CDF to LZ. Provide a batched seeded caller-owned RNG interface for a p×m matrix of scenario uniforms, one labeled coordinate per row and one scenario per column. Prices use the inverse corrected forecast for each *current* coordinate, first its inverse calibration map, then its inverse raw forecast CDF. Multiple options on that cell use the same price. Scenario price mapping may use a native Julia per-cell inverse callback. No Python call inside an origin, coordinate or scenario loop. RNG repeatability is defined for fixed Julia/package versions and the documented draw order.
+
+**Numerical and prospective boundaries.** After conversion to Float64 require 0 < epsilon < 1/2 and 1-epsilon < 1. Numerical configuration, transforms, density contributions and aggregates must be finite wherever their formula requires a real value. Every declared finite df must lie in the published Float64 implementation domain [1,200], with the Gaussian limit handled separately. If a candidate produces a nonfinite inverse t or score, refuse the fit and identify the candidate. On drawing, refuse an unrepresentable radial value or any invalid numerical result. Returned uniforms must be strictly interior so downstream inverse prices are defined. Report these errors explicitly. Check pathological df, a zero radial variate and the upper floating-point endpoint in focused tests. For prospective scoring freeze the fit at d. Use only later forecast origins in [d,d') with labels usable by the scoring cutoff d', matching the original pair set, coordinate order and clipping convention. Exclude origins preceding the fit even if they settle later. Compare fitted, Gaussian and independent scores on identical terms. Validate one common normalization and report the per-edge term counts, including zero, refusing an entirely empty prospective panel.
+
+**Implementation and acceptance.** Julia owns fit, batched drawing and score calculation. Use `Project.toml` and its resolved `Manifest.toml` for the standalone project, `src/DskitCopulas.jl` for the public native Julia API, `test/runtests.jl` for focused invariants and a small `benchmark/` driver for synthetic measurements. Reuse mature Julia distribution functions, matrix products and Cholesky. A distinct package keeps solver registration and startup out of pure statistical code. A state holds O(p²) dispersion/factors and diagnostics. Fit uses O(np+p²) work memory, O(np²+p³) for the pair moments and regularization, plus O(g(np+nE)) for g df candidates and E specified edges, caching transforms once per candidate. Sampling m scenarios costs O(mp²) after the factorization. Work can be batched to limit temporary memory. Focused tests must cover strict time boundaries and delayed labels, ragged pairs, unsupported/duplicate keys, order binding, endpoints/median ties, an indefinite pair matrix, eigenvalue repair, an exact bivariate analytic density check, Gaussian and independent reference values, seeded sampling, joint tails on both sides, and the marginal inverse order. Demonstrate a synthetic small case and a wider timed batch, recording dimensions, fit/draw time and allocations after Julia compilation. No target-market results are implied by synthetic checks. File scope comprises the Julia module, its package/dependency/test wiring, focused synthetic tests/benchmark, the discoverability entry, this record and the requested formulation document. Two independent review lenses close the immutable candidate with zero unresolved Critical/Major findings.
+
+## ADR-0333 — Scenario wealth programs: expected and log wealth under a CVaR cap, Julia only (owner approved 2026-11-29; revised the same day for the Python/Julia split)
+
+**Authority.** Owner decisions of 29 Nov 2026: build objective E (expected wealth) with a CVaR cap, then objective K (expected log wealth by tangent rows, MILP on HiGHS) on the same program; beta replaces the Kelly fraction. Owner answers (a) to the four questions. The split decision of the same day drops this ADR's Python nodes (jump_scenario.py, scenario_book.py) and bin/sample.jl: scenario payload assembly moves to the Julia chain (ADR-0334). Builds on ADR-0328 with amendment 1 and amendment 2, ADR-0329, ADR-0331. Synthetic engineering checks only.
+
+**Decision.** Two generic JuMP programs under one abstract `ScenarioWealth <: Program` in julia/DskitJuMP: `scenario_mean_wealth` (E) and `scenario_envelope_wealth` (K). They differ only in hooks (`add_objective!`, `param_names`, `check_outcome`, and the data and params each reads); nothing branches on kind. The programs see an opaque contracts x scenarios profit matrix.
+
+**Formulation (one solve).** Sets: contracts a in A, scenarios w in W (N = |W|), tangent points r in R (K only). Given: profit[a,w] of one unit held to expiry; base wealth b[w]; w0 = (1/N) sum[w] b[w]; alpha in (0,1); beta >= 0; displayed size upper[a]; K only: tangent points y[r] > 0 with y_min = min y, y_max = max y. Decisions: x[a] in {0..upper[a]} (a domain: one cannot fill more than displayed); W[w] free; eta free; z[w] >= 0; K only: u[w] free.
+- wealth: W[w] = b[w] + sum[a] profit[a,w] x[a], every w.
+- tail: z[w] >= w0 - W[w] - eta, every w.
+- cvar: eta + (1/((1-alpha) N)) sum[w] z[w] <= beta w0.
+- E: maximize (1/N) sum[w] W[w] - w0.
+- K: maximize (1/N) sum[w] u[w] with
+  - tangent: u[w] <= ln y[r] - 1 + W[w]/(y[r] w0), every w and r;
+  - floor: W[w] >= y_min w0, every w;
+  - cap: u[w] <= ln y_max, every w.
+No exclusivity row: buying and selling one quote loses in every scenario.
+
+**Why the floor and the cap.** The tangent envelope equals ln only at the knots. Below y_min it is finite where ln falls to minus infinity; above y_max it grows linearly where ln flattens (at W/w0 = 5 with knots 0.1..1.9 it gives 2.27 against ln 5 = 1.61), so the solver would buy upside tails. With the floor, no chosen portfolio leaves the range downward and ruin is infeasible in the model, not refused afterwards. With the cap, the envelope above y_max is ln y_max, which is below ln there: the program under-values upside beyond the knots and never over-values it. Wealth above y_max w0 is allowed; only its utility is capped. Between knots the envelope stays an upper bound with a gap set by the knot spacing.
+
+**Program hooks added to DskitJuMP (for every program, hand-written or generated).**
+- `param_names(p)`: the exact param names of a program. No fallback method. The helper `exact_params(p, raw)` refuses (`bad_request`) a missing or an extra name, naming both lists; a program opts in by calling it from `typed_params`.
+- `check_outcome(p, outcome, params)`: a guard run on the exact recompute after a solve. Default for any `Program`: accept (returns nothing). A program with a guard adds a method.
+Both are declared in program.jl beside `update!`. The existing programs (assignment, budgeted_select) are untouched and take the default.
+
+**Interfaces.**
+- Wire and in-process data: contracts [contract], profit [contract, scenario], base_wealth [scenario], upper [contract]; K adds tangent_intercept [knot], tangent_slope [knot] in wealth units. Params: E exactly alpha, beta; K exactly alpha, beta, wealth_floor, utility_cap.
+- Solution: units per contract only. eta is not unique at an optimum and HiGHS gives no duals on a MILP, so neither is returned; the record's `cvar` row carries the cap's slack; K's record adds rows `envelope`, `floor`, `cap` (affine rows, so each carries its own slack).
+- New public in-process entry `DskitJuMP.solve_program(name, data, params; solver, options, limits)`; the wire op `solve` calls the same function (`solve_columns`).
+- `log_envelope(points, w0)` builds K's data in Julia: slope 1/(y w0), intercept ln y - 1, wealth_floor = y_min w0, utility_cap = ln y_max.
+- `scenario_outcome(profit, base_wealth, units, alpha; points)` recomputes from the data and the units, never from solver values: the expected gain, the exact CVaR and eta, the mean ln(W/w0), the minimum wealth, and with points the count of scenarios with W/w0 above y_max (`beyond_knots`) and the largest envelope-minus-ln gap. K's `check_outcome` refuses when the minimum wealth is below the floor (a solver-tolerance guard; the floor row already forbids it); E takes the default.
+
+**Changes from the approved text (owner delegated, 29 Nov 2026; recommended option taken).** The Python nodes, the fake-worker extension and bin/sample.jl are not built. Tangents and the exact recompute are Julia functions; they agree with the Python owners (`tangent_utility`, `weighted_cvar` in the pyomo pack) through one committed fixture pinned from both sides. The floor and cap rows are new. Owner answer 2a (K refuses a wealth at or below zero) is kept by the floor row and the guard.
+
+**Build choices (U1, 29 Nov 2026; owner delegated, recommended option taken).**
+- K's guard refuses with the existing kind `solve_failed` (the solver's point fails the exact recompute) when the minimum wealth is below the floor by more than the record's binding tolerance, relative to the floor (`BINDING_TOL * max(1, floor)`), so a floor met exactly is never refused for rounding. No new wire error kind; the worker does not call the guard (ADR-0334's solve step does).
+- `native_columns` lives in schema.jl beside `parse_columns` (the plan put it in solve.jl): both share `check_field_names`. Native data is an array per field (a matrix's first dimension outermost) and is checked with the wire's refusal kind `bad_data`, plus a finiteness check JSON gives for free; an undeclared field is refused, where the wire's v1 one-shot `solve` drops it.
+- `solve_program` takes `limits` as the wire's limits object (parsed by `parse_limits`), so the in-process entry cannot accept a limit the wire refuses.
+- The scenario program's number parser was a copy of solve.jl's `limit_number`; both are now one function, `wire_number`.
+- The test "K below the knots' range" became "the floor keeps K inside the knots' range": knots 0.5..3, profit [100, 100, 100, -50], upper 15, beta 1 gives x = 10 with the floor row tight (objective 0.5 ln 2); the same instance with the floor rows deleted fills to 15.
+
+**Acceptance (w0 = b[w] = 1000, alpha = 0.75, four scenarios, knots 0.1, 0.2, .., 1.9).**
+1. One contract, profit [20, 20, 20, -40], beta 0.08, upper 10: E gives x = 2, cap tight, objective 10. beta 1: x = 10, objective 50.
+2. profit [100, 100, 100, -100], upper 9, beta 1: E gives x = 9, objective 450; K gives x = 5, objective 0.130812 (0.124648 at 4, 0.123430 at 6).
+3. Case 2 with beta 0.3: K gives x = 3.
+4. A contract that gains in every scenario fills to upper under E.
+5. Both sides of one quote: at most one is taken.
+6. Upside tail: profit [4000, -100, -100, -100], upper 9, beta 1. Exact mean log is 0.323339 at x = 1, 0.381948 at 2, 0.373731 at 3. K gives x = 1 with objective 0.25 ln 1.9 + 0.75 ln 0.9 = 0.081443. Without the cap the envelope would give 3.05 at x = 9. The outcome reports beyond_knots = 1.
+7. Floor: profit [-1000] in every scenario, upper 5: K gives x = 0 and status optimal, no refusal.
+8. `scenario_outcome` matches the Python `weighted_cvar` and `log_envelope` matches `tangent_utility` (gamma 1) to 1e-9 on the fixture.
+9. Refusals: alpha outside (0,1), beta < 0, a tangent slope <= 0, wealth_floor <= 0, mismatched shapes, a missing or extra param.
+10. `solve_program` returns the same solution and record as the wire `solve` for cases 1 and 2.
+11. `check_outcome` on a program with no method of its own returns nothing; `param_names` on such a program is a MethodError, and `exact_params` is never called for it.
+
+**Pending.** alpha, beta, N and y[r] are set under ADR-0332; a null value refuses.
+
+**Deferred.** update!, reserve, margin, slope and budget rows, CRRA above 1, the exponential cone, data runs.
+
+**Sweep (2026-11-29).** tools/sweep/sweep names pass, plus git grep on origin/main and every branch for the mentions (the sweep's mentions pass times out): solve_program, scenario_outcome, log_envelope, param_names, exact_params, check_outcome, native_columns, solve_columns, EnvelopeRange, wire_number, checked_alpha, objective_params, scenario_parity: none (param_names and check_outcome only as unrelated substrings in a crypto test and kinds_stats.py). weighted_cvar: private `_weighted_cvar` in libs/pyomo.py (made public here, the private name kept as its alias).
+
+## ADR-0329 amendment 1 — Declaration grammar v2: clock, carried state, kernels, boundary files, ordered updates and an algebra tree (2026-11-29; owner delegated)
+
+**Authority.** Owner decisions of 29 Nov 2026: one structured JSON declaration is the single source; a builder generates both the LaTeX and the Julia; numerical kernels stay hand-written. ADR-0329 excluded transitions between instances and Julia generation; this amendment adds them as schema_version 2. A version 1 file validates exactly as before.
+
+**Root (version 2).** `schema_version: 2` and exactly these keys: name, purpose, sets, given, decisions, derived, objectives, constraints, components, counts, clock, state, kernels, boundary, updates. Every object rejects unknown keys; `notes` is not a key of this grammar.
+
+**Additions to version 1 entries.**
+- Any symbol entry may add `tex` and `ascii` spellings with slots @1..@k for its axes and @t for the clock index of a state symbol.
+- sets: optional `size`: an integer >= 0, `{at_most: n}`, or null (not chosen); optional `labels`.
+- given: optional `type` (float64, int64, string, bool), `role` (data or param) and `range` {min, max, min_open, max_open}.
+- decisions: optional `component` and `report`. constraints: optional `component` and `record`.
+- `objectives`: a nonempty array of {id, sense, units, expression, definition, components, guards} replaces `objective`. `components`: array of {id, definition}. `guards` (optional): array of {id, check, definition}, where `check` is one `{cmp, args}` node whose leaves are `{outcome: name}` (a field of the exact recompute after the solve) and `{ref}` to a given with role param. A guard is checked after the solve and refuses when false.
+- `counts`: array of {id, value, bound (exact or at_most), definition}; `value` uses only num, size and op.
+
+**Program params.** The params of an objective's program are the givens with role param that its rows reference: the rows outside any component plus the rows of its named components, in declaration order. The generated program accepts exactly these names.
+
+**Expression.** Either the version 1 opaque `{text, refs, over}` (never generated) or `{algebra: NODE}`. NODE is a closed tree: `{num}`; `{ref, at, when}` (`when` is cut or next, state symbols only); `{op, args}` with op in + - * / neg; `{sum, over, where}`; `{count, over}`; `{size}`; `{cmp, args}`; `{and}`; `{cases, else}`; `{call, args}` where call is ln, exp, sqrt, max, min, sin, Phi, or a declared kernel id; `{union}` and `{rows, over, where}` for set-valued state; `{outcome}` inside a guard only. References and binders are derived from the tree. The validator executes nothing.
+
+**New sections.**
+- `clock`: {cutoff, next, periods [{id, definition}], solve {definition}, definition}.
+- `state`: array of {id, axes, domain, units, init, retention, definition}. Retention is one of: carried; append_only (adds `fields` [{id, type}]); versioned (adds `version_by`, `retire_when`); keyed (adds `key`, `fields` [{id, type}], `retire_when`). A keyed state holds at most one row per key until its retire rule holds.
+- `kernels`: array of {id, language (python or julia), ref, definition}.
+- `boundary`: array of {id, writer (python), keys, date_fields, bounded_date_fields, fields [{id, type, definition, values}], definition}; types int64, float64, string, bool, date, list_float64. `bounded_date_fields` is the subset of date fields that state an observed fact (an origin, a session, a settlement, an availability, a quote) and must lie before a run's read bound; a date field outside it (a planned settlement date) is a calendar fact. A string field may declare `values`: [{id, disposition, definition}] with disposition one of issued (the row carries a usable forecast), held (the row is kept without parameters until its settlement arrives, then counted and skipped) or dropped (the row is counted and never kept). A field with `values` has exactly one issued value, and no other value may occur in a file.
+- `updates`, in execution order: {id, label, stage, owner (python, julia or jump), trigger, forall, reads [{id, at}], writes, assign [{target, value, check}], implementation {ref}, definition, tex {lead, after}}. Trigger is {on: every_cutoff}, {on: at_settlement}, {on: at_period_start, period} or {on: at_solve}.
+
+**Validation added.** Every read, write, reference and kernel is declared. Every assign target is in `writes`; every state reference in a value is in `reads`. A state symbol has one writer (retirement is the retention rule's, not a step's). A step that reads X at next comes after X's writer; a step that reads X at cut comes before it. Python steps come first, write only boundary files and read no Julia-written state; Julia and jump steps never write a boundary file. An assign marked `check: elementwise` uses only num, ref, op, size, fixed calls, and sum or count over the settled rows of the step. A versioned or keyed state has a `retire_when`. Objectives name declared components. A guard's refs are params of its objective's program; `{outcome}` occurs nowhere else. A `values` list has unique ids, a declared disposition each, and exactly one issued.
+
+**Interface.** `validate_formulation(obj)` picks the validator class by version from one table (a subclass per version). `load_declaration(path)` reads strict JSON, validates and returns a read-only `Declaration`.
+
+### ADR-0329 amendment 1, revision 1 — Executable retire rules, guard slack, ranges on derived values (2026-11-29; owner delegated, 29 Nov 2026; recommended option taken)
+
+**Why.** The independent design review found that `retire_when` was free text that nothing could execute, so the document and the runtime could disagree. The final review found that the generated floor guard had no tolerance while the hand-written one has, and that the generated program did not refuse a mean base wealth of zero.
+
+**Changes to the version 2 grammar.**
+1. `retire_when` is an object from a closed vocabulary, never text.
+   - On a keyed state: `{"rule": "settled"}`. A row is retired after the cutoff in which a step marked its key settled.
+   - On a versioned state: `{"rule": "no_pending_key", "state": S, "axis": i}`. Version v is retired after the cutoff when the keyed state S holds no row whose key index i equals v. S must be a keyed state declared earlier in `state`; i must be one of S's key indices; the set of i must equal the versioned state's `version_by`.
+   - Carried and append-only states have no `retire_when` and are never retired.
+2. A guard may add `slack`, a number >= 0 (default 0). A guard `a >= b` passes when a >= b - slack x max(1, |b|); `<=` is the mirror. A guard with slack uses only `>=` or `<=`.
+3. A derived entry may add `range` with the same fields as a given's. The generated program refuses (`bad_data`) a derived value outside it.
+4. A set's `{at_most: n}` size is carried to the runtime as a limit (see ADR-0334 amendment 1).
+
+**Validator structure.** Version 1's `_validate` becomes a template of per-section hook methods (`_check_given`, `_check_decisions`, `_check_derived`, `_check_objective`, `_check_constraints`, `_check_bound_dependencies`) with the root key list and the version as class attributes. `_ChainValidator` overrides the hooks and no longer overrides `_validate`. Version 1 messages and their order are unchanged; tests/pipeline/test_formulation.py is the gate. The earlier plan line "subclass, do not edit its rules" is withdrawn: the version 1 class is edited, its behaviour is not.
+
+**Algebra walks.** `Algebra.dispatch(node, handler)` calls the handler's `on_<kind>` method. The count evaluation, the degree analysis and both renderers use it; no walk branches on a node kind.
+
+## ADR-0334 — Declared update chain: Python issues, Julia updates, one declaration generates the LaTeX and the Julia (2026-11-29; owner delegated)
+
+**Authority.** Owner decisions of 29 Nov 2026: Python trains, forecasts and scores; the optimization and the period-to-period updates run in Julia, started from JSON configs; one declaration generates both documents; every update step is described precisely in LaTeX. The independent review accepted the split with five binding changes (parity, a new boundary file, seals stay in Python, one hash owner, ADR and document work). Path rows A0003, A0006, A0008, A0010 bind; synthetic runs only. Amends ADR-0329 (amendment 1) and ADR-0328 (amendment 2). Replaces ADR-0333's Python nodes.
+
+**D1 Split and order.** Python owns steps 1, 2, 6, 7 (observe, preprocess, quarterly refit, forecast) and writes two boundary files. Julia owns steps 3, 4, 5, 5a, 8a, 8, 9 and stage 11 and all carried state. One update is Python 1, 2, 6, 7, then Julia 3 (settle), 4 (count), 5 (map, stamped as version d'), 5a (admit the forecast rows of origin d' to the pending store), and at solve cutoffs 8a, 8, 9 and the solve. This equals the earlier order because the raw forecast does not depend on the correction map; the stamp "map version d'" moves from step 7 to step 5. The Python scoring PIT is a diagnostic and never a source for the joint record.
+
+**D2 Carried state.** Counters M and A; the map Gamma, versioned by origin; the pending forecasts P, keyed (origin a, cell g), each row holding the reason and, for an issued row, the mixture (weights, centres, widths), the level and the scale of the forecast issued at a; the joint record H (append only); hmax. Step 3 settles a row with d < d* <= d' by reading P[a, g] and Gamma version a. A P row and a map version are retired after the cutoff at which their last forecast settles. P and the versions are checkpointed, so a forecast issued in one quarter file settles from the next file and after a resume. A forecast still pending at the end of the run is counted and reported, never settled.
+
+**D3 Boundary contract.** Arrow IPC files, one per quarter, each with a manifest (sha256, row count, date range over the bounded date fields, seal, the read bound it was written under, recipe and fit hashes), written behind ScoreGate and DateBoundedParquet.
+- Forecast parameters, one row per origin and cell: origin session and date, cell, expiry, planned settlement date, calendar days and sessions as the model used them, scale, level, a `reason`, and for issued rows the joint weights (divided by the seed count, renormalised as MixtureCurve does), centres and widths. Reason values and dispositions: issued (issued), no_inputs (held), settles_past_seal (dropped).
+- Observations: sessions (index and date), settlements (outcome value, settlement session, earliest usable cutoff d* as session and date), and quotes at solve sessions. A settlement row is filed in the quarter of its d* date, so every bounded date in a file lies inside that file's quarter.
+- Settlement rule. Python writes a settlement row for every observed outcome and does not filter by the forecast's reason. In Julia a settlement is matched to its pending row (a, g): an issued row is settled; a held row is counted by reason (`skipped_unissued`), retired, changes no counter and appends nothing; a settlement with no pending row at all refuses and names (a, g). A dropped row is never kept: its settlement lies at or past the seal, which every bound refuses.
+- Python is the single owner of d* (settlement session plus a declared lag).
+- Bounds, enforced on both sides. The manifest `seal` is DEVELOPMENT_SEAL (imported, never a literal) and is a ceiling. Every Python writer takes a required `read_bound` <= DEVELOPMENT_SEAL, read from the same run-config key the launcher checks, and refuses a quarter that is not wholly before it and any bounded date at or after it. The launcher and Julia each refuse a file whose date range reaches the run's read_bound, and Julia refuses any bounded date at or after it. A planned settlement date at or after read_bound is allowed: that forecast stays pending. Julia opens no raw store.
+- Real data. A writer source that reads project frames requires a named owner authorisation in the run config (who, when, reference, quarters, read_bound). It is null in every committed config, an agent never fills it, and a null refuses before any frame is read.
+
+**D4 Julia runtime.** New generic package julia/DskitChain, using DskitJuMP and DskitCopulas in process. Hand-written: the run loop, the guarded state view, checkpoints, file readers and the kernels. Generated from the declaration: the carried-state struct, the step table, the boundary schemas, the JuMP program and the conformance tests. The run loop is final: at each cutoff the triggered steps run in declared order. The generated files target these types, pinned here and written first, in julia/DskitChain/src/declared.jl:
+
+| Type | Constructor (positional, in this order) |
+|---|---|
+| `Carried{T,N}` | `(values::Array{T,N})` |
+| `Versioned{T,N}` | `(versions::Dict{Int,Array{T,N}})`; `put!(v, key::Int, value)`, `version(v, key)`, `retire!(v, key)` |
+| `Keyed{K,Row}` | `(rows::Dict{K,Row})`, K a tuple of Int, Row a NamedTuple; `put!`, `get`, `retire!` |
+| `AppendOnly{Row}` | `(rows::Vector{Row})`; `append!` only |
+| `StateSpec` | `(id::Symbol, retention::Type{<:Retention}, axes::Tuple{Vararg{Symbol}}, eltype::DataType)` |
+| Trigger | `EveryCutoff()`, `AtSettlement()`, `AtPeriodStart(period::Symbol)`, `AtSolve()` |
+| Owner | `External()` for python, `Local()` for julia and jump |
+| Disposition | `Issued()`, `Held()`, `Dropped()` |
+| `StepSpec` | `(id::Symbol, label::String, stage::String, trigger::Trigger, owner::Owner, reads::Tuple{Vararg{Tuple{Symbol,Symbol}}}, writes::Tuple{Vararg{Symbol}})`; a read is `(id, :cut)` or `(id, :next)` |
+| `BoundarySpec` | `(id::Symbol, keys::Tuple{Vararg{Symbol}}, date_fields::Tuple{Vararg{Symbol}}, bounded_date_fields::Tuple{Vararg{Symbol}}, fields::Tuple{Vararg{Pair{Symbol,DataType}}}, dispositions::Dict{Symbol,Dict{String,Disposition}})` with Int64, Float64, String, Bool, Dates.Date, Vector{Float64}; `dispositions` maps a field with declared values to its value table |
+| `ChainSpec` | `(name::String, hash::String, state::Tuple, steps::Tuple, boundary::Tuple, sizes::Dict{Symbol,Int})` |
+| step method | `step!(::Val{id}, view, tick, env)` |
+| program | one `struct <: DskitJuMP.Program` per objective with program_name, schema, variable_groups, typed_data, typed_params, build!, solution, variables, constraint_groups, and `param_names` (the objective's params, from the givens with role param; `typed_params` calls `DskitJuMP.exact_params`). An objective with guards also gets a `check_outcome` method that refuses when a guard is false; an objective without guards gets none and takes DskitJuMP's accepting default (ADR-0333) |
+
+**D5 Scenario book.** The solve step takes an abstract `ScenarioBook` with one mandatory method `profit_matrix(book, values, tick) -> (contracts, profit, upper)`. DskitChain holds no instrument, quote or fee. A project supplies its book in its own package.
+
+**D6 Entry.** ADR-0328 amendment 2.
+
+**D7 Builder.** `python -m dskit.pipeline.formulation_build write|check DECL --tex DIR --julia DIR`. LaTeX: counts.tex (every size and count as a macro), one update-<stage>.tex per stage, update-order.tex, carried-state.tex, boundary.tex, program.tex (rows, params and guards). Julia: state.jl, steps.jl, boundary.jl, program.jl, conformance.jl. Every file carries the declaration's name and hash. `check` refuses any byte difference. An opaque or non-affine expression in the program refuses generation by name. Dskit holds generated files only for its neutral example; a child's generated files live in the child.
+
+**D8 Parity.** Julia mixture CDF against Python within 1e-12. Inverse: |CDF(inverse(q)) - q| <= 1e-12 and |z Julia - z Python| <= 1e-10. Python's 42-step bisection is unchanged.
+
+**D9 Outputs.** The chain writes the joint record and the issued map versions (origin, cell, the map's values at the thresholds) as append-only segments, one per cutoff. The map versions let Python score a map without re-implementing it (ADR-0332). The receipt reports rows settled, `skipped_unissued` by reason, dropped rows by reason and `pending_at_end`.
+
+**Conformance (generated).** Every Julia step resolves to a kernel; the (cutoff, step) log equals the declared order filtered by triggers; an undeclared read or write refuses; settlement rows are exactly those with d < d* <= d'; changing an outcome after d' leaves the state at d' unchanged; a resumed run equals an uninterrupted one; each `check: elementwise` assign equals its generated reference; every generated program answers `param_names` and `check_outcome`.
+
+**Decisions taken for the owner (owner delegated, 29 Nov 2026; recommended option taken).** (1) E and K in one version 2 file with named objectives; K's tangent, floor and cap rows are a component and its floor check is a declared guard. (2) scenario_wealth.jl is the parity oracle; the chain's config names the generated program. (3) Julia home: new package DskitChain. (4) Files: Arrow, one per quarter. (5) d*: settlement session plus a declared lag, computed by Python. (6) Clock: steps 3 to 5a at every session, steps 8a to 9 at solves. (7) The joint record's row has the five fields of stage 9; storage adds the cutoff at which the row was appended. (8) Counters and map: hand-written Julia, checked against the declared algebra. (9) Seal: DEVELOPMENT_SEAL is the ceiling; writers and runs both take read_bound. (10) Document: the hand-written update text is replaced by \input of the generated fragments. (11) A forecast row with no inputs is held and its settlement skipped and counted, not refused.
+
+**Acceptance.** The build plan's units carry the hand-checkable cases: map value 4/6 from M = 4, A(.5) = 3, zeta = 2; four forecasts with different parameters settle across two files with their own origin's parameters and map; a no_inputs row whose outcome arrives is skipped and counted once; stage 10's worked example (0.4, nu 4); a 2-contract, 4-scenario CVaR instance with optimum (9, 10) and objective 82.5 that the generated and hand-written programs both reach; the order block reads 1, 2, 6, 7 | 3, 4, 5, 5a, 8a, 8, 9.
+
+**Deferred.** Conic algebra; real data; the held book in base wealth (first form: cash only); serve; a Julia system image; merging ADR-0331's branch to main.
+
+**Sweep (2026-11-29).** git grep in the worktree: DskitChain, formulation_build, load_declaration, ScenarioBook, read_bound, bounded_date_fields: none outside the decision log and the tex. no_inputs, settles_past_seal: none in dskit or the child package.
+
+**Build status and choices (U2, 29 Nov 2026; owner delegated, recommended option taken).** Built: the version 2 validator and `Declaration` (`dskit/pipeline/formulation.py`), the builder (`dskit/pipeline/formulation_build.py`), `julia/DskitChain/src/declared.jl`, the neutral example `examples/pipeline/formulation-chain-tiny.json` with its generated goldens (`tests/pipeline/fixtures/formulation-chain-tiny/tex`, `julia/DskitChain/test/generated`) and the Julia load test. Not yet built: the runtime, the launcher and kernels (U3), ADR-0331 amendment 1 (unit U4), the child's chain, writers and document (U5a to U5d) and the copula procedure (U6). Choices the build made:
+- `count` is `{count: COND, over, where?}`, the twin of `sum` (the body is the condition). An index id used as a value is a `ref` node without `at`.
+- The example's sets are G, Q, K, O, J (the chain) and contract, scenario, knot (the program, the wire names of ADR-0333); `map` is stage 5 (update-5.tex), the solve is stage 11 under a JuMP heading beside the Python and Julia headings; the example constraint `wealth` is `wealth_balance` because a constraint and a decision cannot share an id.
+- A generated guard is a plain comparison and refuses with `solve_failed` naming the guard id; it has no binding tolerance (the hand-written `check_outcome` has one). The generated program does not check w0 > 0 (the hand-written one does); both are declared work for the first real child.
+- Generation refuses by constraint, objective, given or decision id: an opaque expression, a product of two decisions, a data given of other than one axis or two Float64 axes, an indexed derived quantity, a reported decision with two axes.
+- `conformance.jl` defines `fires(trigger, tick)` and `declared_conformance(run)`; `run` is `(ticks, log, kernels, cases)`: ticks carry `settles`, `period_starts`, `solve`; `log` is the (tick, step) pairs; `kernels` is the module that holds each Julia kernel; `cases` holds, per elementwise assign, `(env, at, actual)`. The resume, undeclared-access and outcome-change checks of the ADR need the U3 runtime and are added there.
+- Tests: `tests/pipeline/test_formulation_chain.py` (validator), `test_formulation_build.py` (builder, goldens, Julia load), `julia/DskitChain/test/load_generated.jl`. The v1 test that gave version 2 as a bad version now uses 3.
+
+**Build status and choices (U3 part 1, 29 Nov 2026; owner delegated, recommended option taken).** Built in `julia/DskitChain` (new package; Manifest created offline; deps Arrow, JSON, JuMP, SHA, SpecialFunctions, DskitJuMP; DskitCopulas joins in U5a): `mixture.jl` (`MixtureForecast`, `mixture_cdf`, `mixture_quantile`, the level-scale forms; `MixtureCurve`'s algorithm with 42 halvings, pinned by `test/fixtures/mixture_parity.json` from `tests/pipeline_libs/test_chain_parity.py`), `cmap.jl` (`ThresholdMap`, `map_apply`, `map_invert`), `view.jl` (rows, `Tick`, `fires`, `StateView` that refuses an undeclared read or write, `retire!`), `steps_update.jl` (kernels `settle!`, `count!`, `remap!`, `admit!`; the row seams dispatch on the Disposition of the reason, held rows are counted and skipped, dropped rows are tallied) and `run.jl` (the final loop, the (cutoff, step) log, retirement, tallies, `pending_at_end`, `state_digest`). Acceptance 5, 6, 7, 7b, 9 (log, undeclared access, later outcome, generated conformance) and 10 (generated programs against `scenario_mean_wealth` and `scenario_envelope_wealth`) pass in `test/runtests.jl`. Choices: the example's observations file now carries the keys `origin` and `cell` so a settlement row finds its pending row; the Julia kernels of the example are named `DskitChain.settle!`, `count!`, `remap!`, `admit!`; `fires` lives once, in DskitChain, and the generated conformance calls it. Not yet built (U3 part 2): `files.jl` (Arrow readers with the read-bound refusals, acceptance 8), `config.jl`, `tasks.jl`, `checkpoint.jl` and resume (acceptance 9, resume part), `record.jl` (acceptance 11), the `JuliaRun` launcher in `libs/jump.py` (acceptance 1 to 4, 12) and ADR-0328 amendment 2. The in-process loop runs on rows already in memory; the file layer that fills them is the part still to build.
+
+### ADR-0334 amendment 1 — Retire rules in the spec, one settlement per key and cutoff, typed boundary tables, conformance from the run (2026-11-29; owner delegated, 29 Nov 2026; recommended option taken)
+
+**D2, added.** Retirement is executed from the declaration. The run loop applies each state's rule in declared order after the last step of a cutoff. A kernel marks a key settled through `mark_settled!`; marking one key twice in one cutoff refuses (`bad_data`, naming the key).
+
+**D2, run loop callbacks and the kernel seam.** `run_chain` takes three optional callbacks: `on_start(tick, state)` before the first step of a cutoff, `before_retire(tick, state, tallies)` after the last step and before retirement, and the existing `on_cutoff(tick, state, tallies)` after retirement. It also takes `stepper` (default `step!`): the function the loop calls as `stepper(Val(id), view, tick, env)` for each step that fires. The seam exists so a test can run one changed kernel without adding a method to `step!`. The chain task never passes it and no config key reaches it. The loop's order of steps is unchanged.
+
+**D3, replaced lines.**
+- Boundary tables. A boundary entry is one table. A chain has `forecasts`, `settlements` and `sessions`, plus any project tables that are handed to the scenario book. Each table is one Arrow IPC file per quarter with a manifest. The run config names which declared table plays which part (`chain.tables`).
+- Required field ids, checked at task start by `check_chain`, which refuses a declaration that lacks one or types it differently:
+  - forecasts: `origin` (int64 session index), `origin_date` (date, bounded), `cell` (int64), `reason` (string with declared values), `weights`, `centres`, `widths` (list_float64), `level`, `scale` (float64).
+  - settlements: `origin`, `cell` (int64), `outcome` (float64), `settle_session` (int64), `settle_date` (date, bounded), `known_session` (int64), `known_date` (date, bounded).
+  - sessions: `session` (int64), `session_date` (date, bounded), and one bool field per declared clock period, named by the period id, true at the period's first session.
+  - a book table: `session` (int64) and at least one bounded date field.
+  - Other fields are allowed and carried.
+- Cells and sessions. `cell` is the 1-based position in the roster `chain.cells` of the run config. Each manifest repeats the roster and Julia refuses a difference. Session indices are consecutive integers owned by Python; Julia refuses a gap or a date that does not increase.
+- One row per key. Within one cutoff a (origin, cell) may occur once among the forecast rows and once among the settlement rows. A repeat refuses before any step runs. A settlement for a key whose row was already retired refuses as "no forecast row".
+- d* on the bounded calendar. The writer dates every session, d* included, from the calendar read under the read bound and from nothing else. `known_session` is the settlement session plus the availability lag; `known_date` is that session's date in the bounded calendar. A settlement whose settlement session is dated before the bound but whose d* session has no date in the bounded calendar is not written and is counted in the settlements manifest as `deferred_past_bound`. A settlement whose own settlement date is at or past the bound is never read, so it is neither written nor counted; its forecast is the `planned_past_bound` row below. The writer never reads a calendar date at or past the bound to date a d*.
+- Filing. A settlement row is filed in the quarter of its d* date. Every d* lies in the file's quarter; a settlement date may precede it, so a file's date range may begin before its quarter. A row whose d* is dated under the bound but falls in the next quarter is written with that quarter's file and counted in this one's manifest as `carried_forward`. Range checks use the largest bounded date only.
+- Pending across the bound. A forecast row whose planned settlement date is at or past the read bound is written and admitted, because it carries no outcome. A0003's rule is about labelled rows; this row has no label. Each forecast manifest reports the count as `planned_past_bound`.
+
+**D4, amended table rows.**
+
+| Type | Constructor (positional, in this order) |
+|---|---|
+| RetireRule | `Never()`, `WhenSettled()`, `WhenNoKey(state::Symbol, position::Int)` |
+| `StateSpec` | `(id::Symbol, retention::Type{<:Retention}, axes::Tuple{Vararg{Symbol}}, eltype::DataType, retire::RetireRule)` |
+| `ChainSpec` | `(name::String, hash::String, state::Tuple, steps::Tuple, boundary::Tuple, sizes::Dict{Symbol,Int}, limits::Dict{Symbol,Int})`; `limits` holds the `at_most` sizes |
+
+**D6, reworded.** Entry: ADR-0328 amendment 2 (in this log since unit U3b). "ADR-0331 amendment 1" (unit U4) and "ADR-0332" (unit U6a) read "planned in build unit <unit> and not in this log until that unit lands" wherever ADR-0333 and ADR-0334 name them. Each of those units restores the plain reference in the commit that adds the entry.
+
+**Conformance, replaced.** The first build compared each generated reference with constants typed into the test, so a wrong kernel still passed. The rule is now:
+- `ConformanceTrace` (DskitChain) records, for every cutoff of a real run, a copy of the state before the first step (`cut`) and after the last step, before retirement (`next`). It is filled by `on_start` and `before_retire`.
+- The generated file exposes `conformance_failures(run)`. For every cutoff of the trace and every `check: elementwise` assign of a step that fired there, it builds the reference's inputs from the trace only (the `cut` and `next` copies, the record rows appended at that cutoff, and the run settings) and compares the reference with the kernel's value in `next` at every index. For a versioned state the value is the version stamped at that cutoff. It returns one line per mismatch naming the symbol, the cutoff and the index.
+- `declared_conformance(run)` asserts that list is empty. A test passes no expected value of its own.
+- Every chain package carries a mutation test: a run whose `stepper` counts each settlement twice must give a non-empty list. The mutant is a separate generic function that falls through to `step!`; it adds no method to `step!`, and the test asserts that a normal run after it is unchanged.
+- The log check compares with each tick's own cutoff, not its position in the list. The generated test asserts the retire rule of every state. An unused declared read is not detected; the example's two unused reads are removed.
+
+**Kept from the first build.** The algebra tree, both emitters, the goldens' layout, the mixture and its parity fixture, the threshold map, `StateView`, the disposition seams, the run loop's step order and the tallies.
+
+**Sweep (2026-11-29).** tools/sweep/sweep names pass for RetireRule, WhenSettled, WhenNoKey, mark_settled, check_chain, ConformanceTrace, conformance_failures, conformance_env, before_retire, on_start, stepper, apply_retire, trace_start, trace_steps, CountTwice, ShiftedMap, CountWithoutHits, run_case7, check_references, refuse_repeated_keys, conformance_value, compare_reference, appended_rows, TraceEntry, callbacks, TraceInputs, ReferenceAlgebra, CountValue: no near match but unrelated ones (a private `_check_chain` in the index_options edge calibration, the module dskit/pipeline/conformance.py, `on_start` inside test names). The mentions pass timed out, so `git grep` ran over all 41 local and remote refs for the same names plus `Algebra.dispatch` and `struct Never`: none in code but `stepper` as a local variable in libs/predictive_cdf.py and an index_options RL test. `"column"` occurs only as a key of the pipeline's method configs, another grammar.
+
+**Build status and choices (R, 29 Nov 2026; owner delegated, recommended option taken).** Built: both texts above, in `dskit/pipeline/formulation.py`, `formulation_build.py`, the example, its goldens and `julia/DskitChain` (`declared.jl`, `view.jl`, `steps_update.jl`, `run.jl`, the new `conformance.jl`). Not built here: `check_chain` and `chain.tables` (task start, U3c), the d* and filing rules of D3 (U5c). Choices the build made:
+- A given may add `column: {state, field}`: a data given over one index that is one field of the rows an append-only state gains at the cutoff. The step that writes that state may assign it, so step 3 displays u and w as kernels called by id (`pit_of_origin`, `map_of_origin`) and the update text adds "It appends to H the row (a, g, u, w)". Refused: a column that is a param or not over one index, a state that is not append-only, a field it lacks or of another type, two states for one set, an assign to a given that is no column of a record the step writes, and a column used by a step before the step that writes its record.
+- The example: set O is now `origin` (the rule sentence reads "of that origin"); J has a second index i, so the hmax line binds its rows while j is in the step's scope; the givens settled_origin and settled_w are columns, settled_outcome and settled_known are the settlement fields; step 3 runs over (j, g) and reads hmax at cut; step 1 writes sessions, settlements and offers.
+- Conformance: the comparison is hand-written once (`check_references`, `compare_reference!`, `conformance_value` by container type, `appended_rows`, which refuses a record whose rows at next do not extend those at cut). The generated file holds the references, `conformance_env`, the table `CONFORMANCE_CHECKS` and `conformance_failures(run)`; `run` is `(ticks, log, kernels, trace, settings)`. Sources fixed at write time: a carried state from its copy at cut or next; a column from the rows the record gained; the set a column is over, by their count; any other given from `run.settings` by its declared id; a set of fixed size by that size. A derived value, a state that is not carried, a given over the rows' set that is no column, and a set of no size refuse generation by name.
+- A generated count renders as Julia `count(...)`, so a cutoff that settles only held rows gives 0 (a `sum` over an empty generator throws).
+- The slack renders in program.tex as "within a relative slack of s times the larger of 1 and the right side's magnitude", and in `check_outcome` as `a >= b - s * max(1.0, abs(b))`. The derived range reuses the given's check ("every w0 must be in (0, inf]").
+- Version 2 now also runs version 1's definition, axes, domain and units checks on sets, givens and decisions, and registers the axes of every given, decision and derived id before any reference is checked; its copies of `_bounds` and the section table are gone. The validator's own node walk (`_ChainValidator._node`) and its filters over `Algebra.walk` still switch on the kind: they check untrusted shapes where the kind may be missing, and are not converted here.
+- `settle!` marks a key settled before its row's seam runs; `Tick` refuses a repeated key through `refuse_repeated_keys`.
+- ruff: the two E731 lambdas in libs/pyomo.py (lines 5490 and 5570) predate the branch (01d9ad04 of 2026-11-17 and 168c1068 of 2026-11-11), so they are left.
+
+**D9, amended (the record index is a manifest; 2026-11-29; owner delegated, 29 Nov 2026; recommended option taken).** The joint-record rows hold session integers and no date, so a reader could not tell under which bound a record was built. The index file of the output segments is therefore a manifest in the sense of ADR-0328 amendment 2. It holds: table `joint_record`; config hash and declaration hash; `read_bound` and `seal`, copied from the launch receipt of the run that wrote it; `date_range` {min, max} over the dates of the sessions processed; `sessions`, one {session, date} entry per processed cutoff; `cells`; and one entry per segment (session, file, sha256, rows). Every origin and appending cutoff of a record row is a processed session, so its date is in the table. A reader refuses a record when the index's read_bound is later than its own, when any session date of a segment it opens is at or past its own read_bound, or when a row names a session that the table lacks. A resumed run under a different read_bound already refuses on the config hash.
+
+**Build status (U3c, 29 Nov 2026; owner delegated, 29 Nov 2026; recommended option taken).** Built: `files.jl` (bounded readers, `check_chain`, tick assembly), `checkpoint.jl`, `record.jl` and the `chain` task (`ChainRun` in `run.jl`), with `julia/DskitChain/README.md` and the julia line of `docs/standards/layout.md`. Choices:
+- A boundary manifest is JSON beside its Arrow file: table, file, sha256, rows, date_range {min, max} over the bounded date fields, seal, read_bound, cells, and the hashes and counts the writer adds (kept, not read).
+- Julia checks the manifest before it parses the Arrow bytes (seal, own read_bound, largest date, table, roster, sha256), then re-checks every bounded date in the rows. A manifest written under a read_bound later than the run's refuses, naming both. Bound refusals have kind `bound`, resume refusals `resume`.
+- A checkpoint holds every state symbol and the tallies, one Arrow file per symbol written by one `save`/`load` method per container type, with a JSON manifest written last. Its digest is a sha256 over each spec id and its file's sha256, so it covers every symbol by spec. Resume refuses on any difference of config hash, declaration hash, file list, a file's sha256 or the digest. A checkpoint is written after every cutoff whose session is a multiple of `chain.checkpoint_every`; resume takes the latest under the output root and is asked by `env.resume` (env is outside the identity, so resuming does not change the hash). The checkpoint carries the record index, which resume restores.
+- Output segments are one Arrow file per cutoff for the joint-record rows appended there (with `appended_at`) and one for the map version stamped there (stamped_at, cell, values), written before retirement. The index lists them as `segments` and `map_segments`. A record row names its sessions by `a` (the field the step-3 kernel appends) and `appended_at`.
+- `run_task` takes the checked launch receipt as a third argument (`run_task(task, config, launch)`): a task takes the hash, read_bound and seal from it, so `check_launch` runs once, in `main`. `check_chain` runs after the readers, so the run's component count is known; the readers refuse on the schema on their own.
+- The config of the task: `chain` {tables {forecasts, settlements, sessions, books}, cells, names (the six kernel roles), sets {cells, thresholds, components}, solve_every, solve_offset (both null for no solves), checkpoint_every} and `settings` {zeta, thresholds}. Book-table rows reach a tick only at a solve session.
+- DskitJuMP's Arrow parse with its refusal is now `arrow_table`, shared by `arrow_values` and DskitChain; `write_atomic`, `write_json_atomic`, `file_sha256` and `parse_date` are each defined once in DskitChain.
+- Tests: acceptance 1 to 12 in `julia/DskitChain/test/runtests.jl` ("files ..." testsets) on two synthetic quarter files.
+- Skeptic fix (U3c, 29 Nov 2026): `Ticks` also refuses a settlement with `settle_session` past `known_session` or `settle_date` past `known_date`, a book-table row whose bounded date field is past the date of its session, and a book-table row whose session the sessions table lacks (any session, solve or not). Test "files 5b".
+
+**Sweep (U3c, 2026-11-29).** `tools/sweep/sweep` names pass for read_manifest, read_boundary, Ticks, save_state, load_state, RecordIndex, write_index, read_index, write_segments, check_record, read_record, ChainRun, write_json_atomic, file_sha256, BoundaryTable, typed_column, chain_ticks, record_index: only Python homonyms in other packages (`read_manifest` in onboarding/snapshot.py, `save_state` and `load_state` in onboarding/state.py, `atomic_write_json` in assets/base.py). The mentions pass timed out, so `git grep` ran over all 43 local and remote refs for the Julia names plus `arrow_table` and `write_atomic`: none in any `.jl` file.
+
+## ADR-0328 amendment 2 — A batch entry: a stdlib launcher hashes a JSON config, checks the read bound and starts one Julia run (2026-11-29; owner delegated, 29 Nov 2026; recommended option taken)
+
+**Authority.** Owner decision of 29 Nov 2026: JSON configs are the entry point of the Julia chain. Review change: one identity-hash owner. Until now the only entry is `serve()` over stdin.
+
+**Decision.**
+1. Entry. `python -m dskit.pipeline.libs.jump plan|run CONFIG`. The launcher uses the standard library only.
+2. Config shape. Strict JSON with top-level keys `julia` {project, module}, `task`, `boundary`, `outputs` {root} (all required) and `declaration`, `chain`, `settings`, `env`, `notes` (optional). Any other top-level key refuses. Everything a task needs lives under `chain` and `settings`.
+3. Identity. The hash is `config_hash` of the document with `DOC_NON_IDENTITY_SECTIONS` (imported: env, outputs, schedule, tracking) excluded and `notes` stripped. Python is the only side that computes it.
+4. References. Every object in the config with exactly the keys `path` and `sha256` is a file reference; the launcher checks each one.
+5. Bounds, checked before any process starts.
+   - `boundary.read_bound` is required and must be <= DEVELOPMENT_SEAL (imported, never a literal).
+   - Every manifest listed under `boundary.files` must have a seal <= DEVELOPMENT_SEAL and >= read_bound.
+   - A manifest whose largest bounded date is at or past read_bound refuses.
+   - A manifest that carries its own `read_bound` later than the config's refuses: a file written under a later bound is not consumed under an earlier one, whatever its dates.
+   - A manifest is any JSON file with these keys. Boundary table manifests and the index of a chain's output record (ADR-0334 D9) are both manifests. A task that reads a record must find its index under `boundary.files`.
+   - The same config key is the bound the Python writers take (ADR-0334 D3).
+6. Output root. A root inside the repository refuses.
+7. `plan` prints the hash, the problems and the command, and needs no Julia.
+8. `run` writes `launch.json` atomically under the output root: hash, config path, read_bound, the seal it checked against, the command. It then starts `julia --startup-file=no --project=<julia.project> -e "using <module>; <module>.main()" -- <config path> <hash>` in its own process group, with the existing group kill on timeout or interrupt. The module name must be a plain identifier; nothing else is interpolated.
+9. Julia side. `main` reads the config with the worker's strict parser. It refuses when `launch.json` is absent, or its hash differs from the argument, or its read_bound differs from the config's: a run that did not come through the launcher does not start. Julia recomputes no hash. It refuses unknown keys in the sections it owns (notes allowed), verifies every sha256 it reads, and writes `receipt.json` with the hash, the declaration hash and the Julia and package versions.
+10. Tasks. `register_task!(name, task)` and one method `run_task(task, config)`. The base never branches on a task name. DskitChain registers `describe`.
+11. Exit codes: 0 ran; 3 refused (a result: bound, hash, null setting, missing launch receipt, resume mismatch, a settlement with no forecast row); 1 error. A launcher refusal returns 3 without starting Julia.
+12. Storage admission stays outside: the operator launches bulk runs through the storage guard.
+13. `serve()` and the wire protocol are unchanged. `JuliaWorker.default_command` and the launcher share one private command builder.
+
+**Acceptance.** The hash equals `config_hash` of the same document; notes and outputs do not move it and a settings value does. A wrong file sha256, a read_bound past DEVELOPMENT_SEAL, a manifest seal below read_bound, a manifest reaching read_bound, a manifest written under a later read_bound and an in-repository output root each refuse before Julia starts. `plan` works with no julia on PATH. A fake command proves the group kill. Julia refuses without the launch receipt. The real `describe` task returns the versions.
+
+**Sweep (2026-11-29).** `tools/sweep/sweep` names pass over 44 refs and 99 worktrees for JuliaRun, register_task, run_task, read_bound, launch.json, RunConfig, owned_section, check_launch, write_receipt: no near match but unrelated ones (test names containing read_bound, `write_receipt` in an index_options test on another worktree, launch.py files in a virtualenv). The mentions pass timed out, so `git grep` ran over all 43 local and remote refs for the same names plus `_julia_command`, `_bound_problems`, `_reference_problems`: none in code but private methods `_reference_problems` (dskit/evaluation/events.py) and `_bound_problems` (libs/panel_score.py) on unrelated classes, so the launcher's helpers are named `_read_bound_problems` and `_file_reference_problems`. The plain-document wrapper exists: `value_hash` in dskit/pipeline/base.py over the private `_Value`; it gains an `exclude` keyword instead of a second wrapper.
+
+**Build status and choices (U3b, 29 Nov 2026; owner delegated, 29 Nov 2026; recommended option taken).** Built: `JuliaRun`, `_julia_command` (shared with `JuliaWorker.default_command`), `_read_bound_problems`, `_file_reference_problems` and `_main` in `dskit/pipeline/libs/jump.py`; `julia/DskitChain/src/config.jl` (`RunConfig`, `setting`, `owned_section`, `output_root`, `verified_path`, `check_launch`) and `tasks.jl` (`RunTask`, `register_task!`, `run_task`, `registered_task`, `Describe`, `write_receipt`, `main`). Tests: `tests/pipeline_libs/test_jump_run.py` (acceptance 1 to 4 and 8 against the real Julia) and `julia/DskitChain/test/runtests.jl` (5 to 7). Choices:
+- The entry expression is `using <module>; exit(<module>.main())` (`RUN_ENTRY`): `main` returns the exit code so a test calls it in process.
+- Identity is `value_hash(config, exclude=DOC_NON_IDENTITY_SECTIONS)`; `value_hash` gained the `exclude` keyword (default none, so every existing hash is unmoved).
+- Relative paths (`julia.project`, `outputs.root`, every reference) are taken from the config file's directory, on both sides.
+- The launcher default-denies `julia` {project, module} and `outputs` {root}; `boundary` holds `read_bound` and an optional object `files` of name to file reference, and its other keys belong to the task (`calendar_start`, U5b). `declaration`, when present, is a file reference; the run receipt records its sha256 after Julia reads and verifies it.
+- A manifest needs `seal` and `date_range.max` as dates; an absent or null `date_range.max` refuses (an empty table needs a later amendment).
+- Exit codes are imported (`EXIT_OK`, `EXIT_ERROR` from workflow.py, `EXIT_HALTED` from workflow_batch.py). After any exit the launcher kills Julia's process group, so a wrapper's children never outlive the run. `LAUNCH_RECEIPT` is defined in both languages, pinned by the real-Julia test.
+- Refusal kinds on the Julia side: `bad_config`, `launch`, `unknown_task`. Registering a different task under a taken name refuses.
+
+## ADR-0331 amendment 1 — A declared family, an overlap pseudocount, per-origin log densities and exceedance diagnostics (2026-11-29; owner delegated, 29 Nov 2026; recommended option taken)
+
+**Problem.** A settings procedure needs to hold a family fixed across refits, to shrink thin pairs by their own support, and to bootstrap blocks of origins. Today the fit always picks the degrees of freedom in sample and the scorer returns means only.
+
+**Decision.**
+1. `fit_copula` gains two required keywords.
+   - `family`: `SelectedDf()` (today's rule), `FixedDf(nu)` (nu in [1, 200], or Inf for the Gaussian; never replaced by a better-scoring candidate) or `Independence()` (identity dispersion). The family is a type with hooks; the fit does not branch on a name.
+   - `overlap_pseudocount` kappa >= 0: each pair's raw estimate is multiplied by cnt/(cnt + kappa) before the common shrinkage.
+   - `SelectedDf()` with kappa = 0 reproduces the present fit exactly.
+2. `score_copula(model, records, cutoff; origin_terms = false, cells = nothing)`. With `origin_terms = true` it also returns, per scored origin: the full-dimension log copula density over the observed cells of `cells` (0 when fewer than two are observed), the cell count, and the pairwise sum with its term count. Their totals reproduce the reported means.
+3. `exceedance_diagnostics(rng, model, records, cutoff; levels, draws)` reports, per scoring pair and level q, the observed joint-low and joint-high shares beside the model's simulated share. Report only.
+4. Two DskitChain tasks, started by the ADR-0328 amendment 2 launcher.
+   - `copula_terms` reads the joint record as the chain writes it (one segment per appending cutoff; the segment's cutoff is known_at), refits per fold and candidate, and writes one terms file with a manifest.
+   - `copula_study` does the same on a seeded synthetic panel of a declared geometry and also reports the refit share of block-sum variance. It reads no record.
+   - No worker `call` verb is added.
+5. The record's bound. `copula_terms` reads a record only through `read_record` with the config's `boundary.read_bound` (ADR-0334 D9). So it refuses a record whose index was written under a later read_bound, a record with any opened session dated at or past the bound, and a row whose session has no date in the index. The record's index must also be listed under `boundary.files` with the same sha256 as `settings.record`, so the launcher applies its manifest rules to it before Julia starts; a record that is not listed refuses. The session bound `known_through` only chooses folds; it is never the seal check.
+6. The terms file carries dates. Each row holds the origin's date, looked up in the record's session table. The terms manifest holds the record index sha256, `read_bound`, the seal and the date range, so a Python reader can apply the same rules without the record.
+7. Every existing caller of `fit_copula` (README, benchmark, tests) passes the two keywords in the same commit.
+
+**Acceptance.** Kappa 0 with SelectedDf equals the current fit exactly. A pair with raw 0.5 and overlap 3 becomes 0.25 at kappa 3. FixedDf(8) keeps 8 where 4 scores higher. Independence scores 0. At dispersion 0.4 and PITs (.5, .5) the Gaussian term is 0.0871767. A two-cell origin's full term equals the pairwise formula. Terms sum to the means. A segment past the session bound is never opened. A record written under a later read_bound refuses under an earlier one, at the launcher and again in the task.
+
+**Limits.** Synthetic panels only. The full-dimension term is a log density of the fitted family, not a validation of it. Draws repeat only under the same Julia and Distributions versions (ADR-0331).
+
+**Sweep (2026-11-29).** `tools/sweep/sweep` names pass over 44 refs and 99 worktrees for origin_terms, overlap_pseudocount, exceedance_diagnostics, FixedDf, SelectedDf, Independence, copula_terms, copula_study, CopulaFamily, CopulaTerms, CopulaStudy, records_from, family_from, write_terms: no near match but unrelated ones (`_selected` helpers in onboarding and sklearn tests, `records_from_pit_rows` in children/pmquant, a vendored sklearn file). The mentions pass timed out, so `git grep` ran over all 43 local and remote refs for the same names: no match.
+
+**Build status and choices (U4, 29 Nov 2026; owner delegated, 29 Nov 2026; recommended option taken).** Built: the families, kappa, `origin_terms`, `copula_model` and `exceedance_diagnostics` in `julia/DskitCopulas` (tests: acceptance 1 to 8); `julia/DskitChain/src/copula_tasks.jl` with `copula_terms` and `copula_study` registered at init (Julia tests: acceptance 9 to 11); the launcher cases of acceptance 10 in `tests/pipeline_libs/test_jump_run.py`. Choices:
+- `copula_model(coordinates, dispersion; df, cutoff, score_pairs, epsilon)` is exported: the study and the exceedance test need a declared truth, and a second sampler in DskitChain would repeat `sample_copula`.
+- `FixedDf(nu)` off the declared grid joins the candidates, so its score is always reported. `Independence()` keeps df Inf and reports shrinkage 1.
+- SpecialFunctions is a direct dependency of DskitCopulas (`loggamma` for the d-dimensional t constant). DskitChain resolved offline to Distributions 0.25.135 (installed); DskitCopulas keeps 0.25.136, which the offline registry cannot re-resolve. No package was downloaded.
+- Config family ids: `selected`, `fixed` {df}, `gaussian`, `independence` (`family_from`, one registry). Fold ids are integers; score pairs are cell names. A DskitCopulas `ArgumentError` becomes the refusal `copula` naming fold and candidate (exit 3).
+- `settings.exceedance` {levels, draws, seed} is required by `copula_terms`; each fold and candidate draws from `Xoshiro(seed)`. In `fits.json` an Inf df (the Gaussian) and a NaN share are null.
+- A fold must have fit_cutoff < score_cutoff <= known_through; `origin_before` drops later origins.
+- Origin 1 can never be scored (nothing precedes it), so acceptance 9's date check runs on origins 5 and 6 (2020-01-02, 2020-01-03) and on the index's date of session 1.
+- `copula_study`: block b is refit at its first origin and scored through its last origin (cutoff last origin + max(horizon, 1), so a horizon of 0 still scores every origin; review fix); the first block's fit is also held and scored over every block. The refit share is Var(D) / (Var(D) + Var(S)) over block sums of `full`, S frozen and D = refit - frozen. Its terms table has no dates and its manifest no date range (it reads no record).
+
+## ADR-0332 — Choose copula settings on 2019; confirm once on 2020Q1-2021Q2 only if a pre-read check shows the test can decide (2026-11-29; owner answers "A for all" and delegation of the same day; amends ADR-0331 and ADR-0223)
+
+**Problem.** ADR-0331 leaves cnt_min, shrinkage, the eigenvalue floor, the degrees-of-freedom set, the scoring pairs and epsilon open, picks the degrees of freedom in sample, and gives its scores no error bar. The correction strength zeta is also open.
+
+**Owner consent (29 Nov 2026).** Under A0008 and A0010 the owner consents to reading the PIT outcomes of 2020Q1-2021Q2, including the A0010 selection quarters 2020Q1, 2021Q1 and 2021Q2, for copula confirmation. 2021Q3-2023Q4 stays unopened. The consent is spent only if step F below passes.
+
+**Owner answers of 29 Nov 2026 ("A for all"), all seven, as they bind this ADR.**
+1. Stage C window 2020Q1-2021Q2, bound 2021-07-01, with the consent above.
+2. zeta is chosen on 2019H2 and frozen before C.
+3. Ranks beyond the horizon cap refuse the promoted family and use the highest control that cleared.
+4. The pinned fold-table reader becomes public as `kinds_split.PinnedFoldTable`.
+5. Three nu values are carried; family alpha is 0.05.
+6. Minimum power 0.8 at the owner's target nu.
+7. The primary score is the full-dimension held-out log score. The pairwise score is secondary.
+
+**Decision.**
+1. **Source and bounds.** The joint record and the issued map versions as the chain writes them (ADR-0334), built from the pinned recipe on the pinned panel. Recipe, panel and fold-table hashes are pinned; a mismatch refuses. Every chain and terms config of this ADR carries `read_bound`: 2020-01-01 for stage S, 2021-07-01 for stage C. The bound holds at every hand-over:
+   - the Python writers refuse a window not wholly before it, push the bound into every read and date d* on the bounded calendar only (ADR-0334 D3);
+   - the launcher and Julia refuse any boundary file reaching it or written under a later bound (ADR-0328 amendment 2);
+   - the chain writes its read_bound and the date of every session into the record's index, and the terms task and the Python record reader refuse a record written under a later bound or holding an opened date at or past theirs (ADR-0334 D9, ADR-0331 amendment 1). A stage S config cannot consume a record built for stage C.
+   Real writes also need the owner's named authorisation in the run config. Real runs wait for the recipe lock and the owner's rewrite of A0008.
+2. **Stage S (2019, nominating only).**
+   - Window. Fit on rows appended before 2019-07-01; score origins of 2019-07-01..2019-12-31 whose rows are appended before 2020-01-01. S scores two quarters, 2019Q3 and 2019Q4.
+   - Forecast source. S's forecasts are those of the pinned recipe from the pinned 2019 two-fold table, not the quarterly retrains. Fold 1 (trained through 2018-12-31) forecasts 2019-01-02..2019-06-28; its rows are fit history only. Fold 2 (trained through 2019-06-28) forecasts 2019-07-01..2019-12-31; its rows are the scored ones. The dates are the table's; the code takes them from the pinned table, never from this text.
+   - Writer path. The child's `FoldForecastSource` is a `BoundarySource` over the forecast-parameter rows of those two fits. It serves the calendar quarters 2019Q1 to 2019Q4. Each quarter comes from the one fold whose forecast window contains the whole quarter; any other window refuses. It writes the same four declared tables through the same `ChainBoundary`, under read_bound 2020-01-01, and needs the same owner authorisation naming those quarters and that bound.
+   - Why a second source. `quarterly_forecasts.Quarter` and A0008 know the retrains from 2019Q4 on only ("2019Q1-Q3 never"), so the retrain source cannot write 2019Q3. S on the 2019Q4 retrain alone would be one quarter from a different fit, and the owner's answer 2 names 2019H2. The S configs name the fold source; a config of S that names the retrain source refuses.
+   - S nominates the nuisance settings and three degrees-of-freedom values and gives no verdict.
+3. **zeta.** For each zeta on a declared grid the chain is run over 2019 from the stage S boundary. Each scored forecast (origin a in 2019H2, cell g) is scored by the Brier score of its own issued map: the mean over the thresholds beta of (Gamma[a, g, zeta](beta) - 1{u <= beta})^2, where u is the raw PIT and the map of origin a uses only rows with d* <= a. This is `ThresholdBrier` with the map as the forecast distribution and u as the outcome, a proper score of the map. The zeta with the lowest mean is taken (ties to the larger zeta), then frozen.
+4. **Step F (before any read of C; synthetic and 2019 only).** C is opened only if all three hold. The unit rule is fixed here and never chosen from C.
+   - (a) The unit rule is certified: two gapped blocks per quarter (block 20, gap 10 sessions; 12 units in C, 4 in S) with rho_upper <= rho_cert, where rho_upper is the larger of the synthetic refit-share bound and the within-quarter intraclass bound from S's two quarter pairs, both at conf_rho.
+   - (b) phi_upper <= phi_cert. The estimator is the lag-1 autocorrelation of S's per-origin Gaussian-minus-independence differences of the primary term, taken every `gap` sessions, with the Fisher upper bound at conf_phi on floor(n/gap) values.
+   - (c) The power of the whole ladder at the target nu = 10 is at least 0.8.
+   - Otherwise the result is "infeasible, control kept": C stays unread and the consent unspent.
+5. **Stage C (one shot).** Quarters 2020Q1-2021Q2, expanding refits on the recipe's pinned quarterly fold table read through the public `kinds_split.PinnedFoldTable`, written by the retrain source. Purge by label_reaches; bounds applied at the read and re-checked. The 2019 rows, and the 2019Q4 rows from the quarterly retrain, are fit history only.
+6. **Statistic.**
+   - Primary term (owner answer 7). The per-origin term that every test, bound and nomination reads is `full`: the full-dimension held-out log copula density of the origin over its observed cells among the in-band cells (the `cells` argument of ADR-0331 amendment 1, the cells with horizon <= 10 sessions). A comparison is the per-origin difference of `full` between a candidate and its control, summed within each unit.
+   - Secondary term. `pair`, the pairwise sum, is written beside it and reported. It feeds no unit sum, no key of the ladder, no nomination, no phi or rho bound and no power figure.
+   - The term is a declared setting of the comparison (`term`), not a default, and both child configs of this ADR set it to `full`.
+   - Test. `stats.cluster_bootstrap_t` over the unit sums gives the p-value; the same call with alpha = 2 x 0.05/4 gives the one-sided bound. `FixedFamilyLedger`: family alpha 0.05, four keys (Gaussian against independence, then three t values against Gaussian), each at 0.0125. The t keys are tested only after the Gaussian key passes. The ledger is written before the first C fit and a rerun refuses. n_boot + 1 >= 20 x 4/0.05. Diebold-Mariano, Newey-West and effective sample size are reported only, and so is the within-quarter intraclass correlation measured on C.
+7. **Certification.** Type-I rate and one-sided coverage at 0.0125 on synthetic block sums, 20,000 replicates, n_boot 1,999, over phi x rho x units. The pass limit is computed in code, not typed: rejections <= floor(n p + z sqrt(n p (1 - p))) with z the 99.5% normal quantile. For n = 20,000 and p = 0.0125 that is floor(250 + 2.5758 x 15.712) = floor(290.47) = 290, and coverage of at least 1 - 290/20,000 = 98.55%. rho_cert and phi_cert are the largest grid values that pass. The certified model is first-order dependence at the gap scale plus a quarter shock; other dependence shapes are not certified.
+8. **Scope.** The verdict covers ranks with horizon <= 10 sessions. Outside that band the adapter refuses the promoted family and uses the highest control that cleared, or independence.
+9. **Centring check.** The Python `PitCentringCheck` uses the sample rule and the sign test of ADR-0334 addendum 1 item 1 (rows in origin order, every hmax-th from the first; k counts w above 1/2). It is pinned to the Julia kernel by the two shared fixtures.
+10. **Amendments.** ADR-0331 amendment 1 (family, overlap pseudocount, per-origin terms, diagnostics, the record's bound). ADR-0223: the pinned fold-table reader becomes public and is shared with `_FoldPlan`.
+
+**Expected outcome, stated now.** Step F fails under this window. S holds two quarter pairs, whose intraclass bound is 0.98 even at an estimate of 0. S's 125 sessions give 12 thinned values and a phi bound of 0.50 at an estimate of 0. So C is not opened, MIO keeps its control, and the consented quarters stay unread. Proposal: a verdict needs quarter units over at least 8 quarters (2020Q1-2021Q4), which is a new consent and is not opened here.
+
+**Grade: development evidence at every stage, C included.**
+- Stage S. The recipe was tuned on 2019 with the same two-fold table, so S's PITs are over-calibrated there. That biases zeta toward large values (a map close to the identity scores well when raw PITs are already calibrated) and the nominated dependence toward weak and thin-tailed.
+- Stage C is not clean out-of-sample evidence. A0008 records that the locked recipe was chosen by the full-span zoo on 2020-2023 and then tuned on 2019. The re-tuned recipe of 29 November descends from the same fixed_loc design, and its quarterly scores for 2020-2023 have been read while its lock was being decided. The forecasts of 2020Q1-2021Q2 therefore come from a model selected with those quarters' outcomes. Their marginal PITs are selected-on, which tends to make them look better calibrated and the measured dependence weaker than it would be on untouched data.
+- Wording. Stage C is a one-shot confirmation in the sense that its ledger is written once and its keys are fixed before the read. Its result is called a "promotion on development evidence", never a validation. Only data from 2024 on is clean, and A0010 keeps it closed to MIO.
+- Record. The ladder refuses to write a verdict unless the verdict record carries a `lineage_overlap` statement naming the recipe hash, the quarters scored and the selection work that read them. The ledger header carries the same statement.
+- Scope not changed. The owner approved stage C with consent on 29 Nov 2026 knowing the overlap with A0010's selection quarters. The limitation changes the grade and the wording, not the window.
+
+**Resolved review findings.**
+- Gate order: step F comes first and uses no C data.
+- Unit choice: fixed before the read; the C-derived intraclass value selects nothing.
+- phi: a declared estimator and an upper bound, not a point estimate.
+- 2019Q4: the "never read 2019Q4 as a scored quarter" line is removed; S scores it as development evidence, from the two-fold fit.
+- Stage C lineage: stated in Grade and required in the verdict record.
+- Certification limit: 290, derived in code.
+- Primary score: `full`, per owner answer 7; `pair` is report-only.
+- Stage S source: the fold source of section 2; the retrain source cannot write 2019Q3.
+- Record bound: carried in the record's index and enforced by every reader.
+- Centring sample: one stated rule shared by Julia and Python.
+
+**Decisions taken for the owner (owner delegated, 29 Nov 2026; recommended option taken).**
+- The control is kept when C cannot decide.
+- Target nu = 10.
+- Real runs wait for the recipe lock and the A0008 rewrite.
+- Stage C is graded development evidence and keeps its window.
+- The primary term is `full` over the in-band cells; this is owner answer 7 applied, not a new choice.
+- Stage S keeps the 2019H2 window of owner answer 2 and gets its own source over the two-fold fits, rather than being cut down to the 2019Q4 retrain.
+
+**Never read.** Any data from 2024 on; the sealed holdout; the sealed quarterly forecasts; the old b10d67de score rows; 2021Q3-2023Q4.
+
+**Build.** Code and synthetic tests only. Unit U6a builds `kinds_split.PinnedFoldTable` (the move of `_FoldPlan`'s spec and row checks) and the tier-1 `dskit.pipeline.blocked_comparison` (`QuarterAlignedBlocks`, `DependenceBounds`, `BlockedComparison`, `BlockedCertification`, the `certify` verb). The full certification run (about 36 scenarios x 20,000 x 1,999 draws) is not run in U6a: it must be planned, registered in the storage catalog and launched through the storage guard. Until it has run, rho_cert and phi_cert stay null and stage C refuses.
+
+Built 2026-11-29 (U6a, U6b): code and synthetic tests only. The certification has not been run, so rho_cert and phi_cert are null and both child configs refuse. `FoldForecastSource` is tested on stand-in readers and a synthetic fold table; it has not been pointed at the two-fold fits, and whether those fits' per-row mixture parameters exist on disk for the pinned recipe is unverified. The centring check's sample rule and sign test are pinned to the Julia kernel's by two shared fixtures (sign_test_parity.json, sign_test_selection.json). Two allowances carry the stage configs: the launcher accepts a top-level `procedure` section (identity material Julia never reads) and the chain task allows and ignores `boundary.fold_forecasts`. The fold source reads no book, so S writes three tables per quarter and lists quotes as empty. Promoted family (owner delegated, 29 Nov 2026; recommended option taken): when the gate key passes, the verdict promotes the passing conditional key with the smallest p, ties resolved by key order, against the control that key was tested against (the gate's candidate); when the gate passes and no conditional key does, it promotes the gate's candidate against independence; when the gate fails, the control is kept.
+
+**Sweep.** Reused owners found on 29 Nov 2026 in this worktree: stats.cluster_bootstrap_t, stats.cluster_bootstrap_pvalue, stats.benjamini_hochberg, attempts.FixedFamilyLedger, attempts.AttemptRegistry, mean_interval.MIN_INDEPENDENT_UNITS, kinds_split.label_reaches, distribution_scores.ThresholdBrier. At build (U6a, 29 Nov 2026): `tools/sweep/sweep` over 44 refs and 99 other worktrees found no near match for PinnedFoldTable, blocked_comparison, copula_selection, copula_diagnostics, FoldForecastSource, QuarterAlignedBlocks, DependenceBounds, BlockedComparison, BlockedCertification or rejection_limit (the nearest, `_fold_table`, is a test helper); its mentions pass timed out, so `git grep -F` over all 43 local and remote branch refs was run instead and found none of them outside this log.
+
+## ADR-0334 addendum 1 — The index_options chain: solve-time steps, declaration, boundary writers and the corrected document (2026-11-29; owner delegated, 29 Nov 2026; recommended option taken)
+
+**Scope.** Applies ADR-0334 to the child. Path rows A0003 (label_reaches), A0006 (cells), A0008 (quarterly refits, recipe; scores unread by agents) and A0010 (no MIO from 2024; 2021Q3-2023Q4 unopened) bind. Synthetic runs only. The real-data sources are wired, refuse without a named owner authorisation, are tested on stand-in readers and are not run.
+
+**Decision.**
+1. Solve-time steps, generic, in DskitChain.
+   - 8a centring. For a cell g, with M its settled count and hmax its longest settled horizon in sessions:
+     - Sample size. n = floor(M / hmax), and n = 0 when hmax = 0.
+     - Which rows. Take the cell's rows of the joint record in increasing origin order. A (origin, cell) occurs once, so the order is total. Keep the rows at positions 1, 1 + hmax, 1 + 2 hmax, ..., 1 + (n - 1) hmax. The last kept position is at most M. Kept rows have origins at least hmax sessions apart, so their forecast windows do not overlap. The sample is anchored at the first row so that a kept row stays kept as M grows while hmax is unchanged.
+     - The count. k is the number of kept rows whose corrected PIT w is above 1/2. A w equal to 1/2 counts on the lower side.
+     - The test. p = min(1, 2 P(X <= min(k, n - k))) with X binomial(n, 1/2), and p = 1 when n = 0. The cell is refused for this solve when p is below `settings.centring.alpha`.
+     - The kernel refuses (`bad_data`) when the cell's row count in the joint record differs from M.
+     - One rule, two languages. The same selection and the same p-value exist in Python as `PitCentringCheck.sample` and `PitCentringCheck.p_value` (ADR-0332). Both languages are pinned to one fixture of hand-built rows.
+   - 8 copula. `fit_copula` on the joint record, over the cells that hold a pending issued forecast of the current origin and passed 8a. A held row does not make a cell usable. If the fit stops, no solve is made at that cutoff and the reason is logged.
+   - The copula stop. When the fit stops (no usable cell, or the fit refuses the data: thin support, a dispersion that is not positive definite), `refit_copula!` calls `put_work!(scratch, :stopped, reason)` and logs `no solve: <reason>`. `scenarios!` and `solve!` check that key first: when it is set each logs `no solve: <reason>` and returns, with nothing drawn and nothing solved. A stop is a result, not a refusal: the run goes on to the next cutoff. A missing working value with no `:stopped` key still refuses, naming the value (a kernel that ran out of order, or a step left out of the declaration).
+   - 9 scenarios. Uniforms from `sample_copula`, the current map's inverse, then the pending forecast's inverse CDF: one value per cell and scenario.
+   - Solve. `profit_matrix(book, values, tick)` of the configured `ScenarioBook`; the data builders named in the config add their data and params; the configured program runs through `solve_program`; the outcome function named in the config recomputes the exact outcome; `check_outcome` of that program is called with its own typed params. The step never asks which program, objective or outcome it holds. DskitChain names no instrument, quote or fee.
+2. Declared reads of the solve-time steps. Every kernel reaches carried state only through its `StateView`, so each step declares what its kernel reads:
+
+   | Step | Reads | Writes |
+   |---|---|---|
+   | 8a centring | H (next), M (next), hmax (next) | none |
+   | 8 copula | H (next), pending (next) | none |
+   | 9 scenarios | Gamma (next), pending (next) | none |
+   | solve | none | none |
+
+   The steps hand their results to the next step as working values of the cutoff (the usable cells, the fitted model, the value matrix), held in the cutoff's scratch and gone when it ends. A working value is set once and a read of one that was not set refuses. Boundary tables reach a kernel through the tick, as they do for steps 3 and 5a, and are not listed as reads. The solve reads no carried state: it takes the value matrix and the tick's book tables.
+3. The child's book, in children/index_options/julia/MioChain: `OptionBook <: ScenarioBook`, with call and put payoffs as types. Profit per contract side: payoff minus ask cost minus fee to buy; bid proceeds minus payoff minus fee to sell. The displayed size is the bound. It reads the declared `quotes` table from the tick.
+4. One declaration, children/index_options/configs/mio-chain.json, is the source of every Update paragraph, the order of one update, the carried-state summary, the boundary tables, every count and the solve program of the combined document, and of the generated Julia in MioChain. Its steps 8a, 8, 9 and solve carry the reads of item 2 and name `DskitChain.centre!`, `refit_copula!`, `scenarios!` and `solve!` as their kernels. Its step 8a states the sample rule of item 1 in its definition, so the generated update-8a.tex carries it.
+5. Python writers (children/index_options/index_options/mio_chain.py) write the declared tables through the generic `ArrowBoundaryFile`.
+   - They restate no seal: the manifest seal is DEVELOPMENT_SEAL by import.
+   - Every writer and `write_quarter` take a required `read_bound` from the run config's `boundary.read_bound`. A window whose last day is on or after it refuses before any frame is asked for. Under read_bound 2021-07-01, 2021Q3 and 2022Q1 refuse.
+   - Frames come from a `BoundarySource`. The source says which windows it serves through `window(name)`, returns its session calendar through `calendar(read_bound)` and its frames through `frames(window, read_bound, settled_from)`. The bound reaches the read call: a source must apply origin date < read_bound, session date < read_bound and settlement date < read_bound where it reads, before an outcome column is materialised. The writer re-checks every bounded date and refuses the whole window on a violation.
+   - The calendar is bounded too, and d* is dated on it alone (ADR-0334 D3 as amended). `calendar(read_bound)` returns every session of the source dated before the bound, always from the same first session, so a session index means the same thing in every quarter. d* is the settlement session plus the availability lag. A settlement whose settlement session is dated under the bound but whose d* session has no date in the bounded calendar is not written; it is counted as `deferred_past_bound`. A settlement whose own settlement date is at or past the bound is never returned by a source, so it is neither written nor counted. A settlement whose d* is dated under the bound but lies in the next quarter is written with that quarter and counted here as `carried_forward`. The writer asks for no calendar date at or past the bound.
+   - A source returns settlements only for forecasts it serves.
+   - `SyntheticSource` wraps frames passed in. `PipelineSource` (the quarterly retrains, 2019Q4 on) requires `boundary.real_data_authorisation` {granted_by, granted_on, reference, quarters, read_bound}: a null, a quarter not listed, or a different read_bound refuses before any read. The key is null in every committed config. Only the owner fills it. A second real source for the 2019 two-fold fits is defined by ADR-0332 and built with it.
+   - Seed average. The forecast file carries a Gaussian mixture. A recipe whose seed average is not a mixture (today: `quantile_average`) refuses before any frame is read and names the average. Both the locked recipe (A0008) and the re-tuned recipe of 29 November use `linear_pool` (checked 29 Nov 2026). Carrying a grid curve is not built.
+   - A settlement row is written for every observed outcome, whatever its forecast's reason; Julia skips and counts the unissued ones.
+6. First form of base wealth: cash only, from the config. The held book is deferred.
+
+**Document corrections.**
+(a) Stage 1's carried count 3,652 becomes 22 x 32 = 704 and "166 stocks" becomes 32.
+(b) Stage 6's 15,936 and stage 7's 14,608 become 3,072 and 2,816. Stage 9's row counts are recomputed for 256 cells (at most 256 x 1,070 = 273,920). All are macros from declared sizes.
+(c) The joint record's appended row has the five fields of stage 9, not "the step 1 fields".
+(d) Steps 8a, 8 and 9 run at solve cutoffs.
+(e) Stage 9's update of the usable-cell set is in the order block.
+(f) Stage 3's update names the recipe by its pinned hash. A0008's locked values are quoted as A0008's, and the 29 November re-tune as pending the owner's rewrite.
+(g) The order block and "Why this order" are rewritten for Python 1, 2, 6, 7 then Julia 3, 4, 5, 5a, 8a, 8, 9. The map-version stamp is in step 5. Step 5a and the pending store are described, with these rules: a forecast settles with the parameters and the map of its own origin; a forecast issued without inputs is held and its outcome skipped and counted; a key settles at most once.
+(h) Sessions to expiry: the model's eta is counted on the planned calendar at the origin, as the recipe was trained. The realised expiry-price session comes from the settlements table, and stage 5 uses it.
+(i) Mature history in stage 3 means settled before the quarter's first calendar day (A0003).
+(j) A new stage 12 states the solve program (ADR-0333, with the floor and cap rows and the floor guard with its slack) from the declaration.
+(k) "To confirm" becomes a list of decisions.
+
+**Decisions taken for the owner (owner delegated, 29 Nov 2026; recommended option taken).** The document's eight "To confirm" items, option (a) each:
+- the names of the network's parts;
+- counters, maps and the joint record update at every session;
+- an issued map is kept until its forecasts settle;
+- the new sets and symbols are accepted;
+- the scenario payoff lines stay;
+- stage 10's names are accepted;
+- the adapter refuses a cell that is not centred;
+- the copula is refitted at every solve.
+
+The four choices of step 1 are taken as proposed. A mixture-only forecast file with a refusal is taken over a grid representation. Working values between the solve-time steps live in the cutoff's scratch and are not carried state. The centring sample is every hmax-th row in origin order from the first; the latest n rows and a scaled count were considered and not taken. A settlement with an undated d* is deferred and counted rather than dated from a calendar read past the bound.
+
+**Acceptance.** The end-to-end synthetic run (Python writes, the launcher starts Julia) reproduces the hand-checked numbers of the build plan, including one skipped unissued settlement. `formulation_build check` passes for the child. Each solve-time kernel runs with only its declared reads. The centring sample on 40 hand-built rows gives n = 8 and k = 2 in both languages. The writers refuse 2021Q3 under read_bound 2021-07-01 and a `quantile_average` recipe, and defer two settlements under read_bound 2020-01-01 without reading a later calendar date. The document contains none of the stale literals and builds to PDF with auxiliary files off C:.
+
+**Unrunnable until set.** zeta, the copula settings, alpha, beta, the scenario count, the tangent points, the cell roster, the calendar start and read_bound are null in the template config; a null refuses. The real-data authorisation is null and stays null in this build.
+
+**Sweep (U5a, 2026-11-29).** `tools/sweep/sweep` names pass over 44 refs and 99 worktrees for ScenarioBook, profit_matrix, register_book, book_from, check_book, register_data_builder, register_outcome, put_work, centring_sample, sign_test_p, refit_copula, cutoff_rng, scenario_values, ScenarioValues, solve_settings, FixedBook, LinearBook, Unguarded, source_tokens, FORBIDDEN_TOKENS, without_read: no near match but unrelated ones (`_fit_matrix` in libs/sklearn.py, `register_hook` in workflow.py, `_check_bool` in production/resilience.py). The mentions pass timed out, so `git grep` ran over all 43 local and remote refs (`*.jl`, `*.py`) for the same names: `check_book` in children/index_options/index_options/mio_run_events.py and `source_tokens` in dskit/production (Python, unrelated), and a test-local `profit_matrix(rows)` helper in julia/DskitJuMP/test/runtests.jl (a separate test process; not an API). OptionBook, mio_chain, ArrowBoundaryFile, MioChain, BoundarySource, PipelineSource, SessionCalendar and real_data_authorisation are swept by the units that build them (U5b, U5c).
+
+**Build status and choices (U5a, 29 Nov 2026; owner delegated, 29 Nov 2026; recommended option taken).** Built: item 1 and item 2 in `julia/DskitChain/src/steps_solve.jl` (`centring_sample`, `sign_test_p`, `centre!`, `refit_copula!`, `scenarios!`, `solve!`, `solve_settings`, the builder `log_envelope` and the outcome `scenario_wealth`) and `book.jl` (`ScenarioBook`, `ScenarioValues`, `profit_matrix`, `register_book!`, `book_from`, `check_book`); working values (`put_work!`, `work`) and run notes in `view.jl`; the tiny example's steps 8a to 11 with their reads, kernels and the sample rule, and its regenerated goldens. Tests: `julia/DskitChain/test/runtests.jl` (U5a 1 to 11), the shared fixtures `sign_test_parity.json` and `sign_test_selection.json`, and the golden assertions in `tests/pipeline/test_formulation_build.py`. Choices:
+- Working values of a cutoff: `:centred`, `:copula` (cells, model, diagnostics), `:values` (a `ScenarioValues` of the usable cells), `:solution`, and `:stopped` (the copula stop). Each is set once; `put_work!` twice and `work` of an unset key refuse (`work`, naming the key).
+- A stop and a solve are reported as notes (cutoff, step, text, fields): `Receipt.notes`, and one line each in the chain task's result. A stop is not a refusal; the run goes on.
+- Settings, parsed once by `solve_settings` when the task starts and only when the chain solves: `settings.centring` {alpha}, `settings.copula` (one candidate object, as `copula_terms` takes), `settings.scenarios` {count, seed}, `settings.program` {name, params, data_builders, data, outcome, cash}, `settings.book` {name, ...}. An unregistered program, book, data builder or outcome, and a book type without `profit_matrix`, refuse there, before any file is read. A builder reads its own settings under `settings.program.data` through `setting`, so a null knot list refuses.
+- The copula refit treats every carried record row as known at the solve cutoff (the in-memory record keeps no append time) and fits at that cutoff. Score pairs are restricted to the usable cells; none left stops the solve with that reason, as does an `ArgumentError` of the fit.
+- The scenario stream is `Xoshiro(UInt64[seed, session])`: the same seed and cutoff repeat, another session differs.
+- A solve reports `guards: passed` when its program has a `check_outcome` method of its own and `guards: none` when only DskitJuMP's accepting default applies. The solve's data and param names (`SCENARIO_DATA`, `ENVELOPE_DATA`, `TAIL_PARAM`) are pinned by a test to DskitJuMP's schema.
+- One `Registry` type holds tasks, books, data builders and outcomes; the task registry's messages are unchanged. `records_from` takes the known-time function; `candidate_from` is the one candidate parser of `copula_terms` and the solve.
+- The version 2 validator already lets step 8a read `hmax` (indexed by cell) at `next`; no validator change.
+- With the real kernels the case 7 solve at 5 runs the centring step, which now refuses the `CountTwice` mutant (its counter no longer matches the record); the conformance mutation runs of that mutant pass `solves=()`.
+- Acceptance 11 runs twice: case 7, where no forecast of either solve origin is pending, so the real fit stops at 5 and 10; and a two-cell run where the real fit stops at 5 (two origins against `min_overlap` 3) and succeeds at 10, the real scenario step draws, and `FixedBook`, which ignores the values, gives units (9, 10). Injected working values are used only in the kernel tests of items 4 to 6.
+
+**Build status and choices (U5b, 29 Nov 2026; owner delegated, 29 Nov 2026; recommended option taken).** Built: items 3 and 4. `children/index_options/configs/mio-chain.json` (the version 2 declaration: sets N 32, C at most 256, Q 11, Q-market 19, E 5, Y 3, components at most 15, L 22, open sessions 1,070, scenarios, contracts and knots not chosen; counts 704, at most 3,072, 2,816, 32,640 and 273,920; state M, A, pending, Gamma, H, hmax; tables forecasts, settlements, sessions, quotes; steps 1, 2, 6, 7, 3, 4, 5, 5a, 8a, 8, 9 and the solve, labelled 12, with item 2's reads and DskitChain's kernels; step 8a states item 1's sample rule; the programs of ADR-0333 with the floor guard's slack 1e-9 and the range on w0), its generated fragments in `children/index_options/docs/explanations/generated` (not yet `\input`) and Julia in `children/index_options/julia/MioChain/src/generated`, the package `julia/MioChain` (`OptionBook`, the `CallPayoff`/`PutPayoff` and `Buy`/`Sell` types, `__init__` registering the chain task, both generated programs and the book; Manifest resolved offline), and the run configs `mio-chain-run-template.json` and `mio-chain-run-synthetic.json`. Tests: `julia --project=children/index_options/julia/MioChain children/index_options/julia/MioChain/test/runtests.jl` and `children/index_options/tests/test_mio_chain_declaration.py`.
+- Amended 2026-11-29 during build: the joint record row of stage 9, (a, n, rho, u, w), is stored as (a, g, u, w) with the cell (n, rho) as its roster position g, because DskitChain's settle kernel appends that row and the roster maps g to (n, rho).
+- Amended 2026-11-29 during build: `conformance.jl` is generated into `src/generated` with the other four files, because the builder writes and `check`s one Julia directory; the module includes four of them and the test includes the fifth.
+- Amended 2026-11-29 during build: DskitChain's chain task allows the writer's keys `boundary.source` and `boundary.real_data_authorisation` beside `calendar_start` and ignores them; without that the committed configs refused at task start.
+- The 11 thresholds are 0.01, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.8, 0.9, 0.95, 0.99: the agreed default names its count and range, not its list, so a symmetric list is taken. They are a setting; `check_chain` holds a run to the declared 11.
+- Index letters: a (origin), g (cell), q (threshold position, spelled beta_q). The set of the joint record's bound is `open_sessions`, since a set and the `sessions` table cannot share an id. The CVaR fraction is spelled with a bar to keep beta for the thresholds. Python kernel refs name `index_options.mio_chain.ChainBoundary.write_quarter` (U5c) and `quarterly_forecasts`.
+- The book reads `settings.book` {name, table, fee_per_contract}; both configs carry 0.65, the child's usual fee. A quote's kind is looked up in a table of payoff types, and a kind it lacks refuses. Two contracts per quote, buy then sell, bounded by the ask and the bid size.
+- Both configs pin the declaration by sha256 and leave `outputs.root` null (the caller sets it outside the repository). The synthetic config solves every 5 sessions from session 8. The template's owner settings are null, and so are its cash and solve sessions.
+- The fixture's solve at session 8 stops with "the copula fit refused: coordinate B:1 has 0 origins, need 2": both cells hold an issued forecast of origin 8, but cell B has no settled row.
+- Sweep: `tools/sweep/sweep` names pass over 44 refs and 99 worktrees for OptionBook, option_book, MioChain, mio_chain, CallPayoff, PutPayoff, side_profit, Payoff, real_data_authorisation and calendar_start: only unrelated near matches (an option-book research note and test name, `payoff` in binary_pricing.py). The mentions pass timed out; `git grep` over all 43 refs (`*.jl`, `*.py`, `*.json`) found only `calendar_start` in DskitChain's run.jl.
+
+**Build status and choices (U5c, 30 Nov 2026; owner delegated, 29 Nov 2026; recommended option taken).** Built 2026-11-30 (U5c): one Arrow IPC table writer lives in dskit/pipeline/libs/parquet.py (`write_arrow_file`) and `_ArrowHandoff._write` calls it; `SeedAverage.mixture` (with `require_mixture`, reading `Recipe.MIXTURE_AVERAGES`) is the single place that says whether a seed average has a mixture form; a source names its own windows through `BoundarySource.window` and returns its bounded session calendar through `BoundarySource.calendar`; `SessionCalendar` is the only object that dates a session, d* included; calendar-quarter bounds have one owner, `BoundaryWindow.quarter_bounds`, which `Quarter.all` calls (its output is unchanged). Item 5 and the Python side of D3 as amended are built as written; the choices below are where the build differs from the plan or fills a gap.
+- Placement (binding fix of the last design review). The generic classes are in a dskit tier-2 module, `dskit/pipeline/libs/boundary_writer.py`, beside `ArrowBoundaryFile` (in `libs/parquet.py`): `BoundaryWindow`, `SessionCalendar`, `AvailabilityRule`, `RealDataAuthorisation`, `BoundaryFrames`, the `BoundarySource` hook and `SyntheticSource`, `AuthorisedReaderSource` (the bounded calendar read and the authorisation rule every real source shares, so ADR-0332's fold source subclasses it rather than repeating them), the table-file hook `BoundaryTableFile` with `MixtureForecastFile`, `SettlementFile`, `SessionFile`, `BookFile`, and `ChainBoundary`. The child's `index_options/mio_chain.py` keeps only `ForecastParameterFile` (a `MixtureForecastFile` through the recipe's seed average), `QuoteFile` (a `BookFile`) and `PipelineSource` (an `AuthorisedReaderSource`), with `SEAL = DEVELOPMENT_SEAL` by import. `Quarter.calendar_bounds` is not added: `Quarter.all` calls `BoundaryWindow.quarter_bounds` directly. The test "no `Quarter.parse` outside `PipelineSource`" still applies to the child module and is kept (as "no `Quarter` outside `PipelineSource`").
+- `boundary.availability_lag` is a new run-config key, read by `ChainBoundary.from_run_config`: null in the template (a null refuses), 1 in the synthetic config. DskitChain's chain task allows and ignores it, as it does `calendar_start`. The recipe and fit hash reach the writer through the caller's forecast-file builder (`from_run_config(path, source, forecast_file, book_files)`), since no run-config key names a recipe.
+- A source row names its cell by roster label (`chain.cells`) and its sessions by date; `ChainBoundary` maps labels to roster positions (a label outside the roster refuses) and dates to session indices through the bounded calendar (a date that is not a session refuses).
+- The forecast reason is chosen by the declared values' dispositions (dropped when the planned settlement is on or after the seal, held when the source row has no mixture, issued otherwise), so no reason name is written in code.
+- A table with no row in a window is not written: a manifest needs a date range and none would be true. `write_quarter` lists it under `empty`. All tables of a window are checked before the first is written; a file is written once, and a failure removes the files of that window already written.
+- `write_quarter` re-checks, besides the bound, that every returned row lies in its window (forecasts and book rows in `[start, end_before)`, settlements in `[settled_from, end_before)`), and refuses the window otherwise.
+- The manifest also carries `file` (the table's file name beside it), which DskitChain's reader requires. Every Arrow field is written non-null; Python-written tables of the child's declaration were read back through `DskitChain.read_boundary` (all four tables, both quarters).
+- `PipelineSource(pipeline, reader, calendar_start, cells, mixture_width, sessions_column)`: the panel's keys, `spot`, `reference_scale`, `settlement_date`, `terminal_return` and the fit's `weights/means/scales` columns (`Pipeline.score_files`, factored out of `mixture_rows`) are read with explicit lists and no `model_` or `score` column. A cell is `symbol:k`, `k` the rank of the expiry among the symbol's panel expiries at the origin; the outcome is `spot * exp(terminal_return)`. That mapping, `mixture_width` and the sessions-to-expiry column are confirmed against the panel before the owner authorises a read; it is tested on stand-in readers only. Book rows are not read: no ADR names a quote file, so a real window's quotes table is empty and not written until one does.
+- Sweep (U5c): `tools/sweep/sweep` names pass over 44 refs and 99 worktrees for BoundaryWindow, SessionCalendar, AvailabilityRule, BoundarySource, SyntheticSource, ChainBoundary, SettlementFile, SessionFile, RealDataAuthorisation, ArrowBoundaryFile, write_arrow_file, boundary_writer, ForecastParameterFile, QuoteFile, PipelineSource, availability_lag, quarter_bounds, calendar_quarter, deferred_past_bound, carried_forward, planned_past_bound, BoundaryTableFile, WindowBatch, FileSource, session_calendar: no match but unrelated near ones (`SyntheticMioSource` in intraday_equities, `TableFile` in kinds_table) and two private calendar-quarter helpers (`MIOGreeksDiagnostics._quarter_bounds` in the child, `_quarter` in libs/edge_walk.py), left in place. The mentions pass timed out; `git grep` over all 43 local and remote refs (`*.py`, `*.jl`) for the new class names found none.
+
+**Build status (U5d, 30 Nov 2026; owner delegated, 29 Nov 2026; recommended option taken).** Built 2026-11-30 (U5d): document regenerated from declaration c21f2d3f901783d8b5f2e59bcdf6787c2d49abfe5f67ca5715e412cd613db965 (file sha256; identity 590c673e in the fragments' header); end-to-end synthetic run passed on the calendar 2019-12-26..2020-01-07; PDF rebuilt. Corrections (a) to (k) are applied in children/index_options/docs/explanations/mio-forecast-to-scenarios.tex, which `\input`s each of the 17 generated fragments once (counts in the preamble). Tests: children/index_options/tests/test_mio_chain_document.py and test_mio_chain_end_to_end.py (the full run, the bounded run with the launcher's refusal of later-bound files, the `quantile_average` refusal). Choices:
+- The order block lists the solve as step 12 after 1, 2, 6, 7, 3, 4, 5, 5a, 8a, 8, 9.
+- Stage 9's usable-cell set is the cells of an origin with a row in the joint record, so its update is step 3's append; the declaration carries no separate state for it.
+- Stage 5 names the realised expiry-price session sigma (the settlements table's `settle_session`) and the availability lag; eta stays the planned count used by the forecast (correction h).
+- The generated program of stage 12 reuses letters the chain uses elsewhere (s, c, eta, a_r, m_r); the stage defines them locally and says so. A rename belongs in the declaration and is left to the owner.
+- `TexEmitter.write_text` puts `\allowbreak` after each comma of a written row's fields, so the pending row of step 5a wraps instead of running 143 pt into the margin. Only update-order.tex changes, in the child and in the tiny golden.
+- Origin 4's corrected PIT is the hand-computed 0.8 (map version 4: one settled PIT of 0.2, so (1 + 2 x 0.7)/3).
+- Sweep (U5d): `tools/sweep/sweep` names pass over 44 refs and 99 worktrees for test_mio_chain_document, test_mio_chain_end_to_end, mio_chain_document, mio_chain_end_to_end: no match but unrelated near ones (children/pmquant/tests/test_mio.py, the chain's own mio_chain files). The mentions pass timed out; `git grep` over all 43 local and remote refs (`*.py`, `*.jl`, `*.json`, `*.md`) found none.
+
 ## ADR-0335 — Centre-neutral grid forecasts and one volatility-correction score contract (PROPOSED 2026-11-29)
 
 **Status:** proposed; no implementation, scoring or fit authorized by this entry.
@@ -38973,3 +39496,308 @@ floor 3.5%), so StageEvaluation stopped for the owner. Among cells passing every
 other gate, QLIKE against market°: s1-i0-lc -0.0715, s1-i0-la -0.0712 (SE about
 0.015). HPO began on s1-i0-la and was halted at the owner's wrap; the quarterly
 retrain was not run. Evidence: `/mnt/d/volatility-zoo-20261129/`.
+
+## ADR-0336 — Dividends and dated payment schedules: one schedule owner, a discrete-dividend forward, and account interest and settlement lags (owner approved 2026-12-01)
+
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic
+build only. Author: Claude Fable 5.2. Base `a50c720a`, branch
+`claude/options-edge-designs`. Source: owner request of 2026-12-01 ("how we can
+incorporate dividends and payment schedules") and the
+[options-edge study](../../children/index_options/docs/research/strategy-economics/2026-12-01-options-edge.md).
+ADR-0337 consumes this entry's account lines.
+
+**Authority.** index_options Path A0002, A0003, A0008, A0009 and A0010 bind and
+are untouched. No forecast document, locked recipe, generated grid or generated
+chain changes here; no real data, provider pull, replay or fit. Synthetic tests only.
+
+**Sweep (2026-12-01, 6 refs).** `DividendEvent`, `DividendSchedule`,
+`DatedCashflowSchedule`, `DiscreteDividendForward`, `cash_interest`: no near
+matches. `settlement_lag` exists in `DailyStockHedge` (ADR-0314) and
+`production/encumbrance.CashSettlement`. Existing owners reused:
+`DailyStockHedge` (ex-date entitlement, pay-date cash, T+N lag,
+`non_settlement_dates`), `contracts.american_call_dividend` / `dividends_paid`,
+`option_exposure.ParityForward`, `option_ledger.FundedOptionAccount`,
+`option_pricing.black76`.
+
+**Problem, in the repository's own words.** Dividends are "known to be zero" on
+every forecast row while 19 of 35 stocks pay one; the forward is spot at rate 0;
+`FundedOptionAccount` banks a credit immediately and pays no interest; no source
+carries a declaration date, so nothing is point-in-time.
+
+**Decision.**
+
+1. `dskit/pipeline/dividends.py` (new, tier 1, stdlib only). `DividendEvent`
+   (symbol, ex_date, pay_date, amount, optional record_date, `known_at`).
+   `DividendSchedule`: validates and orders events; `known(asof)` returns only
+   events with `known_at <= asof`; `in_window(symbol, after, through)`;
+   `present_value(symbol, asof, expiry, rate)`. A source without declaration
+   dates must state `assume_known_sessions_before_ex` in JSON (covered by the
+   identity hash); every such event is flagged `declaration_assumed`. A missing
+   amount refuses, as today.
+2. `discrete_dividend_forward` in the same module: F = (S − PV(D))·e^{rT},
+   refusing PV(D) ≥ S. `ParityForward` gains optional `rate` and reports
+   `implied_dividend_pv` = S − F·e^{−rT}; default output unchanged.
+3. `DailyStockHedge` and `contracts.american_call_dividend` / `dividends_paid`
+   read dividend rows through `DividendSchedule` (one validator; numbers
+   unchanged, pinned by the existing tests).
+4. `FundedOptionAccount` gains optional `cash_rate` (act/365 daily accrual on
+   settled cash), `premium_settlement_lag_sessions` and
+   `exercise_settlement_lag_sessions` (unsettled cash funds nothing), and posts
+   every movement as a dated line of kind premium, payout, fee, interest or
+   dividend; cash + reserves reconcile to equity each day or the account
+   refuses. All defaults reproduce today's results exactly (compatibility test).
+
+**Files.** New: `dskit/pipeline/dividends.py`, `tests/pipeline/test_dividends.py`.
+Edited: `option_exposure.py`, `libs/option_ledger.py`, the child's
+`contracts.py`, their existing tests, `dskit/pipeline/README.md`.
+
+**Non-goals (each needs its own approval).** Dividend flags or forwards in the
+forecast panel (changes A0008's inputs); forward, rate and dividend terms in the
+Julia chain and `OptionBook` (ADR-0334 declaration); replacing the generated
+grid's constant `carry_rate`; onboarding a dividend source with declaration
+dates; a broker margin rule; simulated assignment and delivery.
+
+**Exit.** Hand-computed tests for each rule and refusal; byte-identical default
+outputs; `tests/pipeline`, `tests/pipeline_libs/test_option_ledger.py` and the
+child's contract tests pass; two skeptic lenses, zero Critical/Major.
+
+**Owner questions.** (a) Declaration dates: A, synthetic only now and choose a
+vendor later (recommended); B, name a vendor to onboard. (b) After this lands,
+which non-goal first: A, forward and dividends in the MIO chain (recommended);
+B, forecast panel flags; C, neither.
+
+**Owner answers and clarifications (2026-12-01).** (1) `DividendEvent` may
+carry `pay_date=None`, "pay date not announced"; `present_value` refuses such
+an event (`dividend_pay_date_unknown`), and `DailyStockHedge`'s
+`defer_unpaid_dividends` rows go through `DividendEvent`/`DividendSchedule`
+too (one validator; results and refusal messages unchanged). (2) The child's
+`american_call_dividend`, `dividends_paid` (and `american_short_charge`, which
+composes the first) take a `DividendSchedule` and a symbol from their callers
+and read `in_window(symbol, entry, settle)`; `contracts.session_dividends`
+builds it from session rows; a `None` amount still refuses. (3)
+`DailyStockHedge` keeps its fixed policy: known on the ex-date, flagged
+`declaration_assumed`, no new param. (4) `ParityForward`'s rate stays a
+per-call argument. Reconciliation is settled cash + unsettled cash =
+contributions + posted lines, with open reserves reported beside it (reserves
+are loss limits, not cash). `FundedOptionAccount.post(day, 'fee'|'dividend',
+amount, settles=None)` is the entry point for dividend and fee lines; opening
+fees stay netted in the premium line (ADR-0337 reads per-trade fees from
+`OptionStructureLedger`).
+
+## ADR-0337 — Implementation-survival accounting: execution cost per trade, a five-part attribution identity and matched control arms (owner approved 2026-12-01)
+
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Base and
+branch as ADR-0336, which must land first (financing lines). Source: study card 1
+of the options-edge study.
+
+**Authority.** Path A0002: no profit, price or cost selects a forecast; this
+entry measures an already-chosen book. A0003 and A0010: no window opens. No real
+run is authorized; the earlier replays (memos of 2026-10-26 and 2026-10-28) are
+not re-run.
+
+**Sweep.** `ImplementationAttribution`, `ControlArmStudy`, `execution_cost`,
+`fill_vs_mid`: no near matches. Reused: `OptionStructureLedger` (fill `nbbo` or
+`mid`, fees, marks), `FundedOptionAccount`, `stats.lower_tail_mean`,
+`attempts.AttemptRegistry` and `max_bar` (ADR-0069),
+`WeeklyOptionPortfolioStudy` refusal counts, the clustered-mean owner.
+
+**Gap.** No trade records what its fill cost against the mid; partial fills are
+not counted apart from full ones; no attribution separates premium, payout,
+fees, execution and financing; nothing runs cash, fixed-size, tail-matched and
+capital-matched arms on one ledger; the study's family is not in the attempts
+registry.
+
+**Decision.**
+
+1. `OptionStructureLedger` writes `open_mid_usd`, `close_mid_usd` and
+   `execution_cost_usd` (fill minus mid, both sides) on every trade.
+   `WeeklyOptionPortfolioStudy` reports `partial` beside `unfilled`.
+2. `ImplementationAttribution` (new node, `option_exposure.py`): per trade and
+   in total, premium + payout + fees + execution + financing must equal net
+   P&L within a tolerance parameter, or the node refuses. Financing reads
+   ADR-0336's account lines and is zero when there are none.
+3. `ControlArms` (new node, `dskit/pipeline/control_arms.py`): from the
+   treatment's per-entry P&L, maximum loss and reserved capital it builds cash
+   (at `cash_rate`), fixed size, CVaR-matched and capital-matched arms on the
+   same dates and reports treatment minus arm with session-block uncertainty.
+   It never selects a winner.
+4. Child: one synthetic document wiring the three; the family
+   `implementation_survival` is recorded through `AttemptRegistry`.
+
+**Files.** New: `dskit/pipeline/control_arms.py`,
+`tests/pipeline/test_control_arms.py`,
+`children/index_options/configs/run-implementation-survival-synthetic.json`.
+Edited: `libs/option_ledger.py`, `option_exposure.py`, the child's
+`ledger_studies.py`, their tests, both READMEs and the child's layout tree.
+
+**Non-goals.** Any real-data run; a broker margin rule; a fill model beyond the
+existing touch and available-size rules; numerical pass thresholds (the owner
+sets them in the economic protocol before a real run).
+
+**Exit.** As ADR-0336, plus the identity test on a hand-built ledger and a
+matched-arm test whose CVaR equality is checked to the printed cent.
+
+**Owner question.** Before any real run the protocol needs: structure family,
+window (through 2023 is development evidence only), one primary metric, cost
+assumptions, variants and stop thresholds. A, I draft it for approval after the
+build (recommended); B, the owner writes it.
+
+**Amendment 1 (owner approved 2026-12-01).** `ImplementationAttribution` gains a
+sixth part, `hedge_usd`, the ledger trade's `hedge_pnl_usd` (0.0 unhedged), so a
+stock-hedged trade is attributed instead of refused: premium + payout + fees +
+execution + financing + hedge = net P&L per trade and in total. Hedge fees are
+counted once, in `fees_usd` (the ledger's `fees_usd` carries `hedge_fees_usd`;
+`hedge_pnl_usd` is before them). Unhedged outputs are otherwise unchanged.
+
+## ADR-0338 — Optimizer ablation: arms on one profit matrix at matched CVaR, and a pricing-law placebo (owner approved 2026-12-01)
+
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Source:
+study card 2. Amends ADR-0333 and ADR-0334 addendum 1 (one program per cutoff).
+
+**Authority.** A0010 is untouched: its nine pyomo formulations, their hashes and
+its quarters stay as locked. These arms are new Julia formulations, never
+replace a locked result (ADR-0328 Phase 2(d)) and run on synthetic input only.
+The Julia expected-wealth arm is named `e_cvar`, never "nominal", so it cannot
+be confused with A0010's `nominal_lp`.
+
+**Sweep.** `scale_to_cvar`, `ScenarioRobustWealth`, `PricingLawPlacebo`,
+`greedy_arm`: no near matches. Reused: `ScenarioMeanWealth`,
+`ScenarioEnvelopeWealth`, `scenario_outcome`, `profit_matrix`, `solve!`,
+`check_outcome`, the `jump` launcher.
+
+**Gap.** `solve!` takes one program; there is no cash, fixed-rule or greedy arm,
+no ex-ante risk matching, and no check that the simulator earns nothing when
+scenarios follow the pricing law.
+
+**Decision.**
+
+1. `DskitJuMP`: an abstract `ScenarioRule` beside `ScenarioWealth` with members
+   `CashRule` (zero units), `EqualRiskRule` (one unit per admissible structure,
+   then scaled) and `GreedyRule` (add the unit with the best expected gain per
+   unit of CVaR until the cap binds). `scale_to_cvar` (beside
+   `scenario_outcome`) is the one owner of integer down-scaling to a CVaR
+   target; `e_cvar_scaled` is `e_cvar` solved at β and scaled to a smaller
+   stated β.
+2. `DskitChain.solve!` accepts `settings.arms`: one value matrix and one
+   `profit_matrix`, every arm scored by `scenario_outcome` at the same α, β,
+   cash and book. One arm reproduces today's output exactly.
+3. Placebo: a scenario source `pricing_law` whose terminal values follow the
+   law that priced the synthetic quotes. `check_placebo` refuses when expected
+   gain at mid prices departs from zero by more than a stated number of
+   standard errors, or is positive at bid/ask after fees.
+4. Child: `mio-chain-run-ablation-synthetic.json` and
+   `mio-chain-run-placebo-synthetic.json`; authorisation stays null.
+
+**Files.** New: `julia/DskitJuMP/src/rules.jl`, its test file, the two child
+configs. Edited: `scenario_wealth.jl`, `DskitJuMP.jl`,
+`julia/DskitChain/src/steps_solve.jl`, their tests and READMEs, the child's
+`configs/mio-chain.json` only if the declaration must name the arms (then
+regenerated by `formulation_build`, never by hand).
+
+**Risk.** Julia is not installed in this build container. The download host
+answers; if the package registry is blocked the item stops and is reported, and
+no untested Julia is committed.
+
+**Non-goals.** A robust Julia program; real inputs; the held book in base wealth.
+
+**Owner answer (2026-12-01).** Robust arm deferred: the Wasserstein formulations
+already exist in pyomo under A0010.
+
+**Build clarifications (2026-12-01).** `children/index_options/julia/MioChain/src/option_book.jl`
+gains `reference_profit_matrix` (every quote at its mid, no fee): the child's book is
+the only owner of mid prices, so the placebo hook lives there; the generic hook is
+declared in `steps_solve.jl`. The pricing law is the pending forecast's own law: a
+`pricing_law` draw keeps the copula's uniforms and skips the correction map. The
+bid/ask clause of `check_placebo` was strict (any positive mean gain after fees
+refused); Amendment 1 below allows sampling error.
+`EqualRiskRule` holds equal counts on every admissible contract, then scales them
+together; rules refuse `bad_data` when zero units already exceed the cap. The two
+child configs are launcher templates (`outputs.root` null, no boundary files); they
+are exercised by the MioChain test suite, not run end to end.
+
+**Amendment 1 (owner approved 2026-12-01).** The bid/ask clause of `check_placebo`
+refuses only when a contract's mean gain at bid/ask after fees exceeds zero by more
+than `z` of its own standard errors, the same stated `z` as the mid-price clause
+(`settings.placebo.standard_errors`; no new parameter). Sampling noise alone no
+longer trips it on narrow quotes; a biased simulator still refuses.
+
+## ADR-0339 — Hedge policies compared on shared paths: a delta-unit band, full stock-hedge costs and a synthetic path-and-chain source (owner approved 2026-12-01)
+
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Source:
+study card 3.
+
+**Authority.** Synthetic paths only; no real chain, no window. A0002 untouched.
+
+**Sweep.** `HedgePolicyComparison`, `band_delta`: no near matches;
+`SynthGbmPaths` is near `synthetic_paths.SynthGjrPaths`, which emits closes with
+no implied volatility. Reused: `OptionStructureLedger` and its `_Hedge`
+(`daily`, `every_n`, `threshold`, `fixed`), `StaticDeltaHedge.carry_costs` (the
+one hedge cost rule), `black76_delta`, `VolIndexSmileQuotes`,
+`stats.lower_tail_mean`.
+
+**Gap.** The band is in absolute shares only; the ledger's stock hedge charges a
+fee but no half-spread or borrow; no free path source carries an implied
+volatility; nothing compares policies on the same paths.
+
+**Decision.**
+
+1. `_Hedge` gains rebalance rule `band_delta`: trade to target only when the
+   hedge is off by more than `band` in delta per contract. Stock-hedge trades
+   and carry go through `StaticDeltaHedge.carry_costs`; zero defaults reproduce
+   today's numbers exactly.
+2. `SynthGbmPaths` (beside `SynthGjrPaths`): seeded, antithetic geometric paths
+   with optional mean-reverting log volatility, emitting `close` and `iv`.
+   `SynthSmileChain` turns those rows into bid/ask chain rows through
+   `VolIndexSmileQuotes` and a half-spread parameter.
+3. `HedgePolicyComparison` (new node, `libs/option_ledger.py`): one fixed book,
+   several hedge blocks, identical paths; per policy it reports hedge cost,
+   P&L variance, CVaR, peak capital and closeout cost, and paired differences
+   from the unhedged and fixed-cadence arms. Policies see only past rows.
+4. Child: `run-hedge-policy-synthetic.json`.
+
+**Files.** New: `tests/pipeline/test_synth_gbm_paths.py`, the child config.
+Edited: `synthetic_paths.py`, `libs/option_ledger.py`, their tests, READMEs.
+
+**Non-goals.** Receding-horizon or learned control; real chains; hedging inside
+the MIO.
+
+**Exit.** A zero-volatility path where every policy's P&L is known by hand; a
+band wide enough never to trade equals the unhedged arm; a zero band equals
+daily.
+
+## ADR-0340 — Dispersion cost screen: weighted implied correlation and a break-even all-in cost on a declared basket (owner approved 2026-12-01)
+
+**Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Source:
+study card 4.
+
+**Authority.** No real data: point-in-time index weights are not onboarded
+(ADR-0265 blocker B6) and the index tier was not landed. index_options H6
+(`theta_hypotheses.build_h6`) stays pre-registered and unrun.
+
+**Sweep.** `ImpliedCorrelation`, `SparseVarianceBasket`,
+`DispersionCostBreakEven`: no near matches. Reused: H6's equal-weight implied
+correlation formula (generalized to weights, then H6 calls the one owner, pinned
+equal by test), `digital_bounds.quote_problems`, `RealizedVolFeatures`,
+`StaticDeltaHedge.carry_costs`.
+
+**Decision.**
+
+1. `ImpliedCorrelation` (new tier-1 node, `dskit/pipeline/dispersion.py`):
+   ρ = (σ_I² − Σwᵢ²σᵢ²) / (2·Σ_{i<j} wᵢwⱼσᵢσⱼ) on any declared weights; refuses
+   weights that do not sum to one, a zero denominator and mismatched expiries.
+2. `DispersionCostBreakEven` (same module): for a declared basket (the top K
+   names by weight, K a parameter, renormalized) it sums half-spread, fees and
+   hedge cost over every leg, converts the total to correlation points through
+   ∂σ_I²/∂ρ, and reports `breakeven_correlation_points`, the basket's tracking
+   error to the full index variance, and `reject` when the supplied premium
+   estimate's upper bound is below break-even.
+3. No optimizer yet. A cardinality-constrained basket is built only if the
+   screen does not reject on real quotes.
+
+**Files.** New: `dskit/pipeline/dispersion.py`,
+`tests/pipeline/test_dispersion.py`, one synthetic child config. Edited: the
+child's `theta_hypotheses.py` (delegation only), READMEs.
+
+**Owner answer (2026-12-01).** The child config lives in `index_options`: all
+of this work is for index_options only, nothing for other children. Weights
+data stays an open question; synthetic only until the owner names a source.

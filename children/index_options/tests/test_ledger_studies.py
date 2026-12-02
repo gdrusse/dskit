@@ -7379,3 +7379,50 @@ def test_fill_life_requires_clocks_only_when_constructing():
     ledger_studies.WeeklyOptionPortfolioStudy.validate_configuration(params)
     with pytest.raises(ValueError, match="require_fill_before_expiry.*clocks"):
         ledger_studies.WeeklyOptionPortfolioStudy(params, inputs)
+
+
+# --- ADR-0337 item 1 (child): partial fills are counted beside unfilled ---------------------------------------------
+_FINISH_KEYS = ["method", "decisions", "trades", "rejected", "curve", "deposits", "contributions", "pnl",
+                "stress_pnl", "final_equity", "twr", "max_drawdown", "peak_open_books", "peak_reserve", "wins",
+                "losses", "unfilled", "contracts", "unbounded_books", "fees", "ledger_summary"]
+
+
+def _finished(fill_sizing=None):
+    """``_finish`` on two settled books, one resized to half its selection, and one unfilled book (no solver)."""
+    params, inputs = _weekly_portfolio_fixture()
+    if fill_sizing is not None:
+        params["fill_sizing"] = fill_sizing
+    study = ledger_studies.WeeklyOptionPortfolioStudy(params, inputs)
+    study._ledger = lambda *args, **kwargs: {"marks": [], "summary": {}}
+    books = [{"id": i, "pnl": 10., "stress_extra": 0., "contracts": 6, "max_loss": 50., "fees": 1.,
+              "legs": [{"quantity": 4}, {"quantity": 2}]} for i in ("a", "b")]
+    ledger_studies.WeeklyOptionPortfolioStudy._resize(books[1], 2, 1)        # 4, 2 selected; 2, 1 filled
+    account = SimpleNamespace(closed=books, initial=1000., open={}, deposits=[], contributions=1000.,
+                              realized=20., funding=1020.)
+    snapshots = [{"date": "2019-01-03", "open_ids": [], "funding": 1020., "deposit": 0., "reserve": 0.}]
+    return study._finish({"id": "m"}, account, [], [{"id": "c", "status": "unfilled"}], snapshots)
+
+
+def test_an_available_size_result_counts_the_book_filled_below_its_selection_as_partial_beside_unfilled():
+    result = _finished("available_size")
+    assert (result["unfilled"], result["partial"], result["contracts"]) == (1, 1, 9)
+    keys = list(result)
+    assert keys[keys.index("unfilled") + 1] == "partial"
+
+
+@pytest.mark.parametrize("fill_sizing", [None, "all_or_none"])
+def test_an_all_or_none_result_keeps_exactly_its_existing_fields(fill_sizing):
+    result = _finished(fill_sizing)
+    assert list(result) == _FINISH_KEYS
+    assert (result["unfilled"], result["contracts"], result["pnl"]) == (1, 9, 20.)
+
+
+def test_a_record_written_before_partial_existed_still_replays_but_any_other_difference_refuses():
+    check = ledger_studies.WeeklyOptionPortfolioStudy._check_recorded
+    result = {"unfilled": 1, "partial": 1, "pnl": 2.}
+    check(result, {"unfilled": 1, "pnl": 2.})
+    check(result, dict(result))
+    for recorded, key in (({"unfilled": 1, "partial": 0, "pnl": 2.}, "partial"),
+                          ({"partial": 1, "pnl": 2.}, "unfilled"), ({"unfilled": 1, "pnl": 3.}, "pnl")):
+        with pytest.raises(ValueError, match="recorded method differs from authoritative replay: "+key):
+            check(result, recorded)

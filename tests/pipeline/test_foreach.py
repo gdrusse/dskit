@@ -39,6 +39,7 @@ from dskit.pipeline.document import (
     save_document,
 )
 from dskit.pipeline.driver import run_document
+from dskit.pipeline.formulation import validate_formulation
 from dskit.pipeline.io import load_config
 from dskit.pipeline.node import DEFAULT_NODE_KINDS, _resolve_uses_ordinary as resolve_uses
 from dskit.pipeline.planner import plan
@@ -112,6 +113,12 @@ PINNED_EXAMPLE_HASHES = {
         "4351c116ab2271e20956bb1524abdc908bffedfbc4e10a02656154c01b420cda"
     ),
 }
+
+#: The shipped FORMULATION declarations (ADR-0329): a third grammar with no
+#: identity hash, so they carry no pin above. Listed so the directory stays
+#: fully accounted for; each must load as a declaration and never as a
+#: pipeline document. The builder's goldens pin their content.
+FORMULATION_EXAMPLES = ("formulation-chain-tiny.json", "formulation-facilities.json")
 
 #: The shipped ``foreach`` example — the document the CLI tests drive.
 FOREACH_EXAMPLE = str(EXAMPLES / "foreach-fanout.json")
@@ -755,10 +762,14 @@ class TestIdentity:
         # its own expectations could not see the example nobody pinned,
         # and would claim a coverage it lacks.
         shipped = sorted(path.name for path in EXAMPLES.glob("*.json"))
-        assert shipped == sorted(PINNED_EXAMPLE_HASHES), (
+        assert shipped == sorted([*PINNED_EXAMPLE_HASHES, *FORMULATION_EXAMPLES]), (
             "every document in examples/pipeline needs an identity pin here"
         )
-        for name in shipped:
+        for name in FORMULATION_EXAMPLES:
+            raw = json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
+            assert not {"pipeline", "foreach", "stages"} & set(raw), name
+            validate_formulation(raw)
+        for name in PINNED_EXAMPLE_HASHES:
             path = EXAMPLES / name
             raw = json.loads(path.read_text(encoding="utf-8"))
             # The CLI's own sentinel, restated: a node map or a `foreach`

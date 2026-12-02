@@ -142,11 +142,11 @@ def test_locked_formulation_refused_and_ids_missing():
 
 def test_seal_refusals():
     m = {"id": "n", "exposure_limits": LIM}
-    for clocks in (None, {}, {"tail_end_before": "2021-07-02"}, {"tail_end_before": "bad"}):
+    for clocks in (None, {}, {"tail_end_before": "2024-01-02"}, {"tail_end_before": "bad"}):
         with pytest.raises(ConfigError) as e:
             owner().validate(m, {"locked_method_ids": [], "clocks": clocks})
         assert "integration_seal" in codes(e)
-    assert owner().seal({"tail_end_before": "2021-07-01"}) == []
+    assert owner().seal({"tail_end_before": "2024-01-01"}) == []
     assert owner().seal({"tail_end_before": "2021-06-30"}) == []
 
 
@@ -218,7 +218,7 @@ def test_params_tuples():
 def test_seal_single_owner():
     from dskit.pipeline import method_blocks
     from children.index_options.index_options import mio_greeks  # noqa: F401
-    assert method_blocks.DEVELOPMENT_SEAL == "2021-07-01"
+    assert method_blocks.DEVELOPMENT_SEAL == "2024-01-01"
     assert mio_greeks.DEVELOPMENT_SEAL is method_blocks.DEVELOPMENT_SEAL
 
 

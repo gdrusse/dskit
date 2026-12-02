@@ -1,41 +1,44 @@
 # RE-ENTRY - index_options
 
-Updated 2026-12-02 by Claude Opus 5.5 (with Claude Fable 5.2 earlier in the session): walk-forward zoo, then the option-mispricing battery, survivorship and characteristic checks; Path updated by the owner.
+Updated 2026-12-02 by Claude Opus 5.5. Two workstreams share this lane: (A) option-mispricing research (walk-forward zoo, then pre-registered mispricing battery; Path updated by the owner) and (B) the options-edge build, MIO chain and their performance pass (other session, carried over; full note archived 2026-12-02).
 
 ## Now
 
-- **Direction (Path A0011, owner 2026-12-02):** find, confirm and size option mispricing that survives costs, pre-registered, inside the A0003 windows. Forecast-model tuning is parked.
-- **Walk-forward zoo (2026-11-30/12-01):** 33 cells on the 2020-2023 folds, listed-strike Brier vs market°. All cells within one SE (best about +0.56%); no cell passes A0007 (on Brier too: 2 of 4 years, 1 of 5 regimes). The whole edge is a bullish skew lean (+4.8% when the stock rises, -4.6% when it falls); the direction-free (folded) score shows no volatility skill. HPO (135 trials) was not run. Configs: `configs/volatility-zoo-walkforward/`; outputs `/mnt/d/volatility-zoo-wf-20261130/`.
-- **Mispricing result (pre-registration `/mnt/d/volatility-zoo-wf-20261130/studies/market-calibration/PREREGISTRATION.md`, Amendments 1-4):** far out-of-the-money wing options are overpriced broadly. Selling them held to expiry at the bid earns after costs, confirmed 2021-2023 on cells found 2017-2020 (sign-flip null 95th about 0): original 32 names, 63 rule-chosen new names, dead names (via Alpaca prices), 72 high-trait and 25 large-cap names. About +0.06 to +0.24% of spot per option.
-- **But it is a short-tail trade:** the COVID window took back 42-60% of the gains; takeover jumps hurt the call side. High IV, wide spreads and low price raise the overpricing at mid, but bid/ask eats the extra.
-- **Not tradeable after costs:** volatility premium (delta-hedged), surface rich/cheap, weekend effect, five cross-sectional predictors, earnings (correctly priced for these large caps).
-- **Research notes:** `docs/research/volatility-zoo/2026-12-01-*` and `2026-12-02-*` (edge-over-market, avenues-and-test-drafts, market-calibration-audit, listed-strike-calibration, mispricing-battery, earnings-and-crash-risk, survivorship-100, dead-names-and-crash, characteristic-94).
-- **Data on D: (validated, fifth-panel procedure):** 100-name universe by Dec-2016 option volume `/mnt/d/survivorship-20261201/` (82 kept + 12 dead recovered), 94 characteristic-selected names in `next94/` (68 + 23 dead), study scripts in `/mnt/d/volatility-zoo-wf-20261130/studies/`.
-- **Code merged:** two evaluator speed fixes in `dskit/pipeline/libs/cdf_metrics.py` (Berkowitz and R1 jackknives vectorised, same values; Opus-reviewed, zero Critical/Major).
+- **Direction (Path A0011, owner 2026-12-02):** find, confirm and size option mispricing that survives costs, pre-registered, inside the A0003 windows. Path rows A0001-A0009 reworded, A0010 (MIO test plan) retired.
+- **(A) Walk-forward zoo:** 33 cells on 2020-2023, listed-strike Brier vs market°; best about +0.56%, none passes A0007; the edge is a bullish skew lean, no direction-free volatility skill. HPO not run. Configs `configs/volatility-zoo-walkforward/`; outputs `/mnt/d/volatility-zoo-wf-20261130/`.
+- **(A) Mispricing result** (pre-registration `/mnt/d/volatility-zoo-wf-20261130/studies/market-calibration/PREREGISTRATION.md`, Amendments 1-4): far out-of-the-money wings are overpriced broadly; selling them held to expiry at the bid earns after costs out of sample on the original 32, 63 rule-chosen names, recovered dead names, 72 high-trait and 25 large-cap names (+0.06 to +0.24% of spot per option). Short-tail: the COVID window took back 42-60% of the gains; takeovers hurt the call side. Traits (high IV, wide spread, low price) raise overpricing at mid only.
+- **(A) Not tradeable after costs:** delta-hedged volatility premium, surface rich/cheap, weekend effect, five cross-sectional predictors, earnings.
+- **(A) Notes:** `docs/research/volatility-zoo/2026-12-01-*`, `2026-12-02-*` (ledger A1656-A1665). Validated data on D: `/mnt/d/survivorship-20261201/` (100 names by Dec-2016 option volume; `next94/` characteristic names; dead names via Alpaca).
+- **(A) Code:** evaluator speed fixes in `dskit/pipeline/libs/cdf_metrics.py` (Berkowitz and R1 jackknives vectorised, same values; Opus-reviewed, zero Critical/Major).
+- **(B) Performance pass merged:** Python hot paths measured faster with equal outputs (Sonnet lenses, zero Critical/Major). **Julia changes (`baaf72fb`, `44efdce9`) were never run.** Options-edge build (ADR-0336..0340), MIO chain (ADR-0333/0334 addendum 1) unchanged; everything synthetic.
 
 ## Next (in order)
 
 1. Owner: open the sealed 2024-2025 holdout once for the sell-wing finding (A0003), or not yet.
-2. Small Theta pulls: dividends and SOFR (fix the T1 dividend artifact and the approximate annual rates).
-3. Signed option order flow (Theta `option/history/trade_quote`): ADR draft and two reviews from workflow run wf_1cc796b7-3f2 (owner pre-approved); enter it in the decision log, then pilot.
-4. Sizing study for the sell-wing trade (crash hedging, takeover screens) if the holdout holds.
-5. Option momentum and cross-sectional sorts again on the 191 validated names (power).
+2. (B) Run the Julia suites (DskitJuMP, DskitCopulas, DskitChain, MioChain) on Julia 1.13.4; revert the two Julia commits if they cannot be made green.
+3. Small Theta pulls: dividends and SOFR (fix the T1 dividend artifact and the approximate rates); (B) also wants dividend declaration dates.
+4. Signed option order flow (Theta `option/history/trade_quote`): ADR draft and two reviews from workflow run wf_1cc796b7-3f2 (owner pre-approved); enter in the decision log, then pilot.
+5. Sizing study for the sell-wing trade (crash hedge, takeover screen) if the holdout holds; option momentum and sorts on the 191 validated names.
+6. (B) Owner's economic protocol for study card 1; synthetic boundary-table writer for the ADR-0338 configs; MIO chain on real inputs only after the owner names the window. Zoo HPO is parked, not pending.
 
 ## Blocked / owner decisions
 
-- C: is below its 10 GiB reserve (9.6 GiB on 2026-12-02); the guard refuses new jobs until the WSL disk is compacted (`D:\wsl-compact\orchestrate.ps1`, needs the owner at the PC for UAC). The reserve was lowered to 8 for the 94-name finish and restored.
-- Theta stock tier is FREE (no stock history): dead tickers use the option chain's underlying cross-checked against Alpaca.
-- Recorders `pmquant-poly-updown-wss` and `crypto-polymarket-recorder` run in WSL (the latter crash-loops); not this lane's.
+- C: below its 10 GiB reserve (9.4 GiB, 2026-12-02): the guard refuses new jobs until the WSL disk is compacted (`D:\wsl-compact\orchestrate.ps1`, owner at the PC for UAC).
+- Theta stock tier is FREE (no stock history); dead tickers use the option chain's underlying cross-checked against Alpaca.
+- (B) Deferred Julia and Python performance items, dividend vendor, point-in-time index weights, unbuilt items needing approval: see the archived performance-pass note.
+- Recorders `pmquant-poly-updown-wss` and `crypto-polymarket-recorder` run at boot (the latter crash-loops); owner's call.
 
 ## Read first
 
-- `docs/decisioning/path.csv` (updated 2026-12-02: A0010 retired, A0011 new)
-- the pre-registration above and the research notes listed
+- `docs/decisioning/path.csv` (2026-12-02); the pre-registration and research notes above
 - `/mnt/d/survivorship-20261201/RESUME-AFTER-COMPACTION.md` (pull layout, drivers, validation steps)
+- (B) [Options edge study](research/strategy-economics/2026-12-01-options-edge.md); ADR-0336..0340 in `docs/architecture/decision-log.md`
 
 ## Do not
 
-- Never read 2024 or later data before the owner opens the holdout; 2026 sealed forever.
-- No imputed inputs; alarmed snapshots stay excluded, never cleared; new data passes the fifth-panel validation first.
-- Never bypass storage_guard (a guard-skipping launch was blocked as undermining oversight); reserve changes only with the owner's explicit approval.
-- Path rows only with the owner's explicit approval of exact text.
+- Read anything dated 2024 or later, sealed data, or the locked quarterly forecasts before the owner opens the holdout; 2026 sealed forever.
+- Impute a model input; clear an alarmed snapshot; use new data before the fifth-panel validation.
+- Bypass storage_guard; change reserves without the owner's explicit approval.
+- Edit Path rows, Current Work or the ticker universe without the owner's explicit approval of the exact text.
+- Rely on the Julia performance changes before their suites run; treat synthetic runs as evidence of profit.
+- Post a dividend already inside a ledger hedge's P&L as an account dividend line (double count).

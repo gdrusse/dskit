@@ -1,0 +1,35 @@
+{
+ "notes": "Exact two-sided sign test p = min(1, 2 P(X <= min(k, n - k))), X binomial(n, 1/2); p = 1 at n = 0 (ADR-0334 addendum 1 item 1). Shared with Python (U6b).",
+ "cases": [
+  {
+   "k": 2,
+   "n": 8,
+   "p": 0.2890625
+  },
+  {
+   "k": 0,
+   "n": 8,
+   "p": 0.0078125
+  },
+  {
+   "k": 4,
+   "n": 8,
+   "p": 1.0
+  },
+  {
+   "k": 1,
+   "n": 5,
+   "p": 0.375
+  },
+  {
+   "k": 0,
+   "n": 1,
+   "p": 1.0
+  },
+  {
+   "k": 0,
+   "n": 0,
+   "p": 1.0
+  }
+ ]
+}

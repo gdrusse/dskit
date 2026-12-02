@@ -21,6 +21,9 @@ accounting, so no P&L, mark, reserve or size is computed from a Greek.
   cannot be borrowed; :class:`Concentration` — top shares and leave-one-out signs.
 * :class:`CellAttribution` — sums and shares of those parts per cell, with a
   gross share that cannot explode and a net share that is ``None`` near zero.
+* :class:`ImplementationAttribution` — each closed trade's net P&L as premium and payout at the
+  mid, fees, execution against the mid, account financing and stock-hedge P&L, refused unless
+  they add up (ADR-0337 and its amendment 1).
 * :class:`ExposureSnapshot` — beta-weighted dollar delta, vega and dollar
   gamma of open books by remaining-DTE bucket, plus the top-k concentration.
 * :func:`fit_betas` — each name's beta on the equal-weight basket of the names.
@@ -55,7 +58,7 @@ from dskit.pipeline.stats import sample_quantile
 __all__ = ["BookGreeks", "BookGreeksReport", "CellAttribution", "Concentration", "ExpiryDelta",
            "ExposureSnapshot", "ForwardHedge", "HardToBorrowProxy", "LegGreeks", "ParityForward",
            "StaticDeltaHedge", "StockEquivalent", "fit_betas", "ExposureLimits", "DirectionEdge",
-           "NameShare", "ReverseStress"]
+           "NameShare", "ReverseStress", "ImplementationAttribution"]
 
 #: Calendar days per year: the one divisor for years-to-expiry and per-day theta.
 DAYS_PER_YEAR = 365
@@ -140,8 +143,11 @@ class ParityForward(_Configured):
     """Chain-implied forward from put-call parity, with a flagged spot fallback.
 
     Per strike with a usable call AND put quote, ``F = K + C_mid - P_mid``
-    (rate 0: rate, dividend and borrow are absorbed into F). The forward is
-    the median over the ``parity_strikes`` pairs nearest the spot.
+    (rate 0, the default: rate, dividend and borrow are absorbed into F), or
+    ``F = K + (C_mid - P_mid) * exp(rate * years)`` when a call states a
+    nonzero ``rate`` (ADR-0336). The forward is the median over the
+    ``parity_strikes`` pairs nearest the spot; :meth:`implied_dividend_pv`
+    reads the dividends a parity forward implies.
 
     Parameters
     ----------
@@ -160,11 +166,13 @@ class ParityForward(_Configured):
         rows = [{"right": "call", "strike": 100, "bid": 4.9, "ask": 5.1},
                 {"right": "put", "strike": 100, "bid": 3.9, "ask": 4.1}]
         pf.from_chain(rows, 100.5)   # -> (101.0, "parity")
+        pf.implied_dividend_pv(100.5, 101.0)   # -0.5 (rate 0: S - F)
     """
 
     _PARAMS = ("parity_strikes", "min_pairs", "max_pair_spread_frac")
     SOURCE_PARITY, SOURCE_SPOT = FORWARD_SOURCES
     DUPLICATE_QUOTE = "duplicate_quote"
+    RATE_INVALID, YEARS_INVALID = "parity_rate_invalid", "parity_years_invalid"
 
     @classmethod
     def _check(cls, problems, params):
@@ -196,7 +204,19 @@ class ParityForward(_Configured):
                        if r.get("right") in RIGHTS and _is_positive(r.get("strike")))
         return sorted(key for key, n in seen.items() if n > 1)
 
-    def pairs(self, rows, spot, exclude_strikes=()):
+    @classmethod
+    def _growth(cls, rate, years):
+        """Return ``exp(rate * years)``, or ``None`` for rate 0 (the undiscounted default)."""
+        if not number_ok(rate):
+            raise ValueError(f"{cls.RATE_INVALID}: rate must be a finite number, got {rate!r}")
+        if rate == 0:
+            return None
+        if not number_ok(years) or years < 0:
+            raise ValueError(f"{cls.YEARS_INVALID}: a nonzero rate needs years, a finite number "
+                             f">= 0, got {years!r}")
+        return math.exp(rate * years)
+
+    def pairs(self, rows, spot, exclude_strikes=(), rate=0.0, years=None):
         """Return the pair forwards ``K + C_mid - P_mid``, nearest the spot first.
 
         The one owner of the parity pairs (ADR-0310 A2.11, ADR-0311 A1 part A,
@@ -213,6 +233,13 @@ class ParityForward(_Configured):
             Strikes whose pairs are dropped BEFORE the ``parity_strikes``
             nearest are taken (a mark excludes the book's own strikes), so the
             next-nearest pairs take their place.
+        rate : float, optional
+            Continuously compounded rate (ADR-0336); with a nonzero rate each
+            pair is ``K + (C_mid - P_mid) * exp(rate * years)``. Default 0:
+            the undiscounted pair, computed exactly as before.
+        years : float, optional
+            Time to expiry in years (finite, ``>= 0``); required with a
+            nonzero ``rate``, ignored at rate 0.
 
         Returns
         -------
@@ -223,8 +250,10 @@ class ParityForward(_Configured):
         Raises
         ------
         ValueError
-            As :meth:`from_chain`: a non-positive ``spot`` or a duplicate quote.
+            As :meth:`from_chain`: a non-positive ``spot``, a duplicate quote,
+            ``parity_rate_invalid`` or ``parity_years_invalid``.
         """
+        growth = self._growth(rate, years)
         if not _is_positive(spot):
             raise ValueError(f"spot must be a positive finite number, got {spot!r}")
         duplicated = self.duplicates(rows)
@@ -240,10 +269,13 @@ class ParityForward(_Configured):
                     mids.setdefault(strike, {})[right] = mid
         ranked = sorted((k for k, legs in mids.items() if len(legs) == len(RIGHTS)),
                         key=lambda k: (abs(k - spot), k))
-        return [k + mids[k]["call"] - mids[k]["put"]
+        if growth is None:
+            return [k + mids[k]["call"] - mids[k]["put"]
+                    for k in ranked[:self.params["parity_strikes"]]]
+        return [k + (mids[k]["call"] - mids[k]["put"]) * growth
                 for k in ranked[:self.params["parity_strikes"]]]
 
-    def from_chain(self, rows, spot, exclude_strikes=()):
+    def from_chain(self, rows, spot, exclude_strikes=(), rate=0.0, years=None):
         """Return ``(forward, source)`` for one expiry's chain rows.
 
         Parameters
@@ -255,6 +287,9 @@ class ParityForward(_Configured):
             Positive underlying price: the fallback forward and the centre.
         exclude_strikes : iterable of float, optional
             Strikes whose pairs are left out (see :meth:`pairs`); default none.
+        rate, years : float, optional
+            As :meth:`pairs`; default rate 0 (output unchanged). The spot
+            fallback stays the spot whatever the rate.
 
         Returns
         -------
@@ -264,16 +299,51 @@ class ParityForward(_Configured):
         Raises
         ------
         ValueError
-            When ``spot`` is not a positive finite number, or (starting
-            ``duplicate_quote``) when a right and strike is quoted twice.
+            When ``spot`` is not a positive finite number, (starting
+            ``duplicate_quote``) when a right and strike is quoted twice, or
+            ``parity_rate_invalid`` / ``parity_years_invalid``.
         """
-        forwards = self.pairs(rows, spot, exclude_strikes)
+        forwards = self.pairs(rows, spot, exclude_strikes, rate, years)
         if len(forwards) < self.params["min_pairs"]:
             return float(spot), self.SOURCE_SPOT
         forward = median(forwards)
         if not _is_positive(forward):
             return float(spot), self.SOURCE_SPOT
         return float(forward), self.SOURCE_PARITY
+
+    @classmethod
+    def implied_dividend_pv(cls, spot, forward, rate=0.0, years=None):
+        """Return the dividend present value a forward implies: ``S - F * exp(-rate * years)``.
+
+        The inverse of :func:`~dskit.pipeline.dividends.discrete_dividend_forward`
+        (ADR-0336). Meaningful for a ``"parity"`` forward only: the ``"spot"``
+        fallback implies nothing. Borrow is not separated, so it is included.
+
+        Parameters
+        ----------
+        spot, forward : float
+            Positive finite prices.
+        rate, years : float, optional
+            As :meth:`pairs`; default rate 0 gives ``S - F``.
+
+        Returns
+        -------
+        float
+            The implied PV per share; negative when the forward is above the
+            carry-free level.
+
+        Raises
+        ------
+        ValueError
+            A non-positive ``spot`` or ``forward``, ``parity_rate_invalid`` or
+            ``parity_years_invalid``.
+        """
+        growth = cls._growth(rate, years)
+        if not _is_positive(spot):
+            raise ValueError(f"spot must be a positive finite number, got {spot!r}")
+        if not _is_positive(forward):
+            raise ValueError(f"forward must be a positive finite number, got {forward!r}")
+        return spot - (forward if growth is None else forward / growth)
 
 
 class LegGreeks(_Configured):
@@ -709,6 +779,14 @@ class StaticDeltaHedge(_Configured):
                               + (p_fill + p_settle) * p["hedge_half_spread_bps"] / self._BPS)
         borrow = max(-units, 0.0) * p_fill * p["hedge_borrow_rate"] * days / DAYS_PER_YEAR
         return {"trade_costs": trade, "borrow": borrow}
+
+    def one_way_trade_cost(self, units, price):
+        """Return the cost of ONE trade of ``units`` shares at ``price``: half of ``carry_costs``' round trip.
+
+        The one owner of the one-way share of the cost rule (the ledger hedges and the overlay's
+        re-hedge both call it): a same-price, zero-day round trip, halved; borrow is not part of it.
+        """
+        return self.carry_costs(units, price, price, 0)["trade_costs"] / 2.0
 
 
 class ForwardHedge(_Configured):
@@ -1255,6 +1333,155 @@ class CellAttribution(_Configured):
                         loo_sign_stable_hedge_pnl=hedge["loo_sign_stable_hedge_pnl"],
                         small_cell=book["small_cell"])
         return cell
+
+
+class ImplementationAttribution(Node):
+    """Split each closed option trade's net P&L into six parts that must add up (ADR-0337).
+
+    Per closed trade and in total: ``premium_usd`` (the entry cash at the mid, ``open_mid_usd``),
+    ``payout_usd`` (the closing cash at the mid, ``close_mid_usd``; a settlement's is its
+    intrinsic cash), ``fees_usd`` (minus every fee, ``fees_usd`` of the trade), ``execution_usd``
+    (minus ``execution_cost_usd``, what the fills gave up against the mid), ``financing_usd``
+    and ``hedge_usd`` (the stock hedge's ``hedge_pnl_usd``; 0.0 on an unhedged trade; amendment 1).
+    Their sum must equal ``net_pnl_usd`` (the trade's ``pnl_usd``) within ``tolerance``, or the
+    node refuses: a part that is wrong is never absorbed into a residual.
+
+    Hedge fees are counted once, in ``fees_usd``: the ledger's ``fees_usd`` already carries
+    ``hedge_fees_usd`` and its ``hedge_pnl_usd`` is before them, so ``hedge_usd`` is
+    ``hedge_pnl_usd`` as written and ``hedge_fees_usd`` is not read. A ledger whose hedge P&L
+    were net of its fees while ``fees_usd`` still carried them double-counts and refuses.
+
+    A dividend is posted in exactly one place. A ledger-hedged trade's dividends are already inside
+    its ``hedge_pnl_usd`` (the ``hedge_usd`` part); only a dividend NOT carried by a ledger hedge
+    may be posted as an account ``dividend`` line (the ``financing_usd`` part). Posting the same
+    dividend in both is counted twice in the total, and the node cannot see it.
+
+    Financing is the ``interest`` and ``dividend`` lines of a
+    :class:`~dskit.pipeline.libs.option_ledger.FundedOptionAccount` (ADR-0336) when ``lines``
+    are supplied, and zero when they are not. Those lines are posted to the account, not to a
+    book, so they enter the total only; each trade's financing is zero. Because the total's net
+    P&L is the trades' net P&L plus that same financing, financing cancels out of the total
+    residual: the identity checks the trades' parts, not the financing figure, which is only
+    checked for a known kind and a finite amount (its correctness is ADR-0336's account
+    reconciliation). Trades not closed
+    (``open_at_end``, ``unsettled``) have no net P&L and are counted in ``n_not_closed``.
+
+    Parameters
+    ----------
+    key : str
+        Pipeline node key.
+    params : dict
+        ``tolerance`` (finite number >= 0, required): the largest absolute dollar residual
+        allowed per trade and in total.
+
+    Inputs
+    ------
+    ``trades``
+        OptionStructureLedger trade rows (``order_index``, ``status``, ``open_mid_usd``,
+        ``close_mid_usd``, ``fees_usd``, ``execution_cost_usd``, ``hedge_pnl_usd``, ``pnl_usd``).
+    ``lines`` (optional)
+        The account's posted lines (``kind``, ``amount``); kinds other than financing are ignored.
+
+    Outputs
+    -------
+    ``trades``, ``total``
+        One row per closed trade and the total row, each carrying the six parts,
+        ``net_pnl_usd`` and ``residual_usd`` (net less the parts).
+
+    Examples
+    --------
+    Attribute a ledger's trades with its account's lines::
+
+        node = ImplementationAttribution("attr", {"tolerance": 0.005})
+        out = node.run(None, {"trades": ledger_out["trades"], "lines": account.lines})
+    """
+
+    role = "transform"
+    kind = "implementation_attribution"
+    outputs = ("trades", "total")
+    _PARAMS = ("tolerance",)
+    IDENTITY_BROKEN = "identity_broken"
+    COMPONENT_NOT_FINITE = "component_not_finite"
+    LINE_MALFORMED = "line_malformed"
+    REFUSALS = (IDENTITY_BROKEN, COMPONENT_NOT_FINITE, LINE_MALFORMED)
+    #: ``FundedOptionAccount.LINE_KINDS`` (a tier-2 pack; equality pinned by test) and those that are financing.
+    ACCOUNT_LINE_KINDS = ("premium", "payout", "interest", "fee", "dividend")
+    FINANCING_KINDS = ("interest", "dividend")
+    PARTS = ("premium_usd", "payout_usd", "fees_usd", "execution_usd", "financing_usd", "hedge_usd")
+    #: The trade fields read, in the order of the parts they give (financing is the account's).
+    _FIELDS = ("open_mid_usd", "close_mid_usd", "fees_usd", "execution_cost_usd", "hedge_pnl_usd",
+               "pnl_usd")
+    _CLOSED = "closed"
+
+    @classmethod
+    def validate_params(cls, params):
+        """Return every problem ``params`` has (default-deny, ``tolerance`` required)."""
+        if not isinstance(params, dict):
+            return [f"params must be a mapping, got {type(params).__name__}"]
+        problems = []
+        reject_unknown_params(problems, params, cls._PARAMS)
+        for name in _required(problems, params, cls._PARAMS):
+            check_number_param(problems, name, params[name], lower=0.0, upper=_INF)
+        return problems
+
+    def run(self, ctx, inputs):
+        """Return the per-trade rows and the total, refusing a broken identity.
+
+        Raises
+        ------
+        ValueError
+            Starting ``component_not_finite`` (a closed trade lacks a finite field),
+            ``line_malformed`` (a line is not a mapping with a known kind and a finite amount) or
+            ``identity_broken`` (a trade's or the total's residual exceeds ``tolerance``).
+        """
+        financing = self._financing(inputs.get("lines") or [])
+        rows, not_closed = [], 0
+        for trade in inputs["trades"]:
+            if trade.get("status") != self._CLOSED:
+                not_closed += 1
+                continue
+            rows.append(self._trade(trade))
+        total = {"n_trades": len(rows), "n_not_closed": not_closed, "n_financing_lines": len(financing),
+                 **{part: math.fsum(r[part] for r in rows) for part in self.PARTS}}
+        total["financing_usd"] = math.fsum(financing)
+        total["net_pnl_usd"] = math.fsum(r["net_pnl_usd"] for r in rows) + total["financing_usd"]
+        total["residual_usd"] = self._residual(total, "total")
+        return {"trades": rows, "total": total}
+
+    def _financing(self, lines):
+        """Return the financing amounts of the account lines, refusing a malformed line."""
+        amounts = []
+        for line in lines:
+            if (not isinstance(line, dict) or not isinstance(line.get("kind"), str)
+                    or type(line.get("amount")) is bool or not number_ok(line.get("amount"))):
+                raise ValueError(f"{self.LINE_MALFORMED}: {line!r}")
+            if line["kind"] in self.FINANCING_KINDS:
+                amounts.append(float(line["amount"]))
+            elif line["kind"] not in self.ACCOUNT_LINE_KINDS:
+                raise ValueError(f"{self.LINE_MALFORMED}: unknown kind {line['kind']!r}")
+        return amounts
+
+    def _trade(self, trade):
+        """Return one closed trade's six parts, net P&L and residual."""
+        index = trade.get("order_index")
+        values = [trade.get(f) for f in self._FIELDS]
+        if not all(type(v) is not bool and number_ok(v) for v in values):
+            raise ValueError(f"{self.COMPONENT_NOT_FINITE}: trade {index} "
+                             f"{dict(zip(self._FIELDS, values, strict=True))}")
+        open_mid, close_mid, fees, execution, hedge, pnl = values
+        row = {"order_index": index, "premium_usd": open_mid, "payout_usd": close_mid,
+               "fees_usd": -fees, "execution_usd": -execution, "financing_usd": 0.0,
+               "hedge_usd": float(hedge), "net_pnl_usd": pnl}
+        row["residual_usd"] = self._residual(row, f"trade {index}")
+        return row
+
+    def _residual(self, row, label):
+        """Return net P&L less the six parts, refusing beyond ``tolerance``."""
+        residual = row["net_pnl_usd"] - math.fsum(row[part] for part in self.PARTS)
+        if abs(residual) > self.params["tolerance"]:
+            raise ValueError(f"{self.IDENTITY_BROKEN}: {label} net {row['net_pnl_usd']!r} differs from "
+                             f"the six parts by {residual!r} (tolerance {self.params['tolerance']!r})")
+        return residual
 
 
 class ExposureSnapshot(_Configured):

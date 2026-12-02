@@ -11,7 +11,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from dskit.pipeline.libs.option_ledger import NODE_KINDS, OptionStructureLedger
+from dskit.pipeline.libs.option_ledger import NODE_KINDS, FundedOptionAccount, OptionStructureLedger
 from dskit.pipeline.node import DEFAULT_NODE_KINDS, ConfigError, NodeContext
 from dskit.pipeline.option_pricing import black76, black76_delta
 
@@ -121,6 +121,83 @@ def test_a_mid_fill_is_the_sensitivity_switch_not_the_default(ctx):
     mid = run(ctx, spread_chain(), [order()], fill="mid")["trades"][0]["premium_usd"]
     assert nbbo == pytest.approx(180.0)
     assert mid == pytest.approx(200 * (2.1 - 1.0))
+
+
+# -- execution cost against the mid (ADR-0337 item 1) ------------------------------------------
+
+def test_an_open_at_the_nbbo_costs_the_half_spreads_and_a_settlement_costs_nothing(ctx):
+    (trade,) = run(ctx, spread_chain(), [order()])["trades"]
+    # mid cash of the open: sell the 100 put at 2.1, buy the 95 put at 1.0, x 200 = 220; filled 180
+    assert trade["open_mid_usd"] == pytest.approx(220.0)
+    # settlement is intrinsic, no spread: the close's mid cash is its cash, -600
+    assert trade["close_mid_usd"] == pytest.approx(-600.0)
+    assert trade["execution_cost_usd"] == pytest.approx(40.0)
+
+
+def test_an_exit_adds_its_closing_half_spreads_to_the_execution_cost(ctx):
+    out = run(ctx, exit_chain(), [order(exit_date=day(3).isoformat())], **EXIT)
+    (trade,) = out["trades"]
+    # day 3 mids: 95 put 0.5, 100 put 1.1; closing at the mid is 200 * (0.5 - 1.1) = -120, filled -160
+    assert trade["close_mid_usd"] == pytest.approx(-120.0)
+    assert trade["execution_cost_usd"] == pytest.approx(40.0 + 40.0)
+
+
+def test_a_long_straddle_paying_the_ask_is_a_positive_cost(ctx):
+    (trade,) = run(ctx, straddle_chain(110.0), [order(strikes=(100, 100), structure="straddle")],
+                   contracts=1)["trades"]
+    # mid cash: -(2.1 + 3.2) x 100 = -530; paid -560
+    assert trade["open_mid_usd"] == pytest.approx(-530.0)
+    assert trade["execution_cost_usd"] == pytest.approx(30.0)
+
+
+def test_a_mid_fill_has_exactly_zero_execution_cost_on_both_sides(ctx):
+    for chain, orders, over in ((spread_chain(), [order()], {}),
+                                (exit_chain(), [order(exit_date=day(3).isoformat())], EXIT)):
+        (trade,) = run(ctx, chain, orders, fill="mid", **over)["trades"]
+        assert trade["open_mid_usd"] == trade["premium_usd"]
+        assert trade["close_mid_usd"] == trade["close_cash_usd"]
+        assert trade["execution_cost_usd"] == 0.0
+
+
+def test_a_trade_open_at_the_end_has_its_open_cost_and_no_close_mid(ctx):
+    chain = [r for r in spread_chain() if r["date"] <= day(2).isoformat()]
+    (trade,) = run(ctx, chain, [order()])["trades"]
+    assert trade["close_mid_usd"] is None
+    assert trade["execution_cost_usd"] == pytest.approx(40.0)
+
+
+
+def test_the_ledgers_trades_close_the_five_part_attribution_identity(ctx):
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    trades = (run(ctx, spread_chain(), [order()], settle_fee_per_contract=1.0)["trades"]
+              + run(ctx, exit_chain(), [order(exit_date=day(3).isoformat())], **EXIT)["trades"])
+    out = ImplementationAttribution("attr", {"tolerance": 1e-9}).run(None, {"trades": trades})
+    assert out["total"]["n_trades"] == 2
+    # settled: 220 at the mid, -600 intrinsic, fees 2 x 2 x 0.65 + 2 x 1.0 ITM-leg settle fees, open spread 40
+    assert out["trades"][0]["fees_usd"] == pytest.approx(-(2.6 + 2.0))
+    assert out["trades"][0]["execution_usd"] == pytest.approx(-40.0)
+    assert out["total"]["execution_usd"] == pytest.approx(-120.0)
+
+
+def test_attribution_account_line_kinds_are_the_accounts():
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    assert ImplementationAttribution.ACCOUNT_LINE_KINDS == FundedOptionAccount.LINE_KINDS
+    assert set(ImplementationAttribution.FINANCING_KINDS) <= set(FundedOptionAccount.LINE_KINDS)
+
+
+def test_attribution_financing_reads_an_accounts_interest_and_dividend_lines():
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", cash_rate=0.0365)
+    account.advance("2019-01-12", {})  # 10 days at 3.65% on 10000: interest 10.0
+    account.post("2019-01-12", "dividend", -4.0)
+    total = ImplementationAttribution("attr", {"tolerance": 1e-9}).run(
+        None, {"trades": [], "lines": account.lines})["total"]
+    assert total["n_financing_lines"] == 2
+    assert total["financing_usd"] == pytest.approx(6.0)
+    assert total["net_pnl_usd"] == pytest.approx(6.0)
 
 
 # -- a declared exit ---------------------------------------------------------------------------
@@ -394,6 +471,54 @@ def test_hedge_fees_are_per_share_traded_and_enter_the_total(ctx):
     assert paid["fees_usd"] == pytest.approx(paid["hedge_fees_usd"])
 
 
+def test_a_ledger_hedged_trade_closes_the_six_part_attribution_with_hedge_fees_once(ctx):
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    chain, _ = hedge_world(up_days=21)
+    (trade,) = run(ctx, chain, [HEDGE_ORDER], contracts=1, fee_per_contract=0.65,
+                   hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": 0.01})["trades"]
+    assert trade["hedge_fees_usd"] > 0.0 and trade["hedge_pnl_usd"] != 0.0
+    (row,) = ImplementationAttribution("attr", {"tolerance": 1e-9}).run(None, {"trades": [trade]})["trades"]
+    assert row["hedge_usd"] == trade["hedge_pnl_usd"]                    # before the hedge fees
+    assert row["fees_usd"] == pytest.approx(-(trade["open_fees_usd"] + trade["close_fees_usd"]
+                                              + trade["hedge_fees_usd"]))  # the hedge fees, once
+
+
+@pytest.mark.parametrize("rule", [{"rebalance": "band_delta", "band": 0.05},
+                                  {"rebalance": "band_delta", "band": 0.2},
+                                  {"rebalance": "every_n", "every_n": 3}])
+def test_every_hedge_rule_with_full_costs_closes_attribution_and_counts_hedge_fees_once(ctx, rule):
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    chain, _ = hedge_world(up_days=21)
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=2, fee_per_contract=0.65,
+              hedge={**rule, "rate": RATE, "fee_per_share": 0.01, "half_spread_bps": 3.0,
+                     "borrow_rate": 0.02})
+    trades = out["trades"]
+    assert trades and sum(t["hedge_fees_usd"] for t in trades) > 0.0
+    full = {"rate": RATE, "fee_per_share": 0.01, "half_spread_bps": 3.0, "borrow_rate": 0.02}
+
+    def hedge_cost(**override):
+        got = run(ctx, chain, [HEDGE_ORDER], contracts=2, fee_per_contract=0.65,
+                  hedge={**rule, **full, **override})
+        return sum(t["hedge_fees_usd"] for t in got["trades"])
+
+    total = sum(t["hedge_fees_usd"] for t in trades)
+    assert hedge_cost(half_spread_bps=0.0) < total                  # the half-spread contributes
+    assert hedge_cost(borrow_rate=0.0) < total                      # the short borrow contributes
+    daily = run(ctx, chain, [HEDGE_ORDER], contracts=2, fee_per_contract=0.65,
+                hedge={"rebalance": "daily", **full})
+    assert total != pytest.approx(sum(t["hedge_fees_usd"] for t in daily["trades"]))
+    for t in trades:
+        assert t["fees_usd"] == pytest.approx(t["open_fees_usd"] + t["close_fees_usd"]
+                                              + t["hedge_fees_usd"], abs=1e-9)
+    attr = ImplementationAttribution("attr", {"tolerance": 1e-9}).run(None, {"trades": trades})
+    for t, row in zip(trades, attr["trades"]):
+        assert abs(row["residual_usd"]) <= 1e-9
+        assert row["fees_usd"] == pytest.approx(-t["fees_usd"], abs=1e-9)
+    assert abs(sum(r["residual_usd"] for r in attr["trades"])) <= 1e-9
+
+
 def test_the_rebalance_rules_every_n_and_threshold(ctx):
     chain, _ = hedge_world(up_days=15)
     every = run(ctx, chain, [HEDGE_ORDER], contracts=1,
@@ -406,6 +531,141 @@ def test_the_rebalance_rules_every_n_and_threshold(ctx):
     some = run(ctx, chain, [HEDGE_ORDER], contracts=1,
                hedge={"rebalance": "threshold", "threshold": 5.0, "rate": RATE})
     assert 0 < some["summary"]["hedge"]["rebalances"] < DAYS
+
+
+# -- ADR-0339 item 1: the delta-unit band and the full stock-hedge costs -------------------------
+
+def _trades_and_marks(out):
+    """The trade records and mark rows, the parts two hedge rules must agree on."""
+    return {key: out[key] for key in ("trades", "marks")}
+
+
+def test_a_band_wide_enough_never_to_trade_equals_the_unhedged_arm(ctx):
+    chain, _ = hedge_world(up_days=21)
+    unhedged = run(ctx, chain, [HEDGE_ORDER], contracts=1)
+    wide = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+               hedge={"rebalance": "band_delta", "band": 1e9, "rate": RATE, "fee_per_share": 0.01})
+    assert wide["summary"]["hedge"]["rebalances"] == 0
+    assert wide["trades"][0]["pnl_usd"] == unhedged["trades"][0]["pnl_usd"]
+    assert [m["pnl_usd"] for m in wide["marks"]] == [m["pnl_usd"] for m in unhedged["marks"]]
+    assert all(m["hedge_shares"] == 0.0 for m in wide["marks"])
+
+
+def test_a_zero_band_equals_daily(ctx):
+    chain, _ = hedge_world(up_days=21)
+    costs = {"rate": RATE, "fee_per_share": 0.01, "half_spread_bps": 3.0, "borrow_rate": 0.02}
+    daily = run(ctx, chain, [HEDGE_ORDER], contracts=2, hedge={"rebalance": "daily", **costs})
+    zero = run(ctx, chain, [HEDGE_ORDER], contracts=2,
+               hedge={"rebalance": "band_delta", "band": 0.0, **costs})
+    assert _trades_and_marks(zero) == _trades_and_marks(daily)
+    assert zero["summary"]["hedge"] == daily["summary"]["hedge"]
+
+
+def test_the_band_trades_to_target_only_when_off_by_more_than_band_delta_per_contract(ctx):
+    chain, _ = hedge_world(up_days=21)
+    targets = [m["hedge_shares"] for m in run(ctx, chain, [HEDGE_ORDER], contracts=2,
+                                              hedge={"rebalance": "daily", "rate": RATE})["marks"][:-1]]
+    band, scale = 0.05, 100 * 2                          # 0.05 delta per contract, 2 contracts of 100
+    held, expected = 0.0, []
+    for target in targets:                               # restated by hand, not read from the node
+        if abs(target - held) > band * scale:
+            held = target
+        expected.append(held)
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=2,
+              hedge={"rebalance": "band_delta", "band": band, "rate": RATE})
+    assert [m["hedge_shares"] for m in out["marks"][:-1]] == expected
+    assert 0 < out["summary"]["hedge"]["rebalances"] < len(set(targets))
+
+
+def test_zero_stock_costs_reproduce_the_per_share_fee_exactly(ctx):
+    chain, _ = hedge_world(up_days=21)
+    plain = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+                hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": 0.01})
+    zero = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+               hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": 0.01,
+                      "half_spread_bps": 0.0, "borrow_rate": 0.0})
+    assert zero == plain
+    fees, held = 0.0, 0.0
+    for mark in plain["marks"]:                          # today's rule: fee x |shares traded|
+        fees += 0.01 * abs(mark["hedge_shares"] - held)
+        held = mark["hedge_shares"]
+    assert plain["trades"][0]["hedge_fees_usd"] == fees
+
+
+def test_stock_hedge_trades_pay_half_spread_and_shorts_pay_borrow_by_carry_costs(ctx):
+    chain, _ = hedge_world(up_days=21)
+    fee, bps, borrow = 0.01, 4.0, 0.03
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+              hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": fee,
+                     "half_spread_bps": bps, "borrow_rate": borrow})
+    marks = out["marks"]
+    assert any(m["hedge_shares"] < 0 for m in marks)     # the up path makes the hedge short
+    trade = carry = 0.0
+    held, last = 0.0, None
+    for mark in marks:
+        price = mark["underlying"]
+        if last is not None:                             # one calendar day short at the prior close
+            carry += max(-held, 0.0) * last * borrow * 1 / 365
+        trade += abs(mark["hedge_shares"] - held) * (fee + price * bps / 1e4)
+        held, last = mark["hedge_shares"], price
+    assert out["trades"][0]["hedge_fees_usd"] == pytest.approx(trade + carry, rel=1e-12)
+    assert carry > 0.0
+    free = run(ctx, chain, [HEDGE_ORDER], contracts=1, hedge={"rebalance": "daily", "rate": RATE})
+    assert out["trades"][0]["pnl_usd"] == pytest.approx(free["trades"][0]["pnl_usd"] - trade - carry)
+
+
+def test_borrow_accrues_per_calendar_day_across_a_gap_in_the_quotes(ctx):
+    chain, _ = hedge_world(up_days=21)
+    gap = {day(i).isoformat() for i in (12, 13, 14)}     # three missing quote days mid-life
+    chain = [r for r in chain if r["date"] not in gap]
+    borrow = 0.03
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+              hedge={"rebalance": "daily", "rate": RATE, "borrow_rate": borrow})
+    free = run(ctx, chain, [HEDGE_ORDER], contracts=1, hedge={"rebalance": "daily", "rate": RATE})
+    carry, held, last = 0.0, 0.0, None
+    spans = []
+    for mark in out["marks"]:
+        when = date.fromisoformat(mark["date"])
+        if last is not None:
+            spans.append((when - last[0]).days)
+            carry += max(-held, 0.0) * last[1] * borrow * (when - last[0]).days / 365
+        held, last = mark["hedge_shares"], (when, mark["underlying"])
+    assert max(spans) == 4                               # the gap is charged for all four days
+    assert carry > 0.0
+    assert out["trades"][0]["hedge_fees_usd"] == pytest.approx(carry, rel=1e-12)
+    assert out["trades"][0]["pnl_usd"] == pytest.approx(free["trades"][0]["pnl_usd"] - carry)
+
+
+def test_a_deviation_of_exactly_the_band_does_not_trade():
+    from dskit.pipeline.libs.option_ledger import _Hedge
+    hedge = _Hedge({"rebalance": "band_delta", "band": 0.5}, 365, 100, 1)
+    assert hedge.due(50.0) is False                      # exactly 0.5 delta per contract: no trade
+    assert hedge.due(-50.0) is False
+    assert hedge.due(50.0 + 1e-9) is True
+    assert hedge.due(-50.0 - 1e-9) is True
+
+
+@pytest.mark.parametrize("hedge", [
+    {"rebalance": "band_delta"},                                     # the band is required
+    {"rebalance": "band_delta", "band": -0.1},
+    {"rebalance": "band_delta", "band": float("nan")},
+    {"rebalance": "band_delta", "band": True},
+    {"rebalance": "daily", "band": 0.1},                             # band only for band_delta
+    {"rebalance": "daily", "half_spread_bps": -1.0},
+    {"rebalance": "daily", "borrow_rate": -0.01},
+    {"rebalance": "daily", "borrow_rate": 1.0},
+    {"rebalance": "daily", "borrow_rate": "x"}])
+def test_bad_band_or_stock_cost_params_are_rejected(hedge):
+    params = {**BASE, "hedge": hedge}
+    assert OptionStructureLedger.validate_params(params)
+    with pytest.raises(ConfigError):
+        OptionStructureLedger("ledger", params)
+
+
+def test_band_and_stock_costs_are_accepted():
+    for hedge in ({"rebalance": "band_delta", "band": 0.0},
+                  {"rebalance": "daily", "half_spread_bps": 2.0, "borrow_rate": 0.01}):
+        assert OptionStructureLedger.validate_params({**BASE, "hedge": hedge}) == []
 
 
 def test_a_day_the_hedge_cannot_be_priced_keeps_the_old_hedge_and_is_counted(ctx):
@@ -790,11 +1050,19 @@ def runf(ctx, chain, orders, rows, **over):
 
 
 def test_absent_fixed_forward_options_leave_every_existing_output_byte_identical(ctx):
-    """Parity: sha256 of full outputs, pinned on unmodified main 9e6f5cf (equal to the old S2 pins)."""
+    """Parity: sha256 of full outputs, pinned on unmodified main 9e6f5cf (equal to the old S2 pins).
+
+    ADR-0337 adds three trade fields; without them every output is the pinned one, so every older field
+    and value is unchanged.
+    """
     import hashlib
     import json
 
+    added = ("open_mid_usd", "close_mid_usd", "execution_cost_usd")
+
     def digest(out):
+        assert all(set(added) <= set(t) for t in out["trades"])
+        out = {**out, "trades": [{k: v for k, v in t.items() if k not in added} for t in out["trades"]]}
         return hashlib.sha256(json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:16]
     chain, _ = hedge_world(up_days=21)
     pinned = {
@@ -1155,6 +1423,13 @@ def test_daily_stock_requires_tail_only_for_actual_trades(ctx):
     assert _daily_stock_run(ctx, inputs)["summary"]["stock_pnl_usd"] == 0
 
 
+def test_settlement_due_float_lag_keeps_the_base_refusal():
+    from dskit.pipeline.libs.option_ledger import _settlement_due
+    calendar = [f"2020-01-{day:02d}" for day in range(1, 21)]
+    with pytest.raises(TypeError):
+        _settlement_due(calendar, 3, 2.0, set(), "w")
+
+
 @pytest.mark.parametrize("mutation", [
     lambda x: x["market"].pop(),
     lambda x: x["market"].append(dict(x["market"][0])),
@@ -1175,6 +1450,8 @@ def test_daily_stock_requires_tail_only_for_actual_trades(ctx):
     lambda x: x["coverage"].update(dividends_complete=False),
     lambda x: x["dividends"].append({"symbol": "ABC", "ex_date": "2020-03-04",
                                     "pay_date": "2020-03-09", "amount": 1.}),
+    lambda x: x["coverage"].update(corporate_actions=[
+        {"symbol": ["ABC"], "date": "2020-03-02", "kind": "split"}]),
 ])
 def test_daily_stock_bad_inputs_refuse_atomically(ctx, mutation):
     inputs = _daily_stock_inputs()
@@ -1227,6 +1504,90 @@ def test_daily_stock_deferred_dividend_stays_nonspendable(ctx):
     assert out["summary"]["dividend_receivables"] == 10.
     assert out["daily"][-1]["available_cash"] == 500.
     assert out["summary"]["stock_pnl_usd"] == 10.
+
+
+def _daily_stock_schedule_spy(monkeypatch):
+    """Record every DividendSchedule the hedge builds (ADR-0336 decision 3)."""
+    import dskit.pipeline.libs.option_ledger as ledger
+    from dskit.pipeline.dividends import DividendSchedule
+    built = []
+
+    class Spy(DividendSchedule):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            built.append(self)
+
+    monkeypatch.setattr(ledger, "DividendSchedule", Spy, raising=False)
+    return built
+
+
+def test_daily_stock_reads_dated_dividends_through_the_one_schedule(ctx, monkeypatch):
+    built = _daily_stock_schedule_spy(monkeypatch)
+    inputs = _daily_stock_inputs()
+    inputs["dividends"] = [{"symbol": "ABC", "ex_date": "2020-03-04",
+                            "pay_date": "2020-03-06", "amount": 2.}]
+    out = _daily_stock_run(ctx, inputs, fee_per_share=1., half_spread_bps=100.,
+                           capital_charge_rate=.365)
+    assert len(built) == 1
+    assert [(e.symbol, e.ex_date, e.pay_date, e.amount) for e in built[0].events] == [
+        ("ABC", "2020-03-04", "2020-03-06", 2.)]
+    assert out["summary"]["dividend_income_usd"] == 10  # unchanged by the routing
+    assert out["summary"]["stock_pnl_usd"] == 39
+
+
+def test_daily_stock_deferred_dividend_goes_through_the_one_schedule(ctx, monkeypatch):
+    # owner answer 2026-12-01 (1), (3): an unannounced pay date is a DividendEvent too,
+    # known on its ex-date and flagged declaration_assumed; the numbers are unchanged.
+    built = _daily_stock_schedule_spy(monkeypatch)
+    inputs = _daily_stock_inputs(deltas=(-5, -5, -5, -5, -5), prices=(100,)*5)
+    inputs["dividends"] = [{"symbol": "ABC", "ex_date": "2020-03-04",
+                            "pay_date": None, "amount": 2.}]
+    out = _daily_stock_run(ctx, inputs, defer_unpaid_dividends=True)
+    assert [[(e.symbol, e.ex_date, e.pay_date, e.amount, e.known_at, e.declaration_assumed)
+             for e in b.events] for b in built] == [
+        [("ABC", "2020-03-04", None, 2., "2020-03-04", True)]]
+    assert out["summary"]["dividend_receivables"] == 10.
+    assert out["daily"][-1]["available_cash"] == 500.
+    # the assumption is visible in the output, not only inside the intake
+    assert out["summary"]["dividend_declarations_assumed"] == [
+        {"symbol": "ABC", "ex_date": "2020-03-04", "known_at": "2020-03-04"}]
+
+
+def test_daily_stock_without_dividends_has_no_declaration_key(ctx):
+    inputs = _daily_stock_inputs(deltas=(-5, -5, -5, -5, -5), prices=(100,)*5)
+    inputs["dividends"] = []
+    out = _daily_stock_run(ctx, inputs)
+    assert "dividend_declarations_assumed" not in out["summary"]
+
+
+@pytest.mark.parametrize("amount", [None, -1., True, float("nan"), "2"])
+def test_daily_stock_deferred_refusals_keep_the_hedge_message(ctx, amount):
+    inputs = _daily_stock_inputs()
+    inputs["dividends"] = [{"symbol": "ABC", "ex_date": "2020-03-04",
+                            "pay_date": None, "amount": amount}]
+    with pytest.raises(ValueError, match="^daily_stock: invalid dividend event$"):
+        _daily_stock_run(ctx, inputs, defer_unpaid_dividends=True)
+
+
+@pytest.mark.parametrize("row", [
+    {"symbol": "ABC", "ex_date": "2020-03-04", "pay_date": "2020-03-06", "amount": None},
+    {"symbol": "ABC", "ex_date": "2020-03-04", "pay_date": "2020-03-06", "amount": -1.},
+    {"symbol": "ABC", "ex_date": "2020-03-04", "pay_date": "2020-03-06", "amount": True},
+    {"symbol": "ABC", "ex_date": "2020-03-05", "pay_date": "2020-03-04", "amount": 1.},
+])
+def test_daily_stock_schedule_refusals_keep_the_hedge_message(ctx, row):
+    inputs = _daily_stock_inputs()
+    inputs["dividends"] = [row]
+    with pytest.raises(ValueError, match="^daily_stock: invalid dividend event$"):
+        _daily_stock_run(ctx, inputs)
+
+
+def test_daily_stock_duplicate_ex_date_refuses_with_the_hedge_message(ctx):
+    inputs = _daily_stock_inputs()
+    row = {"symbol": "ABC", "ex_date": "2020-03-04", "pay_date": "2020-03-06", "amount": 1.}
+    inputs["dividends"] = [row, dict(row, pay_date="2020-03-05")]
+    with pytest.raises(ValueError, match="^daily_stock: invalid dividend event$"):
+        _daily_stock_run(ctx, inputs)
 
 
 def test_daily_stock_date_only_settlement_tail(ctx):
@@ -1452,3 +1813,600 @@ def test_mark_carry_is_a_forward_key_with_two_values(hedge, problem):
     assert any(problem in p for p in OptionStructureLedger.validate_params(params))
     assert not any("mark_carry" in p for p in OptionStructureLedger.validate_params(
         {**params, "hedge": {**FIXED, "mark_carry": "independent"}}))
+
+
+# -- ADR-0336 item 4: account interest, settlement lags and posted lines --------------------------
+# Every figure is written out by hand: act/365 interest on SETTLED cash only, premiums and payouts that
+# settle the Nth eligible calendar session later and fund nothing until then, one dated line per movement,
+# and settled + unsettled cash reconciled to contributions + posted lines each day.
+
+LAG_CALENDAR = ["2019-01-02", "2019-01-03", "2019-01-04", "2019-01-07", "2019-01-08"]
+
+
+def _book(key="a", expiry="2019-01-03", reserve=500., credit=100.):
+    """One synthetic book on symbol X."""
+    return {"id": key, "symbol": "X", "expiry": expiry, "reserve": reserve, "credit": credit}
+
+
+def _account_script(**policy):
+    """Run the pre-ADR scripted sequence; return the account."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 1000., 14, "2019-01-02", **policy)
+    account.advance("2019-01-02", {})
+    limits = [{"members": ["X", "Y"], "upper": 2500.}]
+    account.admit("2019-01-02", [_book("a", "2019-02-01", 2000., 200.)], limits)
+    account.admit("2019-01-02", [_book("e", "2019-03-01", 100., .1)], limits)
+    account.advance("2019-01-16", {})
+    account.close_early("2019-01-16", "e", -.3, close_fees=.2)
+    account.advance("2019-02-01", {"a": -1500.})
+    return account
+
+
+def test_funded_account_defaults_reproduce_pre_adr_results_exactly():
+    """No policy and the explicit zero policy give today's numbers, plus lines that reconcile."""
+    for account in (_account_script(), _account_script(
+            cash_rate=None, premium_settlement_lag_sessions=0, exercise_settlement_lag_sessions=0)):
+        cash = 10000.
+        for move in (200., .1, 1000., -.3-.1, 1000., -1500.-200.):   # today's order of cash moves
+            cash += move
+        assert account.cash == cash
+        assert account.realized == -.3+-1500. and account.funding == 12000.+(-.3+-1500.)
+        assert account.deposits == [{"date": "2019-01-16", "amount": 1000.},
+                                    {"date": "2019-02-01", "amount": 1000.}]
+        assert [(b["id"], b["pnl"], b["close_date"]) for b in account.closed] == [
+            ("e", -.3, "2019-01-16"), ("a", -1500., "2019-02-01")]
+        assert [(line["date"], line["kind"], line["amount"], line["settles"], line["book"])
+                for line in account.lines] == [
+            ("2019-01-02", "premium", 200., "2019-01-02", "a"),
+            ("2019-01-02", "premium", .1, "2019-01-02", "e"),
+            ("2019-01-16", "payout", -.3-.1+.2, "2019-01-16", "e"),
+            ("2019-01-16", "fee", -.2, "2019-01-16", "e"),
+            ("2019-02-01", "payout", -1700., "2019-02-01", "a")]
+        assert not account.pending
+        assert [row["date"] for row in account.reconciliation] == ["2019-01-02", "2019-01-16", "2019-02-01"]
+        last = account.reconciliation[-1]
+        assert last["unsettled"] == 0. and last["reserved"] == 0.
+        assert last["cash"] == account.cash and last["equity"] == pytest.approx(account.cash, abs=1e-9)
+
+
+def test_funded_account_accrues_act365_interest_on_settled_cash():
+    """10000 at 3.65% for 10 days is 10.00; the next 10 days accrue on 10210 (credit banked) = 10.21."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", cash_rate=.0365)
+    account.advance("2019-01-02", {})
+    assert account.lines == []
+    account.advance("2019-01-12", {})
+    assert account.cash == pytest.approx(10010.) and account.funding == pytest.approx(10010.)
+    assert account.lines == [{"date": "2019-01-12", "kind": "interest", "amount": pytest.approx(10.),
+                              "settles": "2019-01-12", "book": None}]
+    assert account.admit("2019-01-12", [_book(expiry="2019-02-01", credit=200.)],
+                         [{"members": ["X"], "upper": 1e6}])
+    account.advance("2019-01-22", {})
+    assert account.lines[-1]["amount"] == pytest.approx(10.21)
+    assert account.cash == pytest.approx(10220.21)
+    assert account.funding == pytest.approx(10020.21)            # the open credit never funds
+
+
+def test_funded_account_premium_lag_funds_nothing_until_it_settles():
+    """T+1 with 01-03 not a settlement date: the 01-02 credit settles 01-04 and earns interest only from then."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", cash_rate=.0365,
+                                  premium_settlement_lag_sessions=1, settlement_sessions=LAG_CALENDAR,
+                                  non_settlement_dates=["2019-01-03"])
+    account.advance("2019-01-02", {})
+    assert account.admit("2019-01-02", [_book(expiry="2019-01-08", credit=200.)],
+                         [{"members": ["X"], "upper": 1e6}])
+    assert account.cash == 10000. and account.funding == 10000.
+    assert account.pending == [{"due": "2019-01-04", "amount": 200., "book": "a"}]
+    assert account.lines == [{"date": "2019-01-02", "kind": "premium", "amount": 200.,
+                              "settles": "2019-01-04", "book": "a"}]
+    assert account.reconciliation[-1]["unsettled"] == 200.
+    account.advance("2019-01-03", {})
+    assert account.cash == pytest.approx(10001.)                  # 10000 x .0001 x 1 day
+    account.advance("2019-01-04", {})
+    assert account.cash == pytest.approx(10001.+1.0001+200.)
+    assert account.pending == []
+
+
+def test_funded_account_refuses_to_skip_a_pending_settlement():
+    """An advance past an unsettled date refuses before any change."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", premium_settlement_lag_sessions=2,
+                                  settlement_sessions=LAG_CALENDAR)
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
+    with pytest.raises(ValueError, match="pending settlement"):
+        account.advance("2019-01-07", {})
+    assert account.day == "2019-01-02" and account.cash == 10000.
+
+
+def test_funded_account_exercise_lag_holds_a_gain_out_of_funding():
+    """Expiry 01-03 at P&L 300 (credit 100 banked): the 200 payout settles T+2 on 01-07 and funds nothing before."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", exercise_settlement_lag_sessions=2,
+                                  settlement_sessions=LAG_CALENDAR)
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [_book()], [{"members": ["X"], "upper": 1e6}])
+    account.advance("2019-01-03", {"a": 300.})
+    assert account.cash == 10100. and account.realized == 300.
+    assert account.funding == 10100. and account.remaining(["X"], 1.) == 10100.
+    assert account.lines[-1] == {"date": "2019-01-03", "kind": "payout", "amount": 200.,
+                                 "settles": "2019-01-07", "book": "a"}
+    account.advance("2019-01-04", {})
+    assert account.cash == 10100.
+    account.advance("2019-01-07", {})
+    assert account.cash == 10300. and account.funding == 10300.
+
+
+def test_funded_account_exercise_lag_payable_binds_at_once():
+    """A 500 loss payout pending T+2 reduces funding at once: 10100 settled less 500 owed funds 9600, not 9650."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02", exercise_settlement_lag_sessions=2,
+                                  settlement_sessions=LAG_CALENDAR)
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [_book()], [{"members": ["X"], "upper": 1e6}])
+    account.advance("2019-01-03", {"a": -400.})
+    assert account.cash == 10100. and account.funding == 9600.
+    assert account.reconciliation[-1]["unsettled"] == -500.
+    assert not account.admit("2019-01-03", [_book("b", "2019-01-04", 9650., -9650.)],
+                             [{"members": ["X"], "upper": 1e6}])
+    assert account.admit("2019-01-03", [_book("b", "2019-01-04", 9600., -9600.)], [{"members": ["X"], "upper": 1e6}])
+    assert account.cash == 500. and account.reconciliation[-1]["reserved"] == 9600.
+
+
+def test_funded_account_refuses_a_payout_that_would_settle_before_its_premium():
+    """Premium T+2 on a book expiring next session: the payout (T+0) would spend premium not yet arrived."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(1000., 0., 14, "2019-01-02", premium_settlement_lag_sessions=2,
+                                  settlement_sessions=LAG_CALENDAR)
+    account.advance("2019-01-02", {})
+    book = {"id": "a", "symbol": "X", "expiry": "2019-01-03", "reserve": 950., "credit": 900.}
+    with pytest.raises(ValueError, match="before its premium"):
+        account.admit("2019-01-02", [book], [{"members": ["X"], "upper": 1e6}])
+    assert account.open == {} and account.cash == 1000. and account.lines == []
+    # an expiry after the premium settles is admitted, and an early close before it is refused
+    later = {**book, "expiry": "2019-01-07"}
+    assert account.admit("2019-01-02", [later], [{"members": ["X"], "upper": 1e6}])
+    account.advance("2019-01-03", {})
+    with pytest.raises(ValueError, match="before its premium"):
+        account.close_early("2019-01-03", "a", 0.)
+    assert "a" in account.open and account.cash == 1000.
+    account.advance("2019-01-04", {})
+    account.close_early("2019-01-04", "a", 0.)
+    assert account.cash == 1000.
+
+
+def test_funded_account_early_close_posts_payout_and_fee_lines():
+    """Close at P&L 50 after 2 of closing fees: cash moves -50, posted as payout -48 and fee -2."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
+    account.close_early("2019-01-02", "a", 50., close_fees=2.)
+    assert account.cash == 10050.
+    assert [(line["kind"], line["amount"]) for line in account.lines] == [
+        ("premium", 100.), ("payout", -48.), ("fee", -2.)]
+
+
+def test_funded_account_posts_a_dividend_settling_on_its_pay_date():
+    """A 30 dividend dated 01-02 paying 01-07 is unsettled and unfunded until 01-07."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.post("2019-01-02", "dividend", 30., settles="2019-01-07")
+    assert account.cash == 10000. and account.funding == 10000.
+    assert account.lines == [{"date": "2019-01-02", "kind": "dividend", "amount": 30.,
+                              "settles": "2019-01-07", "book": None}]
+    account.advance("2019-01-07", {})
+    assert account.cash == 10030. and account.funding == 10030.
+    account.post("2019-01-07", "fee", -5.)
+    assert account.cash == 10025. and account.funding == 10025.
+
+
+@pytest.mark.parametrize("kind, amount, settles", [
+    ("premium", 1., None), ("interest", 1., None), ("fee", 1., None),
+    ("dividend", math.nan, None), ("dividend", 1., "2019-01-01"), ("dividend", 1., "2019-1-7")])
+def test_funded_account_post_refuses_invalid_lines(kind, amount, settles):
+    """Only fee (never positive) and dividend lines are posted from outside, finite, settling no earlier."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02")
+    with pytest.raises(ValueError):
+        account.post("2019-01-02", kind, amount, settles=settles)
+    assert account.lines == [] and account.cash == 10000.
+
+
+def test_funded_account_refuses_a_day_that_does_not_reconcile():
+    """Cash moved outside a posted line is a mismatch, and the account refuses."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.cash += 1.
+    with pytest.raises(ValueError, match="reconcile"):
+        account.advance("2019-01-03", {})
+
+
+@pytest.mark.parametrize("policy", [
+    {"unknown": 1},
+    {"cash_rate": math.inf},
+    {"cash_rate": "0.05"},
+    {"premium_settlement_lag_sessions": -1, "settlement_sessions": LAG_CALENDAR},
+    {"exercise_settlement_lag_sessions": True, "settlement_sessions": LAG_CALENDAR},
+    {"exercise_settlement_lag_sessions": 1.5, "settlement_sessions": LAG_CALENDAR},
+    {"premium_settlement_lag_sessions": 1},
+    {"premium_settlement_lag_sessions": 1, "settlement_sessions": ["2019-01-03", "2019-01-02"]},
+    {"premium_settlement_lag_sessions": 1, "settlement_sessions": LAG_CALENDAR,
+     "non_settlement_dates": ["2019-01-05"]},
+])
+def test_funded_account_refuses_invalid_policy(policy):
+    """Unknown keys, nonfinite rates, non-integer lags and a missing or disordered calendar are ConfigErrors."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    with pytest.raises(ConfigError):
+        FundedOptionAccount(10000., 0., 14, "2019-01-02", **policy)
+
+
+def test_funded_account_refuses_an_event_off_or_past_the_calendar():
+    """A lagged premium needs the admission date in the calendar and N eligible sessions after it."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(10000., 0., 14, "2019-01-05", premium_settlement_lag_sessions=1,
+                                  settlement_sessions=LAG_CALENDAR)
+    with pytest.raises(ValueError, match="settlement session"):
+        account.admit("2019-01-05", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
+    late = FundedOptionAccount(10000., 0., 14, "2019-01-07", exercise_settlement_lag_sessions=1,
+                               settlement_sessions=LAG_CALENDAR)
+    with pytest.raises(ValueError, match="settlement tail"):
+        late.admit("2019-01-07", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
+    assert not late.open and late.cash == 10000.
+
+
+def test_close_early_refuses_nonfinite_fees_without_mutating():
+    """ADR-0336 C2N1: a refused early close leaves the account untouched and reconcilable."""
+    import pytest
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+    account = FundedOptionAccount(1000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [{"id": "a", "symbol": "X", "expiry": "2019-01-10", "reserve": 100., "credit": 50.}],
+                  [{"members": ["X"], "upper": 1e9}])
+    for bad in (float("nan"), float("inf"), True, "1"):
+        before = (dict(account.open), account.cash)
+        with pytest.raises(ValueError):
+            account.close_early("2019-01-02", "a", 10., close_fees=bad)
+        assert (dict(account.open), account.cash) == before
+    account.close_early("2019-01-02", "a", 10., close_fees=1.)
+# -- HedgePolicyComparison (ADR-0339 item 3) ---------------------------------------------------
+
+from datetime import datetime, timezone  # noqa: E402
+
+from dskit.pipeline.libs.option_ledger import HedgePolicyComparison  # noqa: E402
+from dskit.pipeline.synthetic_paths import SynthGbmPaths, SynthSmileChain  # noqa: E402
+
+SYN_FIELDS = {f: f for f in ("symbol", "date", "expiration", "strike", "right", "bid", "ask", "underlying")}
+SYN_ORDER_FIELDS = {"date": "date", "symbol": "symbol", "expiration": "expiration", "strikes": "strikes",
+                    "structure": "structure"}
+#: A flat smile, a constant 0.05 half-spread and no rate: the call and put at the forward share one mid.
+SYN_QUOTES = {"atm_ratio": 1.0, "put_skew_per_z": 0.0, "call_skew_per_z": 0.0, "smile_curvature": 0.0,
+              "iv_floor": 0.01, "iv_ceiling": 3.0, "half_spread_min": 0.05, "half_spread_frac": 0.0,
+              "rate": 0.0, "strike_step": 5.0, "strike_band": 0.1, "expiry_cycle_days": 14,
+              "max_days_to_expiry": 28}
+#: The costs every hedged arm pays: 1 cent a share, 2 bps half-spread, 3.65% a year to borrow.
+COSTS = {"fee_per_share": 0.01, "half_spread_bps": 2.0, "borrow_rate": 0.0365}
+POLICIES = {"unhedged": None, "daily": {"rebalance": "daily", **COSTS},
+            "every_5": {"rebalance": "every_n", "every_n": 5, **COSTS},
+            "band": {"rebalance": "band_delta", "band": 0.05, **COSTS},
+            "wide": {"rebalance": "band_delta", "band": 1e9, **COSTS},
+            "shares": {"rebalance": "threshold", "threshold": 1.0, **COSTS}}
+COMPARE = {"chain_fields": SYN_FIELDS, "order_fields": SYN_ORDER_FIELDS,
+           "structures": {"synthetic_forward": [["call", 1], ["put", -1]],
+                          "short_straddle": [["call", -1], ["put", -1]]},
+           "multiplier": 100, "policies": POLICIES, "unhedged": "unhedged", "fixed_cadence": "daily",
+           "alpha": 0.5}
+OPEN = date(2020, 3, 2)
+
+
+def _ms(d):
+    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def synth_chain(**path_params):
+    records = SynthGbmPaths("paths", {"n_days": 15, "n_paths": 2, "start_ms": _ms(OPEN), "s0": 100.0,
+                                      **path_params}).run(None, {})["records"]
+    return SynthSmileChain("chain", SYN_QUOTES).run(None, {"records": records})["chain"]
+
+
+def synth_orders(structure="synthetic_forward", strikes=(100.0, 100.0)):
+    return [{"date": OPEN.isoformat(), "symbol": s, "expiration": (OPEN + timedelta(days=14)).isoformat(),
+             "strikes": list(strikes), "structure": structure} for s in ("SYN-000", "SYN-001")]
+
+
+def compare(ctx, chain, orders, **over):
+    return HedgePolicyComparison("compare", {**COMPARE, **over}).run(ctx, {"chain": chain, "orders": orders})
+
+
+def test_on_a_zero_volatility_path_every_policys_pnl_is_known_by_hand(ctx):
+    # The underlying never moves, so no hedge earns or loses on price. The book, a call bought at
+    # the ask and a put sold at the bid at the forward, has a spot delta of exactly +1 a share
+    # whatever the vol: every hedging arm sells 100 shares at the open and buys them back at the
+    # expiry. Option P&L: 100 x (put bid - call ask) = 100 x -(0.05 + 0.05) = -10, settled at zero.
+    # Hedge cost: two trades of 100 shares at 0.01 + 100 x 2bps = 0.03 a share = 6, plus borrow on
+    # 100 shorted shares at 100 for 14 days: 10000 x 0.0365 x 14 / 365 = 14. Total 20, P&L -30.
+    out = compare(ctx, synth_chain(vol=0.0, iv_premium=0.2), synth_orders())
+    rows = {r["policy"]: r for r in out["policies"]}
+    assert list(rows) == list(POLICIES)
+    for name in ("unhedged", "wide"):
+        assert rows[name]["mean_pnl_usd"] == pytest.approx(-10.0, abs=1e-9)
+        assert rows[name]["hedge_cost_usd"] == 0.0
+        assert rows[name]["peak_capital_usd"] == 0.0
+        assert rows[name]["closeout_cost_usd"] == 0.0
+    for name in ("daily", "every_5", "band", "shares"):
+        assert rows[name]["mean_pnl_usd"] == pytest.approx(-30.0, abs=1e-9)
+        assert rows[name]["hedge_cost_usd"] == pytest.approx(40.0, abs=1e-9)
+        assert rows[name]["closeout_cost_usd"] == pytest.approx(6.0, abs=1e-9)
+        assert rows[name]["peak_capital_usd"] == pytest.approx(10000.0, abs=1e-6)
+    for row_ in rows.values():
+        assert row_["trades_closed"] == 2
+        assert row_["pnl_variance"] == pytest.approx(0.0, abs=1e-12)
+        assert row_["cvar_usd"] == pytest.approx(row_["mean_pnl_usd"], abs=1e-9)
+    assert rows["band"]["rebalances"] == rows["shares"]["rebalances"] == 2
+    assert rows["every_5"]["rebalances"] == 6          # days 0, 5 and 10 of each trade
+    assert rows["wide"]["rebalances"] == 0
+    pairs = {(p["policy"], p["baseline"]): p for p in out["pairs"]}
+    for name in ("daily", "every_5", "band", "shares"):
+        assert pairs[(name, "unhedged")]["mean_pnl_diff_usd"] == pytest.approx(-20.0, abs=1e-9)
+        assert pairs[(name, "unhedged")]["hedge_cost_diff_usd"] == pytest.approx(40.0, abs=1e-9)
+        assert pairs[(name, "unhedged")]["n_paired"] == 2
+    for name in ("every_5", "band", "shares"):
+        assert pairs[(name, "daily")]["mean_pnl_diff_usd"] == pytest.approx(0.0, abs=1e-9)
+    assert pairs[("wide", "unhedged")]["mean_pnl_diff_usd"] == 0.0
+    assert pairs[("daily", "unhedged")]["se_pnl_diff_usd"] == pytest.approx(0.0, abs=1e-9)
+    assert ("unhedged", "unhedged") not in pairs and ("daily", "daily") not in pairs
+    assert ("unhedged", "daily") in pairs
+
+
+def test_each_arm_is_the_ledger_run_alone_with_that_hedge(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    out = compare(ctx, chain, orders)
+    base = {k: v for k, v in COMPARE.items() if k not in ("policies", "unhedged", "fixed_cadence", "alpha")}
+    for name, block in POLICIES.items():
+        alone = OptionStructureLedger("ledger", {**base, **({"hedge": block} if block else {})}).run(
+            ctx, {"chain": chain, "orders": orders})
+        mine = [t for t in out["trades"] if t["policy"] == name]
+        assert [t["pnl_usd"] for t in mine] == [t["pnl_usd"] for t in alone["trades"]]
+        assert [t["hedge_fees_usd"] for t in mine] == [t["hedge_fees_usd"] for t in alone["trades"]]
+        assert [m["hedge_shares"] for m in out["marks"] if m["policy"] == name] == [
+            m["hedge_shares"] for m in alone["marks"]]
+
+
+def test_the_pnl_moments_are_the_closed_trades_and_cvar_is_the_lower_tail_mean(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    out = compare(ctx, chain, synth_orders("short_straddle"))
+    for row_ in out["policies"]:
+        pnls = [t["pnl_usd"] for t in out["trades"] if t["policy"] == row_["policy"]]
+        assert row_["mean_pnl_usd"] == pytest.approx(sum(pnls) / 2)
+        assert row_["pnl_variance"] == pytest.approx((pnls[0] - pnls[1]) ** 2 / 2)
+        assert row_["cvar_usd"] == min(pnls)                   # alpha 0.5 of two: the worse one
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    (pair,) = [p for p in out["pairs"] if (p["policy"], p["baseline"]) == ("band", "daily")]
+    diffs = [by[("band", i)] - by[("daily", i)] for i in (0, 1)]
+    assert pair["mean_pnl_diff_usd"] == pytest.approx(sum(diffs) / 2)
+    assert pair["se_pnl_diff_usd"] == pytest.approx(abs(diffs[0] - diffs[1]) / 2)
+
+
+def test_alpha_sets_the_cvar_tail_in_policy_rows_and_pairs(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    out = compare(ctx, chain, orders, alpha=0.4)          # tail = ceil(0.6 x 2) = both trades
+    for row_ in out["policies"]:
+        pnls = [t["pnl_usd"] for t in out["trades"] if t["policy"] == row_["policy"]]
+        assert row_["cvar_usd"] == pytest.approx(sum(pnls) / 2)
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    for pair in out["pairs"]:
+        mine = [by[(pair["policy"], i)] for i in (0, 1)]
+        theirs = [by[(pair["baseline"], i)] for i in (0, 1)]
+        assert pair["cvar_diff_usd"] == pytest.approx(sum(mine) / 2 - sum(theirs) / 2)
+
+
+def test_pair_variance_and_cvar_differences_are_policy_minus_baseline(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    out = compare(ctx, chain, synth_orders("short_straddle"))
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    (pair,) = [p for p in out["pairs"] if (p["policy"], p["baseline"]) == ("band", "daily")]
+    mine = [by[("band", i)] for i in (0, 1)]
+    theirs = [by[("daily", i)] for i in (0, 1)]
+    assert pair["pnl_variance_diff"] == pytest.approx(
+        (mine[0] - mine[1]) ** 2 / 2 - (theirs[0] - theirs[1]) ** 2 / 2)
+    assert pair["cvar_diff_usd"] == pytest.approx(min(mine) - min(theirs))
+    assert pair["pnl_variance_diff"] != 0 or pair["cvar_diff_usd"] != 0
+
+
+def test_only_closed_trades_enter_a_policys_moments_and_pairs(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    orders[1] = {**orders[1], "expiration": (OPEN + timedelta(days=28)).isoformat()}   # past the data
+    out = compare(ctx, chain, orders)
+    assert {t["status"] for t in out["trades"]} == {"closed", "open_at_end"}
+    for row_ in out["policies"]:
+        mine = [t for t in out["trades"] if t["policy"] == row_["policy"]]
+        closed = [t for t in mine if t["status"] == "closed"]
+        assert (row_["trades_opened"], row_["trades_closed"]) == (2, 1) == (len(mine), len(closed))
+        assert row_["mean_pnl_usd"] == closed[0]["pnl_usd"]
+        assert row_["hedge_cost_usd"] == closed[0]["hedge_fees_usd"]
+    assert all(p["n_paired"] == 1 for p in out["pairs"])
+
+
+def test_pairing_uses_only_trades_closed_in_both_arms():
+    # Every arm reads the same chain and orders, so the public node closes the same trades in each
+    # arm; the one-arm case is therefore tested at the pairing seam itself.
+    node = HedgePolicyComparison("compare", COMPARE)
+
+    def trade(pnl, fees):
+        return {"pnl_usd": pnl, "hedge_fees_usd": fees}
+    closed = {"unhedged": {0: trade(1.0, 0.0), 1: trade(3.0, 0.0)},
+              "daily": {0: trade(0.0, 2.0), 1: trade(1.0, 2.0), 2: trade(100.0, 2.0)}}
+    pair = node._pair("daily", "unhedged", closed)
+    assert pair["n_paired"] == 2
+    assert pair["mean_pnl_diff_usd"] == pytest.approx(-1.5)
+    assert pair["hedge_cost_diff_usd"] == pytest.approx(4.0)
+    reverse = node._pair("unhedged", "daily", closed)
+    assert reverse["n_paired"] == 2 and reverse["mean_pnl_diff_usd"] == pytest.approx(1.5)
+
+
+def test_a_policy_sees_only_past_rows(ctx):
+    # Replace every row after the cut with another world's rows, in shuffled order: no hedge
+    # decision or mark on or before the cut may change, and the later ones must.
+    cut = (OPEN + timedelta(days=6)).isoformat()
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    other = [r for r in synth_chain(vol=0.6, vol_of_vol=1.0, seed=9) if r["date"] > cut]
+    random.Random(1).shuffle(other)
+    altered = [r for r in chain if r["date"] <= cut] + other
+    orders = synth_orders("short_straddle")
+    first, second = compare(ctx, chain, orders), compare(ctx, altered, orders)
+
+    def view(out, past):
+        return [(m["policy"], m["order_index"], m["date"], m["hedge_shares"], m["pnl_usd"])
+                for m in out["marks"] if (m["date"] <= cut) == past]
+
+    assert view(first, True) == view(second, True)
+    assert view(first, False) != view(second, False)
+
+
+def test_the_comparison_is_listed_in_all_and_registers_no_kind():
+    from dskit.pipeline.libs import option_ledger
+    assert "HedgePolicyComparison" in option_ledger.__all__
+    assert HedgePolicyComparison.role == "transform"
+    assert set(HedgePolicyComparison._PARAMS) == (set(OptionStructureLedger._PARAMS) - {"hedge"}) | {
+        "policies", "unhedged", "fixed_cadence", "alpha"}
+
+
+@pytest.mark.parametrize("over", [
+    {"policies": None}, {"policies": {}}, {"policies": {"unhedged": None}},
+    {"policies": {**POLICIES, "bad": {"rebalance": "sometimes"}}},
+    {"policies": {**POLICIES, "bad": {"rebalance": "daily", "typo": 1}}},
+    {"policies": {**POLICIES, "bad": "daily"}},
+    {"unhedged": "missing"}, {"unhedged": "daily"},
+    {"fixed_cadence": "missing"}, {"fixed_cadence": "band"}, {"fixed_cadence": "unhedged"},
+    {"alpha": 0.0}, {"alpha": 1.0}, {"alpha": True}, {"alpha": "0.5"},
+    {"hedge": {"rebalance": "daily"}}, {"typo": 1}, {"multiplier": 0},
+])
+def test_hedge_policy_comparison_refuses_a_bad_declaration(over):
+    with pytest.raises(ConfigError):
+        HedgePolicyComparison("compare", {**COMPARE, **over})
+
+
+@pytest.mark.parametrize("missing", ["policies", "unhedged", "fixed_cadence", "alpha", "chain_fields"])
+def test_hedge_policy_comparison_requires_its_keys(missing):
+    params = {**COMPARE}
+    del params[missing]
+    with pytest.raises(ConfigError):
+        HedgePolicyComparison("compare", params)
+
+
+def test_hedge_policy_comparison_accepts_a_valid_declaration():
+    assert HedgePolicyComparison.validate_params(COMPARE) == []
+    assert HedgePolicyComparison.validate_params(
+        {**COMPARE, "fixed_cadence": "every_5", "contracts": 2, "fee_per_contract": 0.65}) == []
+
+
+def test_every_arm_output_is_the_ledger_run_alone_and_a_rerun_repeats_it(ctx):
+    # The arms read the chain once and share it: each arm's marks and summary must still be exactly
+    # the ledger run alone with that hedge, refused orders and dividends included, and a second run
+    # of the same node must repeat the first (nothing an arm mutates is shared).
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle") + synth_orders("synthetic_forward", (95.0, 95.0))
+    orders.append({**orders[0], "expiration": OPEN.isoformat()})           # refused at the open
+    dividends = [{"symbol": "SYN-000", "date": (OPEN + timedelta(days=3)).isoformat(),
+                  "dividend_amount": 0.4},
+                 {"symbol": "SYN-001", "date": (OPEN + timedelta(days=9)).isoformat(),
+                  "dividend_amount": 0.25}]
+    inputs = {"chain": chain, "orders": orders, "dividends": dividends}
+    node = HedgePolicyComparison("compare", COMPARE)
+    out = node.run(ctx, inputs)
+    base = {k: v for k, v in COMPARE.items() if k not in ("policies", "unhedged", "fixed_cadence", "alpha")}
+    for name, block in POLICIES.items():
+        alone = OptionStructureLedger("compare", {**base, **({"hedge": block} if block else {})}).run(
+            ctx, {"chain": chain, "orders": orders, "dividends": dividends})
+        assert out["summary"]["ledgers"][name] == alone["summary"]
+        assert [{k: v for k, v in m.items() if k != "policy"}
+                for m in out["marks"] if m["policy"] == name] == alone["marks"]
+        mine = [t for t in out["trades"] if t["policy"] == name]
+        assert [(t["order_index"], t["status"], t["pnl_usd"], t["hedge_fees_usd"]) for t in mine] == [
+            (t["order_index"], t["status"], t["pnl_usd"], t["hedge_fees_usd"]) for t in alone["trades"]]
+    assert out["summary"]["ledgers"]["unhedged"]["refused_at_open"] == {"expiry_not_after_open": 1}
+    assert any(t["hedge_fees_usd"] for t in out["trades"])
+    assert node.run(ctx, inputs) == out
+
+
+def test_a_hedged_arm_still_refuses_a_split_adjustment_after_an_unhedged_arm_ran(ctx):
+    # The split refusal depends on the arm's hedge, so it is checked per arm, after the shared read.
+    # The split takes effect after the book expires: the unhedged arm runs, the daily arm refuses.
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    adjustments = [{"symbol": "SYN-000", "root_before": "SYN-000", "root_after": "SYN-000",
+                    "deliverable_shares": 100, "published": "2020-02-28",
+                    "effective": (OPEN + timedelta(days=20)).isoformat(), "ratio": 10,
+                    "strike_divisor": 10, "multiplier": 100, "basis_before": 0.1, "basis_after": 1.0}]
+    node = HedgePolicyComparison("compare", COMPARE)
+    with pytest.raises(ValueError) as caught:
+        node.run(ctx, {"chain": chain, "orders": synth_orders(), "adjustments": adjustments})
+    base = {k: v for k, v in COMPARE.items() if k not in ("policies", "unhedged", "fixed_cadence", "alpha")}
+    with pytest.raises(ValueError) as alone:
+        OptionStructureLedger("compare", {**base, "hedge": POLICIES["daily"]}).run(
+            ctx, {"chain": chain, "orders": synth_orders(), "adjustments": adjustments})
+    assert str(caught.value) == str(alone.value)
+    assert "unhedged expiry close only" in str(caught.value)
+
+
+def _daily_stock_grid(n_sessions=24, n_symbols=9, seed=7):
+    """A seeded many-name grid whose caps, cash, lag, exclusions and dividends all bind somewhere."""
+    rng = random.Random(seed)
+    full = [d.isoformat() for d in (date(2019, 1, 1) + timedelta(days=k) for k in range(60))
+            if d.weekday() < 5][:n_sessions + 4]
+    sessions, symbols = full[:n_sessions], [f"S{i:02d}" for i in range(n_symbols)]
+    price = {s: 20. + 7 * i for i, s in enumerate(symbols)}
+    market = []
+    for k, d in enumerate(sessions):
+        for s in symbols:
+            price[s] = round(price[s] * (1 + rng.gauss(0, .02)), 2)
+            active = rng.random() < .7 and k < n_sessions - 3
+            market.append({"date": d, "symbol": s, "delta_sh": -float(rng.randint(1, 400)) if active else 0.,
+                           "active": active, "known_at": d, "execution_price": price[s], "close": price[s]})
+    dividends = [{"symbol": s, "ex_date": sessions[k], "pay_date": sessions[min(k + 4, n_sessions - 1)],
+                  "amount": .3} for i, s in enumerate(symbols) for k in range(3 + i % 5, n_sessions - 1, 9)]
+    return {"sessions": sessions, "symbols": symbols[::-1], "decision_dates": sessions[::6],
+            "coverage": {"raw_prices": True, "dividends_complete": True, "corporate_actions": "none"},
+            "cash": [{"date": d, "free_cash": 40000. + 500 * k} for k, d in enumerate(sessions)],
+            "market": market, "dividends": dividends, "settlement_sessions": full,
+            "non_settlement_dates": [full[5], full[n_sessions + 1]]}
+
+
+def test_daily_stock_many_name_replay_is_pinned_bit_for_bit(ctx):
+    # A regression pin over a grid where the gross, name and cash caps each bind: the replay's whole
+    # output, serialized, must not move by one bit (floats serialize by repr).
+    import hashlib
+    import json
+    out = _daily_stock_run(ctx, _daily_stock_grid(), fee_per_share=.005, half_spread_bps=5.,
+                           capital_charge_rate=.05, name_cap_usd=4000., gross_cap_usd=25000.)
+    assert len(out["trades"]) > 40 and max(d["inventory_usd"] for d in out["daily"]) > 24000.
+    assert any(d["name_cap_breaches"] for d in out["daily"])
+    digest = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()
+    assert digest == "7fd7a247318824a391ef4fcdf84e489d85a49fe04586c3093b8e59d1b1102159"
+
+
+def test_daily_stock_a_nonfinite_cost_refuses_even_when_no_buy_is_needed(ctx, monkeypatch):
+    # Every candidate's unit cost is read before its room is sized; a name already at target still
+    # refuses a nonfinite cost rather than skipping it.
+    from dskit.pipeline.option_exposure import StaticDeltaHedge
+    monkeypatch.setattr(StaticDeltaHedge, "one_way_trade_cost", lambda self, shares, price: math.inf)
+    with pytest.raises(ValueError, match="nonfinite cost"):
+        _daily_stock_run(ctx, _daily_stock_inputs(deltas=(0, 0, 0, 0, 0)))

@@ -1,0 +1,9 @@
+% Generated from declaration 'tiny' (sha256 fb0a123b2b12b3aca3ceca929e7869cee05c456819b167aeea2dd67002cf701e). Do not edit.
+\begin{description}
+\item[$M_{g}^{(d)}$] Count of settled forecasts of cell g. Retention: carried. Initially 0.
+\item[$A_{g,q}^{(d)}$] Count of settled forecasts of cell g with u at most the level of threshold q. Retention: carried. Initially 0.
+\item[$P_{o,g}$] The forecasts waiting to settle, one row per origin and cell. Retention: keyed. It is keyed by $(o, g)$. A row is retired after the cutoff at which it settles. Fields: \texttt{reason}, \texttt{weights}, \texttt{centres}, \texttt{widths}, \texttt{level}, \texttt{scale}.
+\item[$\Gamma_{g,q}^{(d)}$] The correction map, stamped by the origin it was taken at. Retention: versioned. One version per origin; retired when the pending store holds no row of that origin.
+\item[$H$] The joint record: origin, cell, raw and corrected probability integral transform. Retention: append only. Fields: \texttt{a}, \texttt{g}, \texttt{u}, \texttt{w}.
+\item[$h_{g}^{(d)}$] The longest settled horizon of cell g. Retention: carried. Initially 0.
+\end{description}

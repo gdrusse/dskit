@@ -1,0 +1,97 @@
+{
+  "notes": "ADR-0334 addendum 1 (U5b). Template, not a run config: every owner setting is null and a null refuses (zeta, the copula settings, the centring alpha, alpha and beta, the scenario count, the tangent points, the cash, the roster, the calendar start, the availability lag (U5c), read_bound, the solve sessions). The real-data authorisation stays null; only the owner fills it (ADR-0334 D3). Thresholds are the 11 levels from 0.01 to 0.99; the fee is the child's usual fee per contract.",
+  "julia": {
+    "project": "../julia/MioChain",
+    "module": "MioChain"
+  },
+  "task": "chain",
+  "declaration": {
+    "path": "mio-chain.json",
+    "sha256": "c21f2d3f901783d8b5f2e59bcdf6787c2d49abfe5f67ca5715e412cd613db965"
+  },
+  "boundary": {
+    "read_bound": null,
+    "files": {},
+    "calendar_start": null,
+    "availability_lag": null,
+    "source": "pipeline",
+    "real_data_authorisation": null
+  },
+  "outputs": {
+    "root": null
+  },
+  "chain": {
+    "tables": {
+      "forecasts": "forecasts",
+      "settlements": "settlements",
+      "sessions": "sessions",
+      "books": [
+        "quotes"
+      ]
+    },
+    "cells": null,
+    "names": {
+      "counters": "M",
+      "hits": "A",
+      "map": "Gamma",
+      "pending": "pending",
+      "record": "H",
+      "horizon": "hmax"
+    },
+    "sets": {
+      "cells": "C",
+      "thresholds": "Q",
+      "components": "components"
+    },
+    "solve_every": null,
+    "solve_offset": null,
+    "checkpoint_every": 5
+  },
+  "settings": {
+    "zeta": null,
+    "thresholds": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.3,
+      0.5,
+      0.7,
+      0.8,
+      0.9,
+      0.95,
+      0.99
+    ],
+    "centring": {
+      "alpha": null
+    },
+    "copula": null,
+    "scenarios": {
+      "count": null,
+      "seed": 11
+    },
+    "program": {
+      "name": "mio_chain_envelope",
+      "params": {
+        "alpha": null,
+        "beta": null
+      },
+      "data_builders": [
+        "log_envelope"
+      ],
+      "data": {
+        "knots": null
+      },
+      "outcome": "scenario_wealth",
+      "cash": null
+    },
+    "book": {
+      "name": "option_book",
+      "table": "quotes",
+      "fee_per_contract": 0.65
+    }
+  },
+  "env": {
+    "resume": false
+  }
+}

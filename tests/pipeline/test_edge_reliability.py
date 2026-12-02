@@ -492,11 +492,11 @@ class TestSettledBefore:
             assert exc.value.code == "sealed_from_missing"
 
     def test_seal_cannot_exceed_the_development_seal(self):
-        assert er.DEVELOPMENT_SEAL == "2021-07-01"
+        assert er.DEVELOPMENT_SEAL == "2024-01-01"
         with pytest.raises(_Refusal) as exc:
-            SettledBefore("2021-07-02")
+            SettledBefore("2024-01-02")
         assert exc.value.code == "development_seal_exceeded"
-        SettledBefore("2021-07-01")
+        SettledBefore("2024-01-01")
         SettledBefore("2020-01-01")
 
     def test_malformed_sealed_from_is_a_value_error(self):

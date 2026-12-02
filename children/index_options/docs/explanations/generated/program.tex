@@ -1,0 +1,25 @@
+% Generated from declaration 'mio_chain' (sha256 590c673e2a61dd6e3438dbd246ee36c9bef1f037858ea25f21385e24f97511fb). Do not edit.
+\paragraph{Program \texttt{mean}.} The expected wealth gain. It will maximize
+\begin{equation}
+\frac{1}{\lvert \Omega \rvert}\,\left(\sum_{s \in \Omega} W_{s}\right) - w_0
+\end{equation}
+Params: $\alpha$, $\bar{\beta}$.
+\begin{description}
+\item[\texttt{wealth\_balance}] for $s$: $W_{s} = b_{s} + \sum_{c \in \mathcal{K}} \pi_{c,s}\,x_{c}$. Wealth is base wealth plus the profit of the held units.
+\item[\texttt{tail}] for $s$: $z_{s} \ge w_0 - W_{s} - \eta$. The excess covers the loss beyond eta.
+\item[\texttt{cvar}] $\eta + \frac{1}{\left(1 - \alpha\right)\,\lvert \Omega \rvert}\,\left(\sum_{s \in \Omega} z_{s}\right) \le \bar{\beta}\,w_0$. The CVaR of the loss stays within beta w0.
+\end{description}
+\paragraph{Program \texttt{envelope}.} The mean envelope utility of log wealth. It will maximize
+\begin{equation}
+\frac{1}{\lvert \Omega \rvert}\,\left(\sum_{s \in \Omega} v_{s}\right)
+\end{equation}
+Params: $\alpha$, $\bar{\beta}$, $\underline{W}$, $\bar{u}$.
+\begin{description}
+\item[\texttt{wealth\_balance}] for $s$: $W_{s} = b_{s} + \sum_{c \in \mathcal{K}} \pi_{c,s}\,x_{c}$. Wealth is base wealth plus the profit of the held units.
+\item[\texttt{tail}] for $s$: $z_{s} \ge w_0 - W_{s} - \eta$. The excess covers the loss beyond eta.
+\item[\texttt{cvar}] $\eta + \frac{1}{\left(1 - \alpha\right)\,\lvert \Omega \rvert}\,\left(\sum_{s \in \Omega} z_{s}\right) \le \bar{\beta}\,w_0$. The CVaR of the loss stays within beta w0.
+\item[\texttt{envelope}] for $s, r$: $v_{s} \le a_{r} + m_{r}\,W_{s}$. Each tangent bounds the utility from above.
+\item[\texttt{floor}] for $s$: $W_{s} \ge \underline{W}$. No scenario ends below the floor.
+\item[\texttt{cap}] for $s$: $v_{s} \le \bar{u}$. No scenario counts more utility than the cap.
+\end{description}
+The exact outcome is checked after the solve (guard \texttt{floor\_held}): $\mathrm{min\_wealth} \ge \underline{W}$, within a relative slack of 1e-09 times the larger of 1 and the right side's magnitude. The exact least scenario wealth is not below the floor.

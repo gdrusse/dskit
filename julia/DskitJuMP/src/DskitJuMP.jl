@@ -17,6 +17,11 @@ and optional components, and implements `build!` and `solution` (plus, optionall
 optimizer resolution, options, limits, `optimize!` and the solve record; a program never
 calls `optimize!`. A `Search` (`search.jl`) is the second pluggable type: a
 neighbourhood search whose base loop fixes, solves and frees the live model in place.
+In process, `solve_program` is the one-shot `solve` on native Julia data (ADR-0333); the
+wire op and it share one path, so they give the same solution and record. A
+`ScenarioRule` (`rules.jl`, ADR-0338) sizes the scenario programs' units without a solver
+(cash, equal risk, greedy); `scale_to_cvar` is the one integer down-scaling to a CVaR target, and
+`check_placebo` the pricing-law placebo on a reference and an execution profit matrix.
 
 Why the build is fast: data is parsed once into a typed struct per program before any
 model is touched; `build!` and `update!` run behind function barriers on concrete
@@ -34,6 +39,9 @@ using PrecompileTools: @setup_workload, @compile_workload
 const MOI = JuMP.MOI
 
 export Program, Search, register_program!, register_search!, serve
+export solve_program, scenario_outcome, log_envelope, param_names, exact_params, check_outcome
+export ScenarioRule, CashRule, EqualRiskRule, GreedyRule, rule_name, scenario_rule, rule_units, scale_to_cvar
+export check_placebo
 
 """The wire protocol version this worker speaks (`PROTOCOL_VERSION` in jump.py)."""
 const PROTOCOL_VERSION = 2
@@ -65,10 +73,14 @@ include("search.jl")
 include("worker.jl")
 include("programs/budgeted_select.jl")
 include("programs/assignment.jl")
+include("programs/scenario_wealth.jl")
+include("rules.jl")
 
 function __init__()
     register_program!(BudgetedSelect())
     register_program!(Assignment())
+    register_program!(ScenarioMeanWealth())
+    register_program!(ScenarioEnvelopeWealth())
     register_search!(FixAndReoptimise)
     return
 end
@@ -77,6 +89,8 @@ end
     @compile_workload begin
         register_program!(BudgetedSelect())
         register_program!(Assignment())
+        register_program!(ScenarioMeanWealth())
+        register_program!(ScenarioEnvelopeWealth())
         register_search!(FixAndReoptimise)
         dir = mktempdir()
         path = joinpath(dir, "cost.arrow")
@@ -85,6 +99,13 @@ end
                                    "shape" => [2]))
         serve(IOBuffer(join(precompile_requests(ref), "\n") * "\n"), IOBuffer())
         rm(dir; recursive=true)
+        e = log_envelope([0.5, 1.0, 2.0], 1000.0)
+        data = Dict{String,Any}("contracts" => ["c"], "profit" => [10.0 -10.0], "base_wealth" => [1000.0, 1000.0],
+                                "upper" => [1], "tangent_intercept" => e.intercept, "tangent_slope" => e.slope)
+        params = Dict{String,Any}("alpha" => 0.5, "beta" => 1.0, "wealth_floor" => e.wealth_floor,
+                                  "utility_cap" => e.utility_cap)
+        out = solve_program("scenario_envelope_wealth", data, params; options=Dict{String,Any}("threads" => 1))
+        scenario_outcome(data["profit"], data["base_wealth"], out.solution["units"], 0.5; points=[0.5, 1.0, 2.0])
     end
 end
 

@@ -259,10 +259,22 @@ import math  # noqa: E402
 
 from index_options.contracts import (  # noqa: E402
     CONDOR_LEGS,
-    american_short_charge,
     condor_credit,
     quote_problems,
+    session_dividends,
 )
+from index_options.contracts import american_short_charge as _short_charge  # noqa: E402
+
+#: The name the session rows below belong to (ADR-0336: the readers take a schedule + symbol).
+SYMBOL = "SPY"
+
+
+def american_short_charge(rows, short_put, short_call, entry_date, settle_date, carry_rate,
+                          multiplier):
+    """The composite as its callers now reach it: session rows -> one schedule -> the charge."""
+    dividends = session_dividends(rows, SYMBOL, entry_date, settle_date)
+    return _short_charge(rows, dividends, SYMBOL, short_put, short_call, entry_date,
+                         settle_date, carry_rate, multiplier)
 
 
 def test_condor_legs_are_the_one_owner_of_leg_order_and_sign():
@@ -577,6 +589,16 @@ def _random_series(rng, entry="2024-03-01", days=8):
             for k in range(days)]
 
 
+def _paid(rows, entry="2024-03-01", settle="2024-03-08"):
+    """The schedule a caller builds from its session rows for one window."""
+    return session_dividends(rows, SYMBOL, entry, settle)
+
+
+def _paid_by(rows, entry, settle):
+    """``dividends_paid`` as its callers reach it: session rows -> one schedule -> the sum."""
+    return contracts.dividends_paid(_paid(rows, entry, settle), SYMBOL, entry, settle)
+
+
 def _american_short_charge_as_shipped(rows, short_put, short_call, entry_date, settle_date,
                                       carry_rate, multiplier):
     """ADR-0187's ``american_short_charge`` restated in the test's own words (per-share math)."""
@@ -610,7 +632,7 @@ def test_the_split_charges_are_the_shipped_composite_pieces_on_random_series():
         args = (rows, short_put, short_call, "2024-03-01", "2024-03-08", rate, multiplier)
         call, put = _american_short_charge_as_shipped(*args)
         assert contracts.american_call_dividend(
-            rows, short_call, "2024-03-01", "2024-03-08", multiplier) == call
+            rows, _paid(rows), SYMBOL, short_call, "2024-03-01", "2024-03-08", multiplier) == call
         assert contracts.american_put_carry(
             rows, short_put, "2024-03-01", "2024-03-08", rate, multiplier) == put
         composite = american_short_charge(*args)
@@ -627,7 +649,7 @@ def test_put_carry_needs_no_dividend_data_while_the_composite_and_the_call_charg
     assert carry == pytest.approx(95.0 * (math.exp(0.055 * 4 / 365) - 1) * 100)
     for refuser in (
         lambda: american_short_charge(bare, **CHARGE),
-        lambda: contracts.american_call_dividend(bare, 102.0, "2024-03-01", "2024-03-08", 100),
+        lambda: session_dividends(bare, SYMBOL, "2024-03-01", "2024-03-08"),
     ):
         with pytest.raises(ValueError, match="dividend_amount on 2024-03-04"):
             refuser()
@@ -637,12 +659,26 @@ def test_the_call_charge_takes_no_carry_rate_and_the_put_carry_no_short_call():
     import inspect
 
     assert list(inspect.signature(contracts.american_call_dividend).parameters) == [
-        "rows", "short_call", "entry_date", "settle_date", "multiplier"]
+        "rows", "dividends", "symbol", "short_call", "entry_date", "settle_date", "multiplier"]
     assert list(inspect.signature(contracts.american_put_carry).parameters) == [
         "rows", "short_put", "entry_date", "settle_date", "carry_rate", "multiplier"]
     itm = _series(WINDOW, [("2024-03-07", 1.5)])
-    assert contracts.american_call_dividend(itm, 102.0, "2024-03-01", "2024-03-08", 100) == 150.0
+    assert contracts.american_call_dividend(itm, _paid(itm), SYMBOL, 102.0, "2024-03-01",
+                                            "2024-03-08", 100) == 150.0
     assert contracts.american_put_carry(itm, 95.0, "2024-03-01", "2024-03-08", 0.055, 100) == 0.0
+
+
+def test_the_call_charge_ignores_the_order_of_rows_repeating_a_date():
+    """The pre-ex close is the last close strictly before the ex-date, whatever order duplicates arrive in."""
+    base = [{"date": "2024-03-01", "close": 90.0, "dividend_amount": 0.0},
+            {"date": "2024-03-04", "close": 101.0, "dividend_amount": 0.0}]
+    ex = [{"date": "2024-03-05", "close": 50.0, "dividend_amount": 1.0},
+          {"date": "2024-03-05", "close": 120.0, "dividend_amount": 0.5}]
+    charges = set()
+    for rows in (base + ex, base + ex[::-1]):
+        charges.add(contracts.american_call_dividend(rows, _paid(rows), SYMBOL, 100.0, "2024-03-01",
+                                                     "2024-03-08", 100))
+    assert charges == {150.0}
 
 
 #: One refused input per rule of the shared validation, each with the message it must carry.
@@ -669,7 +705,11 @@ OWNS = {
 def _charge(name, rows, **kwargs):
     """Call ``name`` with ``CHARGE`` restricted to the knobs it takes, then ``kwargs`` applied."""
     knobs = {k: v for k, v in dict(CHARGE, **kwargs).items() if k in OWNS[name]}
-    return getattr(contracts, name)(rows, **knobs)
+    if name == "american_put_carry":
+        return contracts.american_put_carry(rows, **knobs)
+    window = dict(CHARGE, **kwargs)
+    dividends = session_dividends(rows, SYMBOL, window["entry_date"], window["settle_date"])
+    return getattr(contracts, name)(rows, dividends, SYMBOL, **knobs)
 
 
 @pytest.mark.parametrize("name, change, message", [
@@ -717,37 +757,37 @@ def test_dividends_paid_sums_the_ex_dates_after_entry_up_to_and_including_settle
                    [("2024-03-01", 9.0), ("2024-03-04", 0.5), ("2024-03-08", 0.25),
                     ("2024-03-11", 7.0)])
     # the entry day's (9.0) and the day after settlement's (7.0) are outside (entry, settle]
-    assert contracts.dividends_paid(rows, "2024-03-01", "2024-03-08") == pytest.approx(0.75)
-    assert contracts.dividends_paid(list(reversed(rows)), "2024-03-01", "2024-03-08") == \
+    assert _paid_by(rows, "2024-03-01", "2024-03-08") == pytest.approx(0.75)
+    assert _paid_by(list(reversed(rows)), "2024-03-01", "2024-03-08") == \
         pytest.approx(0.75)
-    assert contracts.dividends_paid(_series(WINDOW), "2024-03-01", "2024-03-08") == 0.0
+    assert _paid_by(_series(WINDOW), "2024-03-01", "2024-03-08") == 0.0
     # the same refusals as the charge: window, unusable amount, a settle date that is not later
     bad = _series(WINDOW)
     bad[4]["dividend_amount"] = None
     with pytest.raises(ValueError, match="dividend_amount on 2024-03-07"):
-        contracts.dividends_paid(bad, "2024-03-01", "2024-03-08")
+        _paid_by(bad, "2024-03-01", "2024-03-08")
     with pytest.raises(ValueError, match="settle_date 2024-03-01 must follow"):
-        contracts.dividends_paid(_series(WINDOW), "2024-03-01", "2024-03-01")
+        _paid_by(_series(WINDOW), "2024-03-01", "2024-03-01")
     with pytest.raises(ValueError, match="no closes between"):
-        contracts.dividends_paid([], "2024-03-01", "2024-03-08")
+        _paid_by([], "2024-03-01", "2024-03-08")
 
 
 def test_dividends_paid_excludes_the_day_after_settlement_and_never_reads_an_unused_none():
     # ADR-0193 review B-M4. 2024-03-08 is a Friday; an ex-date on the very next day (a
     # Saturday here, a Thursday for a Wednesday expiry) is one calendar day past the window.
     rows = _series(WINDOW + [("2024-03-09", 106.0)], [("2024-03-09", 3.0), ("2024-03-08", 0.25)])
-    assert contracts.dividends_paid(rows, "2024-03-01", "2024-03-08") == pytest.approx(0.25)
+    assert _paid_by(rows, "2024-03-01", "2024-03-08") == pytest.approx(0.25)
     # the entry day's amount is never read, so a missing one is no refusal (it is not paid
     # to a holder from that close on); nor is a missing one after settlement
     unread = _series(WINDOW + [("2024-03-09", 106.0)], [("2024-03-04", 0.5)])
     unread[0]["dividend_amount"] = None
     unread[-1]["dividend_amount"] = None
-    assert contracts.dividends_paid(unread, "2024-03-01", "2024-03-08") == pytest.approx(0.5)
+    assert _paid_by(unread, "2024-03-01", "2024-03-08") == pytest.approx(0.5)
     # ... while a None on the last session inside the window still refuses
     last = _series(WINDOW + [("2024-03-09", 106.0)])
     last[-2]["dividend_amount"] = None
     with pytest.raises(ValueError, match="dividend_amount on 2024-03-08"):
-        contracts.dividends_paid(last, "2024-03-01", "2024-03-08")
+        _paid_by(last, "2024-03-01", "2024-03-08")
 
 
 def test_the_composite_return_contract_is_unchanged():
@@ -757,8 +797,78 @@ def test_the_composite_return_contract_is_unchanged():
     assert charged["put_carry_usd"] == pytest.approx(95.0 * (math.exp(0.055 / 365) - 1) * 100)
     assert list(charged) == ["call_dividend_usd", "put_carry_usd", "total_usd"]
     assert charged["call_dividend_usd"] == contracts.american_call_dividend(
-        rows, 102.0, "2024-03-01", "2024-03-08", 100) == 150.0
+        rows, _paid(rows), SYMBOL, 102.0, "2024-03-01", "2024-03-08", 100) == 150.0
     assert charged["total_usd"] == pytest.approx(150.0 + charged["put_carry_usd"])
+
+
+# -- ADR-0336: the dividend readers take one DividendSchedule and a symbol ----------------
+
+
+def test_the_dividend_readers_take_a_schedule_and_a_symbol():
+    import inspect
+
+    assert list(inspect.signature(contracts.dividends_paid).parameters) == [
+        "dividends", "symbol", "entry_date", "settle_date"]
+    assert list(inspect.signature(contracts.american_short_charge).parameters) == [
+        "rows", "dividends", "symbol", "short_put", "short_call", "entry_date", "settle_date",
+        "carry_rate", "multiplier"]
+    assert "session_dividends" in contracts.__all__
+
+
+def test_session_dividends_are_the_window_ex_dates_assumed_known_on_their_ex_date():
+    rows = _series(WINDOW + [("2024-03-11", 106.0)], [("2024-03-01", 9.0), ("2024-03-07", 1.5)])
+    rows[0]["dividend_amount"] = None   # the entry day: never read
+    rows[-1]["dividend_amount"] = None  # after settlement: never read
+    schedule = session_dividends(rows, SYMBOL, "2024-03-01", "2024-03-08")
+    # (03-01, 03-08]: five sessions, one paying 1.5; no pay date is announced
+    assert [(e.symbol, e.ex_date, e.pay_date, e.amount, e.known_at, e.declaration_assumed)
+            for e in schedule.events] == [
+        (SYMBOL, d, None, a, d, True) for d, a in (
+            ("2024-03-04", 0.0), ("2024-03-05", 0.0), ("2024-03-06", 0.0),
+            ("2024-03-07", 1.5), ("2024-03-08", 0.0))]
+
+
+def test_session_dividends_sum_rows_that_repeat_a_date_as_the_readers_always_did():
+    rows = [{"date": d, "close": c, "dividend_amount": a} for d, c, a in (
+        ("2024-03-01", 100.0, 0.0), ("2024-03-04", 105.0, 0.5),
+        ("2024-03-04", 105.0, 0.5), ("2024-03-05", 104.0, 0.0))]
+    schedule = session_dividends(rows, SYMBOL, "2024-03-01", "2024-03-05")
+    assert [(e.ex_date, e.amount) for e in schedule.events] == [
+        ("2024-03-04", 1.0), ("2024-03-05", 0.0)]
+    assert contracts.dividends_paid(schedule, SYMBOL, "2024-03-01", "2024-03-05") == 1.0
+
+
+def test_session_dividends_refuse_a_bad_symbol_in_the_schedules_own_words():
+    with pytest.raises(ValueError, match="^dividend_symbol_invalid"):
+        session_dividends(_series(WINDOW), "", "2024-03-01", "2024-03-08")
+
+
+def test_the_readers_use_in_window_of_their_own_symbol_on_any_schedule():
+    from dskit.pipeline.dividends import DividendSchedule
+
+    schedule = DividendSchedule([
+        {"symbol": SYMBOL, "ex_date": "2024-03-01", "pay_date": "2024-03-20", "amount": 9.0,
+         "known_at": "2024-02-20"},   # on the entry date: not in (entry, settle]
+        {"symbol": SYMBOL, "ex_date": "2024-03-07", "pay_date": None, "amount": 1.5,
+         "known_at": "2024-03-07"},   # pay date not announced: still owed
+        {"symbol": SYMBOL, "ex_date": "2024-03-08", "pay_date": "2024-03-28", "amount": 0.25,
+         "known_at": "2024-03-01"},
+        {"symbol": "QQQ", "ex_date": "2024-03-05", "pay_date": "2024-03-25", "amount": 4.0,
+         "known_at": "2024-02-20"},   # another name: never read
+        {"symbol": SYMBOL, "ex_date": "2024-03-11", "pay_date": "2024-03-29", "amount": 7.0,
+         "known_at": "2024-02-20"},   # after settlement
+    ])
+    # 1.5 + 0.25, by hand
+    assert contracts.dividends_paid(schedule, SYMBOL, "2024-03-01", "2024-03-08") == 1.75
+    # pre-ex closes: 03-06 103 > 102 assigns on 03-07; 03-08 then charged too: 1.75 * 100
+    rows = _series(WINDOW)
+    assert contracts.american_call_dividend(rows, schedule, SYMBOL, 102.0, "2024-03-01",
+                                            "2024-03-08", 100) == 175.0
+    # a 104.5 strike: 03-06 close 103 is below it, 03-07 close 104 too: nothing assigned
+    assert contracts.american_call_dividend(rows, schedule, SYMBOL, 104.5, "2024-03-01",
+                                            "2024-03-08", 100) == 0.0
+    with pytest.raises(ValueError, match="settle_date 2024-03-01 must follow"):
+        contracts.dividends_paid(schedule, SYMBOL, "2024-03-01", "2024-03-01")
 
 
 # -- ADR-0195: the call spread and the structure table -----------------------------------------
@@ -1002,3 +1112,49 @@ def test_quote_problems_is_the_core_quote_defects_in_words():
             words = contracts.quote_problems(bid, ask, 10, 10, 1, side)
             codes = quote_defects(bid, ask, side, locked_ok=True)
             assert len(words) == len(codes), (bid, ask, side, words, codes)
+
+
+def _outcome(read):
+    """``("ok", value)`` or the refusal's ``(type, message)``: equal outcomes compare equal."""
+    try:
+        return "ok", read()
+    except Exception as exc:  # noqa: BLE001 - the refusal itself is what is compared
+        return type(exc), str(exc)
+
+
+def test_a_charge_slice_reads_exactly_what_the_whole_history_reads():
+    # The readers may be handed the bisected [entry, settle] slice of a long history instead of
+    # all of it: the dividends paid, and every refusal, must be the same. A history that is not
+    # canonical ISO and ascending is never sliced.
+    import random
+    from datetime import date, timedelta
+    from index_options.contracts import _charge_index, _charge_slice
+
+    days = [d.isoformat() for d in (date(2021, 1, 1) + timedelta(days=k) for k in range(900))
+            if d.weekday() < 5]
+    rng = random.Random(11)
+    rows = _series([(d, 100.0 + rng.uniform(-5, 5)) for d in days], [(d, 0.4) for d in days[7::50]])
+    rows[300]["dividend_amount"] = None
+    rows[420]["close"] = None
+    shuffled = rows[:]
+    rng.shuffle(shuffled)
+    histories = {"ascending": rows, "repeats": sorted(rows + rows[100:103], key=lambda r: r["date"]),
+                 "unsorted": shuffled, "non_iso": rows + [{**rows[5], "date": "2023-1-2"}],
+                 "date_objects": [{**r, "date": date.fromisoformat(r["date"])} for r in rows]}
+    windows = [(days[i], days[i + w]) for i in range(0, len(days) - 70, 23) for w in (1, 9, 31, 64)]
+    windows += [(days[0], days[-1]), (days[420], days[425]), ("2020-06-01", "2020-06-30"), (days[50], days[40]),
+                ("2021-2-1", days[40]), (days[10], None)]
+    seen = set()
+    for name, history in histories.items():
+        index = _charge_index(history)
+        assert (index is None) == (name in ("unsorted", "non_iso", "date_objects"))
+        for entry, settle in windows:
+            window = _charge_slice(history, index, entry, settle)
+            whole = _outcome(lambda: contracts.dividends_paid(
+                session_dividends(history, SYMBOL, entry, settle), SYMBOL, entry, settle))
+            assert _outcome(lambda: contracts.dividends_paid(
+                session_dividends(window, SYMBOL, entry, settle), SYMBOL, entry, settle)) == whole, (
+                name, entry, settle)
+            seen.add(("paid" if whole[1] else "none") if whole[0] == "ok" else whole[0])
+        assert _charge_slice(history, None, days[0], days[9]) is history
+    assert seen == {"paid", "none", ValueError}

@@ -19,15 +19,18 @@ builds an expensive panel once and every later stage reuses it.
 
 from __future__ import annotations
 
+import collections
 import datetime
 import fnmatch
 
 from dskit.pipeline.base import value_hash
 from dskit.pipeline.document import is_node_ref
 from dskit.pipeline.kinds_flow import clause_holds, clause_problems
-from dskit.pipeline.node import DEFAULT_NODE_KINDS, Node, reject_unknown_params
+from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
+from dskit.pipeline.node import DEFAULT_NODE_KINDS, Node, atomic_write, reject_unknown_params
 
-__all__ = ["DateBoundedParquet", "SQLiteParquetIndex", "NODE_KINDS", "ParquetFrameCache", "ParquetRows", "ParquetStreamRows", "register"]
+__all__ = ["ArrowBoundaryFile", "DateBoundedParquet", "SQLiteParquetIndex", "NODE_KINDS", "ParquetFrameCache", "ParquetRows",
+           "ParquetStreamRows", "register", "write_arrow_file"]
 
 
 def _sha256(path):
@@ -196,6 +199,185 @@ class DateBoundedParquet:
                 raise ValueError(f"{self.path}: row groups interleave in {name!r} ({high} after {low}); "
                                  "a file sorted neither way cannot be streamed in order")
         return ranked
+
+
+def write_arrow_file(path, table):
+    """Write ``table`` as an Arrow IPC file at ``path`` atomically; return the file's sha256.
+
+    The bytes go to a temporary file in the target directory, which then replaces the target, so a
+    reader never sees a partial file and a failed write leaves nothing at ``path``. This is the one
+    low-level Arrow table writer of the toolkit (ADR-0334 addendum 1).
+    """
+    import hashlib
+    import os
+    import tempfile
+
+    import pyarrow as pa
+
+    directory = os.path.dirname(os.path.abspath(path))
+    handle, temporary = tempfile.mkstemp(prefix=".arrow-", suffix=".partial", dir=directory)
+    os.close(handle)
+    try:
+        with pa.OSFile(temporary, "wb") as sink, pa.ipc.new_file(sink, table.schema) as out:
+            out.write_table(table)
+        with open(temporary, "rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+        raise
+    return digest
+
+
+class _PreparedTable:
+    """One checked boundary table, ready to commit: its Arrow table and its manifest."""
+
+    def __init__(self, table, manifest):
+        self.table, self.manifest = table, manifest
+
+
+class ArrowBoundaryFile:
+    """Write one declared boundary table of a version 2 declaration as Arrow IPC plus a JSON manifest.
+
+    ``spec`` is one entry of ``Declaration.boundary``; ``read_bound`` is the run's
+    ``boundary.read_bound`` and has no default; ``cells`` is the run's roster, copied into the
+    manifest for the reader's roster check. The manifest holds ``table``, ``file``, ``sha256``,
+    ``rows``, ``date_range`` over the spec's bounded date fields, ``seal`` (DEVELOPMENT_SEAL, by
+    import), ``read_bound``, ``cells`` and the metadata passed in (hashes, counts).
+
+    Raises
+    ------
+    ValueError
+        A ``read_bound`` that is not a date or is later than DEVELOPMENT_SEAL; and from
+        :meth:`write`, an undeclared or missing column, a value of the wrong type or a null, a value
+        a field does not declare, a repeated key, a bounded date on or after ``read_bound``, an
+        empty table, metadata that would replace a manifest key, or an existing target. Nothing
+        exists at the target after a refusal.
+    """
+
+    #: The Arrow type of each declared field type (every field non-null).
+    TYPES = ("int64", "float64", "string", "bool", "date", "list_float64")
+    #: The manifest keys the writer owns; metadata may not replace them.
+    MANIFEST_KEYS = ("table", "file", "sha256", "rows", "date_range", "seal", "read_bound", "cells")
+
+    def __init__(self, spec, read_bound, cells):
+        if not _is_iso_day(read_bound):
+            raise ValueError(f"read_bound must be a YYYY-MM-DD date, got {read_bound!r}")
+        if read_bound > DEVELOPMENT_SEAL:
+            raise ValueError(f"read_bound {read_bound} is later than DEVELOPMENT_SEAL {DEVELOPMENT_SEAL}")
+        if not isinstance(cells, (list, tuple)) or not all(isinstance(c, str) and c for c in cells):
+            raise ValueError("cells must be the run's roster: a list of names")
+        self.spec, self.read_bound, self.cells, self.seal = spec, read_bound, list(cells), DEVELOPMENT_SEAL
+        self.fields = {field["id"]: field for field in spec["fields"]}
+
+    @property
+    def table_id(self):
+        """The declared table id."""
+        return self.spec["id"]
+
+    def _column(self, field, values):
+        """Return one checked column as an Arrow array (``ValueError`` naming the field)."""
+        import datetime
+
+        import pyarrow as pa
+
+        kind, where = field["type"], f"{self.table_id}.{field['id']}"
+        checks = {"int64": lambda v: type(v) is int,
+                  "float64": lambda v: type(v) in (int, float),
+                  "string": lambda v: isinstance(v, str),
+                  "bool": lambda v: type(v) is bool,
+                  "date": _is_iso_day,
+                  "list_float64": lambda v: isinstance(v, (list, tuple)) and all(type(x) in (int, float) for x in v)}
+        if kind not in checks:
+            raise ValueError(f"{where}: field type {kind!r} is not one of {list(self.TYPES)}")
+        bad = [v for v in values if v is None or not checks[kind](v)]
+        if bad:
+            raise ValueError(f"{where} must be {kind} with no null; got {bad[0]!r}")
+        if "values" in field:
+            allowed = [entry["id"] for entry in field["values"]]
+            stray = sorted({v for v in values if v not in allowed})
+            if stray:
+                raise ValueError(f"{where}: {stray} not among the declared values {allowed}")
+        if kind == "date":
+            return pa.array([datetime.date.fromisoformat(v) for v in values], type=pa.date32())
+        if kind == "float64":
+            return pa.array([float(v) for v in values], type=pa.float64())
+        if kind == "list_float64":
+            return pa.array([[float(x) for x in v] for v in values],
+                            type=pa.list_(pa.field("item", pa.float64(), nullable=False)))
+        return pa.array(values, type={"int64": pa.int64(), "string": pa.string(), "bool": pa.bool_()}[kind])
+
+    def prepare(self, columns, metadata=None):
+        """Check ``columns`` (``{field: list}``) and return the table and manifest, writing nothing."""
+        import pyarrow as pa
+
+        metadata = dict(metadata or {})
+        clash = sorted(set(metadata) & set(self.MANIFEST_KEYS))
+        if clash:
+            raise ValueError(f"{self.table_id}: metadata may not replace the manifest keys {clash}")
+        extra, missing = sorted(set(columns) - set(self.fields)), sorted(set(self.fields) - set(columns))
+        if extra:
+            raise ValueError(f"{self.table_id}: undeclared columns {extra}")
+        if missing:
+            raise ValueError(f"{self.table_id}: missing declared columns {missing}")
+        lengths = {len(values) for values in columns.values()}
+        if len(lengths) != 1:
+            raise ValueError(f"{self.table_id}: columns differ in length {sorted(lengths)}")
+        rows = lengths.pop()
+        if rows == 0:
+            raise ValueError(f"{self.table_id}: no rows (an empty boundary table is not written)")
+        arrays = [self._column(self.fields[name], list(columns[name])) for name in self.fields]
+        counts = collections.Counter(zip(*(columns[k] for k in self.spec["keys"])))
+        repeated = [key for key, n in counts.items() if n > 1]
+        if repeated:
+            raise ValueError(f"{self.table_id}: the key {dict(zip(self.spec['keys'], repeated[0]))} repeats")
+        if not self.spec["bounded_date_fields"]:
+            raise ValueError(f"{self.table_id}: declares no bounded date field, so no date_range")
+        dates = [d for name in self.spec["bounded_date_fields"] for d in columns[name]]
+        late = sorted(d for d in dates if d >= self.read_bound)
+        if late:
+            raise ValueError(f"{self.table_id}: a bounded date at or past read_bound {self.read_bound}: {late[0]}")
+        schema = pa.schema([pa.field(name, array.type, nullable=False) for name, array in zip(self.fields, arrays)])
+        table = pa.Table.from_arrays(arrays, schema=schema)
+        manifest = {"table": self.table_id, "rows": rows,
+                    "date_range": {"min": min(dates), "max": max(dates)},
+                    "seal": self.seal, "read_bound": self.read_bound, "cells": list(self.cells), **metadata}
+        return _PreparedTable(table, manifest)
+
+    @staticmethod
+    def commit(prepared, path):
+        """Write a prepared table at ``path`` and its manifest beside it (``.json``); return the manifest.
+
+        Refuses an existing target; when the manifest cannot be written the table file is removed.
+        """
+        import json
+        import os
+
+        manifest_path = os.path.splitext(path)[0] + ".json"
+        taken = [p for p in (path, manifest_path) if os.path.exists(p)]
+        if taken:
+            raise ValueError(f"{taken[0]} exists: a boundary file is written once")
+        manifest = {**prepared.manifest, "file": os.path.basename(path)}
+        manifest["sha256"] = write_arrow_file(path, prepared.table)
+        try:
+            atomic_write(manifest_path, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
+        except BaseException:
+            os.unlink(path)
+            raise
+        return manifest
+
+    def write(self, path, columns, metadata=None):
+        """Check and write one table and its manifest (:meth:`prepare` then :meth:`commit`)."""
+        return self.commit(self.prepare(columns, metadata), path)
+
+
+def _is_iso_day(value):
+    """Say whether ``value`` is a canonical ``YYYY-MM-DD`` string."""
+    try:
+        return isinstance(value, str) and datetime.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 class _CopyPublished(Exception):
@@ -1092,8 +1274,7 @@ class ParquetStreamRows(Node):
         """Resolve explicit, verified manifests; never infer a latest inventory."""
         from pathlib import Path
 
-        from dskit.onboarding.observations import verified_payload_dir
-        from dskit.onboarding.snapshot import read_manifest, snapshot_hash
+        from dskit.onboarding.observations import read_manifest, snapshot_hash, verified_payload_dir
 
         snapshots = []
         for source in self.params["sources"]:

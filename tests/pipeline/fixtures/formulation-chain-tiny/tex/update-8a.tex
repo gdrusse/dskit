@@ -1,0 +1,9 @@
+% Generated from declaration 'tiny' (sha256 fb0a123b2b12b3aca3ceca929e7869cee05c456819b167aeea2dd67002cf701e). Do not edit.
+\paragraph{Update 8a: centre.} Each cell is tested for centring with a sign test on a sample of its joint record rows. The sample is the cell's rows in origin order, kept at positions 1, 1 + hmax, ..., 1 + (n - 1) hmax, where M is the cell's settled count and hmax its longest settled horizon; kept origins are at least hmax sessions apart, so their forecast windows do not overlap, and a kept row stays kept as M grows. k counts the kept rows whose corrected PIT w is above 1/2; a w equal to 1/2 counts on the lower side. The cell is refused for this solve when p is below alpha. A cell whose row count in the joint record differs from M refuses the run. It runs at a cutoff where the book is solved.
+It reads $H$, $M_{g}^{(d')}$, $h_{g}^{(d')}$.
+\begin{equation}
+n_{g} = \left\lfloor M_{g} / h_{g} \right\rfloor \quad (n_{g} = 0 \text{ when } h_{g} = 0)
+\end{equation}
+\begin{equation}
+p_{g} = \min\left(1, 2 \Pr\left[X \le \min(k_{g}, n_{g} - k_{g})\right]\right), \quad X \sim \mathrm{Binomial}(n_{g}, 1/2), \quad p_{g} = 1 \text{ when } n_{g} = 0
+\end{equation}

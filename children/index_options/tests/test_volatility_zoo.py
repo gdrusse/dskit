@@ -538,7 +538,7 @@ def test_stage_two_and_three_write_nothing_while_their_cells_are_unchosen(world)
 
 # -- the committed files -----------------------------------------------------------------------------------------
 
-def test_the_committed_files_are_the_generators_output_and_no_cell_is_blocked(capsys):
+def test_the_committed_files_are_the_generators_output_and_no_cell_is_blocked(capsys, zoo_source_root):
     assert vz.main(["check", str(SETTINGS)]) == 0
     out = capsys.readouterr().out
     assert "differs" not in out and "listed-context asset not built" not in out
@@ -648,7 +648,8 @@ def test_the_committed_documents_construct_under_cdf_experiment(monkeypatch, los
 
 
 @pytest.mark.parametrize("loss", LISTED)
-def test_a_listed_document_constructs_under_cdf_experiment_once_its_asset_is_pinned(tmp_path, monkeypatch, loss):
+def test_a_listed_document_constructs_under_cdf_experiment_once_its_asset_is_pinned(tmp_path, monkeypatch, loss,
+                                                                                    zoo_source_root):
     pytest.importorskip("torch")
     settings = _committed_settings()
     settings["listed_context"].update(panel=str(tmp_path / "listed.parquet"), panel_sha256="a" * 64)

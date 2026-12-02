@@ -25,4 +25,4 @@ Scripts and outputs in /mnt/d/volatility-zoo-wf-20261130/studies/market-calibrat
 
 ## Sources
 
-Bakshi and Kapadia (2003); Goyal and Saretto (2009); Vasquez (2017); Cao and Han (2013); Boyer and Vorkink (2014); Christoffersen, Goyenko, Jacobs and Karoui (2018); Jones and Shemesh (2018). Internal context: A1648, A1649, the knot-level and listed-strike calibration notes of 2026-12-01.
+Bakshi and Kapadia (2003); Goyal and Saretto (2009); Vasquez (2017); Cao and Han (2013); Boyer and Vorkink (2014); Christoffersen, Goyenko, Jacobs and Karoui (2018); Jones and Shemesh (2018). Internal context: A1656, A1657, the knot-level and listed-strike calibration notes of 2026-12-01.

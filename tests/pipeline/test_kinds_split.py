@@ -155,6 +155,7 @@ class TestContract:
     def test_the_module_exports_exactly_its_surface(self):
         assert set(kinds_split.__all__) == {
             "HoldoutCut",
+            "PinnedFoldTable",
             "RollingOriginPlan",
             "label_reaches",
             "register",

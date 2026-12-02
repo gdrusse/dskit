@@ -4,7 +4,7 @@ Where is the market's own option-implied distribution miscalibrated, by strike l
 
 ## Finding
 
-The market's probabilities have one consistent miscalibration, and it is direction: outcomes finish higher than priced (realised share below z minus market probability: about -4 to -6 percentage points near the money, -1 to -2 in the upper wing), with the same sign in 5 of 7 years; 2018 and 2022 reverse. Raw and centre-neutral curves look the same. This is the equity and downside-risk premium plus the bull run of these names, and it is what the zoo models learned (A1648, A1649).
+The market's probabilities have one consistent miscalibration, and it is direction: outcomes finish higher than priced (realised share below z minus market probability: about -4 to -6 percentage points near the money, -1 to -2 in the upper wing), with the same sign in 5 of 7 years; 2018 and 2022 reverse. Raw and centre-neutral curves look the same. This is the equity and downside-risk premium plus the bull run of these names, and it is what the zoo models learned (A1656, A1657).
 
 - Lower tail (z <= -1.5): the market overstates large drops by 1-2 points on average, but the sign flips in 2018, 2020 and 2022; consistent (6-7 of 7 years, |t| >= 3) only for a few names (NOW t about -9 at z = -2.5, GILD, AAPL, GOOGL).
 - Bid-ask spread: the top tercile (thresholds from 2017-2019) is miscalibrated about twice as much (t about -6 at z = +0.5 to +2, same sign in 6-7 of 7 years); the bottom tercile is nearly calibrated (t about -1 to -2). Either a liquidity premium (tradeable only near mid) or an artifact of building the curve from wide quotes; to be checked before use.
@@ -23,4 +23,4 @@ Not done: listed-strike (rather than knot) calibration; whether the spread effec
 
 ## Sources
 
-Internal data only (rows and panel above). Context: A1648 (zoo edge is a skew bet), A1649 (avenue confirmation and test drafts).
+Internal data only (rows and panel above). Context: A1656 (zoo edge is a skew bet), A1657 (avenue confirmation and test drafts).

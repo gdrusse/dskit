@@ -59,8 +59,9 @@ struct Limits
     solution_limit::Union{Nothing,Int}
 end
 
-"""A number for a limit: `Float64` from an `Int` or `Float64`, else `nothing`."""
-limit_number(v) = v isa Float64 ? v : (v isa Int ? Float64(v) : nothing)
+"""A wire number (a limit or a param) as a `Float64`, from an `Int` or a `Float64` (a
+bool is not one); else `nothing`."""
+wire_number(v) = v isa Float64 ? v : (v isa Int ? Float64(v) : nothing)
 
 """Parse a wire `limits` object; `bad_request` for a wrong key, type or range."""
 function parse_limits(obj)
@@ -73,12 +74,12 @@ function parse_limits(obj)
     bad(k) = refuse("bad_request", "limit $(repr(k)) has the wrong type or range")
     t = get(obj, "time_limit", nothing)
     if t !== nothing
-        t = limit_number(t)
+        t = wire_number(t)
         (t === nothing || !(t > 0)) && bad("time_limit")
     end
     g = get(obj, "mip_rel_gap", nothing)
     if g !== nothing
-        g = limit_number(g)
+        g = wire_number(g)
         (g === nothing || !(g >= 0)) && bad("mip_rel_gap")
     end
     n = get(obj, "node_limit", nothing)
@@ -206,21 +207,68 @@ never inferred (ADR-0328 A5).
 start_accepted(::Model) = nothing
 
 """
-    one_shot_solve(p, cols, params, solver, options)
+    one_shot_solve(p, setup, solver, options, limits = nothing)
 
-The v1 one-shot solve: build a private model, solve it, discard it; never the pool.
-Returns `(solution, record)`.
+The v1 one-shot solve: build a private model, solve it (under `limits` when given, a
+`Limits`), discard it; never the pool. Returns `(solution, record)`.
 """
-function one_shot_solve(p::Program, setup::Setup, solver::String, options::Dict{String,Any})
+function one_shot_solve(p::Program, setup::Setup, solver::String, options::Dict{String,Any},
+                        limits::Union{Nothing,Limits}=nothing)
     model = new_model(p, solver, options)
     state = guarded(() -> build!(model, p, setup), "build")
-    seconds = run_optimize!(model)
+    seconds = limits === nothing ? run_optimize!(model) :
+              with_limits(() -> run_optimize!(model), model, limits)
     point = has_point(model)
     rows = record_rows(p, state, setup, point)
     out = solution(p, state, setup, point ? point_value : nothing),
           solve_record(model, solver, seconds, rows)
     MOI.empty!(backend(model))
     return out
+end
+
+"""
+    solve_columns(p, cols, params, solver, options, limits)
+
+The one-shot solve of program `p` on validated full columns `cols` and raw `params`:
+the typed setup, then `one_shot_solve`. The one path behind the wire op `solve` and the
+in-process `solve_program`, so both give the same solution and record.
+"""
+function solve_columns(p::Program, cols::Columns, params::Dict{String,Any}, solver::String,
+                       options::Dict{String,Any}, limits::Union{Nothing,Limits})
+    setup = make_setup(p, cols, params, String[])
+    return one_shot_solve(p, setup, solver, options, limits)
+end
+
+"""
+    solve_program(name, data, params; solver = DEFAULT_SOLVER, options = Dict(), limits = nothing)
+
+Solve the registered program `name` once, in process (ADR-0333): what the wire op
+`solve` does, with native Julia data instead of JSON (see `native_columns`: a field over
+two dimensions is a matrix, first dimension outermost). `params` and `options` are the
+wire's objects; `limits` is `nothing` or an object over the per-solve limit keys
+(`time_limit`, `node_limit`, `mip_rel_gap`, `solution_limit`). Returns
+`(; solution, record)`, the solution object and the ten-field solve record. Anything it
+cannot solve is a `Refusal` of the wire's kind: `unknown_program`, `unknown_solver`,
+`bad_data`, `bad_request`, `bad_limits`, `solve_failed`.
+
+# Examples
+
+    data = Dict{String,Any}("contracts" => ["c1"], "profit" => [20.0 20.0 20.0 -40.0],
+                            "base_wealth" => fill(1000.0, 4), "upper" => [10])
+    out = solve_program("scenario_mean_wealth", data, Dict{String,Any}("alpha" => 0.75, "beta" => 0.08))
+    out.solution["units"]  # [2]
+"""
+function solve_program(name::AbstractString, data::AbstractDict{String}, params::AbstractDict{String};
+                       solver::AbstractString=DEFAULT_SOLVER,
+                       options::AbstractDict{String}=Dict{String,Any}(), limits=nothing)
+    p = lookup_program(String(name))
+    optimizer_of(String(solver))
+    parsed = limits === nothing ? nothing :
+             parse_limits(limits isa AbstractDict{String} ? Dict{String,Any}(limits) : limits)
+    cols = native_columns(schema(p), data)
+    solution_obj, record = solve_columns(p, cols, Dict{String,Any}(params), String(solver),
+                                         Dict{String,Any}(options), parsed)
+    return (; solution=solution_obj, record)
 end
 
 """The binding rows of every named constraint container of `p`, in record order."""

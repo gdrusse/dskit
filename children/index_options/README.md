@@ -298,6 +298,13 @@ completed MIO claim, or any sealed window.
   Run `python -m dskit.pipeline walkforward configs/run-synthetic-distribution.json --asof 1978-06-01`
   (journal initialized). Swap the `model` node to test another rung; never
   decision-eligible.
+- Implementation survival (ADR-0337, synthetic only):
+  `configs/run-implementation-survival-synthetic.json` runs twenty put credit
+  spreads on a seeded GJR path with literal smile quotes through
+  OptionStructureLedger, ImplementationAttribution and dskit's ControlArms
+  (cash, fixed-size, CVaR-matched, capital-matched; no winner) and records the
+  family `implementation_survival` in `docs/decisioning/attempts.jsonl`. Run
+  `python -m dskit.pipeline run configs/run-implementation-survival-synthetic.json --asof 2001-05-25`.
 - Deployment stress (ADR-0317 Decision A): copy
   `configs/mio-deployment-stress-template.json`, replace every `REPLACE` pin and
   the `methods` / `sessions` zeros from one attested quarter's result, set
@@ -328,6 +335,13 @@ completed MIO claim, or any sealed window.
   harness only in `model`; `python -m dskit.pipeline staged
   configs/run-distribution-zoo.json --asof 1978-06-01` plans them, waits for
   the pasted inventory hash in `approval`, then runs and compares all three.
+- Hedge policy comparison (ADR-0339, synthetic only): `configs/run-hedge-policy-synthetic.json`
+  runs one short-straddle book on seeded `SynthGbmPaths` through `SynthSmileChain`;
+  `HedgePolicyComparison` compares unhedged, daily, every_n and band_delta arms;
+  `python -m dskit.pipeline run configs/run-hedge-policy-synthetic.json --asof <YYYY-MM-DD>`.
+- Dispersion cost screen (ADR-0340, synthetic only): `run-synthetic-dispersion-cost.json`
+  runs dskit's `DispersionCostBreakEven` on three synthetic members and a synthetic index;
+  `python -m dskit.pipeline run configs/run-synthetic-dispersion-cost.json --asof 1972-11-25`.
 - Put spread, wing split and delta benchmark (ADR-0193, offline, never
   decision-eligible): `PutSpreadQuoteBacktest` is `CondorQuoteBacktest` on the
   put wing alone (same knobs, books and walk; two legs of fees; American put
@@ -560,6 +574,8 @@ completed MIO claim, or any sealed window.
   total contracts. Output legs carry quantity and total fee_usd; `structures`
   supplies signed quantities to OptionStructureLedger. Frozen quantities must
   fit next-session depth or the whole book is unfilled, without weekly retry.
+  Under `fill_sizing` `available_size` a method result also reports `partial`
+  beside `unfilled`: admitted books filled below their selection (ADR-0337).
 - The free-leg objective uses the same finite-grid W1 set and explicit NBBO
   costs. Full-domain maximum loss, including unlimited call-tail loss, is
   reported separately. The contract count bound is not a dollar-loss or capital
@@ -749,11 +765,21 @@ index_options/             # __init__.py, contracts.py, observations.py, nodes.p
                            # rows/cells/curves/summary; no fit, no dskit change)
                            # pricing, tail mean and drawdown are dskit's (ADR-0182)
 tools/                     # mio_parallel_queue.py (ADR-0297, PROPOSED): the WSL coordinator, outside the pinned package; run it, never import it from a study
+julia/MioChain/            # ADR-0334 addendum 1: the chain generated from configs/mio-chain.json (src/generated, never hand-edit)
+                           # and OptionBook (src/option_book.jl); julia --project=julia/MioChain julia/MioChain/test/runtests.jl
 configs/                   # source-fixture.json, suite-fixture.json, run-fixture.json,
+                           # mio-chain.json (ADR-0334 addendum 1: the chain declaration) + mio-chain-run-template.json and
+                           # mio-chain-run-synthetic.json (julia/MioChain run configs; launcher only, authorisation null;
+                           # boundary tables written by index_options/mio_chain.py over dskit libs/boundary_writer.py),
+                           # mio-chain-run-ablation-synthetic.json and mio-chain-run-placebo-synthetic.json (ADR-0338:
+                           # six arms on one profit matrix; the pricing-law placebo; synthetic only, authorisation null),
+                           # copula-screen-2019.json, copula-confirm-2020q1-2021q2.json (ADR-0332 stages S and C; refuse: nulls),
                            # run-calibrated-market-error-study.json (ADR-0290; retrospective residual study),
                            # run-option-scenario-stress.json (synthetic what-if repricing),
+                           # run-implementation-survival-synthetic.json (ADR-0337: ledger, attribution, control arms),
                            # run-synthetic-distribution.json (ADR-0168 harness),
                            # run-synthetic-har/-lightgbm.json + run-distribution-zoo.json (ADR-0181),
+                           # run-synthetic-dispersion-cost.json (ADR-0340: the dispersion cost screen, synthetic only),
                            # source-cboe-index/-chain.json, run-real-distribution/-har/-lightgbm.json
                            # + run-real-zoo.json (ADR-0182); run-real-vix/-har-vix/
                            # -lightgbm-vix.json (VIX as a scale feature); source-cboe-chain-wide/
@@ -794,6 +820,7 @@ configs/grid/              # ADR-0187, generated: 21 cell documents <symbol>-<bu
 fixtures/                  # contracts.jsonl, quotes.jsonl, settlements.jsonl
 docs/decisioning/           # actions.csv, owner path.csv, generated README.md; technical-design.json + .html (TDD)
 docs/explanations/README.md # glossary and worked synthetic payoff
+docs/explanations/generated/ # the chain's LaTeX fragments from configs/mio-chain.json (never hand-edit)
                             # robust-condor-selection.md (+ .svg): robust selection by hand
                             # mio-glossary.md: plain-language MIO run-report terms (ADR-0283)
 docs/plans/README.md        # gated research stages

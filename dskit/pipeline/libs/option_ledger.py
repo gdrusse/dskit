@@ -25,8 +25,12 @@ The rules, fixed by the node and not by the data:
   is ``unsettled``; one the data ends before is ``open_at_end``. Neither has a realized P&L.
 * **Delta hedge** (optional ``hedge``): Black-76 deltas from each leg's own mid-implied vol
   (:func:`~dskit.pipeline.option_pricing.black76_implied_vol`, forward ``S exp(rate T)``), the
-  hedge held in the underlying column's price and rebalanced by a declared rule. The hedge pays no
-  financing; its P&L is ``shares held * (raw price change + ex-date cash dividend)``.
+  hedge held in the underlying column's price and rebalanced by a declared rule (``band_delta``, ADR-0339:
+  trade to target only when the hedge is off by more than ``band`` delta per contract). Its P&L is ``shares
+  held * (raw price change + ex-date cash dividend)``; its costs are ``StaticDeltaHedge.carry_costs``: each
+  trade pays the fee and the half-spread (``half_spread_bps``, default 0) at that day's underlying, and a
+  short hedge pays borrow (``borrow_rate``, default 0) per calendar day held at the prior close. The zero
+  defaults leave the per-share fee alone, as before ADR-0339.
 * **Fixed forward hedge** (``hedge: {"rebalance": "fixed", "instrument": "forward", ...}``, ADR-0312
   Amendment 1): ONE cash-settled forward of ``hedge_units`` HELD shares (the order's own column, signed:
   negative is sold; the study sizes it from the forward delta, so study and ledger cannot disagree;
@@ -39,6 +43,9 @@ The rules, fixed by the node and not by the data:
   entry and no dividend (the carry is inside the forward). Costs are ``StaticDeltaHedge.carry_costs``
   (fee at entry and unwind, half-spread on both prices, forward borrow 0): the entry half is on the open
   row, the rest at the close. Marks that used a carried (fallback) forward are counted.
+
+:class:`HedgePolicyComparison` (ADR-0339) runs one book through this ledger once per declared hedge block on the
+same chain and orders, and compares the arms trade by trade.
 
 The calendar is the union of dates the chain shows for the ordered symbols. When rows of one symbol and day
 disagree on the underlying, the first in input order is used and the disagreement is counted. The chain is read once
@@ -53,13 +60,15 @@ Import cost: stdlib and dskit only.
 
 import bisect
 import math
+import statistics
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 
+from dskit.pipeline.dividends import EVENT_FIELDS, DividendEvent, DividendSchedule, canonical_date
 from dskit.pipeline.document import is_node_ref
-from dskit.pipeline.node import Node, check_int_param, reject_unknown_params
+from dskit.pipeline.node import ConfigError, Node, check_int_param, reject_unknown_params
 from dskit.pipeline.option_exposure import DAYS_PER_YEAR, StaticDeltaHedge
 from dskit.pipeline.option_pricing import RIGHTS, black76_delta, black76_implied_vol
 from dskit.pipeline.option_structures import (
@@ -72,9 +81,11 @@ from dskit.pipeline.option_structures import (
     structure_payoff,
 )
 from dskit.pipeline.records import number_ok, price_ok
+from dskit.pipeline.stats import lower_tail_mean
 
 __all__ = ["CHAIN_FIELDS", "EXIT_ZERO_BID", "FILLS", "HEDGE_FORWARD_FIELDS", "HEDGE_UNITS_FIELD",
-           "DailyStockHedge", "INSTRUMENTS", "NODE_KINDS", "ORDER_FIELDS", "REBALANCES", "OptionStructureLedger", "FundedOptionAccount", "StandardSplitAdjustment"]
+           "DailyStockHedge", "INSTRUMENTS", "NODE_KINDS", "ORDER_FIELDS", "REBALANCES", "OptionStructureLedger", "FundedOptionAccount", "StandardSplitAdjustment",
+           "HedgePolicyComparison"]
 
 NODE_KINDS = ()
 
@@ -85,7 +96,7 @@ ORDER_FIELDS = ("date", "symbol", "expiration", "strikes", "structure", "exit")
 #: The fill models: the NBBO sides (default) or the mid.
 FILLS = ("nbbo", "mid")
 #: The hedge rebalance rules.
-REBALANCES = ("daily", "every_n", "threshold", "fixed")
+REBALANCES = ("daily", "every_n", "threshold", "fixed", "band_delta")
 #: ADR-0316 Amendment 3: how a forward hedge is marked on a day its option legs carry their last mark (no usable
 #: quote). ``independent`` (the default, every ledger before the amendment) marks the forward at the day's supplied
 #: level, so one row mixes yesterday's options with today's forward; ``with_legs`` carries the forward too (its
@@ -102,6 +113,11 @@ HEDGE_FORWARD_FIELDS = ("order", "date", "forward", "carried")
 #: What an exit does with a long leg that has no bid: refuse (default) or close it at nothing.
 EXIT_ZERO_BID = ("refuse", "allow")
 _CLOSE_RULES = ("expiry", "exit")
+#: ADR-0336: DailyStockHedge books a dividend on its ex-date session and no decision of the
+#: hedge reads it earlier, so its rows (which carry no declaration date; a pay date of None is
+#: one not announced) are placed known on the ex-date itself and flagged ``declaration_assumed``
+#: by the one schedule owner (owner answers of 2026-12-01).
+_HEDGE_DIVIDEND_POLICY = {"assume_known_sessions_before_ex": 0}
 _RIGHT_NAMES = {"put": "put", "p": "put", "call": "call", "c": "call"}
 
 
@@ -187,6 +203,45 @@ class StandardSplitAdjustment:
                 "effective": self.effective.isoformat(), "ratio": self.ratio,
                 "strike_divisor": self.strike_divisor, "multiplier": self.multiplier,
                 "basis_before": self.basis_before, "basis_after": self.basis_after}
+
+
+def _iso_date(value, where):
+    """Return a canonical ISO date string as a date, or refuse in ``where``'s words."""
+    result = canonical_date(value)
+    if result is None:
+        raise ValueError(f"{where}: invalid date")
+    return result
+
+
+def _settlement_calendar(settlement, sessions, excluded, where):
+    """Validate a strictly increasing settlement calendar extending ``sessions`` and its excluded dates."""
+    if not isinstance(settlement, list) or settlement[:len(sessions)] != sessions:
+        raise ValueError(f"{where}: invalid settlement calendar prefix")
+    settlement_dates = [_iso_date(day, where) for day in settlement]
+    if any(a >= b for a, b in zip(settlement_dates, settlement_dates[1:])):
+        raise ValueError(f"{where}: invalid settlement calendar order")
+    if not isinstance(excluded, list):
+        raise ValueError(f"{where}: invalid non-settlement dates")
+    for day in excluded:
+        _iso_date(day, where)
+    if len(set(excluded)) != len(excluded) or not set(excluded) <= set(settlement):
+        raise ValueError(f"{where}: invalid non-settlement dates")
+    return settlement, set(excluded)
+
+
+def _settlement_due(calendar, index, lag, excluded, where):
+    """Return the ``lag``-th calendar date after ``calendar[index]`` not in ``excluded``, or refuse."""
+    if type(lag) is int and lag >= 1:   # walk only as far as the due date; a short tail refuses below
+        left = lag
+        for later in range(index+1, len(calendar)):
+            if calendar[later] not in excluded:
+                left -= 1
+                if not left:
+                    return calendar[later]
+    eligible = [day for day in calendar[index+1:] if day not in excluded]
+    if len(eligible) < lag:
+        raise ValueError(f"{where}: incomplete settlement tail")
+    return eligible[lag-1]
 
 
 def _day(value):
@@ -295,6 +350,9 @@ class _Hedge:
         self.spec = spec
         self.rate = float(spec.get("rate", 0.0))
         self.fee = float(spec.get("fee_per_share", 0.0))
+        self.cost = StaticDeltaHedge({"hedge_fee_per_share": self.fee,
+                                      "hedge_half_spread_bps": float(spec.get("half_spread_bps", 0.0)),
+                                      "hedge_borrow_rate": float(spec.get("borrow_rate", 0.0))})
         self.year_days = year_days
         self.scale = multiplier * contracts
         self.shares = 0.0
@@ -302,6 +360,7 @@ class _Hedge:
         self.pnl = 0.0
         self.dividend_pnl = 0.0
         self.fees = 0.0
+        self.closeout = 0.0
         self.steps = 0
         self.dividend_days = tuple(day for day, _amount in dividends)
         self.dividend_amounts = tuple(amount for _day, amount in dividends)
@@ -314,6 +373,9 @@ class _Hedge:
         The dividend interval is advanced even if today's underlying is missing.
         """
         if self.last_day is not None:
+            if self.last_under is not None:
+                self.fees += self.cost.carry_costs(self.shares, self.last_under, self.last_under,
+                                                   (day - self.last_day).days)["borrow"]
             lo = bisect.bisect_right(self.dividend_days, self.last_day)
             hi = bisect.bisect_right(self.dividend_days, day)
             cash = self.shares * math.fsum(self.dividend_amounts[lo:hi])
@@ -332,16 +394,25 @@ class _Hedge:
             return True
         if rule == "every_n":
             return self.steps % int(self.spec["every_n"]) == 0
+        if rule == "band_delta":
+            return abs(target - self.shares) / self.scale > self.spec["band"]
         return abs(target - self.shares) > self.spec["threshold"]
 
+    def _trade(self, change):
+        """Return one trade's cost at the last underlying: half of ``carry_costs``' round trip."""
+        if change == 0:
+            return 0.0
+        return self.cost.one_way_trade_cost(change, self.last_under)
+
     def rebalance(self, target):
-        """Trade to ``target`` shares, paying the per-share fee on the change."""
-        self.fees += self.fee * abs(target - self.shares)
+        """Trade to ``target`` shares, paying the fee and half-spread on the change."""
+        self.fees += self._trade(target - self.shares)
         self.shares = target
 
     def flatten(self):
-        """Close the hedge at the last underlying, paying the fee."""
-        self.fees += self.fee * abs(self.shares)
+        """Close the hedge at the last underlying, paying the fee and half-spread (kept as ``closeout``)."""
+        self.closeout = self._trade(self.shares)
+        self.fees += self.closeout
         self.shares = 0.0
 
     def priced(self, day):
@@ -392,9 +463,6 @@ class _FixedForwardHedge(_Hedge):
         self.units = float(math.trunc(units)) if spec.get("round_units", False) else float(units)
         self.order, self.forwards = order, forwards
         self.days = (order.expiration - order.opened).days
-        self.cost = StaticDeltaHedge({"hedge_fee_per_share": spec["fee_per_share"],
-                                      "hedge_half_spread_bps": spec["half_spread_bps"],
-                                      "hedge_borrow_rate": 0.0})
         self.reference = self.forwards[order.opened][0] if order.opened in forwards else None
         self.level = self.reference
         self.entered = False
@@ -492,6 +560,8 @@ class _Trade:
         self.hedge = self._hedge(chain, forwards)
         self.marks = []
         self.premium = 0.0
+        self.open_mid = 0.0
+        self.close_mid = None
         self.open_fees = 0.0
         self.last_value = 0.0
         self.carried_days = 0
@@ -572,8 +642,13 @@ class _Trade:
     def _fill_quotes(self, quotes):
         """Return the (bid, ask) pairs the fill model prices from: the NBBO as is, or the mid twice."""
         if self.p.get("fill", "nbbo") == "mid":
-            return [((bid + ask) / 2.0,) * 2 for bid, ask in quotes]
+            return self._mid_quotes(quotes)
         return quotes
+
+    @staticmethod
+    def _mid_quotes(quotes):
+        """Return each leg's mid as a (bid, ask) pair, the prices a fill at the mid would take."""
+        return [((bid + ask) / 2.0,) * 2 for bid, ask in quotes]
 
     def _mid_value(self, quotes):
         """Cash per share if the legs were closed at the mid: ``sum(sign * mid)``."""
@@ -596,6 +671,7 @@ class _Trade:
             return "hedge_forward_missing"
         credit, _widths = structure_credit(self.legs, o.strikes, self._fill_quotes(quotes))
         self.premium = self.mult * self.n * credit
+        self.open_mid = self.mult * self.n * structure_credit(self.legs, o.strikes, self._mid_quotes(quotes))[0]
         self.open_fees = self._fees(self.p.get("fee_per_contract", 0.0), self.units)
         self.last_value = self.mult * self.n * self._mid_value(quotes)
         if self.hedge:
@@ -678,6 +754,8 @@ class _Trade:
             return None
         reversed_legs = tuple((right, -sign) for right, sign in self.legs)
         credit, _widths = structure_credit(reversed_legs, self.order.strikes, self._fill_quotes(quotes))
+        self.close_mid = self.mult * self.n * structure_credit(
+            reversed_legs, self.order.strikes, self._mid_quotes(quotes))[0]
         return (self.mult * self.n * credit,
                 self._fees(self.p.get("fee_per_contract", 0.0), self.units))
 
@@ -688,6 +766,7 @@ class _Trade:
     def _settle(self, level):
         """Settlement cash and fees at the expiration level."""
         cash = self.mult * self.n * structure_payoff(self.legs, level, self.strikes)
+        self.close_mid = cash
         itm = sum(abs(sign) for (right, sign), k in zip(self.legs, self.strikes, strict=True)
                   if leg_intrinsic(right, k, level) > 0)
         return cash, self._fees(self.p.get("settle_fee_per_contract", 0.0), itm)
@@ -752,6 +831,8 @@ class _Trade:
             "contracts": self.n, "open_date": o.opened.isoformat(), "close_date": None,
             "reason_closed": None, "status": status, "unsettled_reason": why,
             "premium_usd": self.premium, "credit_usd": credit_usd,
+            "open_mid_usd": self.open_mid, "close_mid_usd": None,
+            "execution_cost_usd": self.open_mid - self.premium,
             "open_fees_usd": self.open_fees, "close_cash_usd": None, "close_fees_usd": None,
             "option_pnl_usd": None, "hedge_pnl_usd": self.hedge.pnl if self.hedge else 0.0,
             "hedge_dividend_usd": self.hedge.dividend_pnl if self.hedge else 0.0,
@@ -772,6 +853,8 @@ class _Trade:
             record.update(
                 close_date=day.isoformat(), reason_closed=reason, close_cash_usd=cash,
                 close_fees_usd=fees, option_pnl_usd=option_pnl, pnl_usd=total,
+                close_mid_usd=self.close_mid,
+                execution_cost_usd=record["execution_cost_usd"] + self.close_mid - cash,
                 fees_usd=self.open_fees + fees + record["hedge_fees_usd"],
                 pnl_over_premium=None if self.premium == 0 else total / abs(self.premium))
         return record
@@ -800,7 +883,12 @@ class OptionStructureLedger(Node):
         ``expiration``, ``contracts``, ``open_date``, ``close_date``, ``reason_closed`` (``expiry``,
         ``exit`` or null), ``status`` (``closed``, ``open_at_end``, ``unsettled``),
         ``premium_usd`` (signed cash at the fills, a debit negative), ``credit_usd`` (premium less
-        open fees), ``open_fees_usd``, ``close_cash_usd``, ``close_fees_usd``, ``option_pnl_usd``,
+        open fees), ``open_fees_usd``, ``close_cash_usd``, ``close_fees_usd``,
+        ``open_mid_usd`` and ``close_mid_usd`` (the same signed cash had each side filled at the
+        mid; a settlement has no spread, so its mid cash is its intrinsic cash; null while not
+        closed), ``execution_cost_usd`` (ADR-0337: mid cash less fill cash, summed over the sides
+        taken, so a worse fill is a positive cost and ``fill: "mid"`` costs exactly zero),
+        ``option_pnl_usd``,
         ``hedge_pnl_usd`` (price plus dividend), ``hedge_dividend_usd`` (included in hedge P&L),
         ``hedge_fees_usd``, ``fees_usd`` (all fees), ``pnl_usd`` (net of
         everything), ``pnl_over_premium`` (``pnl_usd`` over the absolute premium),
@@ -839,14 +927,16 @@ class OptionStructureLedger(Node):
         (int >= 1, default 1), ``fee_per_contract`` (>= 0, per contract of each leg quantity on open and exit),
         ``settle_fee_per_contract`` (>= 0, per contract of each in-the-money leg quantity at settlement), ``fill`` (one of
         :data:`FILLS`, default ``nbbo``), ``close_rule`` (``expiry`` default, or ``exit``),
-        ``year_days`` (int >= 1, default 365), ``exit_zero_bid`` (one of :data:`EXIT_ZERO_BID`, default
+        ``year_days`` (int >= 1, default 365; the option's years to expiry only, the stock hedge's borrow uses ``StaticDeltaHedge.carry_costs``' own 365-day year), ``exit_zero_bid`` (one of :data:`EXIT_ZERO_BID`, default
         ``refuse``) and ``hedge``: ``{"rebalance": one of
         :data:`REBALANCES`, "every_n": int (with ``every_n``), "threshold": shares (with
-        ``threshold``), "rate": float, "fee_per_share": >= 0, "instrument": one of
-        :data:`INSTRUMENTS`}``. ``instrument: "forward"`` goes with ``rebalance: "fixed"`` and takes
-        ``fee_per_share`` and ``half_spread_bps`` (both REQUIRED, >= 0) and ``round_units`` (bool,
-        default false: truncate the order's ``hedge_units`` toward zero); it takes no ``rate``, and its
-        ``order_fields`` name the extra column ``hedge_units``.
+        ``threshold``), "band": delta per contract >= 0 (with ``band_delta``), "rate": float,
+        "fee_per_share": >= 0, "half_spread_bps": >= 0, "borrow_rate": in [0, 1) (stock only),
+        "instrument": one of :data:`INSTRUMENTS`}``. ``instrument: "forward"`` goes with ``rebalance:
+        "fixed"`` and takes ``fee_per_share`` and ``half_spread_bps`` (both REQUIRED, >= 0) and
+        ``round_units`` (bool, default false: truncate the order's ``hedge_units`` toward zero); it takes
+        no ``rate`` and no ``borrow_rate``, and its ``order_fields`` name the extra column ``hedge_units``.
+        ``hedge_fees_usd`` is every hedge cost: fee, half-spread and (stock) short borrow.
 
     Examples
     --------
@@ -873,8 +963,8 @@ class OptionStructureLedger(Node):
                "fee_per_contract", "settle_fee_per_contract", "fill", "close_rule", "year_days",
                "hedge", "exit_zero_bid")
     _REQUIRED = ("chain_fields", "order_fields", "structures", "multiplier")
-    _HEDGE_KEYS = ("rebalance", "every_n", "threshold", "rate", "fee_per_share", "instrument",
-                   "half_spread_bps", "round_units", "mark_carry")
+    _HEDGE_KEYS = ("rebalance", "every_n", "threshold", "band", "rate", "fee_per_share", "instrument",
+                   "half_spread_bps", "borrow_rate", "round_units", "mark_carry")
 
     @staticmethod
     def _fields_problems(name, value, allowed, required):
@@ -934,6 +1024,12 @@ class OptionStructureLedger(Node):
                 problems.append(f"hedge.threshold must be a number >= 0, got {hedge.get('threshold')!r}")
         elif "threshold" in hedge:
             problems.append("hedge.threshold is only for rebalance 'threshold'")
+        if rule == "band_delta":
+            band = hedge.get("band")
+            if not (number_ok(band) and not isinstance(band, bool) and band >= 0):
+                problems.append(f"hedge.band must be a number >= 0 (delta per contract), got {band!r}")
+        elif "band" in hedge:
+            problems.append("hedge.band is only for rebalance 'band_delta'")
         if "rate" in hedge and not number_ok(hedge["rate"]):
             problems.append(f"hedge.rate must be a finite number, got {hedge['rate']!r}")
         fee = hedge.get("fee_per_share", 0.0)
@@ -952,18 +1048,21 @@ class OptionStructureLedger(Node):
         problems = []
         if (rule == "fixed") != forward:
             problems.append("hedge: rebalance 'fixed' and instrument 'forward' go together")
-        for key in ("half_spread_bps", "round_units"):
-            if key in hedge and not forward:
-                problems.append(f"hedge.{key} is only for instrument 'forward'")
+        if "round_units" in hedge and not forward:
+            problems.append("hedge.round_units is only for instrument 'forward'")
         if forward:
-            if "rate" in hedge:
-                problems.append("hedge.rate is only for instrument 'stock' (the forward is supplied)")
+            for key in ("rate", "borrow_rate"):
+                if key in hedge:
+                    problems.append(f"hedge.{key} is only for instrument 'stock' (the forward is supplied)")
             for key in ("fee_per_share", "half_spread_bps"):
                 if key not in hedge:
                     problems.append(f"hedge.{key} is required for instrument 'forward' (a default would hide a cost)")
-            bps = hedge.get("half_spread_bps", 0.0)
-            if not (number_ok(bps) and not isinstance(bps, bool) and bps >= 0):
-                problems.append(f"hedge.half_spread_bps must be a number >= 0, got {bps!r}")
+        bps = hedge.get("half_spread_bps", 0.0)
+        if not (number_ok(bps) and not isinstance(bps, bool) and bps >= 0):
+            problems.append(f"hedge.half_spread_bps must be a number >= 0, got {bps!r}")
+        borrow = hedge.get("borrow_rate", 0.0)
+        if not (number_ok(borrow) and not isinstance(borrow, bool) and 0 <= borrow < 1):
+            problems.append(f"hedge.borrow_rate must be a number in [0, 1), got {borrow!r}")
         if not isinstance(hedge.get("round_units", False), bool):
             problems.append(f"hedge.round_units must be a bool, got {hedge['round_units']!r}")
         if "mark_carry" in hedge and (not forward or hedge["mark_carry"] not in MARK_CARRIES):
@@ -1245,21 +1344,28 @@ class OptionStructureLedger(Node):
             undeclared structure or has a bad date or strikes; a chain row that is not a mapping;
             a needed contract quoted twice on one day.
         """
-        adjustments = StandardSplitAdjustment.parse(inputs.get("adjustments"), self.params["multiplier"])
-        if adjustments and (self.params.get("hedge") or self.params.get("close_rule", "expiry") != "expiry"):
-            raise ValueError("split adjustment supports unhedged expiry close only")
-        orders, refused = self._orders(inputs["orders"])
-        plan = self._plan(orders, adjustments)
-        dividends = self._dividends(inputs.get("dividends"), plan)
-        chain = self._chain(inputs["chain"], plan)
-        chain.dividends = dividends
+        _books, trades, marks, summary = self._simulate(inputs)
+        self.log.info("%s: %d order(s), %d opened, %d mark row(s)", self.key,
+                      summary["orders_in"], summary["orders_opened"], len(marks))
+        return {"trades": trades, "marks": marks, "summary": summary}
+
+    def _simulate(self, inputs, intake=None):
+        """Run every order: ``(books, trades, marks, summary)``, ``books`` the opened ``_Trade`` objects.
+
+        ``intake`` is a :meth:`_read` of these same inputs by a ledger whose params differ at most in a
+        stock ``hedge`` block, which the read does not consult; it is reused, never written, so one
+        read serves several hedge policies. ``None`` reads the inputs here.
+        """
+        adjustments = self._adjustments(inputs)
+        orders, refused, chain = self._read(inputs, adjustments) if intake is None else intake
         forwards = self._forwards(inputs.get("hedge_forwards"), orders)
         tally = Counter()
-        trades, marks = [], []
+        books, trades, marks = [], [], []
         for order in orders:
-            done = _Trade(self, chain, order, tally, adjustments.get(order.symbol),
-                          forwards.get(order.index)).run()
+            book = _Trade(self, chain, order, tally, adjustments.get(order.symbol), forwards.get(order.index))
+            done = book.run()
             if done is not None:
+                books.append(book)
                 trades.append(done[0])
                 marks.extend(done[1])
         for reason, count in refused.items():
@@ -1268,9 +1374,23 @@ class OptionStructureLedger(Node):
         if not trades:
             raise ValueError(f"{self.key}: every order was refused ({summary['orders_refused']} of "
                              f"{summary['orders_in']}): {summary['refused_at_open']}")
-        self.log.info("%s: %d order(s), %d opened, %d mark row(s)", self.key,
-                      summary["orders_in"], summary["orders_opened"], len(marks))
-        return {"trades": trades, "marks": marks, "summary": summary}
+        return books, trades, marks, summary
+
+    def _adjustments(self, inputs):
+        """Parse the split events and refuse them unless this ledger is unhedged and closes at expiry."""
+        adjustments = StandardSplitAdjustment.parse(inputs.get("adjustments"), self.params["multiplier"])
+        if adjustments and (self.params.get("hedge") or self.params.get("close_rule", "expiry") != "expiry"):
+            raise ValueError("split adjustment supports unhedged expiry close only")
+        return adjustments
+
+    def _read(self, inputs, adjustments):
+        """Read the orders, then the dividends and chain they need: ``(orders, refused, chain)``."""
+        orders, refused = self._orders(inputs["orders"])
+        plan = self._plan(orders, adjustments)
+        dividends = self._dividends(inputs.get("dividends"), plan)
+        chain = self._chain(inputs["chain"], plan)
+        chain.dividends = dividends
+        return orders, refused, chain
 
     @staticmethod
     def _by(tally, prefix):
@@ -1339,8 +1459,234 @@ class OptionStructureLedger(Node):
                 out["hedge"]["mark_forward_carried"] = sum(t["mark_forward_carried"] for t in trades)
         return out
 
+
+class HedgePolicyComparison(Node):
+    """One fixed book under several hedge policies on identical paths, compared (role ``transform``, ADR-0339).
+
+    Wired by import path (``dskit.pipeline.libs.option_ledger:HedgePolicyComparison``). Each policy is
+    one :class:`OptionStructureLedger` run on the SAME ``chain`` and ``orders`` (and optional
+    ``dividends``), differing only in its ``hedge`` block, so every arm trades the same structures on
+    the same paths at the same quotes. A policy sees only past rows because the ledger does: a day's
+    hedge target is that day's quotes and underlying, never a later row. Only closed trades enter
+    the moments; a trade is paired with itself in another arm by ``order_index``.
+
+    Outputs
+    -------
+    ``policies``
+        One row per policy, in declared order: ``policy``, ``rebalance`` (null when unhedged),
+        ``trades_opened``, ``trades_closed``, ``mean_pnl_usd``, ``pnl_variance`` (sample, null
+        under two trades), ``cvar_usd`` (:func:`~dskit.pipeline.stats.lower_tail_mean` at
+        ``alpha``), ``hedge_cost_usd`` (summed ``hedge_fees_usd``: fee, half-spread, borrow),
+        ``closeout_cost_usd`` (the part paid flattening the hedge at the close),
+        ``peak_capital_usd`` (the largest ``|hedge_shares x underlying|`` on any mark row: the
+        gross stock the hedge ties up) and ``rebalances``.
+    ``pairs``
+        One row per policy against each baseline (``unhedged``, then ``fixed_cadence``), itself
+        excluded: ``n_paired``, ``mean_pnl_diff_usd`` and its standard error ``se_pnl_diff_usd``
+        (policy minus baseline, trade by trade), ``hedge_cost_diff_usd``, ``pnl_variance_diff``
+        and ``cvar_diff_usd`` over the paired trades.
+    ``trades``
+        Per policy and opened trade: ``policy``, ``order_index``, ``symbol``, ``status``,
+        ``pnl_usd``, ``hedge_fees_usd``, ``closeout_cost_usd``, ``peak_capital_usd``.
+    ``marks``
+        Every arm's ledger mark rows, each with its ``policy``.
+    ``summary``
+        The declaration and each arm's ledger summary under ``ledgers``.
+
+    Parameters
+    ----------
+    params : dict
+        Every :class:`OptionStructureLedger` param but ``hedge``, under its rules (the shared book),
+        and, all REQUIRED: ``policies`` (``{name: hedge block or null}``, at least two; a block
+        is the ledger's stock ``hedge``, the forward hedge is not an arm), ``unhedged`` (the name
+        of the null policy), ``fixed_cadence`` (the name of a ``daily`` or ``every_n`` policy)
+        and ``alpha`` (the CVaR tail level, in ``(0, 1)``).
+
+    Examples
+    --------
+    An unhedged arm, a daily arm and a 0.1-delta band on one short straddle book::
+
+        node = HedgePolicyComparison("compare", {
+            "chain_fields": {f: f for f in CHAIN_FIELDS},
+            "order_fields": {"date": "date", "symbol": "symbol", "expiration": "expiration",
+                             "strikes": "strikes", "structure": "structure"},
+            "structures": {"short_straddle": [["call", -1], ["put", -1]]}, "multiplier": 100,
+            "policies": {"none": None,
+                         "daily": {"rebalance": "daily", "fee_per_share": 0.005},
+                         "band": {"rebalance": "band_delta", "band": 0.1, "fee_per_share": 0.005}},
+            "unhedged": "none", "fixed_cadence": "daily", "alpha": 0.95})
+        out = node.run(ctx, {"chain": chain_rows, "orders": order_rows})
+        out["pairs"][0]["mean_pnl_diff_usd"]
+    """
+
+    role = "transform"
+    outputs = ("policies", "pairs", "trades", "marks", "summary")
+    _OWN = ("policies", "unhedged", "fixed_cadence", "alpha")
+    _BOOK = tuple(k for k in OptionStructureLedger._PARAMS if k != "hedge")
+    _PARAMS = (*_BOOK, *_OWN)
+    #: The rules a fixed-cadence baseline may have: it trades on the calendar, not on the book.
+    _CADENCES = ("daily", "every_n")
+
+    @classmethod
+    def _policy_problems(cls, policies):
+        """Problems with the policy map: each block under the ledger's own hedge rules."""
+        if not isinstance(policies, dict) or len(policies) < 2:
+            return [f"policies must be a dict of at least two name -> hedge block or null, got {policies!r}"]
+        problems = []
+        for name, block in policies.items():
+            if block is None:
+                continue
+            if not isinstance(block, dict):
+                problems.append(f"policies[{name!r}] must be a hedge block or null, got {block!r}")
+            elif _is_forward(block):
+                problems.append(f"policies[{name!r}]: the forward hedge is not an arm (its orders carry "
+                                f"{HEDGE_UNITS_FIELD})")
+            else:
+                problems += [f"policies[{name!r}]: {p}" for p in OptionStructureLedger._hedge_problems(block)]
+        return problems
+
+    @classmethod
+    def validate_params(cls, params):
+        """Problems with the declared knobs, empty when none.
+
+        Parameters
+        ----------
+        params : dict
+            The node's ``params`` block.
+
+        Returns
+        -------
+        list of str
+            One message per problem.
+        """
+        problems = []
+        reject_unknown_params(problems, params, cls._PARAMS)
+        missing = [k for k in cls._OWN if k not in params]
+        if missing:
+            problems.append(f"missing required param(s) {missing}")
+        problems += OptionStructureLedger.validate_params({k: v for k, v in params.items() if k in cls._BOOK})
+        policies = params.get("policies")
+        if "policies" in params:
+            problems += cls._policy_problems(policies)
+        policies = policies if isinstance(policies, dict) else {}
+        if "unhedged" in params and (params["unhedged"] not in policies
+                                     or policies[params["unhedged"]] is not None):
+            problems.append(f"unhedged must name a null policy, got {params['unhedged']!r}")
+        fixed = params.get("fixed_cadence")
+        if "fixed_cadence" in params and not (
+                fixed in policies and isinstance(policies[fixed], dict)
+                and policies[fixed].get("rebalance") in cls._CADENCES):
+            problems.append(f"fixed_cadence must name a policy rebalancing {list(cls._CADENCES)}, got {fixed!r}")
+        alpha = params.get("alpha")
+        if "alpha" in params and not (number_ok(alpha) and not isinstance(alpha, bool) and 0 < alpha < 1):
+            problems.append(f"alpha must be a number in (0, 1), got {alpha!r}")
+        return problems
+
+    @staticmethod
+    def _moments(pnls, alpha):
+        """``(mean, sample variance, lower-tail mean)`` of a P&L list; ``None`` where too short."""
+        if not pnls:
+            return None, None, None
+        return (math.fsum(pnls) / len(pnls), statistics.variance(pnls) if len(pnls) > 1 else None,
+                lower_tail_mean(pnls, alpha))
+
+    @staticmethod
+    def _arm_trades(name, books, trades, marks):
+        """Per-trade rows of one arm: P&L, hedge costs, closeout and peak gross hedge stock."""
+        peaks = {}
+        for m in marks:
+            if m["underlying"] is not None:
+                held = abs(m["hedge_shares"] * m["underlying"])
+                peaks[m["order_index"]] = max(peaks.get(m["order_index"], 0.0), held)
+        return [{"policy": name, "order_index": t["order_index"], "symbol": t["symbol"], "status": t["status"],
+                 "pnl_usd": t["pnl_usd"], "hedge_fees_usd": t["hedge_fees_usd"],
+                 "closeout_cost_usd": book.hedge.closeout if book.hedge else 0.0,
+                 "peak_capital_usd": peaks.get(t["order_index"], 0.0)}
+                for book, t in zip(books, trades, strict=True)]
+
+    def _policy_row(self, name, block, rows, summary):
+        """One policy's row from its per-trade rows (closed trades only)."""
+        closed = [r for r in rows if r["status"] == "closed"]
+        mean, variance, cvar = self._moments([r["pnl_usd"] for r in closed], self.params["alpha"])
+        return {"policy": name, "rebalance": block["rebalance"] if block else None,
+                "trades_opened": len(rows), "trades_closed": len(closed), "mean_pnl_usd": mean,
+                "pnl_variance": variance, "cvar_usd": cvar,
+                "hedge_cost_usd": math.fsum(r["hedge_fees_usd"] for r in closed),
+                "closeout_cost_usd": math.fsum(r["closeout_cost_usd"] for r in closed),
+                "peak_capital_usd": max((r["peak_capital_usd"] for r in closed), default=None),
+                "rebalances": summary.get("hedge", {}).get("rebalances", 0)}
+
+    def _pair(self, name, baseline, closed):
+        """Policy minus baseline over the trades both closed."""
+        mine, theirs = closed[name], closed[baseline]
+        index = sorted(set(mine) & set(theirs))
+        diffs = [mine[i]["pnl_usd"] - theirs[i]["pnl_usd"] for i in index]
+        alpha = self.params["alpha"]
+        a = self._moments([mine[i]["pnl_usd"] for i in index], alpha)
+        b = self._moments([theirs[i]["pnl_usd"] for i in index], alpha)
+        return {"policy": name, "baseline": baseline, "n_paired": len(index),
+                "mean_pnl_diff_usd": math.fsum(diffs) / len(diffs) if diffs else None,
+                "se_pnl_diff_usd": statistics.stdev(diffs) / math.sqrt(len(diffs)) if len(diffs) > 1 else None,
+                "hedge_cost_diff_usd": math.fsum(mine[i]["hedge_fees_usd"] - theirs[i]["hedge_fees_usd"]
+                                                 for i in index),
+                "pnl_variance_diff": None if a[1] is None else a[1] - b[1],
+                "cvar_diff_usd": None if a[2] is None else a[2] - b[2]}
+
+    def run(self, ctx, inputs):
+        """Run the book once per policy on the same inputs and compare the arms.
+
+        Parameters
+        ----------
+        ctx : NodeContext
+            The run frame; unused.
+        inputs : dict
+            ``chain`` and ``orders`` (REQUIRED) and optional ``dividends``, as
+            :meth:`OptionStructureLedger.run` reads them; every arm reads the same ones.
+
+        Returns
+        -------
+        dict
+            ``policies``, ``pairs``, ``trades``, ``marks`` and ``summary`` as the class docstring states.
+
+        Raises
+        ------
+        ValueError
+            Whatever :meth:`OptionStructureLedger.run` refuses, in the first arm that meets it.
+        """
+        book = {k: v for k, v in self.params.items() if k in self._BOOK}
+        policies, trades, marks, ledgers, closed = [], [], [], {}, {}
+        intake = None
+        for name, block in self.params["policies"].items():
+            ledger = OptionStructureLedger(self.key, {**book, **({} if block is None else {"hedge": block})})
+            if intake is None:      # the arms differ only in a stock hedge block, which the read ignores
+                intake = ledger._read(inputs, ledger._adjustments(inputs))
+            books, records, rows, summary = ledger._simulate(inputs, intake)
+            arm = self._arm_trades(name, books, records, rows)
+            policies.append(self._policy_row(name, block, arm, summary))
+            closed[name] = {r["order_index"]: r for r in arm if r["status"] == "closed"}
+            trades += arm
+            marks += [{"policy": name, **m} for m in rows]
+            ledgers[name] = summary
+        pairs = [self._pair(name, baseline, closed)
+                 for baseline in (self.params["unhedged"], self.params["fixed_cadence"])
+                 for name in self.params["policies"] if name != baseline]
+        self.log.info("%s: %d policies, %d trade(s) each", self.key, len(policies), policies[0]["trades_opened"])
+        return {"policies": policies, "pairs": pairs, "trades": trades, "marks": marks,
+                "summary": {"stage": "hedge policy comparison: one book, identical paths",
+                            "policies": list(self.params["policies"]), "unhedged": self.params["unhedged"],
+                            "fixed_cadence": self.params["fixed_cadence"], "alpha": self.params["alpha"],
+                            "ledgers": ledgers}}
+
+
 class FundedOptionAccount:
     """Track deposited funds, settled profit and reserved open option books.
+
+    Every cash movement is posted as a dated line (ADR-0336): ``premium`` (a book's entry credit at
+    admission), ``payout`` (its closing cash before any closing fee), ``fee``, ``interest`` and
+    ``dividend``. A line settles on its ``settles`` date; until then it is pending, earns nothing and
+    funds nothing. After every change, settled plus unsettled cash must equal contributions plus all
+    posted lines, or the account refuses; the day's row of :attr:`reconciliation` reports both beside
+    the open reserves.
 
     Parameters
     ----------
@@ -1350,44 +1696,143 @@ class FundedOptionAccount:
         Positive calendar-day contribution interval.
     start : str
         ISO first account date. The first recurring deposit is one interval later.
-    deposit_end_before : str or None
-        Optional exclusive session cutoff. Due deposits on or after it are skipped.
+    **policy
+        Optional, the names in ``_PARAMS``. ``deposit_end_before`` (ISO exclusive session cutoff; due
+        deposits on or after it are skipped). ``cash_rate`` (finite annual rate, default None: no
+        interest; act/365 simple accrual on signed settled cash for the calendar days since the last
+        advance, posted on the advance date before its deposits). ``premium_settlement_lag_sessions``
+        and ``exercise_settlement_lag_sessions`` (int >= 0, default 0): an entry credit, or a payout at
+        expiry or early close, settles on the Nth ``settlement_sessions`` date strictly after its event
+        that is not in ``non_settlement_dates`` (the rule of :class:`DailyStockHedge`). A nonzero lag
+        requires ``settlement_sessions`` (strictly increasing ISO dates) and every lagged event date must
+        be one of them. With every default, cash, funding and records are exactly those before ADR-0336.
 
     Examples
     --------
     Initialize a research account; no broker or margin model is implied::
 
         account = FundedOptionAccount(10000., 1000., 14, "2019-01-02")
+
+    The same with 5% interest on settled cash and T+1 premium settlement::
+
+        account = FundedOptionAccount(10000., 1000., 14, "2019-01-02", cash_rate=.05,
+                                      premium_settlement_lag_sessions=1,
+                                      settlement_sessions=["2019-01-02", "2019-01-03"])
     """
 
-    def __init__(self, initial, deposit, every_days, start, *, deposit_end_before=None):
+    _PARAMS = ("deposit_end_before", "cash_rate", "premium_settlement_lag_sessions",
+               "exercise_settlement_lag_sessions", "settlement_sessions", "non_settlement_dates")
+    #: The line kinds an account posts; :meth:`post` accepts only the last two from a caller.
+    LINE_KINDS = ("premium", "payout", "interest", "fee", "dividend")
+    _POSTED_KINDS = ("fee", "dividend")
+    _LAGS = ("premium_settlement_lag_sessions", "exercise_settlement_lag_sessions")
+
+    def __init__(self, initial, deposit, every_days, start, **policy):
         from datetime import timedelta
 
         if (not price_ok(initial) or not number_ok(deposit) or deposit < 0
                 or type(every_days) is not int or every_days < 1):
             raise ValueError("invalid account funding policy")
         self._day(start)
+        deposit_end_before = policy.get("deposit_end_before")
         if deposit_end_before is not None:
             self._day(deposit_end_before)
             if deposit_end_before <= start:
                 raise ValueError("deposit cutoff must follow account start")
+        self._settlement_policy(policy)
         self.deposit_end_before = deposit_end_before
         self.initial, self.deposit, self.every_days = float(initial), float(deposit), every_days
         self.contributions, self.realized, self.cash = float(initial), 0., float(initial)
         self.open, self.closed, self.deposits = {}, [], []
+        self.lines, self.pending, self.reconciliation = [], [], []
+        self._posted, self._carried = 0., 0.
         self.day = start
         self.next_deposit = date.fromisoformat(start)+timedelta(days=every_days)
+
+    def _settlement_policy(self, policy):
+        """Validate and keep the interest and settlement-lag policy, refusing with ConfigError."""
+        problems = []
+        reject_unknown_params(problems, policy, self._PARAMS)
+        rate = policy.get("cash_rate")
+        if rate is not None and (type(rate) is bool or not number_ok(rate)):
+            problems.append("cash_rate must be a finite number or null")
+        for name in self._LAGS:
+            lag = policy.get(name, 0)
+            if type(lag) is not int or lag < 0:
+                problems.append(f"{name} must be an integer >= 0")
+        if problems:
+            raise ConfigError(problems)
+        self.cash_rate = rate
+        self.premium_lag, self.exercise_lag = (policy.get(name, 0) for name in self._LAGS)
+        self._sessions, self._index, self._excluded = None, {}, set()
+        if "settlement_sessions" in policy or self.premium_lag or self.exercise_lag:
+            try:
+                self._sessions, self._excluded = _settlement_calendar(
+                    policy.get("settlement_sessions"), [], policy.get("non_settlement_dates", []), "account")
+            except ValueError as exc:
+                raise ConfigError([f"{exc} (a nonzero settlement lag needs settlement_sessions)"]) from exc
+            self._index = {day: index for index, day in enumerate(self._sessions)}
+
+    def _due(self, day, lag):
+        """Return the date a movement on ``day`` settles after ``lag`` eligible sessions."""
+        if not lag:
+            return day
+        if day not in self._index:
+            raise ValueError(f"account: {day} is not a settlement session")
+        return _settlement_due(self._sessions, self._index[day], lag, self._excluded, "account")
+
+    def _payout_after_premium(self, key, payout_due):
+        """Refuse a payout that would settle before the book's own pending premium (it would spend it)."""
+        if any(p["book"] == key and p["due"] > payout_due for p in self.pending):
+            raise ValueError(f"account: book {key} payout settles {payout_due}, before its premium "
+                             f"has settled")
+
+    def _post(self, day, due, book, lines):
+        """Append the ``(kind, amount)`` lines of one movement on ``day`` settling on ``due``."""
+        for kind, amount in lines:
+            self.lines.append({"date": day, "kind": kind, "amount": amount, "settles": due, "book": book})
+            self._posted += amount
+
+    def _move(self, day, amount, due, book, lines):
+        """Settle ``amount`` now or hold it pending to ``due``, posting its lines."""
+        if due == day:
+            self.cash += amount
+        else:
+            self.pending.append({"due": due, "amount": amount, "book": book})
+        self._post(day, due, book, lines)
+
+    def _reconcile(self, record=True):
+        """Refuse unless settled plus unsettled cash equals contributions plus posted lines; record the day."""
+        unsettled = math.fsum(p["amount"] for p in self.pending)
+        equity = self.contributions+self._posted
+        if not math.isclose(self.cash+unsettled, equity, rel_tol=1e-9, abs_tol=1e-6):
+            raise ValueError(f"account does not reconcile on {self.day}: cash {self.cash} + unsettled "
+                             f"{unsettled} != equity {equity}")
+        if not record:
+            return
+        row = {"date": self.day, "cash": self.cash, "unsettled": unsettled,
+               "reserved": math.fsum(b["reserve"] for b in self.open.values()), "equity": equity}
+        if self.reconciliation and self.reconciliation[-1]["date"] == self.day:
+            self.reconciliation[-1] = row
+        else:
+            self.reconciliation.append(row)
 
     @staticmethod
     def _day(day):
         """Validate a canonical ISO date."""
-        if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
+        if canonical_date(day) is None:
             raise ValueError("date must be canonical ISO")
 
     @property
     def funding(self):
-        """Return deposited funds plus settled profit, excluding open premiums."""
-        return self.contributions+self.realized
+        """Return deposited funds plus settled profit, excluding open premiums and unsettled gains."""
+        value = self.contributions+self.realized
+        if self._carried:
+            value += self._carried
+        unsettled = sum(p["amount"] for p in self.pending if p["amount"] > 0 and p["book"] not in self.open)
+        if unsettled:
+            value -= unsettled
+        return value
 
     def advance(self, day, settlements):
         """Credit due deposits and settle exactly the books expiring today.
@@ -1407,19 +1852,30 @@ class FundedOptionAccount:
         Raises
         ------
         ValueError
-            Chronology, maturity set or settlement amounts are invalid.
+            Chronology, maturity set or settlement amounts are invalid, a pending settlement date
+            would be skipped, or the account does not reconcile (:meth:`admit` already refused a
+            book whose payout settles before its premium).
         """
         from datetime import timedelta
 
         self._day(day)
         if day < self.day or any(b["expiry"] < day for b in self.open.values()):
             raise ValueError("account clock regressed or skipped an open maturity")
+        if any(p["due"] < day for p in self.pending):
+            raise ValueError("account clock skipped a pending settlement")
         due = {key for key, b in self.open.items() if b["expiry"] == day}
         if (not isinstance(settlements, dict) or set(settlements) != due
                 or any(not number_ok(pnl) for pnl in settlements.values())
                 or any(pnl < -self.open[key]["reserve"]-1e-5
                        for key, pnl in settlements.items())):
             raise ValueError("settlements must cover maturities within reserved losses")
+        payout_due = self._due(day, self.exercise_lag) if settlements else day
+        self._reconcile(record=False)
+        elapsed = (date.fromisoformat(day)-date.fromisoformat(self.day)).days
+        if self.cash_rate is not None and elapsed:
+            interest = self.cash*self.cash_rate*elapsed/DAYS_PER_YEAR
+            self._move(day, interest, day, None, [("interest", interest)])
+            self._carried += interest
         contributed = 0.
         while self.next_deposit <= date.fromisoformat(day):
             if self.deposit_end_before is None or day < self.deposit_end_before:
@@ -1429,12 +1885,19 @@ class FundedOptionAccount:
         self.cash += contributed
         if contributed:
             self.deposits.append({"date": day, "amount": contributed})
+        settled = [p for p in self.pending if p["due"] == day]
+        if settled:
+            self.pending = [p for p in self.pending if p["due"] != day]
+            for p in settled:
+                self.cash += p["amount"]
         for key, pnl in settlements.items():
             book = self.open.pop(key)
-            self.cash += float(pnl)-book["credit"]
+            amount = float(pnl)-book["credit"]
+            self._move(day, amount, payout_due, key, [("payout", amount)])
             self.realized += float(pnl)
             self.closed.append({**book, "pnl": float(pnl), "close_date": day})
         self.day = day
+        self._reconcile()
         return contributed
 
     def close_early(self, day, key, pnl, **fields):
@@ -1465,12 +1928,54 @@ class FundedOptionAccount:
         book = self.open.get(key)
         if day != self.day or book is None or book["expiry"] <= day or not number_ok(pnl):
             raise ValueError("early close needs the account date and an open, unexpired book with a finite P&L")
-        if pnl < -book["reserve"]-float(fields.get("close_fees", 0.))-1e-5:
+        fees = fields.get("close_fees", 0.)
+        if type(fees) is bool or not number_ok(fees):
+            raise ValueError("early close fees must be a finite number")
+        fees = float(fees)
+        if pnl < -book["reserve"]-fees-1e-5:
             raise ValueError("early close loss exceeds the book's reserve")
+        due = self._due(day, self.exercise_lag)
+        self._payout_after_premium(key, due)
         self.open.pop(key)
-        self.cash += float(pnl)-book["credit"]
+        amount = float(pnl)-book["credit"]
+        self._move(day, amount, due, key, [("payout", amount+fees), ("fee", -fees)] if fees else [("payout", amount)])
         self.realized += float(pnl)
         self.closed.append({**book, **fields, "pnl": float(pnl), "close_date": day, "closed_early": True})
+        self._reconcile()
+
+    def post(self, day, kind, amount, settles=None):
+        """Post a fee or dividend line on the account date, settling then or on a later date.
+
+        The amount counts in :attr:`funding` once settled; a positive amount funds nothing before.
+        :meth:`advance` refuses to pass its settlement date without visiting it.
+
+        Parameters
+        ----------
+        day : str
+            The account's current date.
+        kind : str
+            ``fee`` (amount <= 0) or ``dividend`` (signed: a short stock position pays one).
+        amount : float
+            Finite cash amount.
+        settles : str or None
+            ISO date on or after ``day`` when the cash moves; None settles on ``day``.
+
+        Raises
+        ------
+        ValueError
+            Not the account date, another kind, a nonfinite or positive fee amount, or an earlier or
+            noncanonical settlement date. Nothing is posted.
+        """
+        self._day(day)
+        settles = day if settles is None else settles
+        self._day(settles)
+        if (day != self.day or kind not in self._POSTED_KINDS or type(amount) is bool or not number_ok(amount)
+                or (kind == "fee" and amount > 0) or settles < day):
+            raise ValueError("a posted line needs the account date, kind fee (<= 0) or dividend, a finite "
+                             "amount and a settlement date no earlier")
+        self._move(day, float(amount), settles, None, [(kind, float(amount))])
+        self._carried += float(amount)
+        self._reconcile()
 
     def remaining(self, members, fraction):
         """Return headroom after all open reserves for the supplied names.
@@ -1552,10 +2057,24 @@ class FundedOptionAccount:
                 or any(sum(b["reserve"] for b in books if b["symbol"] in lim["members"])
                        > lim["upper"]+1e-5 for lim in limits)):
             return False
-        if self.cash+sum(b["credit"] for b in books) < -1e-5:
+        due = self._due(day, self.premium_lag)
+        for b in books:
+            payout = self._due(b["expiry"], self.exercise_lag) if self.exercise_lag else b["expiry"]
+            if payout < due:
+                raise ValueError(f"account: book {b['id']} payout settles {payout}, before its premium "
+                                 f"settles {due}")
+        incoming = (sum(b["credit"] for b in books) if due == day
+                    else sum(min(0., b["credit"]) for b in books))
+        if self.cash+incoming < -1e-5:
             raise ValueError("funded reserve cash invariant failed")
         self.open.update({b["id"]: copy.deepcopy(b) for b in books})
-        self.cash += sum(b["credit"] for b in books)
+        if due == day:
+            self.cash += sum(b["credit"] for b in books)
+        else:
+            self.pending.extend({"due": due, "amount": b["credit"], "book": b["id"]} for b in books)
+        for b in books:
+            self._post(day, due, b["id"], [("premium", b["credit"])])
+        self._reconcile()
         return True
 
 
@@ -1574,6 +2093,8 @@ class DailyStockHedge(Node):
         name_cap_usd and gross_cap_usd, positive integer settlement_lag_sessions.
         Optional defer_unpaid_dividends permits unknown pay dates as None;
         those entitlements remain nonspendable receivables through report close.
+        Every dividend is known on its ex-date by assumption: when any exists the summary lists them
+        as ``dividend_declarations_assumed`` (symbol, ex_date, known_at).
         Optional explicit_availability requires boolean signal_available and
         price_available on every market row. An unavailable close signal has a
         null delta and withholds the symbol's next-open order. Prices may be
@@ -1596,7 +2117,9 @@ class DailyStockHedge(Node):
     Inactive rows require zero delta. Cash rows have date and free_cash, before
     execution after option reserves, EXCLUDING all sleeve transactions.
     decision_dates suppress trades only. Dividends have symbol, ex_date,
-    pay_date and amount per raw share. Coverage must attest raw_prices=True,
+    pay_date and amount per raw share; every row, a deferred one (pay_date
+    None) included, is validated and ordered by the one DividendSchedule
+    (ADR-0336), whose refusals read as an invalid dividend event. Coverage must attest raw_prices=True,
     dividends_complete=True and corporate_actions="none", or a list of
     symbol/date/kind events. Events with prior stock or active exposure on
     the prior or current session refuse. Optional settlement_sessions begins with the
@@ -1622,6 +2145,8 @@ class DailyStockHedge(Node):
     _INPUTS = ("sessions", "symbols", "decision_dates", "coverage", "cash", "market", "dividends")
     _MARKET_FIELDS = ("date", "symbol", "delta_sh", "active", "known_at",
                       "execution_price", "close")
+    #: The one trade-cost model, built by the first :meth:`_cost` call.
+    _costs = None
 
     @classmethod
     def validate_params(cls, params):
@@ -1658,15 +2183,7 @@ class DailyStockHedge(Node):
     @staticmethod
     def _date(value):
         """Refuse noncanonical dates without coercing their type."""
-        if not isinstance(value, str):
-            raise ValueError("daily_stock: invalid date")
-        try:
-            result = date.fromisoformat(value)
-        except ValueError as exc:
-            raise ValueError("daily_stock: invalid date") from exc
-        if result.isoformat() != value:
-            raise ValueError("daily_stock: invalid date")
-        return result
+        return _iso_date(value, "daily_stock")
 
     @staticmethod
     def _schema(row, fields):
@@ -1677,20 +2194,8 @@ class DailyStockHedge(Node):
     @classmethod
     def settlement_calendar(cls, inputs, sessions):
         """Validate the date-only calendar against validated market sessions."""
-        settlement = inputs.get("settlement_sessions", sessions)
-        if not isinstance(settlement, list) or settlement[:len(sessions)] != sessions:
-            raise ValueError("daily_stock: invalid settlement calendar prefix")
-        settlement_dates = [cls._date(day) for day in settlement]
-        if any(a >= b for a, b in zip(settlement_dates, settlement_dates[1:])):
-            raise ValueError("daily_stock: invalid settlement calendar order")
-        excluded = inputs.get("non_settlement_dates", [])
-        if not isinstance(excluded, list):
-            raise ValueError("daily_stock: invalid non-settlement dates")
-        for day in excluded:
-            cls._date(day)
-        if len(set(excluded)) != len(excluded) or not set(excluded) <= set(settlement):
-            raise ValueError("daily_stock: invalid non-settlement dates")
-        return settlement, set(excluded)
+        return _settlement_calendar(inputs.get("settlement_sessions", sessions), sessions,
+                                    inputs.get("non_settlement_dates", []), "daily_stock")
 
     def _intake(self, inputs):
         """Validate the full replay before producing any state or output."""
@@ -1705,13 +2210,15 @@ class DailyStockHedge(Node):
         if not dates or any(a >= b for a, b in zip(dates, dates[1:])):
             raise ValueError("daily_stock: sessions must be strictly increasing")
         settlement, excluded = self.settlement_calendar(inputs, sessions)
+        known_sessions = set(sessions)      # every session is a canonical ISO string by now
         symbols = inputs["symbols"]
         if (not symbols or any(not isinstance(s, str) or not s for s in symbols)
                 or len(set(symbols)) != len(symbols)):
             raise ValueError("daily_stock: invalid symbols")
         symbols = sorted(symbols)
+        known_symbols = set(symbols)        # membership below is tested only for str values
         decisions = inputs["decision_dates"]
-        if (any(not isinstance(d, str) or d not in sessions for d in decisions)
+        if (any(not isinstance(d, str) or d not in known_sessions for d in decisions)
                 or len(set(decisions)) != len(decisions)):
             raise ValueError("daily_stock: invalid decision dates")
         coverage = inputs["coverage"]
@@ -1725,7 +2232,8 @@ class DailyStockHedge(Node):
         for event in ([] if coverage["corporate_actions"] == "none" else coverage["corporate_actions"]):
             self._schema(event, ("symbol", "date", "kind"))
             self._date(event["date"])
-            if (event["symbol"] not in symbols or event["date"] not in sessions
+            if (not isinstance(event["symbol"], str) or event["symbol"] not in known_symbols
+                    or event["date"] not in known_sessions
                     or not isinstance(event["kind"], str) or not event["kind"]
                     or event["symbol"] in actions.get(event["date"], [])):
                 raise ValueError("daily_stock: invalid corporate action")
@@ -1737,7 +2245,7 @@ class DailyStockHedge(Node):
             self._schema(row, ("date", "free_cash"))
             day = row["date"]
             self._date(day)
-            if (day not in sessions or day in cash or not number_ok(row["free_cash"])
+            if (day not in known_sessions or day in cash or not number_ok(row["free_cash"])
                     or row["free_cash"] < 0):
                 raise ValueError("daily_stock: invalid cash grid")
             cash[day] = float(row["free_cash"])
@@ -1761,7 +2269,7 @@ class DailyStockHedge(Node):
             day, symbol = row["date"], row["symbol"]
             self._date(day)
             known = self._date(row["known_at"])
-            if (not isinstance(symbol, str) or day not in sessions or symbol not in symbols
+            if (not isinstance(symbol, str) or day not in known_sessions or symbol not in known_symbols
                     or (day, symbol) in market or known > self._date(day)
                     or type(row["active"]) is not bool
                     or type(signal) is not bool or type(priced) is not bool
@@ -1774,35 +2282,54 @@ class DailyStockHedge(Node):
             market[day, symbol] = dict(row)
         if len(market) != len(sessions)*len(symbols):
             raise ValueError("daily_stock: incomplete market grid")
-        dividends, seen = {}, set()
+        dividends, events, seen = {}, [], set()
         for row in inputs["dividends"]:
-            self._schema(row, ("symbol", "ex_date", "pay_date", "amount"))
+            self._schema(row, EVENT_FIELDS)
             symbol, ex_day, pay_day = row["symbol"], row["ex_date"], row["pay_date"]
             self._date(ex_day)
             deferred = pay_day is None and self.params.get("defer_unpaid_dividends", False)
             if not deferred:
                 self._date(pay_day)
-            if (not isinstance(symbol, str) or symbol not in symbols
-                    or ex_day not in sessions
-                    or (not deferred and (pay_day not in sessions or pay_day < ex_day))
-                    or (symbol, ex_day) in seen
-                    or not number_ok(row["amount"]) or row["amount"] < 0):
+            if (not isinstance(symbol, str) or symbol not in known_symbols
+                    or ex_day not in known_sessions
+                    or (not deferred and pay_day not in known_sessions)
+                    or (symbol, ex_day) in seen):
                 raise ValueError("daily_stock: invalid dividend event")
+            events.append(self._dividend_event(row))
             if explicit and (ex_day, symbol) in unpriced_events and row["amount"] != 0:
                 raise ValueError("daily_stock: unavailable price conversion for dividend")
             seen.add((symbol, ex_day))
-            dividends.setdefault(ex_day, []).append(dict(row))
+        for event in self._dividend_schedule(events, sessions).events:
+            dividends.setdefault(event.ex_date, []).append(
+                {field: getattr(event, field) for field in EVENT_FIELDS + ("known_at", "declaration_assumed")})
         for events in dividends.values():
             events.sort(key=lambda row: row["symbol"])
         return sessions, symbols, set(decisions), cash, market, dividends, settlement, actions, excluded
 
+    @staticmethod
+    def _dividend_event(row):
+        """Validate one dividend row as a :class:`DividendEvent`, refusing in the hedge's words."""
+        try:
+            return DividendEvent.from_row(row)
+        except ValueError as exc:
+            raise ValueError("daily_stock: invalid dividend event") from exc
+
+    @staticmethod
+    def _dividend_schedule(events, sessions):
+        """Order the events through the one :class:`DividendSchedule` validator."""
+        try:
+            return DividendSchedule(events, _HEDGE_DIVIDEND_POLICY, sessions=sessions)
+        except ValueError as exc:
+            raise ValueError("daily_stock: invalid dividend event") from exc
+
     def _cost(self, shares, price):
         """Use half the same-price round trip for one fill, with zero borrow."""
-        costs = StaticDeltaHedge({
-            "hedge_fee_per_share": self.params["fee_per_share"],
-            "hedge_half_spread_bps": self.params["half_spread_bps"],
-            "hedge_borrow_rate": 0.})
-        result = costs.carry_costs(shares, price, price, 0)["trade_costs"]/2
+        if self._costs is None:     # built (and validated) by the first call, then reused: params never change
+            self._costs = StaticDeltaHedge({
+                "hedge_fee_per_share": self.params["fee_per_share"],
+                "hedge_half_spread_bps": self.params["half_spread_bps"],
+                "hedge_borrow_rate": 0.})
+        result = self._costs.one_way_trade_cost(shares, price)
         if not math.isfinite(result):
             raise ValueError("daily_stock: nonfinite cost")
         return result
@@ -1811,11 +2338,8 @@ class DailyStockHedge(Node):
         """Apply one funded integer trade and schedule its principal settlement."""
         if not change:
             return
-        eligible = [day for day in sessions[index+1:] if day not in state["non_settlement_dates"]]
-        lag = self.params["settlement_lag_sessions"]
-        if len(eligible) < lag:
-            raise ValueError("daily_stock: incomplete settlement tail")
-        due = eligible[lag-1]
+        due = _settlement_due(sessions, index, self.params["settlement_lag_sessions"],
+                              state["non_settlement_dates"], "daily_stock")
         cost = self._cost(change, price)
         debit = cost+max(change, 0)*price
         if not math.isfinite(debit) or baseline+state["cash"] < debit:
@@ -1845,17 +2369,21 @@ class DailyStockHedge(Node):
         for symbol in candidates:
             change = min(0, targets[symbol]-state["shares"][symbol])
             self._fill(state, symbol, change, prices[symbol], index, sessions, baseline, prior)
+        gross = None                # re-summed only after a fill: the same fsum of the same terms
         for symbol in candidates:
             held = state["shares"][symbol]
             price = prices[symbol]
-            gross = math.fsum(state["shares"][s]*prices[s] for s in symbols if state["shares"][s])
+            if gross is None:
+                gross = math.fsum(state["shares"][s]*prices[s] for s in symbols if state["shares"][s])
             available = baseline+state["cash"]
             per_share = price+self._cost(1, price)
             name_room = max(0, math.floor(self.params["name_cap_usd"]/price)-held)
             gross_room = math.floor(max(0., self.params["gross_cap_usd"]-gross)/price)
             cash_room = math.floor(available/per_share)
             change = max(0, min(targets[symbol]-held, name_room, gross_room, cash_room))
-            self._fill(state, symbol, change, price, index, sessions, baseline, prior)
+            if change:
+                self._fill(state, symbol, change, price, index, sessions, baseline, prior)
+                gross = None
 
     def run(self, ctx, inputs):
         """Return deterministic stock trades, daily accounts and final inventory.
@@ -1950,6 +2478,13 @@ class DailyStockHedge(Node):
                             "open_shares": dict(state["shares"]),
                             "sale_receivables": daily[-1]["sale_receivables"],
                             "dividend_receivables": daily[-1]["dividend_receivables"],
+                            **({"dividend_declarations_assumed": sorted(
+                                [{"symbol": e["symbol"], "ex_date": e["ex_date"],
+                                  "known_at": e["known_at"]}
+                                 for events in dividends.values() for e in events
+                                 if e["declaration_assumed"]],
+                                key=lambda r: (r["ex_date"], r["symbol"]))}
+                               if any(dividends.values()) else {}),
                             "params": dict(self.params),
                             **({"availability": {
                                 "unavailable_close_signals": unavailable_signals,

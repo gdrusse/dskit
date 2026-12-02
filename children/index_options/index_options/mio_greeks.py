@@ -58,7 +58,7 @@ from dskit.pipeline.option_exposure import (
 from dskit.pipeline.records import number_ok
 from dskit.pipeline.option_structures import structure_payoff
 
-from .contracts import dividends_paid, usable_parity_rows
+from .contracts import _charge_index, _charge_slice, dividends_paid, session_dividends, usable_parity_rows
 from .mio_run_events import MioBookOutcomes
 
 __all__ = ["AttestedMIOGreeksDiagnostics", "ChainQuotes", "CellRank",
@@ -743,8 +743,11 @@ class MIOGreeksDiagnostics(BookGreeksReport):
         rows = self._dividend_rows.get(book["symbol"])
         if rows is None:
             return None, self.DIVIDENDS_ABSENT
+        rows = _charge_slice(rows, self._dividend_dates[book["symbol"]], book["fill_date"], book["expiry"])
         try:
-            return dividends_paid(rows, book["fill_date"], book["expiry"]), self.HEDGE_OK
+            schedule = session_dividends(rows, book["symbol"], book["fill_date"], book["expiry"])
+            return (dividends_paid(schedule, book["symbol"], book["fill_date"], book["expiry"]),
+                    self.HEDGE_OK)
         except ValueError:
             return None, self.DIVIDEND_MISSING
 
@@ -794,6 +797,7 @@ class MIOGreeksDiagnostics(BookGreeksReport):
                                   {t["symbol"] for rows in kept.values() for t in rows})
         bars, bar_shas = self._read_bars(table, symbols)
         self._dividend_rows = self._read_dividends(table["plan"]["source_pins"]["bars"], symbols)
+        self._dividend_dates = {symbol: _charge_index(rows) for symbol, rows in self._dividend_rows.items()}
         quotes = ChainQuotes(table["plan"]["source_pins"]["chain"], self._seal(),
                              p["chain_cache_days"])
         merged = {"books": [], "cells": [], "exposure": []}

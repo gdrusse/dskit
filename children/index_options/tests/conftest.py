@@ -132,3 +132,17 @@ def blob_store(tmp_path, monkeypatch):
         acquire_module, "utc_now",
         lambda: (start + timedelta(seconds=next(ticks))).isoformat(timespec="seconds"))
     return BlobStore(tmp_path)
+
+
+@pytest.fixture
+def zoo_source_root():
+    """Skip a test whose zoo documents hash dskit sources under a checkout that no longer exists.
+
+    The volatility zoo's fit documents pin ``source_pins.root`` as an absolute worktree path; once that
+    worktree is removed the committed documents cannot be regenerated. Owner, 2026-11-30: skip, do not repin.
+    """
+    settings = json.loads((CHILD_ROOT / "configs/volatility-correction-zoo/settings.json").read_text())
+    root = Path(settings["source_pins"]["root"])
+    if not root.is_dir():
+        pytest.skip(f"zoo source_pins root {root} is gone; the committed documents cannot be regenerated")
+    return root

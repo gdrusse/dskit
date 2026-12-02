@@ -1,0 +1,235 @@
+{
+  "name": "hedge-policy-synthetic",
+  "notes": "ADR-0339 item 4. Hedge policies compared on shared SYNTHETIC paths: one short at-the-money straddle book, serially rolled at 28 days, run once per hedge policy on the same seeded paths and the same quotes (HedgePolicyComparison). No real chain, no provider pull, no fit: every number comes from the seeded generator below. The output is a comparison of hedge cost, P&L variance, CVaR, peak capital and closeout cost per policy, with paired differences from the unhedged and the daily arms; it is evidence about the hedge MECHANICS on a known process, never about a market. To change the book, edit `orders` and `compare.structures`; to change a policy, edit `compare.policies`; to add a path, raise `paths.n_paths` and add its symbol to `foreach.keys`. Run from children/index_options: python -m dskit.pipeline run configs/run-hedge-policy-synthetic.json --asof 2026-12-01",
+  "outputs": {
+    "run_root": "./pipeline_runs/hedge-policy-synthetic/runs",
+    "notes": "Gitignored; excluded from the identity hash."
+  },
+  "foreach": {
+    "keys": [
+      "SYN-000",
+      "SYN-001",
+      "SYN-002",
+      "SYN-003",
+      "SYN-004",
+      "SYN-005",
+      "SYN-006",
+      "SYN-007"
+    ],
+    "notes": "One key per synthetic path (SynthGbmPaths names them <instrument>-<path:03d>). The chain is day-major, while ChainStructureOrders reads one symbol at a time with dates ascending, so each path's rows are filtered out here and the concat below restacks them path by path (ports merge in sorted name order). A key must exist for every path: raise paths.n_paths and add the key together.",
+    "pipeline": {
+      "path_chain": {
+        "uses": "filter",
+        "inputs": {
+          "records": "$chain.chain"
+        },
+        "params": {
+          "where": [
+            {
+              "field": "symbol",
+              "op": "==",
+              "value": "$each"
+            }
+          ]
+        },
+        "notes": "This path's chain rows, dates ascending as the chain emits them."
+      }
+    }
+  },
+  "pipeline": {
+    "paths": {
+      "uses": "dskit.pipeline.synthetic_paths:SynthGbmPaths",
+      "params": {
+        "n_days": 182,
+        "n_paths": 8,
+        "antithetic": true,
+        "seed": 7,
+        "mu": 0.05,
+        "vol": 0.2,
+        "kappa": 2.0,
+        "vol_of_vol": 0.8,
+        "iv_premium": 0.02,
+        "year_days": 365,
+        "s0": 100.0,
+        "instrument": "SYN"
+      },
+      "notes": "Eight seeded paths in four antithetic pairs, half a year of calendar days, a 20% long-run vol whose log mean-reverts (kappa 2) with a vol of vol of 0.8, and an implied vol 2 points over the path's own: a short-vol book earns a premium on average, and the hedge decides how much of the path noise it keeps. year_days matches the ledger's and the chain's year."
+    },
+    "chain": {
+      "uses": "dskit.pipeline.synthetic_paths:SynthSmileChain",
+      "inputs": {
+        "records": "$paths.records"
+      },
+      "params": {
+        "atm_ratio": 1.0,
+        "put_skew_per_z": 0.02,
+        "call_skew_per_z": -0.01,
+        "smile_curvature": 0.005,
+        "iv_floor": 0.01,
+        "iv_ceiling": 3.0,
+        "half_spread_min": 0.05,
+        "half_spread_frac": 0.02,
+        "rate": 0.0,
+        "strike_step": 1.0,
+        "strike_band": 0.1,
+        "expiry_cycle_days": 7,
+        "max_days_to_expiry": 35,
+        "year_days": 365
+      },
+      "notes": "Bid/ask rows priced from each day's implied vol through VolIndexSmileQuotes: a mild put skew, a 5-cent or 2% half-spread (the larger), weekly expirations up to five weeks out, strikes every point within 10% of the close. Rate 0 keeps the forward the close."
+    },
+    "chain_by_path": {
+      "uses": "concat",
+      "inputs": {
+        "records__each": "$path_chain.records"
+      },
+      "params": {
+        "shape": "records",
+        "provenance_waiver": "one synthetic chain split by path and restacked path by path; the symbol already names the path",
+        "key": "symbol"
+      },
+      "notes": "The chain again, now path-major, as ChainStructureOrders requires; `key` checks no path's rows leaked into another's port."
+    },
+    "orders": {
+      "uses": "dskit.pipeline.libs.chain_orders:ChainStructureOrders",
+      "inputs": {
+        "records": "$chain_by_path.merged"
+      },
+      "params": {
+        "chain_fields": {
+          "symbol": "symbol",
+          "date": "date",
+          "expiration": "expiration",
+          "strike": "strike",
+          "right": "right",
+          "bid": "bid",
+          "ask": "ask",
+          "underlying": "underlying"
+        },
+        "order_fields": {
+          "date": "date",
+          "symbol": "symbol",
+          "expiration": "expiration",
+          "strikes": "strikes",
+          "structure": "structure"
+        },
+        "call_values": [
+          "call"
+        ],
+        "put_values": [
+          "put"
+        ],
+        "start": "1972-09-27",
+        "end_before": "1974-01-01",
+        "rate": 0.0,
+        "days_per_year": 365,
+        "structures": {
+          "short_straddle": {
+            "legs": [
+              {
+                "right": "call",
+                "quantity": -1,
+                "select": {
+                  "kind": "atm"
+                }
+              },
+              {
+                "right": "put",
+                "quantity": -1,
+                "select": {
+                  "kind": "atm"
+                }
+              }
+            ],
+            "expiry": {
+              "dte": 28,
+              "tolerance": 7,
+              "min_dte": 1
+            },
+            "entry": {
+              "kind": "after_expiry"
+            }
+          }
+        }
+      },
+      "notes": "The ONE fixed book every policy trades: a short at-the-money straddle at the 28-day expiry, opened on each path's first day and re-opened on each expiration (a serial roll). start is SynthGbmPaths' default first day (start_ms 1000 days after the epoch); end_before only bounds the read."
+    },
+    "compare": {
+      "uses": "dskit.pipeline.libs.option_ledger:HedgePolicyComparison",
+      "inputs": {
+        "chain": "$chain.chain",
+        "orders": "$orders.records"
+      },
+      "params": {
+        "chain_fields": {
+          "symbol": "symbol",
+          "date": "date",
+          "expiration": "expiration",
+          "strike": "strike",
+          "right": "right",
+          "bid": "bid",
+          "ask": "ask",
+          "underlying": "underlying"
+        },
+        "order_fields": {
+          "date": "date",
+          "symbol": "symbol",
+          "expiration": "expiration",
+          "strikes": "strikes",
+          "structure": "structure"
+        },
+        "structures": {
+          "short_straddle": [
+            [
+              "call",
+              -1
+            ],
+            [
+              "put",
+              -1
+            ]
+          ]
+        },
+        "multiplier": 100,
+        "fee_per_contract": 0.65,
+        "fill": "nbbo",
+        "close_rule": "expiry",
+        "year_days": 365,
+        "policies": {
+          "unhedged": null,
+          "daily": {
+            "rebalance": "daily",
+            "fee_per_share": 0.005,
+            "half_spread_bps": 1.0,
+            "borrow_rate": 0.01
+          },
+          "every_5": {
+            "rebalance": "every_n",
+            "every_n": 5,
+            "fee_per_share": 0.005,
+            "half_spread_bps": 1.0,
+            "borrow_rate": 0.01
+          },
+          "band_10": {
+            "rebalance": "band_delta",
+            "band": 0.1,
+            "fee_per_share": 0.005,
+            "half_spread_bps": 1.0,
+            "borrow_rate": 0.01
+          },
+          "band_25": {
+            "rebalance": "band_delta",
+            "band": 0.25,
+            "fee_per_share": 0.005,
+            "half_spread_bps": 1.0,
+            "borrow_rate": 0.01
+          }
+        },
+        "unhedged": "unhedged",
+        "fixed_cadence": "daily",
+        "alpha": 0.9
+      },
+      "notes": "Each policy is the same ledger on the same chain and orders with only its hedge block changed: none, daily, every fifth day, and a delta band of 0.10 or 0.25 per contract. Every hedged arm pays the same stock costs: half a cent a share, 1 bp half-spread, 1% a year borrow on a short hedge. CVaR is the mean of the worst 10% of closed trades (alpha 0.9). Paired differences are trade by trade from the unhedged and the daily arm. To add a policy, add a block; a forward hedge is not an arm here."
+    }
+  }
+}

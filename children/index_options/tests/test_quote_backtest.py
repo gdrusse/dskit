@@ -22,7 +22,7 @@ import pytest
 from dskit.pipeline.base import ConfigError
 
 from index_options import nodes
-from index_options.contracts import american_short_charge
+from index_options.contracts import american_short_charge, session_dividends
 from index_options.nodes import (
     CondorBacktest,
     CondorQuoteBacktest,
@@ -214,6 +214,12 @@ def test_a_losing_settlement_is_the_credit_less_the_spread_times_the_multiplier(
         assert metrics[f"{book}_max_drawdown_usd"] == pytest.approx(max(-pnl, 0.0))
 
 
+def _charged(series, short_put, short_call, settle=EXPIRY):
+    """The condor's American charge as the node's callers reach it (ADR-0336): rows -> schedule."""
+    return american_short_charge(series, session_dividends(series, "SPY", ENTRY, settle), "SPY",
+                                 short_put, short_call, ENTRY, settle, 0.055, 100)
+
+
 def test_the_american_charge_is_taken_off_each_book():
     dividends = [("2024-03-07", 1.0)]
     closes = [(d, 100.0) for d in SESSIONS[:3]] + [("2024-03-06", 107.0), ("2024-03-07", 94.0),
@@ -221,12 +227,12 @@ def test_the_american_charge_is_taken_off_each_book():
     series = _series(closes, dividends)
     metrics, report = _run([_row(ENTRY)], _chain(ENTRY, EXPIRY), series)
     books = report["ledger"][0]["books"]
-    expected = american_short_charge(series, 95.0, 106.0, ENTRY, EXPIRY, 0.055, 100)
+    expected = _charged(series, 95.0, 106.0)
     # pre-ex close 107 > 106: the dividend; 94 < 95 on 03-07: one day of carry
     assert expected["call_dividend_usd"] == 100.0 and expected["put_carry_usd"] > 0
     assert books["model"]["american_charge_usd"] == pytest.approx(expected["total_usd"])
     assert books["model"]["pnl_usd"] == pytest.approx(MODEL_CREDIT - expected["total_usd"])
-    implied = american_short_charge(series, 96.0, 104.0, ENTRY, EXPIRY, 0.055, 100)
+    implied = _charged(series, 96.0, 104.0)
     assert books["implied"]["pnl_usd"] == pytest.approx(IMPLIED_CREDIT - implied["total_usd"])
     assert metrics["model_american_charge_usd"] == pytest.approx(expected["total_usd"])
     # a pre-ex close of 100 sits above the short PUT but below the short CALL: no assignment
@@ -634,8 +640,8 @@ def test_rows_after_the_entry_change_only_the_outcome():
     assert after["settlement"] == pytest.approx(97.0 * 0.8)
     # ... and the outcome IS what the perturbed closes say: 77.6 sits below every put wing,
     # and the 03-04 close (80) puts both short puts in the money, so carry runs from there
-    model_charge = american_short_charge(series, 95.0, 106.0, ENTRY, EXPIRY, 0.055, 100)
-    implied_charge = american_short_charge(series, 96.0, 104.0, ENTRY, EXPIRY, 0.055, 100)
+    model_charge = _charged(series, 95.0, 106.0)
+    implied_charge = _charged(series, 96.0, 104.0)
     assert model_charge["put_carry_usd"] > 0 and model_charge["call_dividend_usd"] == 0.0
     for book, pnl in (("model", MODEL_CREDIT - 300.0 - model_charge["total_usd"]),
                       ("always", MODEL_CREDIT - 300.0 - model_charge["total_usd"]),
@@ -925,7 +931,7 @@ def test_a_books_american_charge_is_the_sum_over_its_trades():
     spy_closes = [(d, 100.0) for d in SESSIONS[:3]] + [("2024-03-06", 107.0), ("2024-03-07", 94.0),
                                                         ("2024-03-08", 97.0), ("2024-03-11", 98.0)]
     spy_series = _series(spy_closes, dividends)
-    spy_charge = american_short_charge(spy_series, 95.0, 106.0, ENTRY, EXPIRY, 0.055, 100)["total_usd"]
+    spy_charge = _charged(spy_series, 95.0, 106.0)["total_usd"]
     qqq_chain = _set(_chain(ENTRY, EXPIRY, close=50.0, strikes=range(44, 57), instrument="QQQ"),
                      put47={"bid": 1.0, "ask": 1.1}, call53={"bid": 1.0, "ask": 1.1})
     qqq_closes = [(d, 50.0) for d in SESSIONS[:3]] + [("2024-03-06", 55.0), ("2024-03-07", 50.0),
@@ -1016,9 +1022,9 @@ def test_the_charge_window_ends_on_the_settlement_date_not_the_occ_expiry():
     _, report = _run([_row(ENTRY)], _chain(ENTRY, "2024-03-09", settle="2024-03-08"), series)
     charge = report["ledger"][0]["books"]["model"]["american_charge_usd"]
     assert charge == pytest.approx(95.0 * (math.exp(0.055 * 4 / 365) - 1) * 100)
-    assert charge == american_short_charge(series, 95.0, 106.0, ENTRY, "2024-03-08", 0.055, 100)["total_usd"]
+    assert charge == _charged(series, 95.0, 106.0, "2024-03-08")["total_usd"]
     assert charge != pytest.approx(
-        american_short_charge(series, 95.0, 106.0, ENTRY, "2024-03-09", 0.055, 100)["total_usd"])
+        _charged(series, 95.0, 106.0, "2024-03-09")["total_usd"])
 
 
 def test_mean_credit_averages_traded_cells_only():
@@ -3198,11 +3204,15 @@ def test_the_sliced_charges_equal_the_charges_on_the_whole_series():
         window = node._charge_window("SPY", entry, settle)
         assert len(window) < len(whole)
         for short_put, short_call in ((97.0, 103.0), (110.0, 90.0)):
-            assert american_short_charge(window, short_put, short_call, entry, settle, 0.055,
-                                         100) == american_short_charge(
-                whole, short_put, short_call, entry, settle, 0.055, 100)
-        assert nodes.dividends_paid(window, entry, settle) == nodes.dividends_paid(
-            whole, entry, settle)
+            assert american_short_charge(
+                window, session_dividends(window, "SPY", entry, settle), "SPY", short_put,
+                short_call, entry, settle, 0.055, 100) == american_short_charge(
+                whole, session_dividends(whole, "SPY", entry, settle), "SPY", short_put,
+                short_call, entry, settle, 0.055, 100)
+        assert nodes.dividends_paid(
+            nodes.session_dividends(window, "SPY", entry, settle), "SPY", entry, settle
+        ) == nodes.dividends_paid(nodes.session_dividends(whole, "SPY", entry, settle), "SPY",
+                                  entry, settle)
     # a date contracts._day refuses is never sliced past: the owner still sees and refuses it
     assert node._charge_window("SPY", "2024-1-2", "2024-02-16") is whole
 

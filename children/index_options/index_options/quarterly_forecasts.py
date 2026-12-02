@@ -43,6 +43,7 @@ from pathlib import Path
 
 from dskit.evaluation.provenance import git_revision
 from dskit.pipeline.base import value_hash
+from dskit.pipeline.libs.boundary_writer import BoundaryWindow
 from dskit.pipeline.libs.cdf_experiment import AtomicFitStore, CDFExperiment, IntegrityError
 from dskit.pipeline.node import atomic_write
 
@@ -75,6 +76,8 @@ MONOTONE_TOLERANCE = 1e-9
 KEYS = ["symbol", "quote_date", "expiry"]
 IDENTITY = [*KEYS, "fold", "band"]
 CONTEXT_COLUMNS = ["spot", "reference_scale", "settlement_date"]
+#: The column stems of a fit's per-row joint mixture (``weights0``, ``means0``, ...), in that order.
+MIXTURE_COLUMNS = ("weights", "means", "scales")
 REGIME = "pooled"
 #: The values at which CUBLAS is deterministic; a GPU fit without one fails, and it must fail before launch.
 CUBLAS_VARIABLE, CUBLAS_VALUES = "CUBLAS_WORKSPACE_CONFIG", (":4096:8", ":16:8")
@@ -219,12 +222,12 @@ class Quarter:
         """Return every quarter, in order: 2019Q4 first, 2019Q1-Q3 never; the last stops at the forever seal."""
         out = []
         for year in range(FIRST_YEAR, LAST_YEAR+1):
-            for number, month in enumerate((1, 4, 7, 10), start=1):
+            for number in (1, 2, 3, 4):
                 if year == FIRST_YEAR and number < FIRST_2019_QUARTER:
                     continue
-                after = f"{year+1}-01-01" if month == 10 else f"{year}-{month+3:02d}-01"
+                start, after = BoundaryWindow.quarter_bounds(year, number)
                 fold = (FOLD_2019Q1 if year == FIRST_YEAR else FOLD_2020Q1+4*(year-FIRST_YEAR-1))+number-1
-                out.append(cls(f"{year}Q{number}", fold, f"{year}-{month:02d}-01", min(after, FOREVER_SEAL)))
+                out.append(cls(f"{year}Q{number}", fold, start, min(after, FOREVER_SEAL)))
         return out
 
     @classmethod
@@ -324,6 +327,8 @@ class Recipe(RecipeKind):
     KIND = "fixed_loc"
     KEYS = {"kind", "learning_rate", "dropout", "weight_decay", "hidden", "width", "epochs", "seeds", "average"}
     AVERAGES = ("linear_pool", "quantile_average")
+    #: The averages whose result is itself a mixture: a linear pool is the joint mixture of the seeds.
+    MIXTURE_AVERAGES = ("linear_pool",)
 
     def _check(self, values):
         if values["kind"] != self.KIND or values["average"] not in self.AVERAGES:
@@ -634,6 +639,17 @@ class SeedAverage:
         if method not in Recipe.AVERAGES:
             raise ValueError("unknown seed average "+str(method))
         self.method, self.seeds, self.grid = method, seeds, grid
+
+    def require_mixture(self):
+        """Refuse a method with no joint mixture form (only those in ``Recipe.MIXTURE_AVERAGES`` have one)."""
+        if self.method not in Recipe.MIXTURE_AVERAGES:
+            raise IntegrityError(f"the seed average {self.method} has no mixture form; a forecast file carries a "
+                                 f"Gaussian mixture, so only {list(Recipe.MIXTURE_AVERAGES)} can be written")
+
+    def mixture(self, w, m, s):
+        """Return the averaged forecast as the joint mixture ``(weights, centres, widths)``; others refuse."""
+        self.require_mixture()
+        return w, m, s
 
     def _mixture(self, w, m, s):
         """Return the curve of saved mixture arrays: Gaussian components, as ``fixed_loc`` fits them."""
@@ -1367,6 +1383,11 @@ class Pipeline:
             bounds["settlement_date"] = {"end_before": METRIC_SEAL}
         return DateBoundedParquet(panel or document["panel"], columns, bounds).read().to_pandas()
 
+    def score_files(self, quarter):
+        """Return the published per-row files of an open quarter's fit, which hold each row's mixture."""
+        return sorted(p for p in (self.fit_root(quarter)/"scores").glob("*/scores.parquet")
+                      if ".pending-" not in p.parent.name)
+
     def mixture_rows(self, quarter):
         """Return ``(frame, [weights, means, scales])`` of the quarter's rows, sorted by identity."""
         import pandas as pd
@@ -1374,12 +1395,10 @@ class Pipeline:
         if self.recipe.forecast_only(quarter):
             frame = pd.read_parquet(Path(self._forecast_spec(quarter)["output"])/"forecasts.parquet")
         else:
-            paths = sorted(p for p in (self.fit_root(quarter)/"scores").glob("*/scores.parquet")
-                           if ".pending-" not in p.parent.name)
-            frame = pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True)
+            frame = pd.concat([pd.read_parquet(p) for p in self.score_files(quarter)], ignore_index=True)
         frame = frame.sort_values(KEYS).reset_index(drop=True)
         count = sum(c.startswith("weights") for c in frame)
-        parts = [frame[[f"{name}{i}" for i in range(count)]].to_numpy(float) for name in ("weights", "means", "scales")]
+        parts = [frame[[f"{name}{i}" for i in range(count)]].to_numpy(float) for name in MIXTURE_COLUMNS]
         kept = [*KEYS, "settlement_date", *[c for c in ("model_crps",) if c in frame]]
         return frame[kept], parts
 

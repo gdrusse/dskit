@@ -45,7 +45,7 @@ from test_quote_backtest import (
 )
 
 from index_options import contracts, nodes
-from index_options.contracts import american_call_dividend, american_put_carry
+from index_options.contracts import american_call_dividend, american_put_carry, session_dividends
 from index_options.nodes import (
     CondorQuoteBacktest,
     DebitStructureQuoteBacktest,
@@ -761,7 +761,8 @@ def test_the_call_spread_is_charged_the_dividend_on_its_short_call_only():
     series = _with_path({"2024-03-06": 110.0}, [("2024-03-07", 1.0)])
     _, _, entry = _worked("call_spread", CALL_DRAWS, _chain(ENTRY, EXPIRY), series)
     cell = entry["books"]["model"]
-    want = american_call_dividend(series, 108.0, ENTRY, EXPIRY, 100)
+    want = american_call_dividend(series, session_dividends(series, "SPY", ENTRY, EXPIRY), "SPY",
+                                  108.0, ENTRY, EXPIRY, 100)
     assert want == 100.0 and cell["american_charge_usd"] == pytest.approx(100.0)
     assert cell["pnl_usd"] == pytest.approx(-CALL_SPREAD_DEBIT - 100.0)
     assert cell["side_pnl_usd"] == {"call": pytest.approx(cell["pnl_usd"])}

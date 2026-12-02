@@ -190,16 +190,21 @@ function is_arrow_file(bytes::Vector{UInt8})
            view(bytes, length(bytes)-n+1:length(bytes)) == ARROW_MAGIC
 end
 
-"""The `values` column of the Arrow IPC file in `bytes`; `bad_data` naming `name` if not one."""
-function arrow_values(name::String, bytes::Vector{UInt8})
+"""The Arrow IPC file in `bytes` as a table; `bad_data` naming `name` if it is not one."""
+function arrow_table(name::String, bytes::Vector{UInt8})
     is_arrow_file(bytes) || refuse("bad_data", "$(repr(name)): not an Arrow IPC file " *
                                                "(a stream, or not Arrow at all)")
-    table = try
+    return try
         Arrow.Table(bytes)
     catch err
         refuse("bad_data", "$(repr(name)): not an Arrow IPC file: " *
                            first(sprint(showerror, err), 200))
     end
+end
+
+"""The `values` column of the Arrow IPC file in `bytes`; `bad_data` naming `name` if not one."""
+function arrow_values(name::String, bytes::Vector{UInt8})
+    table = arrow_table(name, bytes)
     Arrow.Tables.columnnames(table) == [ARROW_COLUMN] ||
         refuse("bad_data", "$(repr(name)): the Arrow file must hold one column 'values'")
     return Arrow.Tables.getcolumn(table, ARROW_COLUMN)
@@ -232,7 +237,7 @@ function arrow_typed(::Type{T}, spec::FieldSpec, shape::Vector{Int}, values) whe
 end
 
 """A `Column{T}` of `flat` under `shape` (a function barrier over the element type)."""
-function typed_column(::Type{T}, name::String, shape::Vector{Int}, flat::Vector{Any}) where {T}
+function typed_column(::Type{T}, name::String, shape::Vector{Int}, flat::AbstractVector) where {T}
     out = Vector{T}(undef, length(flat))
     @inbounds for i in eachindex(flat)
         out[i] = element(T, name, flat[i])
@@ -247,6 +252,21 @@ The columns of a request's `data` object: every field required unless `partial`,
 unknown field; `bad_data` naming the first offending field.
 """
 function parse_columns(s::Schema, data::Dict{String,Any}; partial::Bool)
+    check_field_names(s, data; partial)
+    cols = Columns()
+    for (name, value) in data
+        cols[name] = parse_column(field_spec(s, name), value)
+    end
+    return cols
+end
+
+"""
+    check_field_names(s, data; partial)
+
+Refuse (`bad_data`) a field of `data` that `s` does not declare and, unless `partial`, a
+declared field `data` lacks; the first offender in byte order is named.
+"""
+function check_field_names(s::Schema, data::AbstractDict; partial::Bool)
     for name in sort!(collect(keys(data)); by=codeunits)
         field_spec(s, name) === nothing && refuse("bad_data", "no field named $(repr(name))")
     end
@@ -255,12 +275,50 @@ function parse_columns(s::Schema, data::Dict{String,Any}; partial::Bool)
             haskey(data, f.name) || refuse("bad_data", "the field $(repr(f.name)) is required")
         end
     end
-    cols = Columns()
-    for (name, value) in data
-        cols[name] = parse_column(field_spec(s, name), value)
-    end
-    return cols
+    return
 end
+
+"""
+    native_columns(s, data)
+
+The full columns of in-process `data` (`solve_program`, ADR-0333): each field a native
+Julia value, an array with one dimension per declared dimension (a matrix's first
+dimension outermost, as the wire nests it) or a bare value for a scalar field. Checked
+as the wire's data is, with the same refusal kind `bad_data`: every field required and
+none undeclared (the wire's one-shot `solve` drops an undeclared field; here it is a
+mistake), each element of the field's type (an integer is a float64 when exact), every
+float finite, and the dimensions agreeing (`check_full`).
+"""
+function native_columns(s::Schema, data::AbstractDict{String})
+    check_field_names(s, data; partial=false)
+    cols = Columns()
+    for name in sort!(collect(keys(data)); by=codeunits)
+        cols[name] = native_column(field_spec(s, name), data[name])
+    end
+    return check_full(s, cols)
+end
+
+"""One field's column from a native value, flat row-major; `bad_data` naming the field."""
+function native_column(spec::FieldSpec, value)
+    nd = length(spec.dims)
+    if nd == 0
+        value isa AbstractArray && refuse("bad_data", "$(repr(spec.name)) is a scalar field")
+        shape, flat = Int[], Any[value]
+    else
+        (value isa AbstractArray && ndims(value) == nd) ||
+            refuse("bad_data", "$(repr(spec.name)) must be an array over $(spec.dims)")
+        shape = collect(Int, size(value))
+        flat = nd == 1 ? vec(value) : vec(permutedims(value, Tuple(nd:-1:1)))
+    end
+    col = typed_column(ELEMENT_TYPES[spec.type], spec.name, shape, flat)
+    check_finite(spec.name, col)
+    return col
+end
+
+"""Refuse (`bad_data`) a float column holding a non-finite number; other columns pass."""
+check_finite(name::String, c::Column{Float64}) =
+    all(isfinite, c.values) || refuse("bad_data", "$(repr(name)) holds a non-finite number")
+check_finite(::String, ::Column) = true
 
 """Refuse (`bad_data`) full columns that disagree on a dimension or repeat a label."""
 function check_full(s::Schema, cols::Columns)
