@@ -41,6 +41,24 @@ const DC = DskitChain
         @test mixture_quantile(MixtureForecast([1.0], [0.3], [2.0]), q) === 0.3 + 2.0 * z
         @test mixture_quantile(MixtureForecast([0.25, 0.75], [0.3, 0.3], [2.0, 2.0]), q) === 0.3 + 2.0 * z
     end
+    # Distinct components: the old algorithm (a vector of component quantiles, then the halving loop), bit for bit.
+    let weights = [0.2, 0.3, 0.5], centres = [-1.0, 0.4, 2.5], widths = [0.5, 1.3, 0.8]
+        d = MixtureForecast(weights, centres, widths)
+        for q in (0.03, 0.5, 0.91)
+            z = DskitChain.normal_quantile(q)
+            components = centres .+ widths .* z
+            lo, hi = minimum(components), maximum(components)
+            for _ in 1:DskitChain.QUANTILE_HALVINGS
+                mid = (lo + hi) / 2
+                if mixture_cdf(d, mid) < q
+                    lo = mid
+                else
+                    hi = mid
+                end
+            end
+            @test mixture_quantile(d, q) === (lo + hi) / 2
+        end
+    end
 end
 
 @testset "threshold map" begin

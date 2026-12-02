@@ -199,6 +199,7 @@ end
     # profits and base wealth, so the products carry rounding the CVaR comparisons see.
     state = UInt64(20261202)
     draw() = (state = state * 6364136223846793005 + 1442695040888963407; Float64(state >> 11) / 2.0^53)
+    kept = 0
     for case in 1:150
         na, n = 1 + floor(Int, 6draw()), 2 + floor(Int, 15draw())
         profit = [60 * (draw() - 0.45) for _ in 1:na, _ in 1:n]
@@ -215,10 +216,12 @@ end
         @test cvar_only.cvar === out.cvar && cvar_only.w0 === out.w0
         zero_out = D.scenario_outcome(profit, base, zeros(Int, na), alpha)
         D.within_cvar(zero_out.cvar, beta, zero_out.w0) || continue  # cash over the cap: bad_data, tested above
+        kept += 1
         params = Dict{String,Any}("alpha" => alpha, "beta" => beta)
         @test D.rule_units(D.GreedyRule(), profit, base, upper, params) == greedy_by_outcome(profit, base, upper, alpha, beta)
         @test D.scale_to_cvar(profit, base, units, alpha, beta) == scaled_by_outcome(profit, base, units, alpha, beta)
     end
+    @test kept > 50
     # The CVaR-only path keeps scenario_outcome's refusals.
     pm = profit_matrix([[1.0e308, 1.0e308, 1.0e308, 1.0e308]])
     err = refusal(() -> D.scenario_cvar(pm, fill(W0, 4), [2], 0.75))

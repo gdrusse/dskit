@@ -125,7 +125,8 @@ function contract_matrix(book::OptionBook, values::DskitChain.ScenarioValues, ti
     contracts, upper = String[], Int[]
     profit = Matrix{Float64}(undef, 2 * length(quotes), n)
     for (i, q) in enumerate(quotes)
-        rule, row, price = payoff_of(q.kind), row_of[q.cell], quoted(q)
+        rule, row = payoff_of(q.kind), row_of[q.cell]
+        price = n == 0 ? nothing : quoted(q)  # zero scenarios: `quoted` is never called
         for (j, side) in enumerate(SIDES)
             c = 2 * (i - 1) + j
             push!(contracts, "$(q.cell) $(q.kind) $(q.strike) $(side_name(side))")

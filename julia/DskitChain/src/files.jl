@@ -283,6 +283,7 @@ table_row(t::BoundaryTable, i::Int) = NamedTuple{Tuple(first(f) for f in t.spec.
 
 """The row numbers of the book table `t` by session, each list in table order."""
 function rows_by_session(t)
+    t.rows == 0 && return Dict{Int,Vector{Int}}()
     sessions = t.columns[:session]
     groups = Dict{eltype(sessions),Vector{Int}}()
     for j in 1:t.rows
