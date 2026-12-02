@@ -674,9 +674,9 @@ def test_a_quote_pair_is_exactly_the_put_quote_then_the_call_quote():
                                   (-1.0, 1000.0, 20.0, YEARS), (1000.0, float("inf"), 20.0, YEARS)])
 def test_a_quote_pair_refuses_as_the_put_quote_does(args):
     quotes = VolIndexSmileQuotes(*SMILE, *REST)
-    with pytest.raises(Exception) as single:
+    with pytest.raises(ValueError) as single:
         quotes.quote("put", *args)
-    with pytest.raises(Exception) as pair:
+    with pytest.raises(ValueError) as pair:
         quotes.quote_pair(*args)
     assert (type(pair.value), str(pair.value)) == (type(single.value), str(single.value))
 

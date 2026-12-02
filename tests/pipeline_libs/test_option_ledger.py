@@ -1423,6 +1423,13 @@ def test_daily_stock_requires_tail_only_for_actual_trades(ctx):
     assert _daily_stock_run(ctx, inputs)["summary"]["stock_pnl_usd"] == 0
 
 
+def test_settlement_due_float_lag_keeps_the_base_refusal():
+    from dskit.pipeline.libs.option_ledger import _settlement_due
+    calendar = [f"2020-01-{day:02d}" for day in range(1, 21)]
+    with pytest.raises(TypeError):
+        _settlement_due(calendar, 3, 2.0, set(), "w")
+
+
 @pytest.mark.parametrize("mutation", [
     lambda x: x["market"].pop(),
     lambda x: x["market"].append(dict(x["market"][0])),
@@ -1443,6 +1450,8 @@ def test_daily_stock_requires_tail_only_for_actual_trades(ctx):
     lambda x: x["coverage"].update(dividends_complete=False),
     lambda x: x["dividends"].append({"symbol": "ABC", "ex_date": "2020-03-04",
                                     "pay_date": "2020-03-09", "amount": 1.}),
+    lambda x: x["coverage"].update(corporate_actions=[
+        {"symbol": ["ABC"], "date": "2020-03-02", "kind": "split"}]),
 ])
 def test_daily_stock_bad_inputs_refuse_atomically(ctx, mutation):
     inputs = _daily_stock_inputs()

@@ -231,7 +231,7 @@ def _settlement_calendar(settlement, sessions, excluded, where):
 
 def _settlement_due(calendar, index, lag, excluded, where):
     """Return the ``lag``-th calendar date after ``calendar[index]`` not in ``excluded``, or refuse."""
-    if lag >= 1:                # walk only as far as the due date; a short tail refuses below
+    if type(lag) is int and lag >= 1:   # walk only as far as the due date; a short tail refuses below
         left = lag
         for later in range(index+1, len(calendar)):
             if calendar[later] not in excluded:
