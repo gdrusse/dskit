@@ -496,6 +496,19 @@ def test_every_hedge_rule_with_full_costs_closes_attribution_and_counts_hedge_fe
                      "borrow_rate": 0.02})
     trades = out["trades"]
     assert trades and sum(t["hedge_fees_usd"] for t in trades) > 0.0
+    full = {"rate": RATE, "fee_per_share": 0.01, "half_spread_bps": 3.0, "borrow_rate": 0.02}
+
+    def hedge_cost(**override):
+        got = run(ctx, chain, [HEDGE_ORDER], contracts=2, fee_per_contract=0.65,
+                  hedge={**rule, **full, **override})
+        return sum(t["hedge_fees_usd"] for t in got["trades"])
+
+    total = sum(t["hedge_fees_usd"] for t in trades)
+    assert hedge_cost(half_spread_bps=0.0) < total                  # the half-spread contributes
+    assert hedge_cost(borrow_rate=0.0) < total                      # the short borrow contributes
+    daily = run(ctx, chain, [HEDGE_ORDER], contracts=2, fee_per_contract=0.65,
+                hedge={"rebalance": "daily", **full})
+    assert total != pytest.approx(sum(t["hedge_fees_usd"] for t in daily["trades"]))
     for t in trades:
         assert t["fees_usd"] == pytest.approx(t["open_fees_usd"] + t["close_fees_usd"]
                                               + t["hedge_fees_usd"], abs=1e-9)
