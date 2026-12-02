@@ -2525,3 +2525,11 @@ def test_implementation_attribution_refuses_a_malformed_account_line(line):
 def test_implementation_attribution_params_are_default_deny(params):
     with pytest.raises(ConfigError):
         ox.ImplementationAttribution("attr", params)
+
+
+def test_implementation_attribution_total_residual_ignores_the_financing_figure():
+    """Pins the documented limit: financing is in both sides of the total, so it is never reconciled here."""
+    lines = [{"kind": "interest", "amount": 1e6}]
+    out = _attribution().run(None, {"trades": _ledger(), "lines": lines})
+    assert out["total"]["financing_usd"] == 1e6
+    assert out["total"]["residual_usd"] == pytest.approx(sum(r["residual_usd"] for r in out["trades"]))

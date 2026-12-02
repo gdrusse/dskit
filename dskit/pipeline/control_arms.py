@@ -128,8 +128,9 @@ class ControlArms(Node):
     DATE_MALFORMED = "date_malformed"
     CVAR_UNMATCHABLE = "cvar_unmatchable"
     CVAR_MISMATCH = "cvar_mismatch"
+    CAPITAL_UNMATCHABLE = "capital_unmatchable"
     REFUSALS = (NO_ENTRIES, PNL_NOT_FINITE, MAX_LOSS_NOT_POSITIVE, CAPITAL_NEGATIVE, DATE_MALFORMED,
-                CVAR_UNMATCHABLE, CVAR_MISMATCH)
+                CVAR_UNMATCHABLE, CVAR_MISMATCH, CAPITAL_UNMATCHABLE)
 
     @classmethod
     def validate_params(cls, params):
@@ -179,8 +180,9 @@ class ControlArms(Node):
         ------
         ValueError
             Starting with a code of :attr:`REFUSALS`: no realized entry, a malformed entry, a
-            tail that cannot be matched (a CVaR that is not a loss) or a match that misses the
-            treatment's CVaR at the printed cent.
+            tail that cannot be matched (a CVaR that is not a loss), a treatment that reserved no
+            capital in total (``capital_unmatchable``) or a match that misses the treatment's
+            CVaR at the printed cent.
         """
         entries, unrealized = self._entries(inputs["trades"])
         p = self.params
@@ -190,7 +192,7 @@ class ControlArms(Node):
         k = self._cvar_scale(treatment, fixed)
         capital = math.fsum(e["capital"] for e in entries)
         fixed_capital = math.fsum(e["capital"] * s for e, s in zip(entries, fixed_scale, strict=True))
-        c = capital / fixed_capital if fixed_capital > 0 else 0.0
+        c = self._capital_scale(capital, fixed_capital)
         arms = {"cash": [e["capital"] * p["cash_rate"] * e["days"] / DAYS_PER_YEAR for e in entries],
                 "fixed": fixed, "cvar_matched": [k * v for v in fixed],
                 "capital_matched": [c * v for v in fixed]}
@@ -254,6 +256,13 @@ class ControlArms(Node):
             raise ValueError(f"{self.CVAR_UNMATCHABLE}: CVaR treatment {target!r} and fixed "
                              f"{base!r} must both be losses to be matched")
         return target / base
+
+    def _capital_scale(self, capital, fixed_capital):
+        """Return ``capital / fixed_capital``, refusing a treatment that reserved no capital."""
+        if not (capital > 0 and fixed_capital > 0):
+            raise ValueError(f"{self.CAPITAL_UNMATCHABLE}: the treatment reserved {capital!r} in total "
+                             f"(fixed arm {fixed_capital!r}); a capital-matched arm needs positive capital")
+        return capital / fixed_capital
 
     def _cvars(self, treatment, fixed, matched):
         """Return the three CVaRs, refusing a matched arm off the treatment's at the printed cent."""

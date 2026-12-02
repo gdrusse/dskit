@@ -3743,3 +3743,21 @@ def test_theta_pocket_calendar_separates_inner_search_and_outer_revisions(child_
     assert doc["initial_development"]["inner_scoring_years"] == [2019, 2020]
     assert doc["authorized_fit_attempts"] == 0
     assert doc["end_before"] == "2026-01-01"
+
+
+def test_implementation_survival_document_runs_and_pins_its_outputs(child_root, tmp_path):
+    from dskit.pipeline.document import PipelineDocument
+    from dskit.pipeline.driver import run_document
+
+    obj = json.loads((child_root / "configs/run-implementation-survival-synthetic.json").read_text())
+    obj["outputs"]["run_root"] = str(tmp_path / "runs")
+    attempts = tmp_path / "attempts.jsonl"
+    obj["pipeline"]["arms"]["params"]["attempts"]["path"] = str(attempts)
+    result = run_document(PipelineDocument.from_obj(obj), asof="2001-05-25", journal=False)
+    assert result.state == "ran", result.error
+    total = result.outputs["attribution"]["total"]
+    assert total["n_trades"] == 20 and abs(total["residual_usd"]) <= 1e-6
+    summary = result.outputs["arms"]["summary"]
+    assert summary["n_entries"] == 20 and summary["attempt"]["family"] == "implementation_survival"
+    assert sorted(summary["comparisons"]) == ["capital_matched", "cash", "cvar_matched", "fixed"]
+    assert len(attempts.read_text().splitlines()) == 1

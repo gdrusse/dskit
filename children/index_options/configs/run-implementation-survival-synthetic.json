@@ -2189,7 +2189,7 @@
    "params": {
     "tolerance": 1e-06
    },
-   "notes": "No account here, so financing is zero; refuses unless the five parts equal net P&L."
+   "notes": "No account here, so financing is zero; refuses unless the six parts equal net P&L."
   },
   "arms": {
    "uses": "dskit.pipeline.control_arms:ControlArms",

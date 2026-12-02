@@ -1346,7 +1346,11 @@ class ImplementationAttribution(Node):
     Financing is the ``interest`` and ``dividend`` lines of a
     :class:`~dskit.pipeline.libs.option_ledger.FundedOptionAccount` (ADR-0336) when ``lines``
     are supplied, and zero when they are not. Those lines are posted to the account, not to a
-    book, so they enter the total only; each trade's financing is zero. Trades not closed
+    book, so they enter the total only; each trade's financing is zero. Because the total's net
+    P&L is the trades' net P&L plus that same financing, financing cancels out of the total
+    residual: the identity checks the trades' parts, not the financing figure, which is only
+    checked for a known kind and a finite amount (its correctness is ADR-0336's account
+    reconciliation). Trades not closed
     (``open_at_end``, ``unsettled``) have no net P&L and are counted in ``n_not_closed``.
 
     Parameters

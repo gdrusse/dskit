@@ -213,3 +213,23 @@ def test_the_family_is_recorded_once_in_the_attempt_registry(tmp_path):
 
 def test_without_attempts_nothing_is_recorded():
     assert "attempt" not in _run(_hand())["summary"]
+
+
+def test_a_treatment_that_reserved_no_capital_refuses_the_capital_matched_arm():
+    rows = [{**r, "capital_usd": 0.0} for r in _hand()]
+    with pytest.raises(ValueError, match="^capital_unmatchable"):
+        _run(rows)
+
+
+def test_a_matched_arm_off_the_treatment_cvar_at_the_cent_refuses(monkeypatch):
+    import dskit.pipeline.control_arms as module
+    real, calls = module.lower_tail_mean, []
+
+    def drifting(values, alpha):
+        calls.append(1)
+        # calls 1-2 scale, 3-4 the treatment's and fixed CVaRs, 5 the matched arm's: nudge it a cent
+        return real(values, alpha) + (0.02 if len(calls) == 5 else 0.0)
+
+    monkeypatch.setattr(module, "lower_tail_mean", drifting)
+    with pytest.raises(ValueError, match="^cvar_mismatch"):
+        _run(_hand())
