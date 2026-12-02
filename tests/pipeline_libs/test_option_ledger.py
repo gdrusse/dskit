@@ -471,6 +471,19 @@ def test_hedge_fees_are_per_share_traded_and_enter_the_total(ctx):
     assert paid["fees_usd"] == pytest.approx(paid["hedge_fees_usd"])
 
 
+def test_a_ledger_hedged_trade_closes_the_six_part_attribution_with_hedge_fees_once(ctx):
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    chain, _ = hedge_world(up_days=21)
+    (trade,) = run(ctx, chain, [HEDGE_ORDER], contracts=1, fee_per_contract=0.65,
+                   hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": 0.01})["trades"]
+    assert trade["hedge_fees_usd"] > 0.0 and trade["hedge_pnl_usd"] != 0.0
+    (row,) = ImplementationAttribution("attr", {"tolerance": 1e-9}).run(None, {"trades": [trade]})["trades"]
+    assert row["hedge_usd"] == trade["hedge_pnl_usd"]                    # before the hedge fees
+    assert row["fees_usd"] == pytest.approx(-(trade["open_fees_usd"] + trade["close_fees_usd"]
+                                              + trade["hedge_fees_usd"]))  # the hedge fees, once
+
+
 def test_the_rebalance_rules_every_n_and_threshold(ctx):
     chain, _ = hedge_world(up_days=15)
     every = run(ctx, chain, [HEDGE_ORDER], contracts=1,

@@ -307,8 +307,9 @@ ADR-0337: `OptionStructureLedger` trades add `open_mid_usd`, `close_mid_usd` (ca
 mid; a settlement's is its intrinsic) and `execution_cost_usd` (mid less fill, both sides,
 a worse fill positive; zero under `fill: "mid"`). Every existing field is unchanged.
 `option_exposure.ImplementationAttribution` (by import path) splits each closed trade into
-premium and payout at the mid, fees, execution and account financing (interest and dividend
-lines, total only) and refuses unless they equal net P&L within `tolerance`.
+premium and payout at the mid, fees, execution, account financing (interest and dividend
+lines, total only) and the stock hedge's P&L (amendment 1; hedge fees stay in fees, counted
+once) and refuses unless they equal net P&L within `tolerance`.
 `control_arms.ControlArms` (by import path) builds cash, fixed-size, CVaR-matched (checked to
 the cent) and capital-matched arms on the treatment's entry dates and reports treatment minus
 each with a session-block interval; it never names a winner.
@@ -1414,7 +1415,7 @@ dskit/pipeline/
 │                      spot-term Greeks per book, delta-equivalent stock vs residual P&L split, static delta-hedge P&L (costs, short borrow, dividends; params required), per-cell shares, beta-weighted exposure by DTE bucket;
 │                      BookGreeksReport (kind book_greeks_report, by import path): composes all of them over books/quotes/bars via four hooks (_load_books, _load_quotes, _cell_key, and the optional _hedge_dividend);
 │                      option_pricing also gains black76_gamma + black76_theta (per year, forward fixed)
-│                      ADR-0337: ImplementationAttribution (five-part P&L identity, refused beyond tolerance)
+│                      ADR-0337: ImplementationAttribution (six-part P&L identity, refused beyond tolerance)
 │                      ADR-0317: ReverseStress (the largest declared market move that breaches no funding loss limit on any session) and NameShare (the largest name's share of a total)
 │                      ADR-0310 A2 (core): ExpiryDelta (payoff-delta split), ForwardHedge (decision-sized, struck at F_fill), StaticDeltaHedge.carry_costs (the one cost rule), HardToBorrowProxy, Concentration, LegGreeks.delta_f_sh, direction_read
 ├── control_arms.py   ControlArms (by import path, ADR-0337): cash, fixed-size, CVaR-matched and capital-matched arms on the treatment's dates,

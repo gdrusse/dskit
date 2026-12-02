@@ -2374,7 +2374,7 @@ def test_name_share_is_the_largest_summed_name_over_the_total():
         ox.NameShare({"typo": 1})
 
 
-# -- the five-part implementation attribution (ADR-0337 item 2) --------------------------------
+# -- the six-part implementation attribution (ADR-0337 item 2, amendment 1) --------------------------------
 
 def _trade(index, premium, open_mid, payout, close_mid, open_fees, close_fees, status="closed"):
     """One hand-built ledger trade row; P&L as OptionStructureLedger computes it (no hedge)."""
@@ -2404,22 +2404,22 @@ def _attribution(**params):
     return ox.ImplementationAttribution("attr", {"tolerance": 1e-6, **params})
 
 
-def test_implementation_attribution_splits_each_closed_trade_into_five_known_parts():
+def test_implementation_attribution_splits_each_closed_unhedged_trade_into_known_parts():
     out = _attribution().run(None, {"trades": _ledger()})
     first, second = out["trades"]
     # settled: mid open 220, intrinsic payout -600, fees 2.6, open half-spreads 40 -> net -422.6
     assert first == pytest.approx({"order_index": 0, "premium_usd": 220.0, "payout_usd": -600.0,
                                    "fees_usd": -2.6, "execution_usd": -40.0, "financing_usd": 0.0,
-                                   "net_pnl_usd": -422.6, "residual_usd": 0.0})
+                                   "hedge_usd": 0.0, "net_pnl_usd": -422.6, "residual_usd": 0.0})
     # exit: mid close -120 filled -160, so execution 40 + 40; fees 5.2 -> net 14.8
     assert second == pytest.approx({"order_index": 1, "premium_usd": 220.0, "payout_usd": -120.0,
                                     "fees_usd": -5.2, "execution_usd": -80.0, "financing_usd": 0.0,
-                                    "net_pnl_usd": 14.8, "residual_usd": 0.0})
+                                    "hedge_usd": 0.0, "net_pnl_usd": 14.8, "residual_usd": 0.0})
     total = out["total"]
     assert total == pytest.approx({"n_trades": 2, "n_not_closed": 1, "n_financing_lines": 0,
                                    "premium_usd": 440.0, "payout_usd": -720.0, "fees_usd": -7.8,
                                    "execution_usd": -120.0, "financing_usd": 0.0,
-                                   "net_pnl_usd": -407.8, "residual_usd": 0.0})
+                                   "hedge_usd": 0.0, "net_pnl_usd": -407.8, "residual_usd": 0.0})
 
 
 def test_implementation_attribution_reads_the_account_interest_and_dividend_lines_as_financing():
@@ -2429,7 +2429,7 @@ def test_implementation_attribution_reads_the_account_interest_and_dividend_line
     assert total["financing_usd"] == pytest.approx(2.25)
     assert total["net_pnl_usd"] == pytest.approx(-407.8 + 2.25)
     assert total["premium_usd"] + total["payout_usd"] + total["fees_usd"] + total["execution_usd"] \
-        + total["financing_usd"] == pytest.approx(total["net_pnl_usd"])
+        + total["financing_usd"] + total["hedge_usd"] == pytest.approx(total["net_pnl_usd"])
 
 
 def test_implementation_attribution_financing_kinds_are_account_line_kinds():
@@ -2465,12 +2465,51 @@ def test_implementation_attribution_refuses_a_missing_or_nonfinite_component(fie
             _attribution().run(None, {"trades": ledger})
 
 
-def test_implementation_attribution_refuses_a_hedged_trade_whose_hedge_pnl_is_no_part():
+def _hedged_ledger():
+    """The ledger with trade 1 stock-hedged: hedge P&L 30.0 before its 1.5 of fees.
+
+    As OptionStructureLedger writes it, ``fees_usd`` carries the hedge fees and ``pnl_usd`` is
+    net of them, while ``hedge_pnl_usd`` is before them.
+    """
     ledger = _ledger()
-    ledger[0]["hedge_pnl_usd"] = 12.0
-    ledger[0]["pnl_usd"] += 12.0
-    with pytest.raises(ValueError, match=r"^identity_broken: trade 0"):
+    ledger[1].update(hedge_pnl_usd=30.0, hedge_fees_usd=1.5, fees_usd=5.2 + 1.5,
+                     pnl_usd=14.8 + 30.0 - 1.5)
+    return ledger
+
+
+def test_implementation_attribution_counts_a_stock_hedge_as_a_sixth_part_and_its_fees_once():
+    out = _attribution().run(None, {"trades": _hedged_ledger()})
+    # 220 - 120 - (5.2 option fees + 1.5 hedge fees) - 80 + 30 hedge = 43.3
+    assert out["trades"][1] == pytest.approx({"order_index": 1, "premium_usd": 220.0,
+                                              "payout_usd": -120.0, "fees_usd": -6.7,
+                                              "execution_usd": -80.0, "financing_usd": 0.0,
+                                              "hedge_usd": 30.0, "net_pnl_usd": 43.3,
+                                              "residual_usd": 0.0})
+    assert out["trades"][0]["hedge_usd"] == 0.0
+    assert out["total"]["hedge_usd"] == pytest.approx(30.0)
+    assert out["total"]["fees_usd"] == pytest.approx(-(2.6 + 6.7))
+    assert out["total"]["net_pnl_usd"] == pytest.approx(-422.6 + 43.3)
+    assert out["total"]["residual_usd"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("field, delta", [("hedge_pnl_usd", 0.5), ("hedge_pnl_usd", -1.5),
+                                          ("hedge_fees_usd", 1.5)])
+def test_implementation_attribution_refuses_a_corrupted_or_double_counted_hedge(field, delta):
+    # hedge_pnl_usd - 1.5 is the hedge net of fees: counting the fees in both parts is refused
+    ledger = _hedged_ledger()
+    ledger[1][field] += delta
+    if field == "hedge_fees_usd":
+        ledger[1]["pnl_usd"] -= delta  # fees not carried in fees_usd break the identity
+    with pytest.raises(ValueError, match=r"^identity_broken: trade 1"):
         _attribution().run(None, {"trades": ledger})
+
+
+def test_implementation_attribution_refuses_a_nonfinite_hedge():
+    for bad in (math.nan, None, True):
+        ledger = _hedged_ledger()
+        ledger[1]["hedge_pnl_usd"] = bad
+        with pytest.raises(ValueError, match=r"^component_not_finite: trade 1"):
+            _attribution().run(None, {"trades": ledger})
 
 
 @pytest.mark.parametrize("line", [{"kind": "interest", "amount": math.inf},

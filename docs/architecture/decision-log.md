@@ -39642,6 +39642,13 @@ window (through 2023 is development evidence only), one primary metric, cost
 assumptions, variants and stop thresholds. A, I draft it for approval after the
 build (recommended); B, the owner writes it.
 
+**Amendment 1 (owner approved 2026-12-01).** `ImplementationAttribution` gains a
+sixth part, `hedge_usd`, the ledger trade's `hedge_pnl_usd` (0.0 unhedged), so a
+stock-hedged trade is attributed instead of refused: premium + payout + fees +
+execution + financing + hedge = net P&L per trade and in total. Hedge fees are
+counted once, in `fees_usd` (the ledger's `fees_usd` carries `hedge_fees_usd`;
+`hedge_pnl_usd` is before them). Unhedged outputs are otherwise unchanged.
+
 ## ADR-0338 — Optimizer ablation: arms on one profit matrix at matched CVaR, and a pricing-law placebo (owner approved 2026-12-01)
 
 **Status:** approved by the owner 2026-12-01, with the file list; synthetic build only. Author: Claude Fable 5.2. Source:

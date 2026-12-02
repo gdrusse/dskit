@@ -22,7 +22,8 @@ accounting, so no P&L, mark, reserve or size is computed from a Greek.
 * :class:`CellAttribution` — sums and shares of those parts per cell, with a
   gross share that cannot explode and a net share that is ``None`` near zero.
 * :class:`ImplementationAttribution` — each closed trade's net P&L as premium and payout at the
-  mid, fees, execution against the mid and account financing, refused unless they add up (ADR-0337).
+  mid, fees, execution against the mid, account financing and stock-hedge P&L, refused unless
+  they add up (ADR-0337 and its amendment 1).
 * :class:`ExposureSnapshot` — beta-weighted dollar delta, vega and dollar
   gamma of open books by remaining-DTE bucket, plus the top-k concentration.
 * :func:`fit_betas` — each name's beta on the equal-weight basket of the names.
@@ -1327,15 +1328,20 @@ class CellAttribution(_Configured):
 
 
 class ImplementationAttribution(Node):
-    """Split each closed option trade's net P&L into five parts that must add up (ADR-0337).
+    """Split each closed option trade's net P&L into six parts that must add up (ADR-0337).
 
     Per closed trade and in total: ``premium_usd`` (the entry cash at the mid, ``open_mid_usd``),
     ``payout_usd`` (the closing cash at the mid, ``close_mid_usd``; a settlement's is its
     intrinsic cash), ``fees_usd`` (minus every fee, ``fees_usd`` of the trade), ``execution_usd``
-    (minus ``execution_cost_usd``, what the fills gave up against the mid) and ``financing_usd``.
+    (minus ``execution_cost_usd``, what the fills gave up against the mid), ``financing_usd``
+    and ``hedge_usd`` (the stock hedge's ``hedge_pnl_usd``; 0.0 on an unhedged trade; amendment 1).
     Their sum must equal ``net_pnl_usd`` (the trade's ``pnl_usd``) within ``tolerance``, or the
-    node refuses: a part that is wrong is never absorbed into a residual. A hedged trade's
-    hedge P&L is none of the five parts, so a trade with nonzero ``hedge_pnl_usd`` refuses.
+    node refuses: a part that is wrong is never absorbed into a residual.
+
+    Hedge fees are counted once, in ``fees_usd``: the ledger's ``fees_usd`` already carries
+    ``hedge_fees_usd`` and its ``hedge_pnl_usd`` is before them, so ``hedge_usd`` is
+    ``hedge_pnl_usd`` as written and ``hedge_fees_usd`` is not read. A ledger whose hedge P&L
+    were net of its fees while ``fees_usd`` still carried them double-counts and refuses.
 
     Financing is the ``interest`` and ``dividend`` lines of a
     :class:`~dskit.pipeline.libs.option_ledger.FundedOptionAccount` (ADR-0336) when ``lines``
@@ -1362,7 +1368,7 @@ class ImplementationAttribution(Node):
     Outputs
     -------
     ``trades``, ``total``
-        One row per closed trade and the total row, each carrying the five parts,
+        One row per closed trade and the total row, each carrying the six parts,
         ``net_pnl_usd`` and ``residual_usd`` (net less the parts).
 
     Examples
@@ -1384,7 +1390,7 @@ class ImplementationAttribution(Node):
     #: ``FundedOptionAccount.LINE_KINDS`` (a tier-2 pack; equality pinned by test) and those that are financing.
     ACCOUNT_LINE_KINDS = ("premium", "payout", "interest", "fee", "dividend")
     FINANCING_KINDS = ("interest", "dividend")
-    PARTS = ("premium_usd", "payout_usd", "fees_usd", "execution_usd", "financing_usd")
+    PARTS = ("premium_usd", "payout_usd", "fees_usd", "execution_usd", "financing_usd", "hedge_usd")
     #: The trade fields read, in the order of the parts they give (financing is the account's).
     _FIELDS = ("open_mid_usd", "close_mid_usd", "fees_usd", "execution_cost_usd", "hedge_pnl_usd",
                "pnl_usd")
@@ -1439,25 +1445,25 @@ class ImplementationAttribution(Node):
         return amounts
 
     def _trade(self, trade):
-        """Return one closed trade's five parts, net P&L and residual."""
+        """Return one closed trade's six parts, net P&L and residual."""
         index = trade.get("order_index")
         values = [trade.get(f) for f in self._FIELDS]
         if not all(type(v) is not bool and number_ok(v) for v in values):
             raise ValueError(f"{self.COMPONENT_NOT_FINITE}: trade {index} "
                              f"{dict(zip(self._FIELDS, values, strict=True))}")
-        open_mid, close_mid, fees, execution, _hedge, pnl = values
+        open_mid, close_mid, fees, execution, hedge, pnl = values
         row = {"order_index": index, "premium_usd": open_mid, "payout_usd": close_mid,
                "fees_usd": -fees, "execution_usd": -execution, "financing_usd": 0.0,
-               "net_pnl_usd": pnl}
+               "hedge_usd": float(hedge), "net_pnl_usd": pnl}
         row["residual_usd"] = self._residual(row, f"trade {index}")
         return row
 
     def _residual(self, row, label):
-        """Return net P&L less the five parts, refusing beyond ``tolerance``."""
+        """Return net P&L less the six parts, refusing beyond ``tolerance``."""
         residual = row["net_pnl_usd"] - math.fsum(row[part] for part in self.PARTS)
         if abs(residual) > self.params["tolerance"]:
             raise ValueError(f"{self.IDENTITY_BROKEN}: {label} net {row['net_pnl_usd']!r} differs from "
-                             f"the five parts by {residual!r} (tolerance {self.params['tolerance']!r})")
+                             f"the six parts by {residual!r} (tolerance {self.params['tolerance']!r})")
         return residual
 
 
