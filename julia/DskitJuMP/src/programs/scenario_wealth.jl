@@ -66,6 +66,8 @@ const SCENARIO_GROUPS = [GroupSpec("units", ["contract"], "integer")]
 
 """The params every scenario wealth program reads: the CVaR tail level and allowed loss."""
 const CVAR_PARAMS = ("alpha", "beta")
+"""The most units one contract may hold for `scale_to_cvar`, which enumerates every `j / units[a]` exactly."""
+const MAX_SCALED_UNITS = 1_000_000
 
 """The envelope program's own params: the range its tangents are trusted on."""
 const RANGE_PARAMS = ("wealth_floor", "utility_cap")
@@ -253,11 +255,15 @@ end
 
 function typed_params(p::ScenarioWealth, raw::Dict{String,Any}, ::Vector{String})
     exact_params(p, raw)
-    alpha = checked_alpha(raw["alpha"])
-    beta = wire_number(raw["beta"])
+    return ScenarioParams(checked_alpha(raw["alpha"]), checked_beta(raw["beta"]), objective_params(p, raw))
+end
+
+"""The allowed tail loss `v` as a `Float64`, finite and >= 0; `bad_request` naming it if not."""
+function checked_beta(v)
+    beta = wire_number(v)
     (beta !== nothing && isfinite(beta) && beta >= 0) ||
-        refuse("bad_request", "beta must be a finite number >= 0, got $(repr(raw["beta"]))")
-    return ScenarioParams(alpha, beta, objective_params(p, raw))
+        refuse("bad_request", "beta must be a finite number >= 0, got $(repr(v))")
+    return beta
 end
 
 function build!(model::Model, p::ScenarioWealth, setup::Setup{<:ScenarioData,<:ScenarioParams})
@@ -384,6 +390,102 @@ function scenario_outcome(profit::AbstractMatrix{<:Real}, base_wealth::AbstractV
     return (; expected_gain=sum(wealth) / n - w0, cvar, eta, mean_log=sum(logs) / n,
             min_wealth=minimum(wealth), w0, beyond_knots=beyond, envelope_gap=gap)
 end
+
+"""
+    within_cvar(cvar, beta, w0)
+
+Whether an exact `cvar` meets the cap `beta w0`, to the record's binding tolerance
+(relative to the cap when it is above one), so a cap met exactly is never lost to rounding.
+"""
+within_cvar(cvar::Real, beta::Real, w0::Real) = cvar <= beta * w0 + BINDING_TOL * max(1.0, abs(beta * w0))
+
+"""
+    scale_to_cvar(profit, base_wealth, units, alpha, beta) -> Vector{Int}
+
+The one owner of integer down-scaling to a CVaR target (ADR-0338): the units
+`floor(s * units)`, one common scale `s` in [0, 1] for every contract, at the largest `s`
+whose exact CVaR at `alpha` (`scenario_outcome`) is at most `beta w0`. Only the scales
+where some contract's count changes (`j / units[a]`) are tried, from the largest down, in
+exact rational arithmetic; `units` that already meet the target come back unchanged. It
+scales and never re-optimises: a vector that is no common scale of `units` is never
+returned, even when it would meet the target. `e_cvar_scaled` is the units of
+`scenario_mean_wealth` solved at one beta, scaled here to a smaller one.
+
+`bad_data` when the shapes disagree (as `scenario_outcome`) or when even zero units exceed
+the target (a base wealth over the cap: nothing scales down to it); `bad_request` for an
+alpha outside (0, 1) or a beta that is not finite and >= 0, or for a contract with more than
+`MAX_SCALED_UNITS` units (the exact `Rational{Int}` scales would overflow or exhaust memory).
+
+# Examples
+
+    profit = [20.0 20.0 20.0 -40.0]                         # CVaR of k units: 40 k
+    scale_to_cvar(profit, fill(1000.0, 4), [10], 0.75, 0.08)  # [2]
+"""
+function scale_to_cvar(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVector{<:Real},
+                       units::AbstractVector{<:Integer}, alpha::Real, beta::Real)
+    b = checked_beta(beta)
+    all(u -> u <= MAX_SCALED_UNITS, units) ||
+        refuse("bad_request", "scale_to_cvar takes at most $(MAX_SCALED_UNITS) units per contract, got $(maximum(units))")
+    scales = sort!(unique!(push!(Rational{Int}[j // u for u in units if u > 0 for j in 0:u], 1 // 1)); rev=true)
+    for s in scales
+        x = Int[fld(s.num * u, s.den) for u in units]
+        out = scenario_outcome(profit, base_wealth, x, alpha)
+        within_cvar(out.cvar, b, out.w0) && return x
+    end
+    over_cap(b, mean_base_wealth(Float64.(base_wealth)))
+end
+
+"""
+    check_placebo(reference, profit, z; contracts) -> (; reference_gain, standard_error, gain)
+
+The pricing-law placebo (ADR-0338): on equally weighted scenarios drawn from the law that
+priced the contracts, a contract's expected gain per unit at its reference price with no
+cost (a row of `reference`, contracts x scenarios) is zero up to sampling error, and its
+expected gain at execution (the same row of `profit`) is not positive up to sampling error.
+Returns each contract's mean reference gain, its standard error (sample sd / sqrt(n)) and its
+mean execution gain. Refuses (`placebo_failed`, naming the first contract that breaks it) a
+mean reference gain more than `z` standard errors from zero, or a mean execution gain more
+than `z` of its own standard errors above zero (ADR-0338 amendment 1); both comparisons
+allow the record's binding tolerance, relative to the row's largest magnitude. `contracts` names the rows (their positions by default).
+
+`bad_data` when the shapes differ, a row has fewer than two scenarios, a value is not
+finite or `contracts` has another length; `bad_request` for a `z` that is not finite and > 0.
+
+# Examples
+
+    check_placebo([1.0 -1.0 1.0 -1.0], [-0.5 -2.5 -0.5 -2.5], 3.0)   # passes: gains 0 and -1.5
+"""
+function check_placebo(reference::AbstractMatrix{<:Real}, profit::AbstractMatrix{<:Real}, z::Real;
+                       contracts=string.(1:size(reference, 1)))
+    (!(z isa Bool) && isfinite(z) && z > 0) || refuse("bad_request", "the placebo's standard errors must be finite and > 0, got $(z)")
+    size(reference) == size(profit) ||
+        refuse("bad_data", "the reference profit is $(size(reference)), the execution profit $(size(profit))")
+    na, n = size(reference)
+    n >= 2 || refuse("bad_data", "a placebo needs at least two scenarios, got $(n)")
+    length(contracts) == na || refuse("bad_data", "$(length(contracts)) contract names for $(na) contracts")
+    (all(isfinite, reference) && all(isfinite, profit)) || refuse("bad_data", "every placebo profit must be finite")
+    ref, exe = Float64.(reference), Float64.(profit)
+    mean_of(row) = sum(row) / n
+    error_of(row, mean) = sqrt(sum(abs2, row .- mean) / (n - 1) / n)
+    reference_gain = [mean_of(ref[c, :]) for c in 1:na]
+    standard_error = [error_of(ref[c, :], reference_gain[c]) for c in 1:na]
+    gain = [mean_of(exe[c, :]) for c in 1:na]
+    slack(row) = BINDING_TOL * max(1.0, maximum(abs, row))
+    for c in 1:na
+        abs(reference_gain[c]) <= z * standard_error[c] + slack(ref[c, :]) ||
+            refuse("placebo_failed", "contract $(contracts[c]) gains $(reference_gain[c]) per unit at its reference " *
+                                     "price, more than $(z) standard errors ($(standard_error[c]) each) from zero")
+        gain_error = error_of(exe[c, :], gain[c])
+        gain[c] <= z * gain_error + slack(exe[c, :]) ||
+            refuse("placebo_failed", "contract $(contracts[c]) gains $(gain[c]) per unit at execution, more than " *
+                                     "$(z) standard errors ($(gain_error) each) above zero")
+    end
+    return (; reference_gain, standard_error, gain)
+end
+
+"""Refuse (`bad_data`): even zero units exceed the CVaR target `beta w0`."""
+over_cap(beta, w0) = refuse("bad_data", "even zero units exceed the CVaR target beta w0 = $(beta * w0): " *
+                                        "the base wealth alone is over the cap")
 
 """
     check_outcome(::ScenarioEnvelopeWealth, outcome, params)

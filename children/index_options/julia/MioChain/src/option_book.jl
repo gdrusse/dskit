@@ -100,7 +100,23 @@ Two contracts per quote of the tick's quote table whose cell has scenario values
 sell), in table order: the profit of one contract in each scenario at the cell's scenario price,
 and the displayed size as its bound.
 """
-function DskitChain.profit_matrix(book::OptionBook, values::DskitChain.ScenarioValues, tick)
+DskitChain.profit_matrix(book::OptionBook, values::DskitChain.ScenarioValues, tick) =
+    contract_matrix(book, values, tick, identity, book.fee)
+
+"""Both sides of the quote `q` at its mid, (bid + ask) / 2: the placebo's reference price (all `side_profit` reads)."""
+at_mid(q) = (mid = (q.bid + q.ask) / 2; (bid=mid, ask=mid))
+
+"""
+    reference_profit_matrix(book::OptionBook, values, tick)
+
+The placebo's reference (ADR-0338): the contracts of `profit_matrix`, in the same order and with
+the same bounds, each priced at its quote's mid with no fee.
+"""
+DskitChain.reference_profit_matrix(book::OptionBook, values::DskitChain.ScenarioValues, tick) =
+    contract_matrix(book, values, tick, at_mid, 0.0)
+
+"""The book's contracts with each quote taken through `quoted` and the fee `fee` per contract (see `profit_matrix`)."""
+function contract_matrix(book::OptionBook, values::DskitChain.ScenarioValues, tick, quoted, fee::Float64)
     haskey(tick.tables, book.table) ||
         DskitJuMP.refuse("bad_data", "the solve at $(tick.next) has no $(book.table) table")
     row_of = Dict(g => i for (i, g) in enumerate(values.cells))
@@ -115,7 +131,7 @@ function DskitChain.profit_matrix(book::OptionBook, values::DskitChain.ScenarioV
         push!(upper, displayed(side, q))
         for s in 1:n
             value = values.values[row_of[q.cell], s]
-            profit[c, s] = side_profit(side, payoff(rule, value, q.strike, q.multiplier), q, book.fee, q.multiplier)
+            profit[c, s] = side_profit(side, payoff(rule, value, q.strike, q.multiplier), quoted(q), fee, q.multiplier)
         end
     end
     return (contracts=contracts, profit=profit, upper=upper)

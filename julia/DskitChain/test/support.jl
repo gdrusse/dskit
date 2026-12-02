@@ -334,17 +334,52 @@ struct LinearBook <: DskitChain.ScenarioBook
     table::Symbol
 end
 
-function DskitChain.profit_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick)
+"""The linear book's contracts at the price `price(row)` of each row: the cell's value less it, per scenario."""
+function linear_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick, price)
     rows = [r for r in tick.tables[b.table] if r.cell in values.cells]
-    profit = permutedims(reduce(hcat, [values.values[findfirst(==(r.cell), values.cells), :] .- r.cost for r in rows]))
+    profit = permutedims(reduce(hcat, [values.values[findfirst(==(r.cell), values.cells), :] .- price(r) for r in rows]))
     return (contracts=["row$(i)" for i in eachindex(rows)], profit, upper=[Int(r.size) for r in rows])
 end
+
+DskitChain.profit_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick) = linear_matrix(b, values, tick, r -> r.cost)
+
+"""The linear book at each row's `reference` price with no cost (the placebo's reference, ADR-0338)."""
+DskitChain.reference_profit_matrix(b::LinearBook, values::DskitChain.ScenarioValues, tick) =
+    linear_matrix(b, values, tick, r -> r.reference)
+
+"""
+A deliberately biased simulator (ADR-0338 placebo): every uniform is pushed up (u^0.7) before the
+pending forecast's inverse CDF, so the values no longer follow the law that priced the book.
+"""
+struct DriftSource <: DskitChain.ScenarioSource end
+DskitChain.level_map(::DriftSource, levels, row) = u -> u^0.7
+
+"""
+    RawBook(contracts, profit, upper, reference_contracts)
+
+A book that returns its fields as given, unchecked (profit and bounds of any shape or element type), with a
+reference matrix over `reference_contracts`: the test of the solve's and the placebo's own refusals.
+"""
+struct RawBook <: DskitChain.ScenarioBook
+    contracts::Vector{String}
+    profit::Matrix{Float64}
+    upper::Vector{<:Real}
+    reference_contracts::Vector{String}
+end
+
+DskitChain.profit_matrix(b::RawBook, values::DskitChain.ScenarioValues, tick) =
+    (contracts=b.contracts, profit=b.profit, upper=b.upper)
+DskitChain.reference_profit_matrix(b::RawBook, values::DskitChain.ScenarioValues, tick) =
+    (contracts=b.reference_contracts, profit=b.profit, upper=b.upper)
 
 """A book type with no `profit_matrix` method: the task refuses it at start."""
 struct NoBook <: DskitChain.ScenarioBook end
 
 DskitChain.register_book!("fixed", fixed_book)
 DskitChain.register_book!("linear", spec -> LinearBook(Symbol(spec["table"])))
+DskitChain.register_book!("raw", spec -> RawBook(String.(spec["contracts"]),
+    permutedims(reduce(hcat, [Float64.(r) for r in spec["profit"]])), Vector{Real}(spec["upper"]),
+    String.(get(spec, "reference_contracts", spec["contracts"]))))
 DskitChain.register_book!("nobook", spec -> NoBook())
 
 """A program that delegates every required hook to `ScenarioMeanWealth` and defines no guard."""
@@ -361,6 +396,12 @@ DskitJuMP.solution(::Unguarded, state, setup::DskitJuMP.Setup, at) = DskitJuMP.s
 DskitJuMP.variables(::Unguarded, state) = DskitJuMP.variables(MEAN, state)
 DskitJuMP.constraint_groups(::Unguarded, state, setup::DskitJuMP.Setup) = DskitJuMP.constraint_groups(MEAN, state, setup)
 DskitJuMP.register_program!(Unguarded())
+
+"""A program that names params but declares no `schema` (an arm of it must refuse at start)."""
+struct Schemaless <: DskitJuMP.Program end
+DskitJuMP.program_name(::Schemaless) = "schemaless"
+DskitJuMP.param_names(::Schemaless) = DskitJuMP.param_names(MEAN)
+DskitJuMP.register_program!(Schemaless())
 
 """The words the package source must never hold: an instrument's vocabulary belongs to a child's book."""
 const FORBIDDEN_TOKENS = ("strike", "strikes", "payoff", "payoffs", "bid", "bids", "ask", "fee", "fees")

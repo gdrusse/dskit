@@ -323,7 +323,10 @@ inverses in Julia.
 `scenario_mean_wealth` and `scenario_envelope_wealth` (expected wealth, or a capped
 log-wealth envelope above a wealth floor, under a CVaR cap), their exact recompute
 `scenario_outcome` and tangents `log_envelope`, and `solve_program`, the wire's
-one-shot `solve` called in process with native Julia data.
+one-shot `solve` called in process with native Julia data. ADR-0338 adds the solver-free
+`ScenarioRule` arms (`CashRule`, `EqualRiskRule`, `GreedyRule`, via `rule_units`) and
+`scale_to_cvar`, the one integer down-scaling of units to a CVaR target, and
+`check_placebo`, the pricing-law placebo on a reference and an execution profit matrix.
 
 ADR-0332 adds `blocked_comparison` (gapped quarter-aligned units summing one declared
 term, Fisher dependence bounds, a bootstrap-t key test at a fixed family level, and a

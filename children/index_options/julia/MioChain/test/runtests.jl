@@ -52,6 +52,105 @@ conformance_of(traced) = Conformance.conformance_failures((trace=traced.trace, s
     @test err isa DskitJuMP.Refusal && occursin("settings.book.x", err.message)
 end
 
+@testset "ADR-0338: the option book's reference is each quote at its mid with no fee" begin
+    book = MioChain.option_book(Dict{String,Any}("name" => "option_book", "table" => "quotes", "fee_per_contract" => 0.65))
+    values = DskitChain.ScenarioValues([1, 2], [97.4984 90.0; 97.4984 90.0])
+    tick = DskitChain.Tick(7, 8, [], []; solve=true, tables=Dict{Symbol,Any}(:quotes => QUOTES))
+    @test hasmethod(DskitChain.reference_profit_matrix, Tuple{OptionBook,DskitChain.ScenarioValues,DskitChain.Tick})
+    priced, reference = DskitChain.profit_matrix(book, values, tick), DskitChain.reference_profit_matrix(book, values, tick)
+    @test reference.contracts == priced.contracts && reference.upper == priced.upper
+    # the call's mid is 1.95: 249.84 - 195 = 54.84 to buy, its negative to sell; the put's mid .45: 500 - 45 at 90
+    @test reference.profit[1, 1] ≈ 54.84 atol = 1e-9
+    @test reference.profit[2, 1] ≈ -54.84 atol = 1e-9
+    @test reference.profit[3, 2] ≈ 455.0 && reference.profit[4, 2] ≈ -455.0
+    # both quotes are 0.10 wide: execution is the reference less a half spread of 5 per contract and the fee .65
+    @test all(isapprox.(priced.profit, reference.profit .- 5.65; atol=1e-9))
+end
+
+"""The settings of the committed run config `name`, parsed by the chain task's own `solve_settings`."""
+committed_settings(name) = merge((zeta=ZETA, thresholds=THRESHOLDS, names=NAMES),
+                                 DC.solve_settings(DC.RunConfig(joinpath(CHILD, "configs", name)), ROSTER))
+
+"""
+The expected payoff per share of `kind` at `strike` under the law of the solve origin's pending
+forecasts (level 100, scale .1, one standard normal component), by the midpoint rule on 10^5
+uniforms through the same inverse CDF the scenarios use.
+"""
+function law_price(kind, strike; n=100_000)
+    law = DC.MixtureForecast([1.0], [0.0], [1.0])
+    return sum(payoff(MioChain.payoff_of(kind), DC.forecast_quantile(law, 100.0, 0.1, (i - 0.5) / n), strike, 1.0) for i in 1:n) / n
+end
+
+"""
+A quote of `kind` at `strike` on `cell` priced by the law: mid `law_price + shift`, `width` wide
+(0.60 by default: a contract's cost, a half spread of 30 and the fee .65, is above three standard
+errors of its mean gain over 4000 scenarios, about 8 per contract at the money).
+"""
+function law_quote(cell, kind, strike; shift=0.0, width=0.60)
+    mid = law_price(kind, strike) + shift
+    return (cell=cell, kind=kind, strike=strike, bid=mid - width / 2, ask=mid + width / 2, bid_size=3, ask_size=4,
+            multiplier=100.0)
+end
+
+"""
+The solve step at the solve session under `settings` on the configured count of scenario values of
+cells 1 and 2, drawn with `source` (the map `map_row` for both cells), and the quotes `quotes`;
+returns the environment.
+"""
+function placebo_solve(settings, quotes; source=DC.PricingLawSource(), map_row=THRESHOLDS)
+    pending = Dict((SOLVE_AT, g) => (weights=[1.0], centres=[0.0], widths=[1.0], level=100.0, scale=0.1) for g in 1:2)
+    uniforms = rand(DC.cutoff_rng(settings.scenarios.seed, SOLVE_AT), 2, settings.scenarios.count)
+    values = DC.scenario_values(uniforms, [1, 2], permutedims(hcat(map_row, map_row)), THRESHOLDS, pending, SOLVE_AT; source)
+    env = DC.ChainEnv(settings, Dict{String,DC.Disposition}(), DC.Tallies(), DC.Scratch())
+    DC.put_work!(env.scratch, :values, DC.ScenarioValues([1, 2], values))
+    state = MioChain.initial_state(merge(MioChain.CHAIN.sizes, Dict(:C => 2, :Q => length(THRESHOLDS), :components => 1)))
+    tick = DC.Tick(SOLVE_AT - 1, SOLVE_AT, [], []; solve=true, tables=Dict{Symbol,Any}(:quotes => quotes))
+    DC.solve!(DC.StateView(state, only(s for s in MioChain.STEPS if s.id === :solve)), tick, env)
+    return env
+end
+
+@testset "ADR-0338: the ablation and placebo configs, and the placebo on the option book" begin
+    ablation = committed_settings("mio-chain-run-ablation-synthetic.json")
+    @test [a.name for a in ablation.arms] == ["envelope", "e_cvar", "e_cvar_scaled", "cash", "equal_risk", "greedy"]
+    @test ablation.placebo isa DC.NoPlacebo && ablation.scenarios.source isa DC.CorrectedSource
+    settings = committed_settings("mio-chain-run-placebo-synthetic.json")
+    @test settings.placebo == DC.PricingLawPlacebo(3.0) && settings.scenarios.source isa DC.PricingLawSource
+    @test only(settings.arms).name == "mio_chain_envelope"
+    # quotes priced by the law the scenarios follow: the placebo passes and no contract is bought or sold
+    quotes = [law_quote(1, "call", 100.0), law_quote(2, "put", 100.0)]
+    notes = [n for n in placebo_solve(settings, quotes).notes if n.step === :solve]
+    @test length(notes) == 2 && startswith(notes[1].text, "placebo: passed over 4 contracts")
+    f = notes[1].fields
+    @test all(abs(f["reference_gain"][c]) <= 3 * f["standard_error"][c] for c in 1:4)
+    @test all(isapprox.(f["gain"], f["reference_gain"] .- 30.65; atol=1e-6))
+    @test notes[2].fields["units"] == [0, 0, 0, 0]
+    # a deliberately biased simulator: the corrected source through a map that is not the identity
+    r = try placebo_solve(settings, quotes; source=DC.CorrectedSource(), map_row=THRESHOLDS .^ 1.5); nothing catch e; e end
+    @test r isa DskitJuMP.Refusal && r.kind == "placebo_failed" && occursin("reference price", r.message)
+    # the corrected source through the identity map draws the law's values and passes
+    same = placebo_solve(settings, quotes; source=DC.CorrectedSource())
+    @test startswith(first(n for n in same.notes if n.step === :solve).text, "placebo: passed")
+    # quotes not priced by the law (the call's mid 0.5 per share high) are caught, naming the contract
+    r = try placebo_solve(settings, [law_quote(1, "call", 100.0; shift=0.5), law_quote(2, "put", 100.0)]); nothing catch e; e end
+    @test r isa DskitJuMP.Refusal && r.kind == "placebo_failed" && occursin("1 call 100.0", r.message)
+    # Amendment 1: narrow quotes (0.10 wide, a cost of 5.65 per contract, below one standard error of
+    # about 8) on the unbiased law pass, since sampling noise alone no longer trips the bid/ask clause
+    narrow = [law_quote(1, "call", 100.0; width=0.10), law_quote(2, "put", 100.0; width=0.10)]
+    f = first(n for n in placebo_solve(settings, narrow).notes if n.step === :solve).fields
+    @test all(isapprox.(f["gain"], f["reference_gain"] .- 5.65; atol=1e-6))
+    @test any(g > 0 for g in f["gain"])   # a positive mean gain at bid/ask, within three standard errors
+    @test all(f["gain"][c] <= 3 * f["standard_error"][c] for c in 1:4)
+    # the biased simulator still refuses on the same narrow quotes
+    r = try placebo_solve(settings, narrow; source=DC.CorrectedSource(), map_row=THRESHOLDS .^ 1.5); nothing catch e; e end
+    @test r isa DskitJuMP.Refusal && r.kind == "placebo_failed"
+    # the ablation's six arms size the option book on one profit matrix, each scored by the one recompute
+    arms = [n for n in placebo_solve(ablation, quotes; source=DC.CorrectedSource()).notes if n.step === :solve]
+    @test [split(n.text, ":")[1] for n in arms] == ["envelope", "e_cvar", "e_cvar_scaled", "cash", "equal_risk", "greedy"]
+    @test all(haskey(n.fields, "cvar") && haskey(n.fields, "expected_gain") for n in arms)
+    @test arms[4].fields["units"] == [0, 0, 0, 0] && arms[4].fields["expected_gain"] == 0.0
+    @test all(n.fields["cvar"] <= 0.08 * 100000 + 1e-6 for n in arms)
+end
+
 @testset "the package registers its task, programs and book" begin
     @test DskitChain.registered_task("chain").chain === MioChain.CHAIN
     @test DskitJuMP.lookup_program("mio_chain_envelope") isa MioChain.DeclaredMioChainEnvelope
