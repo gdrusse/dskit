@@ -2324,7 +2324,7 @@ class DailyStockHedge(Node):
 
     def _cost(self, shares, price):
         """Use half the same-price round trip for one fill, with zero borrow."""
-        if self._costs is None:     # built at the first fill, as before, then reused: params never change
+        if self._costs is None:     # built (and validated) by the first call, then reused: params never change
             self._costs = StaticDeltaHedge({
                 "hedge_fee_per_share": self.params["fee_per_share"],
                 "hedge_half_spread_bps": self.params["half_spread_bps"],

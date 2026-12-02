@@ -1142,15 +1142,19 @@ def test_a_charge_slice_reads_exactly_what_the_whole_history_reads():
                  "unsorted": shuffled, "non_iso": rows + [{**rows[5], "date": "2023-1-2"}],
                  "date_objects": [{**r, "date": date.fromisoformat(r["date"])} for r in rows]}
     windows = [(days[i], days[i + w]) for i in range(0, len(days) - 70, 23) for w in (1, 9, 31, 64)]
-    windows += [(days[0], days[-1]), ("2020-06-01", "2020-06-30"), (days[50], days[40]),
+    windows += [(days[0], days[-1]), (days[420], days[425]), ("2020-06-01", "2020-06-30"), (days[50], days[40]),
                 ("2021-2-1", days[40]), (days[10], None)]
+    seen = set()
     for name, history in histories.items():
         index = _charge_index(history)
         assert (index is None) == (name in ("unsorted", "non_iso", "date_objects"))
         for entry, settle in windows:
             window = _charge_slice(history, index, entry, settle)
-            assert _outcome(lambda: dividends_paid(session_dividends(window, SYMBOL, entry, settle),
-                                                   SYMBOL, entry, settle)) == _outcome(
-                lambda: dividends_paid(session_dividends(history, SYMBOL, entry, settle),
-                                       SYMBOL, entry, settle)), (name, entry, settle)
+            whole = _outcome(lambda: contracts.dividends_paid(
+                session_dividends(history, SYMBOL, entry, settle), SYMBOL, entry, settle))
+            assert _outcome(lambda: contracts.dividends_paid(
+                session_dividends(window, SYMBOL, entry, settle), SYMBOL, entry, settle)) == whole, (
+                name, entry, settle)
+            seen.add(("paid" if whole[1] else "none") if whole[0] == "ok" else whole[0])
         assert _charge_slice(history, None, days[0], days[9]) is history
+    assert seen == {"paid", "none", ValueError}

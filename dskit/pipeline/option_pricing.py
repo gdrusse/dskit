@@ -548,7 +548,7 @@ class VolIndexSmileQuotes:
         """Return one ``(bid, mid, ask)`` per right, in :data:`RIGHTS` order, at one strike, priced together.
 
         Both rights share the smiled IV and the Black-76 terms, so each side equals
-        :meth:`quote` for that right exactly, at about half the cost of two calls.
+        :meth:`quote` for that right exactly without computing the shared terms twice.
 
         Parameters
         ----------
@@ -568,7 +568,7 @@ class VolIndexSmileQuotes:
         """
         terms = _black76_terms("put", forward, strike, self.iv(forward, strike, level, years),
                                years, self.rate)
-        return tuple(self._spread(_black76_price(right, forward, strike, *terms)) for right in RIGHTS)
+        return tuple([self._spread(_black76_price(right, forward, strike, *terms)) for right in RIGHTS])
 
     def _spread(self, mid):
         """Return ``(bid, mid, ask)`` around one mid: the half-spread rule's one owner."""
