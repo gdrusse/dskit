@@ -179,6 +179,43 @@ def test_a_declared_date_wins_over_the_policy_and_is_not_flagged():
     assert (assumed.known_at, assumed.declaration_assumed) == ("2026-03-11", True)
 
 
+def test_many_undeclared_events_are_each_placed_on_the_one_calendar():
+    # Forty names, a year of weekday sessions: every undeclared event is placed exactly N sessions
+    # back on the calendar, a declared one is untouched, whatever the input order.
+    from datetime import date, timedelta
+    days = [date(2025, 1, 1) + timedelta(days=k) for k in range(400)]
+    sessions = [d.isoformat() for d in days if d.weekday() < 5][:252]
+    rows = [{"symbol": f"N{i:02d}", "ex_date": sessions[k], "pay_date": sessions[min(k + 5, 251)],
+             "amount": 0.1 * (i % 7)} for i in range(40) for k in range(9 + i % 11, 252, 37)]
+    rows[3] = {**rows[3], "known_at": sessions[0]}
+    rows.reverse()
+    schedule = DividendSchedule(rows, {"assume_known_sessions_before_ex": 3}, sessions=sessions)
+    index = {day: i for i, day in enumerate(sessions)}
+    want = sorted(((r["ex_date"], r["symbol"], r.get("known_at") or sessions[index[r["ex_date"]] - 3],
+                    "known_at" not in r) for r in rows))
+    assert [(e.ex_date, e.symbol, e.known_at, e.declaration_assumed) for e in schedule.events] == want
+    assert len(want) > 200 and sum(not w[3] for w in want) == 1
+
+
+def test_the_first_unplaceable_event_in_input_order_is_the_one_named():
+    later = {**UNDECLARED[0], "symbol": "CCC", "ex_date": "2026-03-07", "pay_date": "2026-03-31",
+             "record_date": "2026-03-07"}
+    earlier = {**later, "symbol": "DDD", "ex_date": "2026-03-08", "record_date": "2026-03-08"}
+    with pytest.raises(ValueError, match="dividend_ex_not_a_session: CCC ex 2026-03-07"):
+        DividendSchedule([*UNDECLARED, later, earlier], {"assume_known_sessions_before_ex": 1},
+                         sessions=SESSIONS)
+    with pytest.raises(ValueError, match="declaration_before_calendar: BBB ex 2026-03-12 needs 4"):
+        DividendSchedule([ROWS[0], UNDECLARED[0], UNDECLARED[1]], {"assume_known_sessions_before_ex": 4},
+                         sessions=SESSIONS[5:])
+
+
+def test_the_policy_is_checked_before_the_calendar_and_the_calendar_only_when_needed():
+    with pytest.raises(ConfigError, match="declaration_policy_missing: AAA ex 2026-03-10"):
+        DividendSchedule([ROWS[1], UNDECLARED[1], UNDECLARED[0]], sessions=["not", "a calendar"])
+    declared = DividendSchedule(ROWS, {"assume_known_sessions_before_ex": 2}, sessions=["not", "a calendar"])
+    assert len(declared.events) == 3
+
+
 @pytest.mark.parametrize("rows,sessions,code", [
     (UNDECLARED, None, "dividend_sessions_missing"),
     (UNDECLARED, SESSIONS[6:], "declaration_before_calendar"),    # 03-10 is the first session

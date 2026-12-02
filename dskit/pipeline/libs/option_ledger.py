@@ -231,6 +231,13 @@ def _settlement_calendar(settlement, sessions, excluded, where):
 
 def _settlement_due(calendar, index, lag, excluded, where):
     """Return the ``lag``-th calendar date after ``calendar[index]`` not in ``excluded``, or refuse."""
+    if lag >= 1:                # walk only as far as the due date; a short tail refuses below
+        left = lag
+        for later in range(index+1, len(calendar)):
+            if calendar[later] not in excluded:
+                left -= 1
+                if not left:
+                    return calendar[later]
     eligible = [day for day in calendar[index+1:] if day not in excluded]
     if len(eligible) < lag:
         raise ValueError(f"{where}: incomplete settlement tail")
@@ -1342,16 +1349,15 @@ class OptionStructureLedger(Node):
                       summary["orders_in"], summary["orders_opened"], len(marks))
         return {"trades": trades, "marks": marks, "summary": summary}
 
-    def _simulate(self, inputs):
-        """Run every order: ``(books, trades, marks, summary)``, ``books`` the opened ``_Trade`` objects."""
-        adjustments = StandardSplitAdjustment.parse(inputs.get("adjustments"), self.params["multiplier"])
-        if adjustments and (self.params.get("hedge") or self.params.get("close_rule", "expiry") != "expiry"):
-            raise ValueError("split adjustment supports unhedged expiry close only")
-        orders, refused = self._orders(inputs["orders"])
-        plan = self._plan(orders, adjustments)
-        dividends = self._dividends(inputs.get("dividends"), plan)
-        chain = self._chain(inputs["chain"], plan)
-        chain.dividends = dividends
+    def _simulate(self, inputs, intake=None):
+        """Run every order: ``(books, trades, marks, summary)``, ``books`` the opened ``_Trade`` objects.
+
+        ``intake`` is a :meth:`_read` of these same inputs by a ledger whose params differ at most in a
+        stock ``hedge`` block, which the read does not consult; it is reused, never written, so one
+        read serves several hedge policies. ``None`` reads the inputs here.
+        """
+        adjustments = self._adjustments(inputs)
+        orders, refused, chain = self._read(inputs, adjustments) if intake is None else intake
         forwards = self._forwards(inputs.get("hedge_forwards"), orders)
         tally = Counter()
         books, trades, marks = [], [], []
@@ -1369,6 +1375,22 @@ class OptionStructureLedger(Node):
             raise ValueError(f"{self.key}: every order was refused ({summary['orders_refused']} of "
                              f"{summary['orders_in']}): {summary['refused_at_open']}")
         return books, trades, marks, summary
+
+    def _adjustments(self, inputs):
+        """Parse the split events and refuse them unless this ledger is unhedged and closes at expiry."""
+        adjustments = StandardSplitAdjustment.parse(inputs.get("adjustments"), self.params["multiplier"])
+        if adjustments and (self.params.get("hedge") or self.params.get("close_rule", "expiry") != "expiry"):
+            raise ValueError("split adjustment supports unhedged expiry close only")
+        return adjustments
+
+    def _read(self, inputs, adjustments):
+        """Read the orders, then the dividends and chain they need: ``(orders, refused, chain)``."""
+        orders, refused = self._orders(inputs["orders"])
+        plan = self._plan(orders, adjustments)
+        dividends = self._dividends(inputs.get("dividends"), plan)
+        chain = self._chain(inputs["chain"], plan)
+        chain.dividends = dividends
+        return orders, refused, chain
 
     @staticmethod
     def _by(tally, prefix):
@@ -1633,9 +1655,12 @@ class HedgePolicyComparison(Node):
         """
         book = {k: v for k, v in self.params.items() if k in self._BOOK}
         policies, trades, marks, ledgers, closed = [], [], [], {}, {}
+        intake = None
         for name, block in self.params["policies"].items():
             ledger = OptionStructureLedger(self.key, {**book, **({} if block is None else {"hedge": block})})
-            books, records, rows, summary = ledger._simulate(inputs)
+            if intake is None:      # the arms differ only in a stock hedge block, which the read ignores
+                intake = ledger._read(inputs, ledger._adjustments(inputs))
+            books, records, rows, summary = ledger._simulate(inputs, intake)
             arm = self._arm_trades(name, books, records, rows)
             policies.append(self._policy_row(name, block, arm, summary))
             closed[name] = {r["order_index"]: r for r in arm if r["status"] == "closed"}
@@ -2120,6 +2145,8 @@ class DailyStockHedge(Node):
     _INPUTS = ("sessions", "symbols", "decision_dates", "coverage", "cash", "market", "dividends")
     _MARKET_FIELDS = ("date", "symbol", "delta_sh", "active", "known_at",
                       "execution_price", "close")
+    #: The one trade-cost model, built by the first :meth:`_cost` call.
+    _costs = None
 
     @classmethod
     def validate_params(cls, params):
@@ -2183,13 +2210,15 @@ class DailyStockHedge(Node):
         if not dates or any(a >= b for a, b in zip(dates, dates[1:])):
             raise ValueError("daily_stock: sessions must be strictly increasing")
         settlement, excluded = self.settlement_calendar(inputs, sessions)
+        known_sessions = set(sessions)      # every session is a canonical ISO string by now
         symbols = inputs["symbols"]
         if (not symbols or any(not isinstance(s, str) or not s for s in symbols)
                 or len(set(symbols)) != len(symbols)):
             raise ValueError("daily_stock: invalid symbols")
         symbols = sorted(symbols)
+        known_symbols = set(symbols)        # membership below is tested only for str values
         decisions = inputs["decision_dates"]
-        if (any(not isinstance(d, str) or d not in sessions for d in decisions)
+        if (any(not isinstance(d, str) or d not in known_sessions for d in decisions)
                 or len(set(decisions)) != len(decisions)):
             raise ValueError("daily_stock: invalid decision dates")
         coverage = inputs["coverage"]
@@ -2203,7 +2232,8 @@ class DailyStockHedge(Node):
         for event in ([] if coverage["corporate_actions"] == "none" else coverage["corporate_actions"]):
             self._schema(event, ("symbol", "date", "kind"))
             self._date(event["date"])
-            if (event["symbol"] not in symbols or event["date"] not in sessions
+            if (not isinstance(event["symbol"], str) or event["symbol"] not in known_symbols
+                    or event["date"] not in known_sessions
                     or not isinstance(event["kind"], str) or not event["kind"]
                     or event["symbol"] in actions.get(event["date"], [])):
                 raise ValueError("daily_stock: invalid corporate action")
@@ -2215,7 +2245,7 @@ class DailyStockHedge(Node):
             self._schema(row, ("date", "free_cash"))
             day = row["date"]
             self._date(day)
-            if (day not in sessions or day in cash or not number_ok(row["free_cash"])
+            if (day not in known_sessions or day in cash or not number_ok(row["free_cash"])
                     or row["free_cash"] < 0):
                 raise ValueError("daily_stock: invalid cash grid")
             cash[day] = float(row["free_cash"])
@@ -2239,7 +2269,7 @@ class DailyStockHedge(Node):
             day, symbol = row["date"], row["symbol"]
             self._date(day)
             known = self._date(row["known_at"])
-            if (not isinstance(symbol, str) or day not in sessions or symbol not in symbols
+            if (not isinstance(symbol, str) or day not in known_sessions or symbol not in known_symbols
                     or (day, symbol) in market or known > self._date(day)
                     or type(row["active"]) is not bool
                     or type(signal) is not bool or type(priced) is not bool
@@ -2260,9 +2290,9 @@ class DailyStockHedge(Node):
             deferred = pay_day is None and self.params.get("defer_unpaid_dividends", False)
             if not deferred:
                 self._date(pay_day)
-            if (not isinstance(symbol, str) or symbol not in symbols
-                    or ex_day not in sessions
-                    or (not deferred and pay_day not in sessions)
+            if (not isinstance(symbol, str) or symbol not in known_symbols
+                    or ex_day not in known_sessions
+                    or (not deferred and pay_day not in known_sessions)
                     or (symbol, ex_day) in seen):
                 raise ValueError("daily_stock: invalid dividend event")
             events.append(self._dividend_event(row))
@@ -2294,11 +2324,12 @@ class DailyStockHedge(Node):
 
     def _cost(self, shares, price):
         """Use half the same-price round trip for one fill, with zero borrow."""
-        costs = StaticDeltaHedge({
-            "hedge_fee_per_share": self.params["fee_per_share"],
-            "hedge_half_spread_bps": self.params["half_spread_bps"],
-            "hedge_borrow_rate": 0.})
-        result = costs.one_way_trade_cost(shares, price)
+        if self._costs is None:     # built at the first fill, as before, then reused: params never change
+            self._costs = StaticDeltaHedge({
+                "hedge_fee_per_share": self.params["fee_per_share"],
+                "hedge_half_spread_bps": self.params["half_spread_bps"],
+                "hedge_borrow_rate": 0.})
+        result = self._costs.one_way_trade_cost(shares, price)
         if not math.isfinite(result):
             raise ValueError("daily_stock: nonfinite cost")
         return result
@@ -2338,17 +2369,21 @@ class DailyStockHedge(Node):
         for symbol in candidates:
             change = min(0, targets[symbol]-state["shares"][symbol])
             self._fill(state, symbol, change, prices[symbol], index, sessions, baseline, prior)
+        gross = None                # re-summed only after a fill: the same fsum of the same terms
         for symbol in candidates:
             held = state["shares"][symbol]
             price = prices[symbol]
-            gross = math.fsum(state["shares"][s]*prices[s] for s in symbols if state["shares"][s])
+            if gross is None:
+                gross = math.fsum(state["shares"][s]*prices[s] for s in symbols if state["shares"][s])
             available = baseline+state["cash"]
             per_share = price+self._cost(1, price)
             name_room = max(0, math.floor(self.params["name_cap_usd"]/price)-held)
             gross_room = math.floor(max(0., self.params["gross_cap_usd"]-gross)/price)
             cash_room = math.floor(available/per_share)
             change = max(0, min(targets[symbol]-held, name_room, gross_room, cash_room))
-            self._fill(state, symbol, change, price, index, sessions, baseline, prior)
+            if change:
+                self._fill(state, symbol, change, price, index, sessions, baseline, prior)
+                gross = None
 
     def run(self, ctx, inputs):
         """Return deterministic stock trades, daily accounts and final inventory.

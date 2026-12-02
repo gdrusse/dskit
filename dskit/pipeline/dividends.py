@@ -214,7 +214,9 @@ class DividendSchedule:
         built = [e if isinstance(e, DividendEvent) else DividendEvent.from_row(e) for e in events]
         undeclared = [e for e in built if e.known_at is None]
         if undeclared:
-            built = [self._assume(e, sessions) if e.known_at is None else e for e in built]
+            self._require_policy(undeclared[0])
+            calendar = self._sessions(sessions)     # validated once, not once per event
+            built = [self._assume(e, calendar, sessions) if e.known_at is None else e for e in built]
         seen = set()
         for event in built:
             key = (event.symbol, event.ex_date)
@@ -238,12 +240,14 @@ class DividendSchedule:
                 check_int_param(problems, "assume_known_sessions_before_ex", value, ge=0)
         return problems
 
-    def _assume(self, event, sessions):
-        """Place an undeclared event's ``known_at`` by the policy and flag it."""
+    def _require_policy(self, event):
+        """Refuse an undeclared ``event`` when no declaration policy is stated."""
         if "assume_known_sessions_before_ex" not in self.params:
             raise ConfigError([f"{type(self).__name__}: declaration_policy_missing: {event.symbol} ex "
                                f"{event.ex_date} has no known_at; state assume_known_sessions_before_ex"])
-        calendar = self._sessions(sessions)
+
+    def _assume(self, event, calendar, sessions):
+        """Place an undeclared event's ``known_at`` on the validated ``calendar`` by the policy and flag it."""
         if event.ex_date not in calendar:
             raise ValueError(f"dividend_ex_not_a_session: {event.symbol} ex {event.ex_date}")
         back = calendar[event.ex_date] - self.params["assume_known_sessions_before_ex"]

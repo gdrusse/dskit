@@ -365,6 +365,26 @@ def _charge_rows(rows, entry, settle):
     return window
 
 
+def _charge_index(rows):
+    """Return the rows' dates when each is canonical ISO and they ascend, else ``None``: never slice them."""
+    dates = [row.get("date") if isinstance(row, dict) else None for row in rows]
+    if any(canonical_date(day) is None for day in dates) or any(a > b for a, b in zip(dates, dates[1:])):
+        return None
+    return dates
+
+
+def _charge_slice(rows, dates, entry_date, settle_date):
+    """Return the ``[entry_date, settle_date]`` rows a charge reads, given :func:`_charge_index`'s ``dates``.
+
+    The charge owners parse every row's date and keep those in the window; canonical ISO strings
+    sort as dates do, so on ascending canonical rows the bisected slice is exactly what they keep.
+    Otherwise (``dates`` ``None`` or a non-ISO bound) the rows come back whole and refuse as before.
+    """
+    if dates is None or canonical_date(entry_date) is None or canonical_date(settle_date) is None:
+        return rows
+    return rows[bisect.bisect_left(dates, entry_date):bisect.bisect_right(dates, settle_date)]
+
+
 #: Session rows carry no declaration date: each ex-date is known on its own session, flagged.
 _SESSION_DIVIDEND_POLICY = {"assume_known_sessions_before_ex": 0}
 

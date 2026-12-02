@@ -2308,3 +2308,96 @@ def test_hedge_policy_comparison_accepts_a_valid_declaration():
     assert HedgePolicyComparison.validate_params(COMPARE) == []
     assert HedgePolicyComparison.validate_params(
         {**COMPARE, "fixed_cadence": "every_5", "contracts": 2, "fee_per_contract": 0.65}) == []
+
+
+def test_every_arm_output_is_the_ledger_run_alone_and_a_rerun_repeats_it(ctx):
+    # The arms read the chain once and share it: each arm's marks and summary must still be exactly
+    # the ledger run alone with that hedge, refused orders and dividends included, and a second run
+    # of the same node must repeat the first (nothing an arm mutates is shared).
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle") + synth_orders("synthetic_forward", (95.0, 95.0))
+    orders.append({**orders[0], "expiration": OPEN.isoformat()})           # refused at the open
+    dividends = [{"symbol": "SYN-000", "date": (OPEN + timedelta(days=3)).isoformat(),
+                  "dividend_amount": 0.4},
+                 {"symbol": "SYN-001", "date": (OPEN + timedelta(days=9)).isoformat(),
+                  "dividend_amount": 0.25}]
+    inputs = {"chain": chain, "orders": orders, "dividends": dividends}
+    node = HedgePolicyComparison("compare", COMPARE)
+    out = node.run(ctx, inputs)
+    base = {k: v for k, v in COMPARE.items() if k not in ("policies", "unhedged", "fixed_cadence", "alpha")}
+    for name, block in POLICIES.items():
+        alone = OptionStructureLedger("compare", {**base, **({"hedge": block} if block else {})}).run(
+            ctx, {"chain": chain, "orders": orders, "dividends": dividends})
+        assert out["summary"]["ledgers"][name] == alone["summary"]
+        assert [{k: v for k, v in m.items() if k != "policy"}
+                for m in out["marks"] if m["policy"] == name] == alone["marks"]
+        mine = [t for t in out["trades"] if t["policy"] == name]
+        assert [(t["order_index"], t["status"], t["pnl_usd"], t["hedge_fees_usd"]) for t in mine] == [
+            (t["order_index"], t["status"], t["pnl_usd"], t["hedge_fees_usd"]) for t in alone["trades"]]
+    assert out["summary"]["ledgers"]["unhedged"]["refused_at_open"] == {"expiry_not_after_open": 1}
+    assert any(t["hedge_fees_usd"] for t in out["trades"])
+    assert node.run(ctx, inputs) == out
+
+
+def test_a_hedged_arm_still_refuses_a_split_adjustment_after_an_unhedged_arm_ran(ctx):
+    # The split refusal depends on the arm's hedge, so it is checked per arm, after the shared read.
+    # The split takes effect after the book expires: the unhedged arm runs, the daily arm refuses.
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    adjustments = [{"symbol": "SYN-000", "root_before": "SYN-000", "root_after": "SYN-000",
+                    "deliverable_shares": 100, "published": "2020-02-28",
+                    "effective": (OPEN + timedelta(days=20)).isoformat(), "ratio": 10,
+                    "strike_divisor": 10, "multiplier": 100, "basis_before": 0.1, "basis_after": 1.0}]
+    node = HedgePolicyComparison("compare", COMPARE)
+    with pytest.raises(ValueError) as caught:
+        node.run(ctx, {"chain": chain, "orders": synth_orders(), "adjustments": adjustments})
+    base = {k: v for k, v in COMPARE.items() if k not in ("policies", "unhedged", "fixed_cadence", "alpha")}
+    with pytest.raises(ValueError) as alone:
+        OptionStructureLedger("compare", {**base, "hedge": POLICIES["daily"]}).run(
+            ctx, {"chain": chain, "orders": synth_orders(), "adjustments": adjustments})
+    assert str(caught.value) == str(alone.value)
+    assert "unhedged expiry close only" in str(caught.value)
+
+
+def _daily_stock_grid(n_sessions=24, n_symbols=9, seed=7):
+    """A seeded many-name grid whose caps, cash, lag, exclusions and dividends all bind somewhere."""
+    rng = random.Random(seed)
+    full = [d.isoformat() for d in (date(2019, 1, 1) + timedelta(days=k) for k in range(60))
+            if d.weekday() < 5][:n_sessions + 4]
+    sessions, symbols = full[:n_sessions], [f"S{i:02d}" for i in range(n_symbols)]
+    price = {s: 20. + 7 * i for i, s in enumerate(symbols)}
+    market = []
+    for k, d in enumerate(sessions):
+        for s in symbols:
+            price[s] = round(price[s] * (1 + rng.gauss(0, .02)), 2)
+            active = rng.random() < .7 and k < n_sessions - 3
+            market.append({"date": d, "symbol": s, "delta_sh": -float(rng.randint(1, 400)) if active else 0.,
+                           "active": active, "known_at": d, "execution_price": price[s], "close": price[s]})
+    dividends = [{"symbol": s, "ex_date": sessions[k], "pay_date": sessions[min(k + 4, n_sessions - 1)],
+                  "amount": .3} for i, s in enumerate(symbols) for k in range(3 + i % 5, n_sessions - 1, 9)]
+    return {"sessions": sessions, "symbols": symbols[::-1], "decision_dates": sessions[::6],
+            "coverage": {"raw_prices": True, "dividends_complete": True, "corporate_actions": "none"},
+            "cash": [{"date": d, "free_cash": 40000. + 500 * k} for k, d in enumerate(sessions)],
+            "market": market, "dividends": dividends, "settlement_sessions": full,
+            "non_settlement_dates": [full[5], full[n_sessions + 1]]}
+
+
+def test_daily_stock_many_name_replay_is_pinned_bit_for_bit(ctx):
+    # A regression pin over a grid where the gross, name and cash caps each bind: the replay's whole
+    # output, serialized, must not move by one bit (floats serialize by repr).
+    import hashlib
+    import json
+    out = _daily_stock_run(ctx, _daily_stock_grid(), fee_per_share=.005, half_spread_bps=5.,
+                           capital_charge_rate=.05, name_cap_usd=4000., gross_cap_usd=25000.)
+    assert len(out["trades"]) > 40 and max(d["inventory_usd"] for d in out["daily"]) > 24000.
+    assert any(d["name_cap_breaches"] for d in out["daily"])
+    digest = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()
+    assert digest == "7fd7a247318824a391ef4fcdf84e489d85a49fe04586c3093b8e59d1b1102159"
+
+
+def test_daily_stock_a_nonfinite_cost_refuses_even_when_no_buy_is_needed(ctx, monkeypatch):
+    # Every candidate's unit cost is read before its room is sized; a name already at target still
+    # refuses a nonfinite cost rather than skipping it.
+    from dskit.pipeline.option_exposure import StaticDeltaHedge
+    monkeypatch.setattr(StaticDeltaHedge, "one_way_trade_cost", lambda self, shares, price: math.inf)
+    with pytest.raises(ValueError, match="nonfinite cost"):
+        _daily_stock_run(ctx, _daily_stock_inputs(deltas=(0, 0, 0, 0, 0)))

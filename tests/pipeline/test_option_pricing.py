@@ -656,6 +656,31 @@ def test_spread():
     assert far_bid == 0.0 and far_ask == pytest.approx(far_mid + 0.05)
 
 
+def test_a_quote_pair_is_exactly_the_put_quote_then_the_call_quote():
+    # One smiled IV and one (d1, d2, discount) serve both rights; each side must equal the single
+    # quote bit for bit, floor and ceiling clamps and a nonzero rate included.
+    for knobs in ((*SMILE, *REST), CALIBRATED, (0.1, 0, 0, 0, 0.3, 2.0, 0, 0, 0.04),
+                  (0.794, 0.176, -0.064, 0.045, 0.05, 0.25, 0.20, 0.005, -0.01)):
+        quotes = VolIndexSmileQuotes(*knobs)
+        for forward, strike, level, years in ((1000.0, 1000.0, 20.0, YEARS), (5000.0, 4500.0, 15.0, 1 / 365),
+                                              (100.0, 131.0, 35.0, 0.5), (100.0, 61.5, 80.0, 2.0),
+                                              (250.0, 249.0, 9.5, 7 / 365)):
+            assert quotes.quote_pair(forward, strike, level, years) == (
+                quotes.quote("put", forward, strike, level, years),
+                quotes.quote("call", forward, strike, level, years))
+
+
+@pytest.mark.parametrize("args", [(1000.0, 1000.0, 0.0, YEARS), (1000.0, 1000.0, None, YEARS),
+                                  (-1.0, 1000.0, 20.0, YEARS), (1000.0, float("inf"), 20.0, YEARS)])
+def test_a_quote_pair_refuses_as_the_put_quote_does(args):
+    quotes = VolIndexSmileQuotes(*SMILE, *REST)
+    with pytest.raises(Exception) as single:
+        quotes.quote("put", *args)
+    with pytest.raises(Exception) as pair:
+        quotes.quote_pair(*args)
+    assert (type(pair.value), str(pair.value)) == (type(single.value), str(single.value))
+
+
 def test_level_must_be_positive():
     quotes = VolIndexSmileQuotes(*SMILE, *REST)
     for level in (0.0, -5.0, float("nan"), None):

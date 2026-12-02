@@ -164,6 +164,32 @@ def test_one_day_lists_the_banded_strikes_on_the_cycle_expirations_at_black76():
         assert r["bid"] == pytest.approx(max(0.0, mid - half), rel=1e-12)
 
 
+def test_every_row_is_the_single_leg_quote_in_listing_order():
+    # Restated independently: record, expiration, strike, then put before call, each row one
+    # VolIndexSmileQuotes.quote at that day's forward; skewed, curved and rated so nothing is flat.
+    from dskit.pipeline.option_pricing import VolIndexSmileQuotes
+    knobs = {**FLAT, "put_skew_per_z": 0.15, "call_skew_per_z": -0.04, "smile_curvature": 0.03,
+             "iv_ceiling": 0.9}
+    records = paths(n_days=12, n_paths=4, seed=4, start_ms=ms(date(2020, 3, 2)))
+    rows = chain(records, **knobs)
+    quotes = VolIndexSmileQuotes(*(knobs[k] for k in VolIndexSmileQuotes.KNOBS))
+    node = SynthSmileChain("chain", {**knobs, **GRID})
+    first = min(datetime.fromtimestamp(r["asof_ms"] / 1000, timezone.utc).date() for r in records)
+    want = []
+    for r in records:
+        day = datetime.fromtimestamp(r["asof_ms"] / 1000, timezone.utc).date()
+        for expiry in node.expirations(first, day):
+            years = (expiry - day).days / 365
+            forward = r["close"] * math.exp(0.02 * years)
+            for strike in node.strikes(r["close"]):
+                for right in ("put", "call"):
+                    bid, _mid, ask = quotes.quote(right, forward, strike, 100.0 * r["iv"], years)
+                    want.append({"symbol": r["instrument"], "date": day.isoformat(),
+                                 "expiration": expiry.isoformat(), "strike": strike, "right": right,
+                                 "bid": bid, "ask": ask, "underlying": r["close"]})
+    assert len(rows) > 400 and rows == want
+
+
 def test_the_smile_knobs_reach_the_quotes():
     record = [{"instrument": "X", "asof_ms": ms(date(2020, 3, 2)), "close": 100.0, "iv": 0.2}]
     flat = {(r["expiration"], r["strike"], r["right"]): r["ask"] for r in chain(record)}

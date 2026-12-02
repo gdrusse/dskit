@@ -46,6 +46,8 @@ from .contracts import (
     DefinedRiskCondor,
     _IndexQuote,
     _IndexSettlement,
+    _charge_index,
+    _charge_slice,
     _day,
     _decimal,
     _instant,
@@ -1250,8 +1252,7 @@ class CondorQuoteBacktest(_CondorBacktestBase):
             if any(a["date"] == b["date"] for a, b in zip(rows, rows[1:])):
                 raise ValueError(f"{self.key}: the underlying series repeats a date")
         self._close_dates = {inst: [r["date"] for r in rows] for inst, rows in self._closes.items()}
-        self._closes_iso = {inst: all(_iso_day(d) for d in dates)
-                            for inst, dates in self._close_dates.items()}
+        self._charge_dates = {inst: _charge_index(rows) for inst, rows in self._closes.items()}
 
     # -- the walk's hooks ---------------------------------------------------
 
@@ -1525,15 +1526,7 @@ class CondorQuoteBacktest(_CondorBacktestBase):
 
     def _charge_window(self, instrument, day, settle_date):
         """Return the closes a charge reads: the ``[day, settle_date]`` slice when every date is canonical ISO, else them all."""
-        # The charge owners parse every row's date and drop those outside the window; canonical
-        # ISO strings sort as dates do, and _prepare already refused a bad close or a repeated
-        # date, so the slice is exactly the rows they keep. Otherwise they see the full list and
-        # refuse as before.
-        rows = self._closes[instrument]
-        if not (self._closes_iso[instrument] and _iso_day(day) and _iso_day(settle_date)):
-            return rows
-        dates = self._close_dates[instrument]
-        return rows[bisect_left(dates, day):bisect_right(dates, settle_date)]
+        return _charge_slice(self._closes[instrument], self._charge_dates[instrument], day, settle_date)
 
     def _american_charge(self, instrument, legs, strikes, day, settle_date):
         """Return the early-exercise charge as ``(total_usd, {side: usd})``: put carry at the short put, call dividends at the short call, each only where ``legs`` holds it."""

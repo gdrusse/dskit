@@ -1112,3 +1112,45 @@ def test_quote_problems_is_the_core_quote_defects_in_words():
             words = contracts.quote_problems(bid, ask, 10, 10, 1, side)
             codes = quote_defects(bid, ask, side, locked_ok=True)
             assert len(words) == len(codes), (bid, ask, side, words, codes)
+
+
+def _outcome(read):
+    """``("ok", value)`` or the refusal's ``(type, message)``: equal outcomes compare equal."""
+    try:
+        return "ok", read()
+    except Exception as exc:  # noqa: BLE001 - the refusal itself is what is compared
+        return type(exc), str(exc)
+
+
+def test_a_charge_slice_reads_exactly_what_the_whole_history_reads():
+    # The readers may be handed the bisected [entry, settle] slice of a long history instead of
+    # all of it: the dividends paid, and every refusal, must be the same. A history that is not
+    # canonical ISO and ascending is never sliced.
+    import random
+    from datetime import date, timedelta
+    from index_options.contracts import _charge_index, _charge_slice
+
+    days = [d.isoformat() for d in (date(2021, 1, 1) + timedelta(days=k) for k in range(900))
+            if d.weekday() < 5]
+    rng = random.Random(11)
+    rows = _series([(d, 100.0 + rng.uniform(-5, 5)) for d in days], [(d, 0.4) for d in days[7::50]])
+    rows[300]["dividend_amount"] = None
+    rows[420]["close"] = None
+    shuffled = rows[:]
+    rng.shuffle(shuffled)
+    histories = {"ascending": rows, "repeats": sorted(rows + rows[100:103], key=lambda r: r["date"]),
+                 "unsorted": shuffled, "non_iso": rows + [{**rows[5], "date": "2023-1-2"}],
+                 "date_objects": [{**r, "date": date.fromisoformat(r["date"])} for r in rows]}
+    windows = [(days[i], days[i + w]) for i in range(0, len(days) - 70, 23) for w in (1, 9, 31, 64)]
+    windows += [(days[0], days[-1]), ("2020-06-01", "2020-06-30"), (days[50], days[40]),
+                ("2021-2-1", days[40]), (days[10], None)]
+    for name, history in histories.items():
+        index = _charge_index(history)
+        assert (index is None) == (name in ("unsorted", "non_iso", "date_objects"))
+        for entry, settle in windows:
+            window = _charge_slice(history, index, entry, settle)
+            assert _outcome(lambda: dividends_paid(session_dividends(window, SYMBOL, entry, settle),
+                                                   SYMBOL, entry, settle)) == _outcome(
+                lambda: dividends_paid(session_dividends(history, SYMBOL, entry, settle),
+                                       SYMBOL, entry, settle)), (name, entry, settle)
+        assert _charge_slice(history, None, days[0], days[9]) is history
