@@ -780,6 +780,14 @@ class StaticDeltaHedge(_Configured):
         borrow = max(-units, 0.0) * p_fill * p["hedge_borrow_rate"] * days / DAYS_PER_YEAR
         return {"trade_costs": trade, "borrow": borrow}
 
+    def one_way_trade_cost(self, units, price):
+        """Return the cost of ONE trade of ``units`` shares at ``price``: half of ``carry_costs``' round trip.
+
+        The one owner of the one-way share of the cost rule (the ledger hedges and the overlay's
+        re-hedge both call it): a same-price, zero-day round trip, halved; borrow is not part of it.
+        """
+        return self.carry_costs(units, price, price, 0)["trade_costs"] / 2.0
+
 
 class ForwardHedge(_Configured):
     """A cash-settled forward hedge sized at the decision and held to settlement.
@@ -1342,6 +1350,11 @@ class ImplementationAttribution(Node):
     ``hedge_fees_usd`` and its ``hedge_pnl_usd`` is before them, so ``hedge_usd`` is
     ``hedge_pnl_usd`` as written and ``hedge_fees_usd`` is not read. A ledger whose hedge P&L
     were net of its fees while ``fees_usd`` still carried them double-counts and refuses.
+
+    A dividend is posted in exactly one place. A ledger-hedged trade's dividends are already inside
+    its ``hedge_pnl_usd`` (the ``hedge_usd`` part); only a dividend NOT carried by a ledger hedge
+    may be posted as an account ``dividend`` line (the ``financing_usd`` part). Posting the same
+    dividend in both is counted twice in the total, and the node cannot see it.
 
     Financing is the ``interest`` and ``dividend`` lines of a
     :class:`~dskit.pipeline.libs.option_ledger.FundedOptionAccount` (ADR-0336) when ``lines``

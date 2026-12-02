@@ -1237,6 +1237,21 @@ def test_carry_costs_reproduces_the_a1_blk_numbers_and_the_forward_case():
     assert h.carry_costs(0, 451.0, 448.0, 10) == {"trade_costs": 0.0, "borrow": 0.0}
 
 
+def test_one_way_trade_cost_is_half_the_round_trip_and_both_ledger_hedges_use_it():
+    from dskit.pipeline.libs import option_ledger as ol
+    h = StaticDeltaHedge(HEDGE)
+    one = h.one_way_trade_cost(-290.0, 452.0)
+    assert one == pytest.approx(h.carry_costs(-290.0, 452.0, 452.0, 0)["trade_costs"] / 2.0, abs=1e-12)
+    assert one == pytest.approx(290.0 * (HEDGE["hedge_fee_per_share"] + 452.0 * HEDGE["hedge_half_spread_bps"] / 1e4), abs=1e-9)
+    assert h.one_way_trade_cost(290.0, 452.0) == one
+    hedge = ol._Hedge.__new__(ol._Hedge)
+    hedge.cost, hedge.last_under = h, 452.0
+    assert hedge._trade(-290.0) == one and hedge._trade(0) == 0.0
+    daily = ol.DailyStockHedge.__new__(ol.DailyStockHedge)
+    daily.params = {"fee_per_share": HEDGE["hedge_fee_per_share"], "half_spread_bps": HEDGE["hedge_half_spread_bps"]}
+    assert daily._cost(-290.0, 452.0) == pytest.approx(one, abs=1e-12)
+
+
 def test_carry_costs_refuses_bad_inputs_and_of_is_unchanged_to_the_cent():
     h = StaticDeltaHedge(HEDGE)
     for bad in (dict(units=float("nan")), dict(p_fill=0.0), dict(p_settle=-1.0), dict(days=-1)):

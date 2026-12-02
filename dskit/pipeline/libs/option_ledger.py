@@ -395,7 +395,7 @@ class _Hedge:
         """Return one trade's cost at the last underlying: half of ``carry_costs``' round trip."""
         if change == 0:
             return 0.0
-        return self.cost.carry_costs(change, self.last_under, self.last_under, 0)["trade_costs"] / 2.0
+        return self.cost.one_way_trade_cost(change, self.last_under)
 
     def rebalance(self, target):
         """Trade to ``target`` shares, paying the fee and half-spread on the change."""
@@ -2298,7 +2298,7 @@ class DailyStockHedge(Node):
             "hedge_fee_per_share": self.params["fee_per_share"],
             "hedge_half_spread_bps": self.params["half_spread_bps"],
             "hedge_borrow_rate": 0.})
-        result = costs.carry_costs(shares, price, price, 0)["trade_costs"]/2
+        result = costs.one_way_trade_cost(shares, price)
         if not math.isfinite(result):
             raise ValueError("daily_stock: nonfinite cost")
         return result
