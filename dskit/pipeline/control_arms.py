@@ -181,7 +181,8 @@ class ControlArms(Node):
         Raises
         ------
         ValueError
-            Starting with a code of :attr:`REFUSALS`: no realized entry, a malformed entry, a
+            Starting with a code of :attr:`REFUSALS`: no realized entry, a malformed entry, a P&L
+            whose scaling to the fixed arm overflows (``pnl_not_finite``), a
             tail that cannot be matched (a CVaR that is not a loss), a treatment that reserved no
             capital in total (``capital_unmatchable``) or a match that misses the treatment's
             CVaR at the printed cent.
@@ -191,6 +192,9 @@ class ControlArms(Node):
         fixed_scale = [p["fixed_max_loss"] / e["max_loss"] for e in entries]
         treatment = [e["pnl"] for e in entries]
         fixed = [pnl * s for pnl, s in zip(treatment, fixed_scale, strict=True)]
+        if not all(math.isfinite(v) for v in fixed):
+            raise ValueError(f"{self.PNL_NOT_FINITE}: scaling the P&L to fixed_max_loss "
+                             f"{p['fixed_max_loss']!r} overflows")
         k = self._cvar_scale(treatment, fixed)
         capital = math.fsum(e["capital"] for e in entries)
         fixed_capital = math.fsum(e["capital"] * s for e, s in zip(entries, fixed_scale, strict=True))

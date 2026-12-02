@@ -161,6 +161,12 @@ def test_a_tail_without_losses_cannot_be_matched_and_refuses():
         _run(rows)
 
 
+def test_an_overflowing_scaled_arm_refuses_by_code():
+    rows = [_entry(1 + i, -1e308 if i else 1e308, 1e-300, 1.0) for i in range(4)]
+    with pytest.raises(ValueError, match="^pnl_not_finite"):
+        _run(rows)
+
+
 def test_no_realized_entry_refuses():
     with pytest.raises(ValueError, match="^no_entries"):
         _run([{**_entry(1, 0.0, 1.0, 1.0), "pnl_usd": None}])
