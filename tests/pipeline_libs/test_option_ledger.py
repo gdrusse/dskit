@@ -498,6 +498,141 @@ def test_the_rebalance_rules_every_n_and_threshold(ctx):
     assert 0 < some["summary"]["hedge"]["rebalances"] < DAYS
 
 
+# -- ADR-0339 item 1: the delta-unit band and the full stock-hedge costs -------------------------
+
+def _trades_and_marks(out):
+    """The trade records and mark rows, the parts two hedge rules must agree on."""
+    return {key: out[key] for key in ("trades", "marks")}
+
+
+def test_a_band_wide_enough_never_to_trade_equals_the_unhedged_arm(ctx):
+    chain, _ = hedge_world(up_days=21)
+    unhedged = run(ctx, chain, [HEDGE_ORDER], contracts=1)
+    wide = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+               hedge={"rebalance": "band_delta", "band": 1e9, "rate": RATE, "fee_per_share": 0.01})
+    assert wide["summary"]["hedge"]["rebalances"] == 0
+    assert wide["trades"][0]["pnl_usd"] == unhedged["trades"][0]["pnl_usd"]
+    assert [m["pnl_usd"] for m in wide["marks"]] == [m["pnl_usd"] for m in unhedged["marks"]]
+    assert all(m["hedge_shares"] == 0.0 for m in wide["marks"])
+
+
+def test_a_zero_band_equals_daily(ctx):
+    chain, _ = hedge_world(up_days=21)
+    costs = {"rate": RATE, "fee_per_share": 0.01, "half_spread_bps": 3.0, "borrow_rate": 0.02}
+    daily = run(ctx, chain, [HEDGE_ORDER], contracts=2, hedge={"rebalance": "daily", **costs})
+    zero = run(ctx, chain, [HEDGE_ORDER], contracts=2,
+               hedge={"rebalance": "band_delta", "band": 0.0, **costs})
+    assert _trades_and_marks(zero) == _trades_and_marks(daily)
+    assert zero["summary"]["hedge"] == daily["summary"]["hedge"]
+
+
+def test_the_band_trades_to_target_only_when_off_by_more_than_band_delta_per_contract(ctx):
+    chain, _ = hedge_world(up_days=21)
+    targets = [m["hedge_shares"] for m in run(ctx, chain, [HEDGE_ORDER], contracts=2,
+                                              hedge={"rebalance": "daily", "rate": RATE})["marks"][:-1]]
+    band, scale = 0.05, 100 * 2                          # 0.05 delta per contract, 2 contracts of 100
+    held, expected = 0.0, []
+    for target in targets:                               # restated by hand, not read from the node
+        if abs(target - held) > band * scale:
+            held = target
+        expected.append(held)
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=2,
+              hedge={"rebalance": "band_delta", "band": band, "rate": RATE})
+    assert [m["hedge_shares"] for m in out["marks"][:-1]] == expected
+    assert 0 < out["summary"]["hedge"]["rebalances"] < len(set(targets))
+
+
+def test_zero_stock_costs_reproduce_the_per_share_fee_exactly(ctx):
+    chain, _ = hedge_world(up_days=21)
+    plain = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+                hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": 0.01})
+    zero = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+               hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": 0.01,
+                      "half_spread_bps": 0.0, "borrow_rate": 0.0})
+    assert zero == plain
+    fees, held = 0.0, 0.0
+    for mark in plain["marks"]:                          # today's rule: fee x |shares traded|
+        fees += 0.01 * abs(mark["hedge_shares"] - held)
+        held = mark["hedge_shares"]
+    assert plain["trades"][0]["hedge_fees_usd"] == fees
+
+
+def test_stock_hedge_trades_pay_half_spread_and_shorts_pay_borrow_by_carry_costs(ctx):
+    chain, _ = hedge_world(up_days=21)
+    fee, bps, borrow = 0.01, 4.0, 0.03
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+              hedge={"rebalance": "daily", "rate": RATE, "fee_per_share": fee,
+                     "half_spread_bps": bps, "borrow_rate": borrow})
+    marks = out["marks"]
+    assert any(m["hedge_shares"] < 0 for m in marks)     # the up path makes the hedge short
+    trade = carry = 0.0
+    held, last = 0.0, None
+    for mark in marks:
+        price = mark["underlying"]
+        if last is not None:                             # one calendar day short at the prior close
+            carry += max(-held, 0.0) * last * borrow * 1 / 365
+        trade += abs(mark["hedge_shares"] - held) * (fee + price * bps / 1e4)
+        held, last = mark["hedge_shares"], price
+    assert out["trades"][0]["hedge_fees_usd"] == pytest.approx(trade + carry, rel=1e-12)
+    assert carry > 0.0
+    free = run(ctx, chain, [HEDGE_ORDER], contracts=1, hedge={"rebalance": "daily", "rate": RATE})
+    assert out["trades"][0]["pnl_usd"] == pytest.approx(free["trades"][0]["pnl_usd"] - trade - carry)
+
+
+def test_borrow_accrues_per_calendar_day_across_a_gap_in_the_quotes(ctx):
+    chain, _ = hedge_world(up_days=21)
+    gap = {day(i).isoformat() for i in (12, 13, 14)}     # three missing quote days mid-life
+    chain = [r for r in chain if r["date"] not in gap]
+    borrow = 0.03
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=1,
+              hedge={"rebalance": "daily", "rate": RATE, "borrow_rate": borrow})
+    free = run(ctx, chain, [HEDGE_ORDER], contracts=1, hedge={"rebalance": "daily", "rate": RATE})
+    carry, held, last = 0.0, 0.0, None
+    spans = []
+    for mark in out["marks"]:
+        when = date.fromisoformat(mark["date"])
+        if last is not None:
+            spans.append((when - last[0]).days)
+            carry += max(-held, 0.0) * last[1] * borrow * (when - last[0]).days / 365
+        held, last = mark["hedge_shares"], (when, mark["underlying"])
+    assert max(spans) == 4                               # the gap is charged for all four days
+    assert carry > 0.0
+    assert out["trades"][0]["hedge_fees_usd"] == pytest.approx(carry, rel=1e-12)
+    assert out["trades"][0]["pnl_usd"] == pytest.approx(free["trades"][0]["pnl_usd"] - carry)
+
+
+def test_a_deviation_of_exactly_the_band_does_not_trade():
+    from dskit.pipeline.libs.option_ledger import _Hedge
+    hedge = _Hedge({"rebalance": "band_delta", "band": 0.5}, 365, 100, 1)
+    assert hedge.due(50.0) is False                      # exactly 0.5 delta per contract: no trade
+    assert hedge.due(-50.0) is False
+    assert hedge.due(50.0 + 1e-9) is True
+    assert hedge.due(-50.0 - 1e-9) is True
+
+
+@pytest.mark.parametrize("hedge", [
+    {"rebalance": "band_delta"},                                     # the band is required
+    {"rebalance": "band_delta", "band": -0.1},
+    {"rebalance": "band_delta", "band": float("nan")},
+    {"rebalance": "band_delta", "band": True},
+    {"rebalance": "daily", "band": 0.1},                             # band only for band_delta
+    {"rebalance": "daily", "half_spread_bps": -1.0},
+    {"rebalance": "daily", "borrow_rate": -0.01},
+    {"rebalance": "daily", "borrow_rate": 1.0},
+    {"rebalance": "daily", "borrow_rate": "x"}])
+def test_bad_band_or_stock_cost_params_are_rejected(hedge):
+    params = {**BASE, "hedge": hedge}
+    assert OptionStructureLedger.validate_params(params)
+    with pytest.raises(ConfigError):
+        OptionStructureLedger("ledger", params)
+
+
+def test_band_and_stock_costs_are_accepted():
+    for hedge in ({"rebalance": "band_delta", "band": 0.0},
+                  {"rebalance": "daily", "half_spread_bps": 2.0, "borrow_rate": 0.01}):
+        assert OptionStructureLedger.validate_params({**BASE, "hedge": hedge}) == []
+
+
 def test_a_day_the_hedge_cannot_be_priced_keeps_the_old_hedge_and_is_counted(ctx):
     chain, _ = hedge_world(up_days=21)
     chain = [r for r in chain if not (r["date"] == day(10).isoformat() and r["right"] == "put")]
@@ -1906,3 +2041,235 @@ def test_close_early_refuses_nonfinite_fees_without_mutating():
             account.close_early("2019-01-02", "a", 10., close_fees=bad)
         assert (dict(account.open), account.cash) == before
     account.close_early("2019-01-02", "a", 10., close_fees=1.)
+# -- HedgePolicyComparison (ADR-0339 item 3) ---------------------------------------------------
+
+from datetime import datetime, timezone  # noqa: E402
+
+from dskit.pipeline.libs.option_ledger import HedgePolicyComparison  # noqa: E402
+from dskit.pipeline.synthetic_paths import SynthGbmPaths, SynthSmileChain  # noqa: E402
+
+SYN_FIELDS = {f: f for f in ("symbol", "date", "expiration", "strike", "right", "bid", "ask", "underlying")}
+SYN_ORDER_FIELDS = {"date": "date", "symbol": "symbol", "expiration": "expiration", "strikes": "strikes",
+                    "structure": "structure"}
+#: A flat smile, a constant 0.05 half-spread and no rate: the call and put at the forward share one mid.
+SYN_QUOTES = {"atm_ratio": 1.0, "put_skew_per_z": 0.0, "call_skew_per_z": 0.0, "smile_curvature": 0.0,
+              "iv_floor": 0.01, "iv_ceiling": 3.0, "half_spread_min": 0.05, "half_spread_frac": 0.0,
+              "rate": 0.0, "strike_step": 5.0, "strike_band": 0.1, "expiry_cycle_days": 14,
+              "max_days_to_expiry": 28}
+#: The costs every hedged arm pays: 1 cent a share, 2 bps half-spread, 3.65% a year to borrow.
+COSTS = {"fee_per_share": 0.01, "half_spread_bps": 2.0, "borrow_rate": 0.0365}
+POLICIES = {"unhedged": None, "daily": {"rebalance": "daily", **COSTS},
+            "every_5": {"rebalance": "every_n", "every_n": 5, **COSTS},
+            "band": {"rebalance": "band_delta", "band": 0.05, **COSTS},
+            "wide": {"rebalance": "band_delta", "band": 1e9, **COSTS},
+            "shares": {"rebalance": "threshold", "threshold": 1.0, **COSTS}}
+COMPARE = {"chain_fields": SYN_FIELDS, "order_fields": SYN_ORDER_FIELDS,
+           "structures": {"synthetic_forward": [["call", 1], ["put", -1]],
+                          "short_straddle": [["call", -1], ["put", -1]]},
+           "multiplier": 100, "policies": POLICIES, "unhedged": "unhedged", "fixed_cadence": "daily",
+           "alpha": 0.5}
+OPEN = date(2020, 3, 2)
+
+
+def _ms(d):
+    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def synth_chain(**path_params):
+    records = SynthGbmPaths("paths", {"n_days": 15, "n_paths": 2, "start_ms": _ms(OPEN), "s0": 100.0,
+                                      **path_params}).run(None, {})["records"]
+    return SynthSmileChain("chain", SYN_QUOTES).run(None, {"records": records})["chain"]
+
+
+def synth_orders(structure="synthetic_forward", strikes=(100.0, 100.0)):
+    return [{"date": OPEN.isoformat(), "symbol": s, "expiration": (OPEN + timedelta(days=14)).isoformat(),
+             "strikes": list(strikes), "structure": structure} for s in ("SYN-000", "SYN-001")]
+
+
+def compare(ctx, chain, orders, **over):
+    return HedgePolicyComparison("compare", {**COMPARE, **over}).run(ctx, {"chain": chain, "orders": orders})
+
+
+def test_on_a_zero_volatility_path_every_policys_pnl_is_known_by_hand(ctx):
+    # The underlying never moves, so no hedge earns or loses on price. The book, a call bought at
+    # the ask and a put sold at the bid at the forward, has a spot delta of exactly +1 a share
+    # whatever the vol: every hedging arm sells 100 shares at the open and buys them back at the
+    # expiry. Option P&L: 100 x (put bid - call ask) = 100 x -(0.05 + 0.05) = -10, settled at zero.
+    # Hedge cost: two trades of 100 shares at 0.01 + 100 x 2bps = 0.03 a share = 6, plus borrow on
+    # 100 shorted shares at 100 for 14 days: 10000 x 0.0365 x 14 / 365 = 14. Total 20, P&L -30.
+    out = compare(ctx, synth_chain(vol=0.0, iv_premium=0.2), synth_orders())
+    rows = {r["policy"]: r for r in out["policies"]}
+    assert list(rows) == list(POLICIES)
+    for name in ("unhedged", "wide"):
+        assert rows[name]["mean_pnl_usd"] == pytest.approx(-10.0, abs=1e-9)
+        assert rows[name]["hedge_cost_usd"] == 0.0
+        assert rows[name]["peak_capital_usd"] == 0.0
+        assert rows[name]["closeout_cost_usd"] == 0.0
+    for name in ("daily", "every_5", "band", "shares"):
+        assert rows[name]["mean_pnl_usd"] == pytest.approx(-30.0, abs=1e-9)
+        assert rows[name]["hedge_cost_usd"] == pytest.approx(40.0, abs=1e-9)
+        assert rows[name]["closeout_cost_usd"] == pytest.approx(6.0, abs=1e-9)
+        assert rows[name]["peak_capital_usd"] == pytest.approx(10000.0, abs=1e-6)
+    for row_ in rows.values():
+        assert row_["trades_closed"] == 2
+        assert row_["pnl_variance"] == pytest.approx(0.0, abs=1e-12)
+        assert row_["cvar_usd"] == pytest.approx(row_["mean_pnl_usd"], abs=1e-9)
+    assert rows["band"]["rebalances"] == rows["shares"]["rebalances"] == 2
+    assert rows["every_5"]["rebalances"] == 6          # days 0, 5 and 10 of each trade
+    assert rows["wide"]["rebalances"] == 0
+    pairs = {(p["policy"], p["baseline"]): p for p in out["pairs"]}
+    for name in ("daily", "every_5", "band", "shares"):
+        assert pairs[(name, "unhedged")]["mean_pnl_diff_usd"] == pytest.approx(-20.0, abs=1e-9)
+        assert pairs[(name, "unhedged")]["hedge_cost_diff_usd"] == pytest.approx(40.0, abs=1e-9)
+        assert pairs[(name, "unhedged")]["n_paired"] == 2
+    for name in ("every_5", "band", "shares"):
+        assert pairs[(name, "daily")]["mean_pnl_diff_usd"] == pytest.approx(0.0, abs=1e-9)
+    assert pairs[("wide", "unhedged")]["mean_pnl_diff_usd"] == 0.0
+    assert pairs[("daily", "unhedged")]["se_pnl_diff_usd"] == pytest.approx(0.0, abs=1e-9)
+    assert ("unhedged", "unhedged") not in pairs and ("daily", "daily") not in pairs
+    assert ("unhedged", "daily") in pairs
+
+
+def test_each_arm_is_the_ledger_run_alone_with_that_hedge(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    out = compare(ctx, chain, orders)
+    base = {k: v for k, v in COMPARE.items() if k not in ("policies", "unhedged", "fixed_cadence", "alpha")}
+    for name, block in POLICIES.items():
+        alone = OptionStructureLedger("ledger", {**base, **({"hedge": block} if block else {})}).run(
+            ctx, {"chain": chain, "orders": orders})
+        mine = [t for t in out["trades"] if t["policy"] == name]
+        assert [t["pnl_usd"] for t in mine] == [t["pnl_usd"] for t in alone["trades"]]
+        assert [t["hedge_fees_usd"] for t in mine] == [t["hedge_fees_usd"] for t in alone["trades"]]
+        assert [m["hedge_shares"] for m in out["marks"] if m["policy"] == name] == [
+            m["hedge_shares"] for m in alone["marks"]]
+
+
+def test_the_pnl_moments_are_the_closed_trades_and_cvar_is_the_lower_tail_mean(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    out = compare(ctx, chain, synth_orders("short_straddle"))
+    for row_ in out["policies"]:
+        pnls = [t["pnl_usd"] for t in out["trades"] if t["policy"] == row_["policy"]]
+        assert row_["mean_pnl_usd"] == pytest.approx(sum(pnls) / 2)
+        assert row_["pnl_variance"] == pytest.approx((pnls[0] - pnls[1]) ** 2 / 2)
+        assert row_["cvar_usd"] == min(pnls)                   # alpha 0.5 of two: the worse one
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    (pair,) = [p for p in out["pairs"] if (p["policy"], p["baseline"]) == ("band", "daily")]
+    diffs = [by[("band", i)] - by[("daily", i)] for i in (0, 1)]
+    assert pair["mean_pnl_diff_usd"] == pytest.approx(sum(diffs) / 2)
+    assert pair["se_pnl_diff_usd"] == pytest.approx(abs(diffs[0] - diffs[1]) / 2)
+
+
+def test_alpha_sets_the_cvar_tail_in_policy_rows_and_pairs(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    out = compare(ctx, chain, orders, alpha=0.4)          # tail = ceil(0.6 x 2) = both trades
+    for row_ in out["policies"]:
+        pnls = [t["pnl_usd"] for t in out["trades"] if t["policy"] == row_["policy"]]
+        assert row_["cvar_usd"] == pytest.approx(sum(pnls) / 2)
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    for pair in out["pairs"]:
+        mine = [by[(pair["policy"], i)] for i in (0, 1)]
+        theirs = [by[(pair["baseline"], i)] for i in (0, 1)]
+        assert pair["cvar_diff_usd"] == pytest.approx(sum(mine) / 2 - sum(theirs) / 2)
+
+
+def test_pair_variance_and_cvar_differences_are_policy_minus_baseline(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    out = compare(ctx, chain, synth_orders("short_straddle"))
+    by = {(t["policy"], t["order_index"]): t["pnl_usd"] for t in out["trades"]}
+    (pair,) = [p for p in out["pairs"] if (p["policy"], p["baseline"]) == ("band", "daily")]
+    mine = [by[("band", i)] for i in (0, 1)]
+    theirs = [by[("daily", i)] for i in (0, 1)]
+    assert pair["pnl_variance_diff"] == pytest.approx(
+        (mine[0] - mine[1]) ** 2 / 2 - (theirs[0] - theirs[1]) ** 2 / 2)
+    assert pair["cvar_diff_usd"] == pytest.approx(min(mine) - min(theirs))
+    assert pair["pnl_variance_diff"] != 0 or pair["cvar_diff_usd"] != 0
+
+
+def test_only_closed_trades_enter_a_policys_moments_and_pairs(ctx):
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    orders = synth_orders("short_straddle")
+    orders[1] = {**orders[1], "expiration": (OPEN + timedelta(days=28)).isoformat()}   # past the data
+    out = compare(ctx, chain, orders)
+    assert {t["status"] for t in out["trades"]} == {"closed", "open_at_end"}
+    for row_ in out["policies"]:
+        mine = [t for t in out["trades"] if t["policy"] == row_["policy"]]
+        closed = [t for t in mine if t["status"] == "closed"]
+        assert (row_["trades_opened"], row_["trades_closed"]) == (2, 1) == (len(mine), len(closed))
+        assert row_["mean_pnl_usd"] == closed[0]["pnl_usd"]
+        assert row_["hedge_cost_usd"] == closed[0]["hedge_fees_usd"]
+    assert all(p["n_paired"] == 1 for p in out["pairs"])
+
+
+def test_pairing_uses_only_trades_closed_in_both_arms():
+    # Every arm reads the same chain and orders, so the public node closes the same trades in each
+    # arm; the one-arm case is therefore tested at the pairing seam itself.
+    node = HedgePolicyComparison("compare", COMPARE)
+
+    def trade(pnl, fees):
+        return {"pnl_usd": pnl, "hedge_fees_usd": fees}
+    closed = {"unhedged": {0: trade(1.0, 0.0), 1: trade(3.0, 0.0)},
+              "daily": {0: trade(0.0, 2.0), 1: trade(1.0, 2.0), 2: trade(100.0, 2.0)}}
+    pair = node._pair("daily", "unhedged", closed)
+    assert pair["n_paired"] == 2
+    assert pair["mean_pnl_diff_usd"] == pytest.approx(-1.5)
+    assert pair["hedge_cost_diff_usd"] == pytest.approx(4.0)
+    reverse = node._pair("unhedged", "daily", closed)
+    assert reverse["n_paired"] == 2 and reverse["mean_pnl_diff_usd"] == pytest.approx(1.5)
+
+
+def test_a_policy_sees_only_past_rows(ctx):
+    # Replace every row after the cut with another world's rows, in shuffled order: no hedge
+    # decision or mark on or before the cut may change, and the later ones must.
+    cut = (OPEN + timedelta(days=6)).isoformat()
+    chain = synth_chain(vol=0.3, vol_of_vol=1.0, seed=5)
+    other = [r for r in synth_chain(vol=0.6, vol_of_vol=1.0, seed=9) if r["date"] > cut]
+    random.Random(1).shuffle(other)
+    altered = [r for r in chain if r["date"] <= cut] + other
+    orders = synth_orders("short_straddle")
+    first, second = compare(ctx, chain, orders), compare(ctx, altered, orders)
+
+    def view(out, past):
+        return [(m["policy"], m["order_index"], m["date"], m["hedge_shares"], m["pnl_usd"])
+                for m in out["marks"] if (m["date"] <= cut) == past]
+
+    assert view(first, True) == view(second, True)
+    assert view(first, False) != view(second, False)
+
+
+def test_the_comparison_is_listed_in_all_and_registers_no_kind():
+    from dskit.pipeline.libs import option_ledger
+    assert "HedgePolicyComparison" in option_ledger.__all__
+    assert HedgePolicyComparison.role == "transform"
+    assert set(HedgePolicyComparison._PARAMS) == (set(OptionStructureLedger._PARAMS) - {"hedge"}) | {
+        "policies", "unhedged", "fixed_cadence", "alpha"}
+
+
+@pytest.mark.parametrize("over", [
+    {"policies": None}, {"policies": {}}, {"policies": {"unhedged": None}},
+    {"policies": {**POLICIES, "bad": {"rebalance": "sometimes"}}},
+    {"policies": {**POLICIES, "bad": {"rebalance": "daily", "typo": 1}}},
+    {"policies": {**POLICIES, "bad": "daily"}},
+    {"unhedged": "missing"}, {"unhedged": "daily"},
+    {"fixed_cadence": "missing"}, {"fixed_cadence": "band"}, {"fixed_cadence": "unhedged"},
+    {"alpha": 0.0}, {"alpha": 1.0}, {"alpha": True}, {"alpha": "0.5"},
+    {"hedge": {"rebalance": "daily"}}, {"typo": 1}, {"multiplier": 0},
+])
+def test_hedge_policy_comparison_refuses_a_bad_declaration(over):
+    with pytest.raises(ConfigError):
+        HedgePolicyComparison("compare", {**COMPARE, **over})
+
+
+@pytest.mark.parametrize("missing", ["policies", "unhedged", "fixed_cadence", "alpha", "chain_fields"])
+def test_hedge_policy_comparison_requires_its_keys(missing):
+    params = {**COMPARE}
+    del params[missing]
+    with pytest.raises(ConfigError):
+        HedgePolicyComparison("compare", params)
+
+
+def test_hedge_policy_comparison_accepts_a_valid_declaration():
+    assert HedgePolicyComparison.validate_params(COMPARE) == []
+    assert HedgePolicyComparison.validate_params(
+        {**COMPARE, "fixed_cadence": "every_5", "contracts": 2, "fee_per_contract": 0.65}) == []

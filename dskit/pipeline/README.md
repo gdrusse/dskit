@@ -1352,6 +1352,8 @@ dskit/pipeline/
 │                      relative_scale hook (ADR-0168); ScaleModelLocationScale +
 │                      LinearScaleLocationScale (log-HAR) fitted-scale rungs (ADR-0181)
 ├── synthetic_paths.py SynthGjrPaths: seeded GJR-GARCH-t price path, known truth (ADR-0168)
+│                      SynthGbmPaths: seeded antithetic GBM paths with close and iv; SynthSmileChain:
+│                      their bid/ask chain rows via VolIndexSmileQuotes (ADR-0339)
 ├── metrics.py         logloss / brier / squared_error / absolute_error / pinball + register_metric
 ├── trainlog.py        per-epoch TrainingCurve + probability metrics (logloss/brier/ECE)
 ├── stats.py           cluster bootstraps (plain, studentized-t); correction
@@ -1489,7 +1491,7 @@ dskit/pipeline/
 │                      observation_tables (observation-tables: keyed onboarded tables attached onto a stream, exact or as-of, ADR-0226 amendment),
 │                      parquet_series (ParquetSeries: many day-named parquet files of one stream, a strictly-prior as-of read; stream-manifests node; ADR-0243),
 │                      vol_estimators (VolEstimatorFeatures: per-bar rms / EWMA / high-low variance with a gap rule, by import path, ADR-0244),
-│                      option_ledger (OptionStructureLedger: open a leg set at NBBO sides, mark at the mid, settle or exit by a declared rule, optional Black-76 delta hedge or fixed forward hedge on child-supplied forwards (ADR-0312); refusals counted; by import path, ADR-0265),
+│                      option_ledger (OptionStructureLedger: open a leg set at NBBO sides, mark at the mid, settle or exit by a declared rule, optional Black-76 delta hedge (daily, every_n, share threshold or delta-per-contract band_delta; fee, half-spread and short borrow by StaticDeltaHedge.carry_costs, ADR-0339) or fixed forward hedge on child-supplied forwards (ADR-0312); refusals counted; by import path, ADR-0265; HedgePolicyComparison: one book under several hedge blocks on identical paths, per-policy hedge cost, P&L variance, CVaR, peak capital and closeout cost, paired differences from the unhedged and fixed-cadence arms, ADR-0339),
 │                      array_panel, horizon_cdf, panel_score, panel_torch (the panel zoo: one memory-mapped panel, per-horizon CDF heads on one common grid, walk-forward lanes; by import path, ADR-0260)
 │                      binary_market_rows (BinaryMarketRows / QuoteBarRows / FeeScheduleRows over the observations seam, every
 │                      field name a param; FeeColumns over fee_mechanics; by import path, ADR-0256),
