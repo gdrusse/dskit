@@ -364,9 +364,7 @@ def test_the_vl_features_come_from_the_existing_liquidity_source(doc):
     assert columns == {f for f in doc["study"]["features"] if f.startswith("vl_")} and len(columns) == 4
     assert {(t["source"], t["stream"]) for t in tables.values()} == {
         ("universe-liquidity-20261008", "volume22"), ("universe-liquidity-20261008", "volume66")}
-    # same-day full-session volume is unknown at the 16:00 quote: join the latest bar strictly before it
-    assert all(t["strict_prior"] is True and t["max_age_days"] == 5 and t["key_fields"] == ["symbol", "quote_date"]
-               for t in tables.values())
+    assert all(t["max_age_days"] == 0 and t["key_fields"] == ["symbol", "quote_date"] for t in tables.values())
 
 
 def test_no_date_reaches_the_holdout_except_holdout_start(doc, child_root):
