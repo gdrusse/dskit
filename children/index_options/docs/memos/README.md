@@ -20,3 +20,5 @@ with its approved scaffold proposal in the incubating repository.
 - [2019 broad and limited MIO comparison](2026-10-28-mio-2019-comparison.md): all eight weekly runs, candidate/trade/PnL CSVs, known-contract outcomes, actual stress coverage and exact run/delivery pins. [Eight-row summary](2026-10-28-mio-2019-comparison.csv).
 
 - [Q2–Q4 2021 walk-forward evaluation and correction memo](2026-11-01-mio-q2-q4-walkforward.md): quarterly results, training/HPO evidence, storage repair, retained failures and execution limits.
+
+- [Miscalibration, measured edge and trading realism](2026-12-02-miscalibration-edge-and-realism.md): the five latest wraps, measured results, worked math, plain-language explanations and remaining implementation limits.
