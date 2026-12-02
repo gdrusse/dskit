@@ -2120,6 +2120,9 @@ include("rules.jl")
     @test D.check_placebo(reference, reference .- [0.0, 1.5], 2.0).gain[1] == 0.0
     # a constant execution row has no spread: any positive gain refuses
     @test refusal(() -> D.check_placebo([0.0 0.0 0.0], [0.5 0.5 0.5], 3.0)).kind == "placebo_failed"
+    # ADR-0338 C2N2: a simulator that under-prices the law (negative mean reference gain) refuses too
+    @test refusal(() -> D.check_placebo([-0.5 -0.5 -0.5], [-1.0 -1.0 -1.0], 3.0)).kind == "placebo_failed"
+    @test occursin("reference", refusal(() -> D.check_placebo([-0.5 -0.5 -0.5], [-1.0 -1.0 -1.0], 3.0)).message)
     # constant rows: zero spread, so any departure refuses and none passes
     @test D.check_placebo([0.0 0.0 0.0], [-1.0 -1.0 -1.0], 3.0).standard_error == [0.0]
     @test refusal(() -> D.check_placebo([0.5 0.5 0.5], [-1.0 -1.0 -1.0], 3.0)).kind == "placebo_failed"

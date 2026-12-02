@@ -140,7 +140,7 @@ function exact_params(p, raw::Dict{String,Any})
     absent = sort!(String[n for n in names if !haskey(raw, n)])
     extra = sort!(String[k for k in keys(raw) if !(k in names)])
     isempty(absent) && isempty(extra) && return raw
-    refuse("bad_request", "$(params_owner(p)) params are exactly $(collect(names)): " *
+    refuse("bad_request", "$(params_owner(p)) params are exactly $(String[n for n in names]): " *
                           "missing $(absent), extra $(extra)")
 end
 

@@ -66,6 +66,8 @@ const SCENARIO_GROUPS = [GroupSpec("units", ["contract"], "integer")]
 
 """The params every scenario wealth program reads: the CVaR tail level and allowed loss."""
 const CVAR_PARAMS = ("alpha", "beta")
+"""The most units one contract may hold for `scale_to_cvar`, which enumerates every `j / units[a]` exactly."""
+const MAX_SCALED_UNITS = 1_000_000
 
 """The envelope program's own params: the range its tangents are trusted on."""
 const RANGE_PARAMS = ("wealth_floor", "utility_cap")
@@ -411,7 +413,8 @@ returned, even when it would meet the target. `e_cvar_scaled` is the units of
 
 `bad_data` when the shapes disagree (as `scenario_outcome`) or when even zero units exceed
 the target (a base wealth over the cap: nothing scales down to it); `bad_request` for an
-alpha outside (0, 1) or a beta that is not finite and >= 0.
+alpha outside (0, 1) or a beta that is not finite and >= 0, or for a contract with more than
+`MAX_SCALED_UNITS` units (the exact `Rational{Int}` scales would overflow or exhaust memory).
 
 # Examples
 
@@ -421,6 +424,8 @@ alpha outside (0, 1) or a beta that is not finite and >= 0.
 function scale_to_cvar(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVector{<:Real},
                        units::AbstractVector{<:Integer}, alpha::Real, beta::Real)
     b = checked_beta(beta)
+    all(u -> u <= MAX_SCALED_UNITS, units) ||
+        refuse("bad_request", "scale_to_cvar takes at most $(MAX_SCALED_UNITS) units per contract, got $(maximum(units))")
     scales = sort!(unique!(push!(Rational{Int}[j // u for u in units if u > 0 for j in 0:u], 1 // 1)); rev=true)
     for s in scales
         x = Int[fld(s.num * u, s.den) for u in units]

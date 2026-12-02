@@ -120,6 +120,9 @@ end
     end
     err = refusal(() -> rule_on(D.CashRule(), rows, [10], rule_params(beta=0.1)))
     @test err isa D.Refusal && err.kind == "bad_request" && occursin("extra [\"alpha\", \"beta\"]", err.message)
+    @test occursin("exactly String[]", err.message) && !occursin("Union", err.message)  # ADR-0338 C2N1
+    big = refusal(() -> D.scale_to_cvar(profit_matrix([[1.0, 1.0, 1.0, -1.0]]), fill(1000.0, 4), [D.MAX_SCALED_UNITS + 1], 0.75, 0.1))
+    @test big isa D.Refusal && big.kind == "bad_request"  # ADR-0338 C2N3
     for rule in (D.CashRule(), D.EqualRiskRule(), D.GreedyRule())
         p = Dict{String,Any}(n => n == "alpha" ? 0.75 : 0.1 for n in D.param_names(rule))
         for (upper, base) in (([10, 1], fill(W0, 4)), ([-1], fill(W0, 4)), ([10], fill(W0, 3)),
