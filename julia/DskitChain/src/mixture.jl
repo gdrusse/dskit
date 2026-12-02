@@ -46,8 +46,11 @@ mixture_cdf(m::MixtureForecast, z::Real) =
 function mixture_quantile(m::MixtureForecast, q::Real)
     (isfinite(q) && 0 < q < 1) || refuse("bad_data", "quantile probabilities must be strictly inside (0, 1), got $q")
     z = normal_quantile(q)
-    components = m.centres .+ m.widths .* z
-    lo, hi = minimum(components), maximum(components)
+    lo = hi = m.centres[1] + m.widths[1] * z  # each component's quantile at q: its bounds, without a vector
+    for k in 2:length(m.centres)
+        component = m.centres[k] + m.widths[k] * z
+        lo, hi = min(lo, component), max(hi, component)
+    end
     length(m.weights) == 1 && return lo
     for _ in 1:QUANTILE_HALVINGS
         mid = (lo + hi) / 2

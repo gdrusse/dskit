@@ -113,24 +113,28 @@ end
 
 function choose_units(::GreedyRule, profit, base_wealth, upper, q::ScenarioParams)
     x = zeros(Int, length(upper))
-    current = scenario_outcome(profit, base_wealth, x, q.alpha)
-    within_cvar(current.cvar, q.beta, current.w0) || over_cap(q.beta, current.w0)
+    # `scenario_outcome`'s checks and its CVaR, step for step, without the logs a candidate
+    # never reads: each cvar equals `scenario_outcome(profit, base_wealth, x, q.alpha).cvar` bit for bit.
+    alpha, base, w0 = scenario_inputs(profit, base_wealth, x, q.alpha)
+    cvar_of(units) = first(wealth_cvar(units_wealth(profit, base, units), w0, alpha))
+    current = cvar_of(x)
+    within_cvar(current, q.beta, w0) || over_cap(q.beta, w0)
     gains = vec(sum(profit; dims=2)) ./ size(profit, 2)  # the exact expected gain of one unit
     while true
-        best, best_key, best_out = 0, (-Inf, -Inf), current
+        best, best_key, best_cvar = 0, (-Inf, -Inf), current
         for a in eachindex(x)
             (x[a] < upper[a] && gains[a] > 0) || continue
             x[a] += 1
-            out = scenario_outcome(profit, base_wealth, x, q.alpha)
+            cvar = cvar_of(x)
             x[a] -= 1
-            within_cvar(out.cvar, q.beta, out.w0) || continue
-            risk = out.cvar - current.cvar
+            within_cvar(cvar, q.beta, w0) || continue
+            risk = cvar - current
             key = (risk <= 0 ? Inf : gains[a] / risk, gains[a])
-            key > best_key && ((best, best_key, best_out) = (a, key, out))  # strict: a tie keeps the lower a
+            key > best_key && ((best, best_key, best_cvar) = (a, key, cvar))  # strict: a tie keeps the lower a
         end
         best == 0 && return x
         x[best] += 1
-        current = best_out
+        current = best_cvar
     end
 end
 

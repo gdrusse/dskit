@@ -124,15 +124,30 @@ function contract_matrix(book::OptionBook, values::DskitChain.ScenarioValues, ti
     n = size(values.values, 2)
     contracts, upper = String[], Int[]
     profit = Matrix{Float64}(undef, 2 * length(quotes), n)
-    for (i, q) in enumerate(quotes), (j, side) in enumerate(SIDES)
-        c = 2 * (i - 1) + j
-        rule = payoff_of(q.kind)
-        push!(contracts, "$(q.cell) $(q.kind) $(q.strike) $(side_name(side))")
-        push!(upper, displayed(side, q))
-        for s in 1:n
-            value = values.values[row_of[q.cell], s]
-            profit[c, s] = side_profit(side, payoff(rule, value, q.strike, q.multiplier), quoted(q), fee, q.multiplier)
+    for (i, q) in enumerate(quotes)
+        rule, row, price = payoff_of(q.kind), row_of[q.cell], quoted(q)
+        for (j, side) in enumerate(SIDES)
+            c = 2 * (i - 1) + j
+            push!(contracts, "$(q.cell) $(q.kind) $(q.strike) $(side_name(side))")
+            push!(upper, displayed(side, q))
+            contract_row!(profit, c, values.values, row, side, rule, q.strike, q.multiplier, price, fee)
         end
     end
     return (contracts=contracts, profit=profit, upper=upper)
+end
+
+"""
+    contract_row!(profit, c, values, row, side, rule, strike, multiplier, price, fee)
+
+Fill row `c` of `profit`, one contract of `side` on a quote priced `price` (the quote through
+`quoted`), in each scenario `s` from the cell's scenario price `values[row, s]`: `contract_matrix`'s
+inner loop behind a function barrier, so the quote's fields (read from an untyped table) are
+concrete here.
+"""
+function contract_row!(profit::Matrix{Float64}, c::Int, values::Matrix{Float64}, row::Int, side::Side,
+                       rule::Payoff, strike, multiplier, price, fee::Float64)
+    for s in axes(profit, 2)
+        profit[c, s] = side_profit(side, payoff(rule, values[row, s], strike, multiplier), price, fee, multiplier)
+    end
+    return profit
 end

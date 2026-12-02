@@ -281,6 +281,16 @@ is_solve(s::Int, every::Int, offset::Int) = s >= offset && (s - offset) % every 
 table_row(t::BoundaryTable, i::Int) = NamedTuple{Tuple(first(f) for f in t.spec.fields)}(
     Tuple(t.columns[first(f)][i] for f in t.spec.fields))
 
+"""The row numbers of the book table `t` by session, each list in table order."""
+function rows_by_session(t)
+    sessions = t.columns[:session]
+    groups = Dict{eltype(sessions),Vector{Int}}()
+    for j in 1:t.rows
+        push!(get!(Vector{Int}, groups, sessions[j]), j)
+    end
+    return groups
+end
+
 """
     Ticks(tables; periods, cells, solve_every, solve_offset)
 
@@ -314,16 +324,17 @@ function Ticks(tables::NamedTuple; periods, cells::Int, solve_every, solve_offse
             refuse("bad_data", "session $(sessions[i]) is dated $(dates[i]), not after session $(sessions[i - 1]) ($(dates[i - 1]))")
     end
     date_of = Dict(zip(sessions, dates))
+    # `what()` names the row in a refusal: built only when one is refused.
     function session_of(what, s, d)
-        haskey(date_of, s) || refuse("bad_data", "$(what) names session $(s), which the sessions table lacks")
-        date_of[s] == d || refuse("bad_data", "$(what) dates session $(s) as $(d); the sessions table has $(date_of[s])")
+        haskey(date_of, s) || refuse("bad_data", "$(what()) names session $(s), which the sessions table lacks")
+        date_of[s] == d || refuse("bad_data", "$(what()) dates session $(s) as $(d); the sessions table has $(date_of[s])")
         return s
     end
-    check_cell(what, g) = 1 <= g <= cells || refuse("bad_data", "$(what) names cell $(g), outside 1:$(cells)")
+    check_cell(what, g) = 1 <= g <= cells || refuse("bad_data", "$(what()) names cell $(g), outside 1:$(cells)")
     forecasts = Dict(s => ForecastRow[] for s in sessions)
     f = tables.forecasts.columns
     for i in 1:tables.forecasts.rows
-        what = "forecast row ($(f[:origin][i]), $(f[:cell][i]))"
+        what = () -> "forecast row ($(f[:origin][i]), $(f[:cell][i]))"
         s = session_of(what, f[:origin][i], f[:origin_date][i])
         check_cell(what, f[:cell][i])
         push!(forecasts[s], ForecastRow(s, f[:cell][i], f[:reason][i], f[:weights][i], f[:centres][i],
@@ -332,26 +343,27 @@ function Ticks(tables::NamedTuple; periods, cells::Int, solve_every, solve_offse
     settled = Dict(s => SettlementRow[] for s in sessions)
     c = tables.settlements.columns
     for i in 1:tables.settlements.rows
-        what = "settlement row ($(c[:origin][i]), $(c[:cell][i]))"
+        what = () -> "settlement row ($(c[:origin][i]), $(c[:cell][i]))"
         s = session_of(what, c[:known_session][i], c[:known_date][i])
         check_cell(what, c[:cell][i])
         c[:settle_session][i] <= s ||
-            refuse("bad_data", "$(what) settles in session $(c[:settle_session][i]), after its known_session $(s): " *
+            refuse("bad_data", "$(what()) settles in session $(c[:settle_session][i]), after its known_session $(s): " *
                                "settle_session must not exceed known_session")
         c[:settle_date][i] <= c[:known_date][i] ||
-            refuse("bad_data", "$(what) has settle_date $(c[:settle_date][i]), after its known_date $(c[:known_date][i]): " *
+            refuse("bad_data", "$(what()) has settle_date $(c[:settle_date][i]), after its known_date $(c[:known_date][i]): " *
                                "settle_date must not exceed known_date")
         push!(settled[s], SettlementRow(c[:origin][i], c[:cell][i], c[:outcome][i], s))
     end
     for (id, t) in tables.books, j in 1:t.rows
         s = t.columns[:session][j]
-        what = "book table $(id) row $(j)"
-        haskey(date_of, s) || refuse("bad_data", "$(what) names session $(s), which the sessions table lacks")
+        what = () -> "book table $(id) row $(j)"
+        haskey(date_of, s) || refuse("bad_data", "$(what()) names session $(s), which the sessions table lacks")
         for field in t.spec.bounded_date_fields
             t.columns[field][j] <= date_of[s] ||
-                refuse("bad_data", "$(what) has $(field) $(t.columns[field][j]), after the date $(date_of[s]) of its session $(s)")
+                refuse("bad_data", "$(what()) has $(field) $(t.columns[field][j]), after the date $(date_of[s]) of its session $(s)")
         end
     end
+    book_rows = Dict(id => rows_by_session(t) for (id, t) in tables.books)
     flags = Dict(p => st.columns[p][order] for p in periods)
     ticks = Tick[]
     for (i, s) in enumerate(sessions)
@@ -359,7 +371,7 @@ function Ticks(tables::NamedTuple; periods, cells::Int, solve_every, solve_offse
         books = Dict{Symbol,Any}()
         if solve
             for (id, t) in tables.books
-                rows = [table_row(t, j) for j in 1:t.rows if t.columns[:session][j] == s]
+                rows = [table_row(t, j) for j in get(book_rows[id], s, Int[])]
                 books[id] = rows
             end
         end

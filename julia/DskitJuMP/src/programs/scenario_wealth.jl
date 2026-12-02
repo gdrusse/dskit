@@ -368,17 +368,10 @@ scenarios. Returns a named tuple:
 """
 function scenario_outcome(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVector{<:Real},
                           units::AbstractVector{<:Integer}, alpha::Real; points=nothing)
-    na, n = size(profit)
-    length(base_wealth) == n ||
-        refuse("bad_data", "base_wealth has $(length(base_wealth)) scenarios, profit has $n")
-    length(units) == na || refuse("bad_data", "units has $(length(units)) contracts, profit has $na")
-    all(x -> x >= 0, units) || refuse("bad_data", "every unit count must be >= 0")
-    a = checked_alpha(Float64(alpha))
-    base = Float64.(base_wealth)
-    w0 = mean_base_wealth(base)
-    wealth = base .+ vec(permutedims(Float64.(units)) * profit)
-    all(isfinite, wealth) || refuse("bad_data", "every scenario wealth must be finite")
-    cvar, eta = weighted_cvar(w0 .- wealth, fill(1.0 / n, n), a)
+    a, base, w0 = scenario_inputs(profit, base_wealth, units, alpha)
+    n = size(profit, 2)
+    wealth = units_wealth(profit, base, units)
+    cvar, eta = wealth_cvar(wealth, w0, a)
     logs = [W > 0 ? log(W / w0) : -Inf for W in wealth]
     beyond, gap = nothing, nothing
     if points !== nothing
@@ -389,6 +382,52 @@ function scenario_outcome(profit::AbstractMatrix{<:Real}, base_wealth::AbstractV
     end
     return (; expected_gain=sum(wealth) / n - w0, cvar, eta, mean_log=sum(logs) / n,
             min_wealth=minimum(wealth), w0, beyond_knots=beyond, envelope_gap=gap)
+end
+
+"""
+    scenario_inputs(profit, base_wealth, units, alpha) -> (alpha, base, w0)
+
+`scenario_outcome`'s checks of its inputs, in its order: the shapes, the unit counts >= 0,
+alpha in (0, 1) and w0 finite and > 0. Returns the checked alpha, the base wealth as
+`Float64` and w0.
+"""
+function scenario_inputs(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVector{<:Real},
+                         units::AbstractVector{<:Integer}, alpha::Real)
+    na, n = size(profit)
+    length(base_wealth) == n ||
+        refuse("bad_data", "base_wealth has $(length(base_wealth)) scenarios, profit has $n")
+    length(units) == na || refuse("bad_data", "units has $(length(units)) contracts, profit has $na")
+    all(x -> x >= 0, units) || refuse("bad_data", "every unit count must be >= 0")
+    a = checked_alpha(Float64(alpha))
+    base = Float64.(base_wealth)
+    return a, base, mean_base_wealth(base)
+end
+
+"""
+The scenario wealth `base + units' profit` of checked `units` on the `Float64` base wealth
+`base` (`scenario_inputs`); `bad_data` unless every scenario wealth is finite.
+"""
+function units_wealth(profit::AbstractMatrix{<:Real}, base::Vector{Float64}, units::AbstractVector{<:Integer})
+    wealth = base .+ vec(permutedims(Float64.(units)) * profit)
+    all(isfinite, wealth) || refuse("bad_data", "every scenario wealth must be finite")
+    return wealth
+end
+
+"""The exact CVaR at the checked `alpha` of the losses w0 - W of equally weighted scenario wealth `wealth`, by `weighted_cvar`: (cvar, eta)."""
+wealth_cvar(wealth, w0, alpha) =
+    weighted_cvar(w0 .- wealth, fill(1.0 / length(wealth), length(wealth)), alpha)
+
+"""
+    scenario_cvar(profit, base_wealth, units, alpha) -> (; cvar, w0)
+
+`scenario_outcome`'s `cvar` and `w0` of `units`, bit for bit and with its refusals, without
+the parts of the outcome a CVaR test does not read (the logs, the envelope).
+"""
+function scenario_cvar(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVector{<:Real},
+                       units::AbstractVector{<:Integer}, alpha::Real)
+    a, base, w0 = scenario_inputs(profit, base_wealth, units, alpha)
+    cvar, _ = wealth_cvar(units_wealth(profit, base, units), w0, a)
+    return (; cvar, w0)
 end
 
 """
@@ -404,7 +443,7 @@ within_cvar(cvar::Real, beta::Real, w0::Real) = cvar <= beta * w0 + BINDING_TOL 
 
 The one owner of integer down-scaling to a CVaR target (ADR-0338): the units
 `floor(s * units)`, one common scale `s` in [0, 1] for every contract, at the largest `s`
-whose exact CVaR at `alpha` (`scenario_outcome`) is at most `beta w0`. Only the scales
+whose exact CVaR at `alpha` (`scenario_cvar`, `scenario_outcome`'s) is at most `beta w0`. Only the scales
 where some contract's count changes (`j / units[a]`) are tried, from the largest down, in
 exact rational arithmetic; `units` that already meet the target come back unchanged. It
 scales and never re-optimises: a vector that is no common scale of `units` is never
@@ -429,7 +468,7 @@ function scale_to_cvar(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVect
     scales = sort!(unique!(push!(Rational{Int}[j // u for u in units if u > 0 for j in 0:u], 1 // 1)); rev=true)
     for s in scales
         x = Int[fld(s.num * u, s.den) for u in units]
-        out = scenario_outcome(profit, base_wealth, x, alpha)
+        out = scenario_cvar(profit, base_wealth, x, alpha)
         within_cvar(out.cvar, b, out.w0) && return x
     end
     over_cap(b, mean_base_wealth(Float64.(base_wealth)))

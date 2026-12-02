@@ -7,7 +7,7 @@ module DskitCopulas
 
 using Dates: Date, DateTime
 using Distributions: Chisq, Normal, TDist, cdf, logpdf, params, quantile
-using LinearAlgebra: LowerTriangular, Symmetric, cholesky, diag, eigmin, isposdef, ldiv!, lmul!
+using LinearAlgebra: Cholesky, LowerTriangular, Symmetric, cholesky, diag, eigmin, isposdef, ldiv!, lmul!
 using Random: AbstractRNG, rand, randn!
 using SpecialFunctions: loggamma
 
@@ -309,15 +309,23 @@ function _log_joint(dist::TDist, d, q)
     return loggamma((nu + d) / 2) - loggamma(nu / 2) - 0.5 * d * log(nu * π) - ((nu + d) / 2) * log1p(q / nu)
 end
 
+"""The Cholesky factor of the sub-matrix of `matrix` on the cells `observed`; `ArgumentError` unless positive definite."""
+function _observed_factor(matrix, observed)
+    factor = cholesky(Symmetric(matrix[observed, observed], :L); check=false)
+    isposdef(factor) || throw(ArgumentError("the observed dispersion is not positive definite"))
+    return factor
+end
+
 """
 The full-dimension log copula density of one origin over the cells `observed` (indices), from
 the Cholesky factor of the observed sub-matrix: log f_R(z) minus the marginal log densities.
+`factors` holds the factor of each distinct `observed` already met (`_observed_factor` of the
+same sub-matrix, so the same factor), and gains this one's.
 """
-function _full_term(dist, matrix, observed, z, marginal, df)
+function _full_term(dist, factors, matrix, observed, z, marginal, df)
     d = length(observed)
     d < 2 && return 0.0
-    factor = cholesky(Symmetric(matrix[observed, observed], :L); check=false)
-    isposdef(factor) || throw(ArgumentError("the observed dispersion is not positive definite"))
+    factor = get!(() -> _observed_factor(matrix, observed), factors, observed)
     solved = ldiv!(factor.L, copy(z))
     q = sum(abs2, solved)
     logdet = 2.0 * sum(log, diag(factor.L))
@@ -331,9 +339,10 @@ function _origin_terms(pits, order, pairs, matrix, df, epsilon, columns)
     dist = _distribution(df)
     observed = .!isnan.(pits)
     quantiles, marginal = _transforms(pits, observed, dist, epsilon, df)
+    factors = Dict{Vector{Int},Cholesky{Float64,Matrix{Float64}}}()  # one factor per observed-cell pattern
     rows = map(axes(pits, 1)) do i
         present = [j for j in columns if observed[i, j]]
-        full = _full_term(dist, matrix, present, quantiles[i, present], marginal[i, present], df)
+        full = _full_term(dist, factors, matrix, present, quantiles[i, present], marginal[i, present], df)
         pair, count = 0.0, 0
         for (j, k) in pairs
             observed[i, j] && observed[i, k] || continue

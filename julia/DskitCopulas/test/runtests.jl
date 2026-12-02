@@ -367,6 +367,28 @@ end
     @test !hasproperty(score_copula(model, later, 20), :origin_terms)
 end
 
+@testset "Origins that share an observed-cell pattern share one factor, term for term" begin
+    model = ragged().model
+    # Patterns {A, C}, {A, B, C}, {A, C}, {A, B, C}, {B}, {B, C}: each repeated pattern reuses
+    # the factor of its first origin; every term equals the origin scored alone, bit for bit.
+    later = [event(9, "A", 10, .35), event(9, "C", 11, .62),
+             event(10, "A", 11, .12), event(10, "B", 11, .81), event(10, "C", 12, .47),
+             event(11, "A", 12, .71), event(11, "C", 12, .08),
+             event(12, "A", 13, .55), event(12, "B", 13, .29), event(12, "C", 14, .93),
+             event(13, "B", 14, .44),
+             event(14, "B", 15, .66), event(14, "C", 15, .21)]
+    scored = score_copula(model, later, 20; origin_terms=true)
+    @test [t.origin for t in scored.origin_terms] == 9:14
+    @test [t.cells for t in scored.origin_terms] == [2, 3, 2, 3, 1, 2]
+    for t in scored.origin_terms
+        t.cells < 2 && continue
+        alone = only(score_copula(model, [r for r in later if r.origin == t.origin], 20; origin_terms=true).origin_terms)
+        @test t.full === alone.full
+        @test t.pair === alone.pair && t.pair_terms == alone.pair_terms
+    end
+    @test only(t.full for t in scored.origin_terms if t.origin == 13) == 0
+end
+
 @testset "Exceedance diagnostics against a known t(4) model" begin
     cells = ["A", "B"]
     truth = copula_model(cells, [1.0 0.5; 0.5 1.0]; df=4, cutoff=1, score_pairs=[(1, 2)], epsilon=1e-6)

@@ -34,6 +34,13 @@ const DC = DskitChain
         @test abs(mixture_cdf(m, z) - q) <= 1e-12
         @test abs(z - expected) <= 1e-10
     end
+    # The bisection starts from the least and largest component quantile c + w z, bit for bit:
+    # one component returns it, and equal components leave nothing to halve.
+    for q in (0.03, 0.5, 0.91)
+        z = DskitChain.normal_quantile(q)
+        @test mixture_quantile(MixtureForecast([1.0], [0.3], [2.0]), q) === 0.3 + 2.0 * z
+        @test mixture_quantile(MixtureForecast([0.25, 0.75], [0.3, 0.3], [2.0, 2.0]), q) === 0.3 + 2.0 * z
+    end
 end
 
 @testset "threshold map" begin
@@ -601,6 +608,20 @@ end
     orphan = merge(offers, (session=Int64[9, offers.session[2:end]...],))
     msg = refused_with(() -> case7_ticks(merge(base, (books=Dict(:offers => load(:offers, "off_orphan", orphan)),))))
     @test occursin("offers", msg) && occursin("session 9", msg) && occursin("lacks", msg)
+end
+
+@testset "files 10b: a solve session's book rows keep table order when sessions interleave" begin
+    dir = mktempdir()
+    offers = offer_columns([5, 3, 7])  # rows (5, 1), (5, 2), (3, 1), (3, 2), (7, 1), (7, 2)
+    perm = [1, 3, 2, 4, 5, 6]          # session 5's rows split by a session 3 row
+    mixed = NamedTuple{keys(offers)}(Tuple(v[perm] for v in values(offers)))
+    table = read_boundary(tiny_spec(:offers), write_boundary(dir, "off_mixed", :offers, mixed);
+                          read_bound=Date("2020-04-01"), cells=ROSTER)
+    ticks = collect(case7_ticks(merge(case7_tables(dir), (books=Dict(:offers => table),))))
+    rows = ticks[5].tables[:offers]
+    @test [r.cell for r in rows] == [1, 2] && [r.cost for r in rows] ≈ [5.1, 5.2]
+    @test rows == [DskitChain.table_row(table, j) for j in 1:table.rows if table.columns[:session][j] == 5]
+    @test all(isempty(t.tables) for t in ticks if t.next != 5)
 end
 
 @testset "files 7: resume" begin

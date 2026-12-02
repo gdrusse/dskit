@@ -156,3 +156,75 @@ end
         @test D.within_cvar(out.cvar, beta, out.w0)
     end
 end
+
+"""
+The greedy rule as first written, each candidate scored by a full `scenario_outcome`: the
+reference the CVaR-only `choose_units(::GreedyRule, ...)` must match unit for unit.
+"""
+function greedy_by_outcome(profit, base, upper, alpha, beta)
+    x = zeros(Int, length(upper))
+    current = D.scenario_outcome(profit, base, x, alpha)
+    gains = vec(sum(profit; dims=2)) ./ size(profit, 2)
+    while true
+        best, best_key, best_out = 0, (-Inf, -Inf), current
+        for a in eachindex(x)
+            (x[a] < upper[a] && gains[a] > 0) || continue
+            x[a] += 1
+            out = D.scenario_outcome(profit, base, x, alpha)
+            x[a] -= 1
+            D.within_cvar(out.cvar, beta, out.w0) || continue
+            risk = out.cvar - current.cvar
+            key = (risk <= 0 ? Inf : gains[a] / risk, gains[a])
+            key > best_key && ((best, best_key, best_out) = (a, key, out))
+        end
+        best == 0 && return x
+        x[best] += 1
+        current = best_out
+    end
+end
+
+"""`scale_to_cvar` as first written, each scale tested by a full `scenario_outcome`."""
+function scaled_by_outcome(profit, base, units, alpha, beta)
+    scales = sort!(unique!(push!(Rational{Int}[j // u for u in units if u > 0 for j in 0:u], 1 // 1)); rev=true)
+    for s in scales
+        x = Int[fld(s.num * u, s.den) for u in units]
+        out = D.scenario_outcome(profit, base, x, alpha)
+        D.within_cvar(out.cvar, beta, out.w0) && return x
+    end
+    return nothing
+end
+
+@testset "the CVaR-only path equals scenario_outcome bit for bit (greedy, scale_to_cvar)" begin
+    # A fixed linear congruential stream, so the cases are the same on every run; unrounded
+    # profits and base wealth, so the products carry rounding the CVaR comparisons see.
+    state = UInt64(20261202)
+    draw() = (state = state * 6364136223846793005 + 1442695040888963407; Float64(state >> 11) / 2.0^53)
+    for case in 1:150
+        na, n = 1 + floor(Int, 6draw()), 2 + floor(Int, 15draw())
+        profit = [60 * (draw() - 0.45) for _ in 1:na, _ in 1:n]
+        base = [W0 + 100 * (draw() - 0.5) for _ in 1:n]
+        upper = [floor(Int, 9draw()) for _ in 1:na]
+        if case % 5 == 0  # ties: identical contracts
+            profit[:, :] .= profit[1:1, :]
+            upper .= upper[1]
+        end
+        alpha, beta = 0.5 + 0.45draw(), 0.2draw()
+        units = [floor(Int, 9draw()) for _ in 1:na]
+        out = D.scenario_outcome(profit, base, units, alpha)
+        cvar_only = D.scenario_cvar(profit, base, units, alpha)
+        @test cvar_only.cvar === out.cvar && cvar_only.w0 === out.w0
+        zero_out = D.scenario_outcome(profit, base, zeros(Int, na), alpha)
+        D.within_cvar(zero_out.cvar, beta, zero_out.w0) || continue  # cash over the cap: bad_data, tested above
+        params = Dict{String,Any}("alpha" => alpha, "beta" => beta)
+        @test D.rule_units(D.GreedyRule(), profit, base, upper, params) == greedy_by_outcome(profit, base, upper, alpha, beta)
+        @test D.scale_to_cvar(profit, base, units, alpha, beta) == scaled_by_outcome(profit, base, units, alpha, beta)
+    end
+    # The CVaR-only path keeps scenario_outcome's refusals.
+    pm = profit_matrix([[1.0e308, 1.0e308, 1.0e308, 1.0e308]])
+    err = refusal(() -> D.scenario_cvar(pm, fill(W0, 4), [2], 0.75))
+    @test err isa D.Refusal && err.kind == "bad_data" && occursin("finite", err.message)
+    err = refusal(() -> D.scenario_cvar(pm, fill(W0, 3), [1], 0.75))
+    @test err isa D.Refusal && err.kind == "bad_data"
+    err = refusal(() -> D.scenario_cvar(pm, fill(W0, 4), [1], 1.5))
+    @test err isa D.Refusal && err.kind == "bad_request"
+end

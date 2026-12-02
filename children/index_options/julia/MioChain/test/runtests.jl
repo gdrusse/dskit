@@ -67,6 +67,23 @@ end
     @test all(isapprox.(priced.profit, reference.profit .- 5.65; atol=1e-9))
 end
 
+@testset "the option book's rows equal each quote's side_profit, scenario by scenario, bit for bit" begin
+    book = MioChain.option_book(Dict{String,Any}("name" => "option_book", "table" => "quotes", "fee_per_contract" => 0.65))
+    # three scenarios per cell, the cells listed in the other order from the quotes
+    values = DskitChain.ScenarioValues([2, 1], [90.0 96.3 101.7; 97.4984 93.1 88.25])
+    tick = DskitChain.Tick(7, 8, [], []; solve=true, tables=Dict{Symbol,Any}(:quotes => QUOTES))
+    for (matrix, quoted, fee) in ((DskitChain.profit_matrix(book, values, tick), identity, 0.65),
+                                  (DskitChain.reference_profit_matrix(book, values, tick), MioChain.at_mid, 0.0))
+        @test size(matrix.profit) == (4, 3)
+        for (i, q) in enumerate(QUOTES), (j, side) in enumerate(MioChain.SIDES), s in 1:3
+            row = findfirst(==(q.cell), values.cells)
+            want = side_profit(side, payoff(MioChain.payoff_of(q.kind), values.values[row, s], q.strike, q.multiplier),
+                               quoted(q), fee, q.multiplier)
+            @test matrix.profit[2 * (i - 1) + j, s] === want
+        end
+    end
+end
+
 """The settings of the committed run config `name`, parsed by the chain task's own `solve_settings`."""
 committed_settings(name) = merge((zeta=ZETA, thresholds=THRESHOLDS, names=NAMES),
                                  DC.solve_settings(DC.RunConfig(joinpath(CHILD, "configs", name)), ROSTER))
