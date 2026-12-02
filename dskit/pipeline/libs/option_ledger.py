@@ -58,7 +58,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 
-from dskit.pipeline.dividends import EVENT_FIELDS, DividendEvent, DividendSchedule
+from dskit.pipeline.dividends import EVENT_FIELDS, DividendEvent, DividendSchedule, canonical_date
 from dskit.pipeline.document import is_node_ref
 from dskit.pipeline.node import ConfigError, Node, check_int_param, reject_unknown_params
 from dskit.pipeline.option_exposure import DAYS_PER_YEAR, StaticDeltaHedge
@@ -197,13 +197,8 @@ class StandardSplitAdjustment:
 
 def _iso_date(value, where):
     """Return a canonical ISO date string as a date, or refuse in ``where``'s words."""
-    if not isinstance(value, str):
-        raise ValueError(f"{where}: invalid date")
-    try:
-        result = date.fromisoformat(value)
-    except ValueError as exc:
-        raise ValueError(f"{where}: invalid date") from exc
-    if result.isoformat() != value:
+    result = canonical_date(value)
+    if result is None:
         raise ValueError(f"{where}: invalid date")
     return result
 
@@ -1505,6 +1500,12 @@ class FundedOptionAccount:
             raise ValueError(f"account: {day} is not a settlement session")
         return _settlement_due(self._sessions, self._index[day], lag, self._excluded, "account")
 
+    def _payout_after_premium(self, key, payout_due):
+        """Refuse a payout that would settle before the book's own pending premium (it would spend it)."""
+        if any(p["book"] == key and p["due"] > payout_due for p in self.pending):
+            raise ValueError(f"account: book {key} payout settles {payout_due}, before its premium "
+                             f"has settled")
+
     def _post(self, day, due, book, lines):
         """Append the ``(kind, amount)`` lines of one movement on ``day`` settling on ``due``."""
         for kind, amount in lines:
@@ -1538,7 +1539,7 @@ class FundedOptionAccount:
     @staticmethod
     def _day(day):
         """Validate a canonical ISO date."""
-        if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
+        if canonical_date(day) is None:
             raise ValueError("date must be canonical ISO")
 
     @property
@@ -1571,7 +1572,8 @@ class FundedOptionAccount:
         ------
         ValueError
             Chronology, maturity set or settlement amounts are invalid, a pending settlement date
-            would be skipped, or the account does not reconcile.
+            would be skipped, or the account does not reconcile (:meth:`admit` already refused a
+            book whose payout settles before its premium).
         """
         from datetime import timedelta
 
@@ -1645,10 +1647,14 @@ class FundedOptionAccount:
         book = self.open.get(key)
         if day != self.day or book is None or book["expiry"] <= day or not number_ok(pnl):
             raise ValueError("early close needs the account date and an open, unexpired book with a finite P&L")
-        fees = float(fields.get("close_fees", 0.))
+        fees = fields.get("close_fees", 0.)
+        if type(fees) is bool or not number_ok(fees):
+            raise ValueError("early close fees must be a finite number")
+        fees = float(fees)
         if pnl < -book["reserve"]-fees-1e-5:
             raise ValueError("early close loss exceeds the book's reserve")
         due = self._due(day, self.exercise_lag)
+        self._payout_after_premium(key, due)
         self.open.pop(key)
         amount = float(pnl)-book["credit"]
         self._move(day, amount, due, key, [("payout", amount+fees), ("fee", -fees)] if fees else [("payout", amount)])
@@ -1770,14 +1776,15 @@ class FundedOptionAccount:
                 or any(sum(b["reserve"] for b in books if b["symbol"] in lim["members"])
                        > lim["upper"]+1e-5 for lim in limits)):
             return False
-        if self.exercise_lag:
-            for b in books:
-                self._due(b["expiry"], self.exercise_lag)
         due = self._due(day, self.premium_lag)
-        payable = sum(p["amount"] for p in self.pending if p["amount"] < 0)
+        for b in books:
+            payout = self._due(b["expiry"], self.exercise_lag) if self.exercise_lag else b["expiry"]
+            if payout < due:
+                raise ValueError(f"account: book {b['id']} payout settles {payout}, before its premium "
+                                 f"settles {due}")
         incoming = (sum(b["credit"] for b in books) if due == day
                     else sum(min(0., b["credit"]) for b in books))
-        if self.cash+payable+incoming < -1e-5:
+        if self.cash+incoming < -1e-5:
             raise ValueError("funded reserve cash invariant failed")
         self.open.update({b["id"]: copy.deepcopy(b) for b in books})
         if due == day:
@@ -1805,6 +1812,8 @@ class DailyStockHedge(Node):
         name_cap_usd and gross_cap_usd, positive integer settlement_lag_sessions.
         Optional defer_unpaid_dividends permits unknown pay dates as None;
         those entitlements remain nonspendable receivables through report close.
+        Every dividend is known on its ex-date by assumption: when any exists the summary lists them
+        as ``dividend_declarations_assumed`` (symbol, ex_date, known_at).
         Optional explicit_availability requires boolean signal_available and
         price_available on every market row. An unavailable close signal has a
         null delta and withholds the symbol's next-open order. Prices may be
@@ -2006,7 +2015,7 @@ class DailyStockHedge(Node):
             seen.add((symbol, ex_day))
         for event in self._dividend_schedule(events, sessions).events:
             dividends.setdefault(event.ex_date, []).append(
-                {field: getattr(event, field) for field in EVENT_FIELDS})
+                {field: getattr(event, field) for field in EVENT_FIELDS + ("known_at", "declaration_assumed")})
         for events in dividends.values():
             events.sort(key=lambda row: row["symbol"])
         return sessions, symbols, set(decisions), cash, market, dividends, settlement, actions, excluded
@@ -2178,6 +2187,13 @@ class DailyStockHedge(Node):
                             "open_shares": dict(state["shares"]),
                             "sale_receivables": daily[-1]["sale_receivables"],
                             "dividend_receivables": daily[-1]["dividend_receivables"],
+                            **({"dividend_declarations_assumed": sorted(
+                                [{"symbol": e["symbol"], "ex_date": e["ex_date"],
+                                  "known_at": e["known_at"]}
+                                 for events in dividends.values() for e in events
+                                 if e["declaration_assumed"]],
+                                key=lambda r: (r["ex_date"], r["symbol"]))}
+                               if any(dividends.values()) else {}),
                             "params": dict(self.params),
                             **({"availability": {
                                 "unavailable_close_signals": unavailable_signals,

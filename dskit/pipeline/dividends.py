@@ -29,22 +29,33 @@ from dskit.pipeline.node import check_int_param, reject_unknown_params
 from dskit.pipeline.option_exposure import DAYS_PER_YEAR
 from dskit.pipeline.records import number_ok, price_ok
 
-__all__ = ["DividendEvent", "DividendSchedule", "discrete_dividend_forward"]
+__all__ = ["DividendEvent", "DividendSchedule", "canonical_date", "discrete_dividend_forward"]
 
 #: The row fields every event needs, and the ones it may also carry.
 EVENT_FIELDS = ("symbol", "ex_date", "pay_date", "amount")
 OPTIONAL_EVENT_FIELDS = ("record_date", "known_at")
 
 
-def _iso(value, what):
-    """Return ``value`` if it is a canonical ISO date string, else refuse."""
+def canonical_date(value):
+    """Return ``value`` as a ``date`` if it is a canonical ISO ``YYYY-MM-DD`` string, else ``None``.
+
+    The one owner of the canonical-date test; callers phrase their own refusal.
+    """
     if isinstance(value, str):
         try:
-            if date.fromisoformat(value).isoformat() == value:
-                return value
+            parsed = date.fromisoformat(value)
         except ValueError:
-            pass
-    raise ValueError(f"dividend_date_invalid: {what} must be an ISO YYYY-MM-DD date, got {value!r}")
+            return None
+        if parsed.isoformat() == value:
+            return parsed
+    return None
+
+
+def _iso(value, what):
+    """Return ``value`` if it is a canonical ISO date string, else refuse."""
+    if canonical_date(value) is None:
+        raise ValueError(f"dividend_date_invalid: {what} must be an ISO YYYY-MM-DD date, got {value!r}")
+    return value
 
 
 def _days(start, end):
@@ -79,7 +90,8 @@ class DividendEvent:
     record_date : str, optional
         ISO date with ``ex_date <= record_date <= pay_date``.
     known_at : str, optional
-        ISO date the event was declared (first knowable). ``None`` only
+        ISO date the event was declared (first knowable), ``<= ex_date``
+        (``dividend_declared_after_ex`` otherwise). ``None`` only
         before a :class:`DividendSchedule` places it by its policy.
     declaration_assumed : bool, optional
         True when ``known_at`` was placed by the schedule's
@@ -120,7 +132,9 @@ class DividendEvent:
             raise ValueError(f"dividend_dates_out_of_order: need ex_date <= record_date <= pay_date, "
                              f"got {self.ex_date} / {self.record_date} / {self.pay_date}")
         if self.known_at is not None:
-            _iso(self.known_at, "known_at")
+            if _iso(self.known_at, "known_at") > self.ex_date:
+                raise ValueError(f"dividend_declared_after_ex: {self.symbol} ex {self.ex_date} "
+                                 f"was declared {self.known_at}, after its ex-date")
         if not isinstance(self.declaration_assumed, bool):
             raise ValueError("dividend_row_invalid: declaration_assumed must be a bool")
 

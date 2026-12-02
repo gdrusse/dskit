@@ -28,7 +28,7 @@ SESSIONS = ["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"
 
 def test_all_exports():
     assert sorted(dv.__all__) == sorted(
-        ["DividendEvent", "DividendSchedule", "discrete_dividend_forward"])
+        ["DividendEvent", "DividendSchedule", "canonical_date", "discrete_dividend_forward"])
 
 
 # ---- events ---------------------------------------------------------------------------
@@ -53,6 +53,7 @@ def test_event_from_row_keeps_every_field():
     ({"record_date": "2026-03-09"}, "dividend_dates_out_of_order"),
     ({"record_date": "2026-04-01"}, "dividend_dates_out_of_order"),
     ({"known_at": 20260220}, "dividend_date_invalid"),
+    ({"known_at": "2026-03-11"}, "dividend_declared_after_ex"),
 ])
 def test_event_refuses_a_bad_field(change, code):
     with pytest.raises(ValueError, match=code):
@@ -246,3 +247,11 @@ def test_forward_from_a_schedule_present_value():
     pv = DividendSchedule(ROWS).present_value("AAA", "2026-03-01", "2026-06-19", 0.0365)
     forward = discrete_dividend_forward(50.0, pv, 0.0365, 110 / 365)
     assert forward == pytest.approx((50 - 0.997004495503373) * math.exp(0.011), abs=1e-12)
+
+
+def test_canonical_date_is_the_one_iso_test():
+    from datetime import date
+
+    assert dv.canonical_date("2026-03-01") == date(2026, 3, 1)
+    for bad in ("2026-3-1", "20260301", "2026-02-30", None, 5, date(2026, 3, 1)):
+        assert dv.canonical_date(bad) is None

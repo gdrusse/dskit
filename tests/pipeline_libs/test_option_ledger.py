@@ -1356,6 +1356,16 @@ def test_daily_stock_deferred_dividend_goes_through_the_one_schedule(ctx, monkey
         [("ABC", "2020-03-04", None, 2., "2020-03-04", True)]]
     assert out["summary"]["dividend_receivables"] == 10.
     assert out["daily"][-1]["available_cash"] == 500.
+    # the assumption is visible in the output, not only inside the intake
+    assert out["summary"]["dividend_declarations_assumed"] == [
+        {"symbol": "ABC", "ex_date": "2020-03-04", "known_at": "2020-03-04"}]
+
+
+def test_daily_stock_without_dividends_has_no_declaration_key(ctx):
+    inputs = _daily_stock_inputs(deltas=(-5, -5, -5, -5, -5), prices=(100,)*5)
+    inputs["dividends"] = []
+    out = _daily_stock_run(ctx, inputs)
+    assert "dividend_declarations_assumed" not in out["summary"]
 
 
 @pytest.mark.parametrize("amount", [None, -1., True, float("nan"), "2"])
@@ -1758,6 +1768,29 @@ def test_funded_account_exercise_lag_payable_binds_at_once():
     assert account.cash == 500. and account.reconciliation[-1]["reserved"] == 9600.
 
 
+def test_funded_account_refuses_a_payout_that_would_settle_before_its_premium():
+    """Premium T+2 on a book expiring next session: the payout (T+0) would spend premium not yet arrived."""
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+
+    account = FundedOptionAccount(1000., 0., 14, "2019-01-02", premium_settlement_lag_sessions=2,
+                                  settlement_sessions=LAG_CALENDAR)
+    account.advance("2019-01-02", {})
+    book = {"id": "a", "symbol": "X", "expiry": "2019-01-03", "reserve": 950., "credit": 900.}
+    with pytest.raises(ValueError, match="before its premium"):
+        account.admit("2019-01-02", [book], [{"members": ["X"], "upper": 1e6}])
+    assert account.open == {} and account.cash == 1000. and account.lines == []
+    # an expiry after the premium settles is admitted, and an early close before it is refused
+    later = {**book, "expiry": "2019-01-07"}
+    assert account.admit("2019-01-02", [later], [{"members": ["X"], "upper": 1e6}])
+    account.advance("2019-01-03", {})
+    with pytest.raises(ValueError, match="before its premium"):
+        account.close_early("2019-01-03", "a", 0.)
+    assert "a" in account.open and account.cash == 1000.
+    account.advance("2019-01-04", {})
+    account.close_early("2019-01-04", "a", 0.)
+    assert account.cash == 1000.
+
+
 def test_funded_account_early_close_posts_payout_and_fee_lines():
     """Close at P&L 50 after 2 of closing fees: cash moves -50, posted as payout -48 and fee -2."""
     from dskit.pipeline.libs.option_ledger import FundedOptionAccount
@@ -1844,3 +1877,19 @@ def test_funded_account_refuses_an_event_off_or_past_the_calendar():
     with pytest.raises(ValueError, match="settlement tail"):
         late.admit("2019-01-07", [_book(expiry="2019-01-08")], [{"members": ["X"], "upper": 1e6}])
     assert not late.open and late.cash == 10000.
+
+
+def test_close_early_refuses_nonfinite_fees_without_mutating():
+    """ADR-0336 C2N1: a refused early close leaves the account untouched and reconcilable."""
+    import pytest
+    from dskit.pipeline.libs.option_ledger import FundedOptionAccount
+    account = FundedOptionAccount(1000., 0., 14, "2019-01-02")
+    account.advance("2019-01-02", {})
+    account.admit("2019-01-02", [{"id": "a", "symbol": "X", "expiry": "2019-01-10", "reserve": 100., "credit": 50.}],
+                  [{"members": ["X"], "upper": 1e9}])
+    for bad in (float("nan"), float("inf"), True, "1"):
+        before = (dict(account.open), account.cash)
+        with pytest.raises(ValueError):
+            account.close_early("2019-01-02", "a", 10., close_fees=bad)
+        assert (dict(account.open), account.cash) == before
+    account.close_early("2019-01-02", "a", 10., close_fees=1.)

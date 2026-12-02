@@ -668,6 +668,19 @@ def test_the_call_charge_takes_no_carry_rate_and_the_put_carry_no_short_call():
     assert contracts.american_put_carry(itm, 95.0, "2024-03-01", "2024-03-08", 0.055, 100) == 0.0
 
 
+def test_the_call_charge_ignores_the_order_of_rows_repeating_a_date():
+    """The pre-ex close is the last close strictly before the ex-date, whatever order duplicates arrive in."""
+    base = [{"date": "2024-03-01", "close": 90.0, "dividend_amount": 0.0},
+            {"date": "2024-03-04", "close": 101.0, "dividend_amount": 0.0}]
+    ex = [{"date": "2024-03-05", "close": 50.0, "dividend_amount": 1.0},
+          {"date": "2024-03-05", "close": 120.0, "dividend_amount": 0.5}]
+    charges = set()
+    for rows in (base + ex, base + ex[::-1]):
+        charges.add(contracts.american_call_dividend(rows, _paid(rows), SYMBOL, 100.0, "2024-03-01",
+                                                     "2024-03-08", 100))
+    assert charges == {150.0}
+
+
 #: One refused input per rule of the shared validation, each with the message it must carry.
 BAD_CHARGE_INPUTS = [
     ({"settle_date": "2024-03-01"}, "settle_date 2024-03-01 must follow entry_date 2024-03-01"),
@@ -813,6 +826,16 @@ def test_session_dividends_are_the_window_ex_dates_assumed_known_on_their_ex_dat
         (SYMBOL, d, None, a, d, True) for d, a in (
             ("2024-03-04", 0.0), ("2024-03-05", 0.0), ("2024-03-06", 0.0),
             ("2024-03-07", 1.5), ("2024-03-08", 0.0))]
+
+
+def test_session_dividends_sum_rows_that_repeat_a_date_as_the_readers_always_did():
+    rows = [{"date": d, "close": c, "dividend_amount": a} for d, c, a in (
+        ("2024-03-01", 100.0, 0.0), ("2024-03-04", 105.0, 0.5),
+        ("2024-03-04", 105.0, 0.5), ("2024-03-05", 104.0, 0.0))]
+    schedule = session_dividends(rows, SYMBOL, "2024-03-01", "2024-03-05")
+    assert [(e.ex_date, e.amount) for e in schedule.events] == [
+        ("2024-03-04", 1.0), ("2024-03-05", 0.0)]
+    assert contracts.dividends_paid(schedule, SYMBOL, "2024-03-01", "2024-03-05") == 1.0
 
 
 def test_session_dividends_refuse_a_bad_symbol_in_the_schedules_own_words():

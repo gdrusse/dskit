@@ -44,7 +44,7 @@ import re
 from types import MappingProxyType
 
 from dskit.onboarding.base import parse_utc
-from dskit.pipeline.dividends import DividendEvent, DividendSchedule
+from dskit.pipeline.dividends import DividendEvent, DividendSchedule, canonical_date
 from dskit.pipeline.node import check_int_param, reject_unknown_params
 from dskit.pipeline.option_structures import (
     is_amount,
@@ -155,14 +155,9 @@ def _instant(value, name):
 
 def _day(value, name):
     """Require an explicit ISO calendar date, not a guessed expiry."""
-    if not isinstance(value, str):
-        raise ValueError(f"{name} must be an ISO date")
-    try:
-        parsed = date.fromisoformat(value)
-    except ValueError as exc:
-        raise ValueError(f"{name} must be an ISO date") from exc
-    if parsed.isoformat() != value:
-        raise ValueError(f"{name} must use YYYY-MM-DD")
+    parsed = canonical_date(value)
+    if parsed is None:
+        raise ValueError(f"{name} must be an ISO date written YYYY-MM-DD")
     return parsed
 
 
@@ -380,7 +375,8 @@ def session_dividends(rows, symbol, entry_date, settle_date):
     The one builder the dividend readers' callers use (ADR-0336): every session
     after the entry and up to settlement becomes a :class:`DividendEvent` on its
     own date, ``pay_date`` ``None`` (session rows announce none), known on the
-    ex-date and flagged ``declaration_assumed``. Sessions outside the window are
+    ex-date and flagged ``declaration_assumed``. Rows repeating a date are
+    summed into one event, as the readers always counted them. Sessions outside the window are
     never read, so an unusable amount there is no refusal.
 
     Parameters
@@ -413,9 +409,14 @@ def session_dividends(rows, symbol, entry_date, settle_date):
     """
     entry, settle = _charge_dates(entry_date, settle_date)
     window = _charge_rows(rows, entry, settle)
-    events = [_session_event(symbol, row) for day, row in window if day > entry]
+    paid = {}
+    for day, row in window:
+        if day > entry:
+            event = _session_event(symbol, row)
+            paid[event.ex_date] = paid.get(event.ex_date, 0.0) + event.amount
+    events = [DividendEvent(symbol, day, None, amount) for day, amount in paid.items()]
     return DividendSchedule(events, _SESSION_DIVIDEND_POLICY,
-                            sessions=[day.isoformat() for day, _row in window])
+                            sessions=sorted({day.isoformat() for day, _row in window}))
 
 
 def _session_event(symbol, row):
