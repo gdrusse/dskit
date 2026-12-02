@@ -335,6 +335,9 @@ completed MIO claim, or any sealed window.
   harness only in `model`; `python -m dskit.pipeline staged
   configs/run-distribution-zoo.json --asof 1978-06-01` plans them, waits for
   the pasted inventory hash in `approval`, then runs and compares all three.
+- Dispersion cost screen (ADR-0340, synthetic only): `run-synthetic-dispersion-cost.json`
+  runs dskit's `DispersionCostBreakEven` on three synthetic members and a synthetic index;
+  `python -m dskit.pipeline run configs/run-synthetic-dispersion-cost.json --asof 1972-11-25`.
 - Put spread, wing split and delta benchmark (ADR-0193, offline, never
   decision-eligible): `PutSpreadQuoteBacktest` is `CondorQuoteBacktest` on the
   put wing alone (same knobs, books and walk; two legs of fees; American put
@@ -772,6 +775,7 @@ configs/                   # source-fixture.json, suite-fixture.json, run-fixtur
                            # run-implementation-survival-synthetic.json (ADR-0337: ledger, attribution, control arms),
                            # run-synthetic-distribution.json (ADR-0168 harness),
                            # run-synthetic-har/-lightgbm.json + run-distribution-zoo.json (ADR-0181),
+                           # run-synthetic-dispersion-cost.json (ADR-0340: the dispersion cost screen, synthetic only),
                            # source-cboe-index/-chain.json, run-real-distribution/-har/-lightgbm.json
                            # + run-real-zoo.json (ADR-0182); run-real-vix/-har-vix/
                            # -lightgbm-vix.json (VIX as a scale feature); source-cboe-chain-wide/

@@ -1,0 +1,268 @@
+{
+  "name": "index-options-synthetic-dispersion-cost",
+  "notes": "ADR-0340 item 2, synthetic only: the dispersion cost screen on three synthetic members and a synthetic index, one day. No real data (index weights are not onboarded, ADR-0265 B6); H6 stays pre-registered and unrun. Run: python -m dskit.pipeline run configs/run-synthetic-dispersion-cost.json --asof 1972-11-25.",
+  "pipeline": {
+    "path_a": {
+      "uses": "dskit.pipeline.synthetic_paths:SynthGjrPaths",
+      "params": {
+        "n_days": 60,
+        "seed": 11,
+        "instrument": "a"
+      },
+      "notes": "Synthetic member a: a GJR path with known dynamics, no real name. b and c differ only by seed; idx is the index path."
+    },
+    "path_b": {
+      "uses": "dskit.pipeline.synthetic_paths:SynthGjrPaths",
+      "params": {
+        "n_days": 60,
+        "seed": 12,
+        "instrument": "b"
+      }
+    },
+    "path_c": {
+      "uses": "dskit.pipeline.synthetic_paths:SynthGjrPaths",
+      "params": {
+        "n_days": 60,
+        "seed": 13,
+        "instrument": "c"
+      }
+    },
+    "path_idx": {
+      "uses": "dskit.pipeline.synthetic_paths:SynthGjrPaths",
+      "params": {
+        "n_days": 60,
+        "seed": 14,
+        "instrument": "idx"
+      }
+    },
+    "members_all": {
+      "uses": "concat",
+      "inputs": {
+        "a": "$path_a.records",
+        "b": "$path_b.records",
+        "c": "$path_c.records"
+      },
+      "params": {
+        "shape": "records",
+        "provenance": "instrument",
+        "key": "instrument",
+        "allow_overlap": false
+      },
+      "notes": "The three synthetic members in one stream; each row's instrument names its port."
+    },
+    "members_day": {
+      "uses": "filter",
+      "inputs": {
+        "records": "$members_all.merged"
+      },
+      "params": {
+        "where": [
+          {
+            "field": "asof_ms",
+            "op": "==",
+            "value": 91497600000
+          }
+        ]
+      },
+      "notes": "The last synthetic day only: one screen group."
+    },
+    "index_day": {
+      "uses": "filter",
+      "inputs": {
+        "records": "$path_idx.records"
+      },
+      "params": {
+        "where": [
+          {
+            "field": "asof_ms",
+            "op": "==",
+            "value": 91497600000
+          }
+        ]
+      },
+      "notes": "The same day of the index path."
+    },
+    "members_quoted": {
+      "uses": "join",
+      "inputs": {
+        "records": "$members_day.records"
+      },
+      "params": {
+        "key": "instrument",
+        "how": "strict",
+        "tables": {
+          "w": {
+            "a": 0.5,
+            "b": 0.3,
+            "c": 0.2
+          },
+          "exp": {
+            "a": 30,
+            "b": 30,
+            "c": 30
+          },
+          "bid": {
+            "a": 5.0,
+            "b": 2.0,
+            "c": 1.0
+          },
+          "ask": {
+            "a": 5.2,
+            "b": 2.1,
+            "c": 1.1
+          },
+          "bsz": {
+            "a": 20,
+            "b": 20,
+            "c": 20
+          },
+          "asz": {
+            "a": 20,
+            "b": 20,
+            "c": 20
+          },
+          "n": {
+            "a": 3,
+            "b": 4,
+            "c": 1
+          },
+          "hedge": {
+            "a": -50.0,
+            "b": 0.0,
+            "c": 0.0
+          }
+        }
+      },
+      "notes": "Synthetic declared weights (summing to one), expiry (days, one for all), quotes, contracts and held hedge shares per member. Placeholders until the owner names a weights source (ADR-0340 owner answer)."
+    },
+    "members_iv": {
+      "uses": "dskit.pipeline.kinds_compute:ComputeFields",
+      "inputs": {
+        "records": "$members_quoted.records"
+      },
+      "params": {
+        "fields": {
+          "iv": {
+            "op": "mul",
+            "args": [
+              {
+                "field": "cond_vol"
+              },
+              {
+                "const": 15.874507866387544
+              }
+            ]
+          }
+        }
+      },
+      "notes": "The path's daily conditional vol annualized by sqrt(252): a synthetic stand-in for a member's implied vol."
+    },
+    "index_quoted": {
+      "uses": "join",
+      "inputs": {
+        "records": "$index_day.records"
+      },
+      "params": {
+        "key": "instrument",
+        "how": "strict",
+        "tables": {
+          "exp": {
+            "idx": 30
+          },
+          "bid": {
+            "idx": 10.0
+          },
+          "ask": {
+            "idx": 10.4
+          },
+          "bsz": {
+            "idx": 20
+          },
+          "asz": {
+            "idx": 20
+          },
+          "n": {
+            "idx": 2
+          },
+          "hedge": {
+            "idx": 100.0
+          },
+          "days": {
+            "idx": 30
+          },
+          "vn": {
+            "idx": 100000.0
+          },
+          "prem_hi": {
+            "idx": 5.0
+          }
+        }
+      },
+      "notes": "Synthetic index quote, hedge, days to expiry, variance notional (dollars per unit of index variance) and the premium estimate's upper bound in correlation points."
+    },
+    "index_iv": {
+      "uses": "dskit.pipeline.kinds_compute:ComputeFields",
+      "inputs": {
+        "records": "$index_quoted.records"
+      },
+      "params": {
+        "fields": {
+          "iv": {
+            "op": "mul",
+            "args": [
+              {
+                "op": "mul",
+                "args": [
+                  {
+                    "field": "cond_vol"
+                  },
+                  {
+                    "const": 15.874507866387544
+                  }
+                ]
+              },
+              {
+                "const": 1.8
+              }
+            ]
+          }
+        }
+      },
+      "notes": "Annualized as the members, scaled by 1.8: the index path is calmer than the member paths, and 1.8 puts this day's synthetic implied correlation near 0.46, inside (0, 1). A synthetic knob, not an estimate."
+    },
+    "screen": {
+      "uses": "dskit.pipeline.dispersion:DispersionCostBreakEven",
+      "inputs": {
+        "records": "$members_iv.records",
+        "index": "$index_iv.records"
+      },
+      "params": {
+        "group_fields": [
+          "asof_ms"
+        ],
+        "weight_field": "w",
+        "vol_field": "iv",
+        "expiry_field": "exp",
+        "correlation_field": "rho_implied",
+        "basket_size": 2,
+        "bid_field": "bid",
+        "ask_field": "ask",
+        "bid_size_field": "bsz",
+        "ask_size_field": "asz",
+        "contracts_field": "n",
+        "hedge_shares_field": "hedge",
+        "spot_field": "close",
+        "days_field": "days",
+        "variance_notional_field": "vn",
+        "premium_upper_field": "prem_hi",
+        "index_side": "sell",
+        "multiplier": 100,
+        "fee_per_contract": 0.5,
+        "hedge_fee_per_share": 0.01,
+        "hedge_half_spread_bps": 5.0,
+        "hedge_borrow_rate": 0.01
+      },
+      "notes": "ADR-0340 item 2: sell the index, buy the top 2 names by weight (renormalized); reports rho_implied, all_in_cost, breakeven_correlation_points, tracking_error and reject. No optimizer."
+    }
+  }
+}

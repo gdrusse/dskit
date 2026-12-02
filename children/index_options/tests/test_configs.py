@@ -3761,3 +3761,15 @@ def test_implementation_survival_document_runs_and_pins_its_outputs(child_root, 
     assert summary["n_entries"] == 20 and summary["attempt"]["family"] == "implementation_survival"
     assert sorted(summary["comparisons"]) == ["capital_matched", "cash", "cvar_matched", "fixed"]
     assert len(attempts.read_text().splitlines()) == 1
+
+
+def test_synthetic_dispersion_cost_config_validates_and_runs(child_root, tmp_path):
+    # ADR-0340 review F5: the shipped config and the node params must not drift apart
+    from dskit.pipeline.driver import run_document
+    obj = json.loads((child_root / "configs/run-synthetic-dispersion-cost.json").read_text())
+    obj["outputs"] = {"run_root": str(tmp_path)}
+    document = PipelineDocument.from_obj(obj)
+    planned = plan(document)
+    assert "screen" in planned.order
+    result = run_document(document, asof="1972-11-25", journal=False)
+    assert result.state == "ran", result.state
