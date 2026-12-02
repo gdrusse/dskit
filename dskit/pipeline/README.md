@@ -1431,6 +1431,8 @@ dskit/pipeline/
 │                      ADR-0310 A2 (core): ExpiryDelta (payoff-delta split), ForwardHedge (decision-sized, struck at F_fill), StaticDeltaHedge.carry_costs (the one cost rule), HardToBorrowProxy, Concentration, LegGreeks.delta_f_sh, direction_read
 ├── control_arms.py   ControlArms (by import path, ADR-0337): cash, fixed-size, CVaR-matched and capital-matched arms on the treatment's dates,
 │                      treatment minus each with a session-block ClusterBootstrapInterval; optional AttemptRegistry record; no winner
+├── dividends.py      DividendEvent, DividendSchedule, discrete_dividend_forward (ADR-0336): dated cash dividends, one posting
+├── dispersion.py     ImpliedCorrelation, DispersionCostBreakEven (ADR-0340): index-implied correlation; cost screen
 ├── option_structures.py leg-set algebra graduated from the index_options child (ADR-0265):
 │                      structure_credit (shorts at the bid, longs at the ask), structure_payoff,
 │                      structure_max_loss, leg_intrinsic, quote_defect (coded quote refusals);

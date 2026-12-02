@@ -335,6 +335,10 @@ completed MIO claim, or any sealed window.
   harness only in `model`; `python -m dskit.pipeline staged
   configs/run-distribution-zoo.json --asof 1978-06-01` plans them, waits for
   the pasted inventory hash in `approval`, then runs and compares all three.
+- Hedge policy comparison (ADR-0339, synthetic only): `configs/run-hedge-policy-synthetic.json`
+  runs one short-straddle book on seeded `SynthGbmPaths` through `SynthSmileChain`;
+  `HedgePolicyComparison` compares unhedged, daily, every_n and band_delta arms;
+  `python -m dskit.pipeline run configs/run-hedge-policy-synthetic.json --asof <YYYY-MM-DD>`.
 - Dispersion cost screen (ADR-0340, synthetic only): `run-synthetic-dispersion-cost.json`
   runs dskit's `DispersionCostBreakEven` on three synthetic members and a synthetic index;
   `python -m dskit.pipeline run configs/run-synthetic-dispersion-cost.json --asof 1972-11-25`.

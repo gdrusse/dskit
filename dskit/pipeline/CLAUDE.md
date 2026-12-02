@@ -172,6 +172,9 @@ dskit/pipeline/
 │                      opt-in stable_tail_v1 with normal-tail and dollar-error refusals)
 ├── option_exposure.py ParityForward, LegGreeks, BookGreeks, StockEquivalent, StaticDeltaHedge, CellAttribution, ExposureSnapshot, fit_betas, BookGreeksReport (kind book_greeks_report, by import path; ADR-0310):
 │                      chain-implied forward, spot-term Greeks, delta-equivalent stock vs residual P&L split, beta-weighted exposure by DTE bucket; static delta-hedge P&L; four hooks (incl. _hedge_dividend); ReverseStress (largest declared market move that breaches no funding loss limit) + NameShare (largest name's share of a total), ADR-0317
+├── control_arms.py   ControlArms (by import path, ADR-0337): cash, fixed-size, CVaR-matched, capital-matched arms; session-block bootstrap; no winner
+├── dividends.py      DividendEvent, DividendSchedule, discrete_dividend_forward (ADR-0336): dated cash dividends, one posting
+├── dispersion.py     ImpliedCorrelation, DispersionCostBreakEven (ADR-0340): index-implied correlation; cost screen
 ├── option_structures.py leg-set algebra (credit, payoff, max loss, quote_defect) graduated from
 │                      the index_options child (ADR-0265); classify_option_strategy adds post-solve
 │                      anatomy/quantity labels without selection templates (ADR-0276)

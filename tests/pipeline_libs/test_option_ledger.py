@@ -484,6 +484,28 @@ def test_a_ledger_hedged_trade_closes_the_six_part_attribution_with_hedge_fees_o
                                               + trade["hedge_fees_usd"]))  # the hedge fees, once
 
 
+@pytest.mark.parametrize("rule", [{"rebalance": "band_delta", "band": 0.05},
+                                  {"rebalance": "band_delta", "band": 0.2},
+                                  {"rebalance": "every_n", "every_n": 3}])
+def test_every_hedge_rule_with_full_costs_closes_attribution_and_counts_hedge_fees_once(ctx, rule):
+    from dskit.pipeline.option_exposure import ImplementationAttribution
+
+    chain, _ = hedge_world(up_days=21)
+    out = run(ctx, chain, [HEDGE_ORDER], contracts=2, fee_per_contract=0.65,
+              hedge={**rule, "rate": RATE, "fee_per_share": 0.01, "half_spread_bps": 3.0,
+                     "borrow_rate": 0.02})
+    trades = out["trades"]
+    assert trades and sum(t["hedge_fees_usd"] for t in trades) > 0.0
+    for t in trades:
+        assert t["fees_usd"] == pytest.approx(t["open_fees_usd"] + t["close_fees_usd"]
+                                              + t["hedge_fees_usd"], abs=1e-9)
+    attr = ImplementationAttribution("attr", {"tolerance": 1e-9}).run(None, {"trades": trades})
+    for t, row in zip(trades, attr["trades"]):
+        assert abs(row["residual_usd"]) <= 1e-9
+        assert row["fees_usd"] == pytest.approx(-t["fees_usd"], abs=1e-9)
+    assert abs(sum(r["residual_usd"] for r in attr["trades"])) <= 1e-9
+
+
 def test_the_rebalance_rules_every_n_and_threshold(ctx):
     chain, _ = hedge_world(up_days=15)
     every = run(ctx, chain, [HEDGE_ORDER], contracts=1,
