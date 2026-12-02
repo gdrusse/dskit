@@ -577,15 +577,17 @@ class SynthSmileChain(Node):
         rows = []
         for r, day in zip(records, days, strict=True):
             close, level = float(r["close"]), 100.0 * r["iv"]
-            symbol, listed, strikes = r["instrument"], day.isoformat(), self.strikes(close)
+            listed, strikes = day.isoformat(), None
             for expiry in self.expirations(first, day):
                 years = (expiry - day).days / year_days
                 forward = close * math.exp(rate * years)
+                if strikes is None:     # one grid per close, first built where it always was
+                    strikes = self.strikes(close)
                 expiration = expiry.isoformat()
                 for strike in strikes:
                     for right, (bid, _mid, ask) in zip(
                             RIGHTS, quotes.quote_pair(forward, strike, level, years), strict=True):
-                        rows.append({"symbol": symbol, "date": listed, "expiration": expiration,
+                        rows.append({"symbol": r["instrument"], "date": listed, "expiration": expiration,
                                      "strike": strike, "right": right, "bid": bid, "ask": ask,
                                      "underlying": close})
         return {"chain": rows}
