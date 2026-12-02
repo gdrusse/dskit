@@ -112,7 +112,11 @@ def black76(right, forward, strike, vol, years, rate=0.0):
 
         black76("call", 100.0, 100.0, 0.2, 1.0)  # ~7.9656
     """
-    d1, d2, discount = _black76_terms(right, forward, strike, vol, years, rate)
+    return _black76_price(right, forward, strike, *_black76_terms(right, forward, strike, vol, years, rate))
+
+
+def _black76_price(right, forward, strike, d1, d2, discount):
+    """Return the Black-76 price from its checked terms — the one owner of the payoff formula."""
     cdf = _STANDARD_NORMAL.cdf
     if right == "call":
         return discount * (forward * cdf(d1) - strike * cdf(d2))
@@ -538,6 +542,36 @@ class VolIndexSmileQuotes:
         """
         mid = black76(right, forward, strike, self.iv(forward, strike, level, years),
                       years, self.rate)
+        return self._spread(mid)
+
+    def quote_pair(self, forward, strike, level, years):
+        """Return one ``(bid, mid, ask)`` per right, in :data:`RIGHTS` order, at one strike, priced together.
+
+        Both rights share the smiled IV and the Black-76 terms, so each side equals
+        :meth:`quote` for that right exactly, at about half the cost of two calls.
+
+        Parameters
+        ----------
+        forward, strike, level, years : float
+            As for :meth:`iv`.
+
+        Returns
+        -------
+        tuple of tuple of float
+            ``((put bid, put mid, put ask), (call bid, call mid, call ask))`` while
+            :data:`RIGHTS` is ``("put", "call")``.
+
+        Raises
+        ------
+        ValueError
+            What :meth:`quote` raises for the put on the same arguments.
+        """
+        terms = _black76_terms("put", forward, strike, self.iv(forward, strike, level, years),
+                               years, self.rate)
+        return tuple(self._spread(_black76_price(right, forward, strike, *terms)) for right in RIGHTS)
+
+    def _spread(self, mid):
+        """Return ``(bid, mid, ask)`` around one mid: the half-spread rule's one owner."""
         half = max(self.half_spread_min, self.half_spread_frac * mid)
         return max(0.0, mid - half), mid, mid + half
 

@@ -572,18 +572,20 @@ class SynthSmileChain(Node):
             return {"chain": []}
         quotes, rate = self.quotes(), float(self.params["rate"])
         year_days = self.params.get("year_days", DAYS_PER_YEAR)
-        first = min(_record_day(r["asof_ms"]) for r in records)
+        days = [_record_day(r["asof_ms"]) for r in records]
+        first = min(days)
         rows = []
-        for r in records:
-            day = _record_day(r["asof_ms"])
+        for r, day in zip(records, days, strict=True):
             close, level = float(r["close"]), 100.0 * r["iv"]
+            symbol, listed, strikes = r["instrument"], day.isoformat(), self.strikes(close)
             for expiry in self.expirations(first, day):
                 years = (expiry - day).days / year_days
                 forward = close * math.exp(rate * years)
-                for strike in self.strikes(close):
-                    for right in RIGHTS:
-                        bid, _mid, ask = quotes.quote(right, forward, strike, level, years)
-                        rows.append({"symbol": r["instrument"], "date": day.isoformat(),
-                                     "expiration": expiry.isoformat(), "strike": strike,
-                                     "right": right, "bid": bid, "ask": ask, "underlying": close})
+                expiration = expiry.isoformat()
+                for strike in strikes:
+                    for right, (bid, _mid, ask) in zip(
+                            RIGHTS, quotes.quote_pair(forward, strike, level, years), strict=True):
+                        rows.append({"symbol": symbol, "date": listed, "expiration": expiration,
+                                     "strike": strike, "right": right, "bid": bid, "ask": ask,
+                                     "underlying": close})
         return {"chain": rows}
