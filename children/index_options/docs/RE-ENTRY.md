@@ -1,6 +1,6 @@
 # RE-ENTRY - index_options
 
-Updated 2026-12-02 by Claude Opus 5.5. Two workstreams share this lane: (A) option-mispricing research (walk-forward zoo, then pre-registered mispricing battery; Path updated by the owner) and (B) the options-edge build, MIO chain and their performance pass (other session, carried over; full note archived 2026-12-02).
+Updated 2026-12-02 (evening) by Claude Opus 5.5. Two workstreams share this lane: (A) option-mispricing research (walk-forward zoo, then pre-registered mispricing battery; Path updated by the owner) and (B) the options-edge build, MIO chain and their performance pass (other session, carried over; full note archived 2026-12-02).
 
 ## Now
 
@@ -12,9 +12,12 @@ Updated 2026-12-02 by Claude Opus 5.5. Two workstreams share this lane: (A) opti
 - **(A) Code:** evaluator speed fixes in `dskit/pipeline/libs/cdf_metrics.py` (Berkowitz and R1 jackknives vectorised, same values; Opus-reviewed, zero Critical/Major).
 - **(B) Performance pass merged:** Python hot paths measured faster with equal outputs (Sonnet lenses, zero Critical/Major). **Julia changes (`baaf72fb`, `44efdce9`) were never run.** Options-edge build (ADR-0336..0340), MIO chain (ADR-0333/0334 addendum 1) unchanged; everything synthetic.
 
+- **(A) Data jobs running (started 2026-12-02 ~19:30 UTC, owner-approved, D: only):** an Opus agent pulls and validates 2016 option chains (Options Standard starts 2016; 2012-2015 unavailable) for the 191 names into `/mnt/d/survivorship-20261201/y2016/`, plus dividends and SOFR 2016-2023; 2016 carries survivor bias (names chosen by Dec-2016 volume). A second Opus agent re-audits the existing feature columns read-only. Neither result is recorded yet.
+- **(A) Fable review of the evidence plan (2026-12-02):** before more pulls, test the rule in real time on 2017-2023 (trailing-window choice, deaths and COVID in, scored on margin); the holdout needs 2024-25 chains for 159 of 191 names first; fill pilot (trade_quote) before older history; dividends/SOFR do not touch T6. Amendment 5 required before any of it is analysed. Owner: holdout not yet; focus on data acquisition and clean features.
+
 ## Next (in order)
 
-1. Owner: open the sealed 2024-2025 holdout once for the sell-wing finding (A0003), or not yet.
+1. Collect the two agents' results; validate, record with `python -m dskit.journal research`; then restore `host_reserve_gib` to 10 (backup `storage-policy.json.before-owner-reserve6-20261202`). Then about 100 new names by a fixed point-in-time rule (owner asked, if helpful), same validation.
 2. (B) Run the Julia suites (DskitJuMP, DskitCopulas, DskitChain, MioChain) on Julia 1.13.4; revert the two Julia commits if they cannot be made green.
 3. Small Theta pulls: dividends and SOFR (fix the T1 dividend artifact and the approximate rates); (B) also wants dividend declaration dates.
 4. Signed option order flow (Theta `option/history/trade_quote`): ADR draft and two reviews from workflow run wf_1cc796b7-3f2 (owner pre-approved); enter in the decision log, then pilot.
@@ -23,10 +26,10 @@ Updated 2026-12-02 by Claude Opus 5.5. Two workstreams share this lane: (A) opti
 
 ## Blocked / owner decisions
 
-- C: below its 10 GiB reserve (9.4 GiB, 2026-12-02): the guard refuses new jobs until the WSL disk is compacted (`D:\wsl-compact\orchestrate.ps1`, owner at the PC for UAC).
+- C: 7.6 GiB free; reserve lowered by the owner to 6 GiB for the running pulls only. Compact WSL at the PC (`D:\wsl-compact\orchestrate.ps1`, UAC) to restore headroom. Holdout (A0003) stays sealed (owner: not yet).
 - Theta stock tier is FREE (no stock history); dead tickers use the option chain's underlying cross-checked against Alpaca.
 - (B) Deferred Julia and Python performance items, dividend vendor, point-in-time index weights, unbuilt items needing approval: see the archived performance-pass note.
-- Recorders `pmquant-poly-updown-wss` and `crypto-polymarket-recorder` run at boot (the latter crash-loops); owner's call.
+- Recorders `pmquant-poly-updown-wss` and `crypto-polymarket-recorder` stopped 2026-12-02 but still enabled, so they restart at the next WSL boot; owner's call.
 
 ## Read first
 
