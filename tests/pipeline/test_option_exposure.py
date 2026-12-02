@@ -2455,6 +2455,14 @@ def test_implementation_attribution_tolerance_is_the_refusal_bound():
         _attribution(tolerance=0.003).run(None, {"trades": ledger})
 
 
+def test_implementation_attribution_refuses_a_total_residual_above_tolerance_though_each_trade_is_within():
+    ledger = [dict(_ledger()[0], order_index=i) for i in range(20)]
+    for trade in ledger:
+        trade["execution_cost_usd"] += 0.004
+    with pytest.raises(ValueError, match=r"^identity_broken: total"):
+        _attribution(tolerance=0.005).run(None, {"trades": ledger})
+
+
 @pytest.mark.parametrize("field", ["open_mid_usd", "close_mid_usd", "fees_usd", "execution_cost_usd",
                                    "pnl_usd"])
 def test_implementation_attribution_refuses_a_missing_or_nonfinite_component(field):

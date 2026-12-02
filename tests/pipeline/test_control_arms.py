@@ -233,3 +233,9 @@ def test_a_matched_arm_off_the_treatment_cvar_at_the_cent_refuses(monkeypatch):
     monkeypatch.setattr(module, "lower_tail_mean", drifting)
     with pytest.raises(ValueError, match="^cvar_mismatch"):
         _run(_hand())
+
+
+@pytest.mark.parametrize("bad", [None, [], "x", 3])
+def test_validate_params_lists_a_problem_for_a_non_mapping_and_never_raises(bad):
+    problems = ControlArms.validate_params(bad)
+    assert len(problems) == 1 and "must be a mapping" in problems[0]

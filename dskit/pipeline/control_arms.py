@@ -135,6 +135,8 @@ class ControlArms(Node):
     @classmethod
     def validate_params(cls, params):
         """Return every problem ``params`` has (default-deny; see the class docstring)."""
+        if not isinstance(params, dict):
+            return [f"params must be a mapping, got {type(params).__name__}"]
         problems = []
         reject_unknown_params(problems, params, cls._PARAMS)
         missing = [name for name in cls._REQUIRED if name not in params]
