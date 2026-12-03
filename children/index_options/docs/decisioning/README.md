@@ -44,8 +44,6 @@ Display only: `actions.csv` remains the complete, append-only journal.
 
 | ID | Category | Step | Execution Date | Relevant Inputs | Relevant Outputs | Database Location | Notes |
 |---|---|---|---|---|---|---|---|
-| A1656 | research | volatility-zoo/2026-12-01-edge-over-market | 2026-12-01T17:00:17+00:00 | Zoo edge over market is a skew bet, not volatility skill | docs/research/volatility-zoo/2026-12-01-edge-over-market.md | docs/research/volatility-zoo/2026-12-01-edge-over-market.md |  |
-| A1657 | research | volatility-zoo/2026-12-01-avenues-and-test-drafts | 2026-12-01T18:05:14+00:00 | Avenues to beat the market: no volatility skill yet; test drafts | docs/research/volatility-zoo/2026-12-01-avenues-and-test-drafts.md | docs/research/volatility-zoo/2026-12-01-avenues-and-test-drafts.md |  |
 | A1658 | research | volatility-zoo/2026-12-01-market-calibration-audit | 2026-12-01T19:45:19+00:00 | Market calibration audit 2017-2023: only direction and spread | docs/research/volatility-zoo/2026-12-01-market-calibration-audit.md | docs/research/volatility-zoo/2026-12-01-market-calibration-audit.md |  |
 | A1659 | research | volatility-zoo/2026-12-01-alternative-data-sources | 2026-12-01T19:52:31+00:00 | New data for an edge: Theta signed flow, EDGAR earnings, Alpaca bars | docs/research/volatility-zoo/2026-12-01-alternative-data-sources.md | docs/research/volatility-zoo/2026-12-01-alternative-data-sources.md |  |
 | A1660 | research | volatility-zoo/2026-12-01-listed-strike-calibration | 2026-12-01T20:10:48+00:00 | Listed-strike calibration: upside tail underpriced; little survives costs | docs/research/volatility-zoo/2026-12-01-listed-strike-calibration.md | docs/research/volatility-zoo/2026-12-01-listed-strike-calibration.md |  |
@@ -54,6 +52,8 @@ Display only: `actions.csv` remains the complete, append-only journal.
 | A1663 | research | volatility-zoo/2026-12-02-survivorship-100 | 2026-12-02T02:49:06+00:00 | Survivorship: T6 edge holds on 63 new names; delistings untested | docs/research/volatility-zoo/2026-12-02-survivorship-100.md | docs/research/volatility-zoo/2026-12-02-survivorship-100.md |  |
 | A1664 | research | volatility-zoo/2026-12-02-dead-names-and-crash | 2026-12-02T04:17:00+00:00 | Dead names: edge survives; COVID takes back 59%, takeovers hurt | docs/research/volatility-zoo/2026-12-02-dead-names-and-crash.md | docs/research/volatility-zoo/2026-12-02-dead-names-and-crash.md |  |
 | A1665 | research | volatility-zoo/2026-12-02-characteristic-94 | 2026-12-02T15:53:12+00:00 | 94 names: sell-wing edge in both arms; traits raise mispricing at mid, not after costs | docs/research/volatility-zoo/2026-12-02-characteristic-94.md | docs/research/volatility-zoo/2026-12-02-characteristic-94.md |  |
+| A1666 | research | volatility-zoo/2026-12-03-next100-recon-validation | 2026-12-03T19:52:22+00:00 | Next-100 and recon validated; gap re-pull repaired only RHT | docs/research/volatility-zoo/2026-12-03-next100-recon-validation.md | docs/research/volatility-zoo/2026-12-03-next100-recon-validation.md |  |
+| A1667 | research | volatility-zoo/2026-12-03-clean-rerun | 2026-12-03T19:52:22+00:00 | Clean rerun: no sign change; dead-name support thin; test design set | docs/research/volatility-zoo/2026-12-03-clean-rerun.md | docs/research/volatility-zoo/2026-12-03-clean-rerun.md |  |
 
 ## Path to Production
 
