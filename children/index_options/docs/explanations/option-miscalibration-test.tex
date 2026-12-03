@@ -1,0 +1,319 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=0.65in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage[hidelinks,pdftitle={The option miscalibration test}]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\newcommand{\head}[1]{\vspace{5pt}{\large\textbf{#1}}\par}
+\newcommand{\plain}[1]{\textbf{In plain words.} #1}
+\newcommand{\w}[1]{\text{#1}}
+\pagestyle{plain}
+\raggedbottom
+\begin{document}
+{\LARGE\textbf{The option miscalibration test}}\par
+{\large From end-of-day quotes to a test statistic for each cell, and from the statistics to flags}\par
+
+Owner: Russell. Version of 3 December 2026 by Claude Fable 5.2, revised after an independent review by Claude Opus 5.5 the same day. This document stands alone: every symbol is defined here. Where a symbol already exists in \emph{MIO: from forecasts to joint scenarios} it keeps its meaning and is marked (existing); the others are marked (new). New quantities are named by short upright words so that no letter of the MIO is given a second meaning.
+
+\head{Summary}
+
+For one stock, one range of days to expiry, one range of distance from the stock price and one option type, we ask whether the option was priced wrong by more than the bid-ask spread, on average, over 2017 to 2022. ``Wrong'' is measured against what the options actually paid: a premium that the market charges for bearing crash risk counts as miscalibration here. Each expiry gives one observation. The average of those observations is divided by a standard error built from the weekly gains and losses of the same positions, so that a crash is counted once, in the weeks it happened. The ratio is compared with a reference distribution made by reshuffling blocks of weeks, and the resulting \(p\)-values are corrected for the number of tests by a false discovery rate of 10 percent. The test measures miscalibration; it does not size or select trades.
+
+\head{1. The question and the hypotheses}
+
+\plain{An option is \emph{overpriced beyond the spread} if a seller who received the bid kept money on average after paying what the option owed at expiry. It is \emph{underpriced beyond the spread} if a buyer who paid the ask got back more than was paid, on average. Most options are neither: the mispricing, if any, sits inside the spread.}
+
+For each cell \(c\) and each transaction side \(i\) (both defined in section 3) let \(\theta_c^{i}\) be the long-run average result of one bet, in percent of the stock price. The test of the pair \((c,i)\) is one-sided:
+\[
+H_0:\ \theta_c^{i}\le 0\qquad\text{against}\qquad H_1:\ \theta_c^{i}>0 .
+\]
+Rejecting \(H_0\) for \(i=s\) says the options of the cell were overpriced beyond the spread. Rejecting it for \(i=b\) says they were underpriced beyond the spread. Because the seller's and the buyer's results differ by the spread, their two averages sum to less than zero: at most one side of a cell can be flagged, and most cells are flagged on neither.
+
+\head{2. Reading the notation}
+
+\(:=\) means ``is defined as''. \(n\in N\) means \(n\) is a member of the set \(N\), and \(\lvert N\rvert\) is the number of members. \(\#\lbrace\cdot\rbrace\) counts the items that meet the condition in the braces. A hat marks an estimate. A star marks a quantity recomputed on a bootstrap draw. \(\ln\) is the natural logarithm, \(\exp\) its inverse, \(\max\) the larger of two numbers, \(\lceil\cdot\rceil\) rounding up. A superscript says which kind of piece is meant (side, option type); a subscript says which stock, expiry, session, cell or week. A quantity written as an upright word (bid, ask, mark, pay, gro, rate, res, bet, share, expo, lrv, tstat, pval) is one quantity, not a product of letters.
+
+\head{3. Sets and indices}
+
+\[
+\begin{aligned}
+&i\in I=\lbrace b,s\rbrace,\qquad j\in J=\lbrace c,p\rbrace,\qquad n\in N,\qquad d:\ \text{session},\qquad k:\ \text{contract},\\
+&\tau\in\mathcal M_c:\ \text{expiry date},\qquad g\in\mathcal G:\ \text{days-to-expiry bucket},\qquad x\in\mathcal X:\ \text{distance bin},\\
+&c=(n,g,x,j)\in\mathcal C^{\text{test}}:\ \text{cell},\qquad h\in\mathcal W:\ \text{week},\\
+&\ell\in\lbrace 1,\dots,L\rbrace:\ \text{lag},\qquad o\in\lbrace 1,\dots,O\rbrace:\ \text{bootstrap draw}.
+\end{aligned}
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(i\), \(I\), \(b\), \(s\) (existing): the transaction side; \(b\) is buy and \(s\) is sell. With a subscript, \(s\) is a strike (below).
+\item \(j\), \(J\), \(c\), \(p\) (existing): the option type; \(c\) is call and \(p\) is put. With a subscript, \(p\) is a price; as a subscript, \(c\) is a cell.
+\item \(n\), \(N\) (existing): one stock and the set of stocks in the run.
+\item \(d\) (existing): a trading session. Quotes are end-of-day quotes of session \(d\).
+\item \(\tau\) (new): the calendar date of one expiry. The MIO names an expiry by \(t\), its remaining calendar days at the cutoff; a test that follows one expiry over many sessions needs the date itself.
+\item \(t_{\tau,d}\) (existing as \(t\)): the calendar days from session \(d\) to the expiry date \(\tau\).
+\item \(k\) (existing): one option contract: a stock, an expiry, a type and a strike. \(s_k\) is its strike in dollars per share.
+\item \(g\), \(\mathcal G\) (new): a bucket of \(t_{\tau,d}\). \(\mathcal G=\lbrace 8\text{--}14,\ 15\text{--}21,\ 22\text{--}35,\ 36\text{--}60\rbrace\) calendar days, so \(\lvert\mathcal G\rvert=4\). No option with fewer than 8 or more than 60 days to expiry is tested.
+\item \(x\), \(\mathcal X\) (new): a bin of the distance \(z\) defined in section 4. Six bins of width 0.5 from 0 to 3 on the option's own side of the stock price, so \(\lvert\mathcal X\rvert=6\).
+\item \(c\), \(\mathcal C^{\text{test}}\) (new): a cell, the four-part label (stock, bucket, bin, type). At most \(4\times 6\times 2=48\) cells per stock. The word test separates this set from the MIO's cells \(\mathcal C\).
+\item \(\mathcal M_c\) (new): the expiries of cell \(c\) that enter the test (section 5).
+\item \(h\), \(\mathcal W\) (new): one week, Saturday through Friday, and the set of all weeks from the week ending 6 January 2017 to the week ending 30 December 2022: \(\lvert\mathcal W\rvert=313\). The same set is used for every cell; \(h-\ell\) is the week \(\ell\) weeks before \(h\).
+\item \(\ell\), \(L\) (existing as \(\ell\); \(L\) new): a lag in weeks and the largest lag used, \(L=8\).
+\item \(o\), \(O\) (new): one bootstrap draw and the number of joint draws, \(O=9{,}999\).
+\end{itemize}
+
+\head{4. Data: what is read for each quote}
+
+\plain{For every stock, day and expiry we read each listed option's bid and ask, the stock's price that day, and later the stock's price at expiry. Distance from the stock price is measured in units of how far the market itself expected the stock to move.}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(S_{n,d}\) (existing): the split-adjusted price of stock \(n\) at session \(d\), in dollars per share. Here it is the underlying price carried with the option chain.
+\item \(p_{n\tau}\) (existing as \(p_{nt}\)): the expiry price: the split-adjusted close of stock \(n\) on the expiry date \(\tau\); if the stock has no close that day, its last close before it. A stock that stopped trading before the expiry (acquired, delisted, bankrupt) keeps its last close, and those expiries stay in the test.
+\item \(\w{bid}_{k,d}\), \(\w{ask}_{k,d}\) (existing words): the end-of-day bid and ask of contract \(k\) at session \(d\), dollars per share.
+\item \(\w{mark}_{k,d}:=\tfrac12\left(\w{bid}_{k,d}+\w{ask}_{k,d}\right)\) (existing word): the mid-market mark.
+\item \(\w{pay}_{k}\) (new): what the option owes at expiry, per share: \(\max(s_k-p_{n\tau},0)\) for a put and \(\max(p_{n\tau}-s_k,0)\) for a call.
+\item \(\w{rate}_d\) (new): the latest effective federal funds rate published strictly before session \(d\), as a decimal per year.
+\item \(\w{gro}_{\tau,d}:=\exp\left(\w{rate}_d\,t_{\tau,d}/365\right)\) (new): the growth of one dollar from session \(d\) to expiry. It moves the premium, received or paid at \(d\), to the expiry date.
+\item \(\sigma_{n\tau,d}\) (new): the at-the-money implied volatility of the expiry: the average of the vendor's implied volatility over the listed contracts of that expiry, calls and puts alike, whose strike is within 2.5 percent of \(S_{n,d}\) and whose vendor volatility is positive (the vendor writes zero where it cannot solve for one). It is used only if at least one contract in that band can be traded (defined below). Otherwise the stock, session and expiry is not used. Nothing is interpolated: on the 1,523,051 rows of the examined-stock run, every row has at least one contract with a positive vendor volatility in the band.
+\item \(\kappa^{\text{iv}}_{n\tau,d}:=\sigma_{n\tau,d}\sqrt{t_{\tau,d}/365}\) (new): the scale: the size of move to expiry that the at-the-money options imply. The label iv separates it from the MIO's \(\kappa_{nt}\), which is built from past returns.
+\item \(z_{k,d}:=\ln\left(s_k/S_{n,d}\right)/\kappa^{\text{iv}}_{n\tau,d}\) (existing form, new scale): the distance of the strike from the stock price in units of the scale. Negative below the stock price, positive above.
+\end{itemize}
+
+\textbf{Which quotes count.} A quote can be \emph{traded} at session \(d\) when \(\w{bid}_{k,d}>0\) and \(\w{ask}_{k,d}\ge\w{bid}_{k,d}\), both finite. It can be \emph{marked} when \(\w{ask}_{k,d}>0\), \(\w{bid}_{k,d}\ge 0\) and \(\w{ask}_{k,d}\ge\w{bid}_{k,d}\); a zero bid can be marked but not sold.
+
+\textbf{Which sessions count for entry.} A stock, session and expiry is used for entry only if it passed the data validation, is not excluded by the quote-quality rules of the pre-registration (Amendment 5 with addendum 1), and has an at-the-money volatility by the rule above. A row missing any input is left out. Nothing is filled. Marks, by contrast, are read from every markable quote of a held contract, including sessions excluded from entry; they affect only the standard error (section 6).
+
+\textbf{Which options belong to a cell.} At session \(d\), contract \(k\) of stock \(n\), expiry \(\tau\) and type \(j\) belongs to cell \(c=(n,g,x,j)\) when all of these hold: it can be traded; \(t_{\tau,d}\) lies in bucket \(g\); it is out of the money, meaning \(z_{k,d}<0\) for a put and \(z_{k,d}\ge 0\) for a call; and its distance lies in bin \(x\), where for a call the bins are \(0\le z<0.5\), \(0.5\le z<1\), and so on to \(2.5\le z<3\), and for a put they are \(-0.5\le z<0\), \(-1\le z<-0.5\), and so on to \(-3\le z<-2.5\). Write \(K_{c,\tau,d}\) for the set of such contracts. The same contract can sit in different cells on different days, as the stock moves and the expiry nears.
+
+\head{5. From quotes to one observation per expiry}
+
+\plain{Each day, average the result over the strikes in the cell. Then average those daily values over the days the expiry spent in the cell. That one number is the bet for that expiry. All the entry days of an expiry end at the same expiry price, so they are one observation, not ten.}
+
+\textbf{One option.} The result of trading contract \(k\) at session \(d\) and holding it to expiry, in percent of the stock price:
+\[
+\w{res}_{k,d}^{s}:=100\cdot\frac{\w{bid}_{k,d}\,\w{gro}_{\tau,d}-\w{pay}_{k}}{S_{n,d}},\qquad
+\w{res}_{k,d}^{b}:=100\cdot\frac{\w{pay}_{k}-\w{ask}_{k,d}\,\w{gro}_{\tau,d}}{S_{n,d}} .
+\]
+The seller receives the bid and owes the payoff. The buyer pays the ask and receives the payoff. The two are not mirror images: \(\w{res}^{s}+\w{res}^{b}=-100\left(\w{ask}-\w{bid}\right)\w{gro}/S\), the spread.
+
+\textbf{Entry days.} \(\mathcal D_{c,\tau}:=\lbrace d:\ K_{c,\tau,d}\ne\emptyset\rbrace\) is the set of sessions on which expiry \(\tau\) has at least one contract in cell \(c\).
+
+\textbf{One bet.} For each expiry with \(\mathcal D_{c,\tau}\ne\emptyset\),
+\[
+\w{bet}_{c,\tau}^{i}:=\frac{1}{\lvert\mathcal D_{c,\tau}\rvert}\sum_{d\in\mathcal D_{c,\tau}}\ \frac{1}{\lvert K_{c,\tau,d}\rvert}\sum_{k\in K_{c,\tau,d}} \w{res}_{k,d}^{i}.
+\]
+Each pair (entry session, contract) is a \emph{position} with \(\w{share}_{k,d}:=1/\left(\lvert\mathcal D_{c,\tau}\rvert\,\lvert K_{c,\tau,d}\rvert\right)\); the shares of one bet sum to 1 and \(\w{bet}_{c,\tau}^{i}=\sum\w{share}_{k,d}\,\w{res}_{k,d}^{i}\).
+
+\textbf{The window.} \(\mathcal M_c\) is the set of expiries \(\tau\) of stock \(n\) with \(\mathcal D_{c,\tau}\ne\emptyset\) and \(\tau\le\) 31 December 2022. Sessions start on 3 January 2017, so the first expiries of 2017 have only the entry days from that date on. \(\w{bets}_c:=\lvert\mathcal M_c\rvert\) is the number of bets. Nothing dated 2024 or later is read. Expiries in 2023 are kept out of the test and used only for the sign check of section 9.
+
+\textbf{The estimate.}
+\[
+\widehat\theta_c^{\,i}:=\frac{1}{\w{bets}_c}\sum_{\tau\in\mathcal M_c}\w{bet}_{c,\tau}^{i}.
+\]
+Every expiry counts once, so a year in which the stock listed more expiries (weekly instead of monthly) weighs more.
+
+\textbf{Minimum data.} The pair \((c,i)\) is tested only if \(\w{bets}_c\ge 20\) and the expiries of \(\mathcal M_c\) fall in at least 12 distinct year-months.
+
+\head{6. The standard error}
+
+\plain{Bets overlap in time: several are open at once on the same stock, and one selloff hurts all of them. Treating them as separate draws would overstate how much we know. So we re-express the same results as a weekly tally: every week, how much did all the open positions gain or lose at that week's market prices? The weekly tallies add up exactly to the final results, but each market event now sits in the weeks it happened. The standard error is then computed from the weekly tallies, allowing a week to be related to the eight weeks before it.}
+
+\textbf{Marking one position.} Take a position \((k,d_0)\) of bet \(\tau\). Let \(d_0<d_1<\dots<d_{\bar v}\le\tau\) be the sessions from entry on at which the contract can be marked; \(v\) counts them and \(\bar v\) is the last. Its sell-side result is split into dated pieces:
+\[
+\begin{aligned}
+\text{at } d_0:&\quad \w{bid}_{k,d_0}\,\w{gro}_{\tau,d_0}-\w{mark}_{k,d_0},\\
+\text{at } d_v,\ v=1,\dots,\bar v:&\quad \w{mark}_{k,d_{v-1}}-\w{mark}_{k,d_v},\\
+\text{at } \tau:&\quad \w{mark}_{k,d_{\bar v}}-\w{pay}_{k}.
+\end{aligned}
+\]
+The pieces sum to \(\w{bid}_{k,d_0}\w{gro}_{\tau,d_0}-\w{pay}_k\): every mark appears once with each sign and cancels. The buy side has the first piece \(\w{mark}_{k,d_0}-\w{ask}_{k,d_0}\w{gro}_{\tau,d_0}\) and the later pieces with the opposite sign. A session with no markable quote is skipped; the next mark carries the whole change. Because the pieces cancel exactly, noise in the marks cannot move the estimate. It can only move the standard error.
+
+\textbf{Weekly sums.} For cell \(c\), side \(i\) and week \(h\):
+\[
+P_{c,h}^{i}:=\sum_{\tau\in\mathcal M_c}\ \sum_{\text{positions }(k,d_0)\text{ of }\tau}\ \frac{100\,\w{share}_{k,d_0}}{S_{n,d_0}}\cdot\left(\text{sum of the position's pieces dated in week }h\right),
+\]
+\[
+\w{expo}_{c,h}:=\sum_{\tau\in\mathcal M_c}\ \sum_{\text{positions }(k,d_0)\text{ of }\tau}\ \w{share}_{k,d_0}\cdot\frac{\#\lbrace v:\ d_v\text{ in week }h\rbrace}{\bar v+1}.
+\]
+\(P_{c,h}^{i}\) is the week's gain or loss of the whole cell, in the units of the bets. \(\w{expo}_{c,h}\) is the exposure: how many bets' worth of position life fell in week \(h\). By construction
+\[
+\sum_{h\in\mathcal W}P_{c,h}^{i}=\w{bets}_c\,\widehat\theta_c^{\,i},\qquad \sum_{h\in\mathcal W}\w{expo}_{c,h}=\w{bets}_c,
+\qquad\text{so}\qquad \widehat\theta_c^{\,i}=\frac{\sum_h P_{c,h}^{i}}{\sum_h \w{expo}_{c,h}} .
+\]
+The estimate is unchanged; it is only written as a ratio of weekly sums.
+
+\textbf{The week's surprise.}
+\[
+\varepsilon_{c,h}^{i}:=P_{c,h}^{i}-\widehat\theta_c^{\,i}\,\w{expo}_{c,h}.
+\]
+It is the week's result minus what the week would have earned at the average rate, given how much was open. The surprises sum to zero.
+
+\textbf{The standard error.}
+\[
+\widehat{\w{lrv}}_c^{\,i}:=\sum_{h\in\mathcal W}\left(\varepsilon_{c,h}^{i}\right)^2+2\sum_{\ell=1}^{L}\left(1-\frac{\ell}{L+1}\right)\sum_{h\in\mathcal W}\varepsilon_{c,h}^{i}\,\varepsilon_{c,h-\ell}^{i},\qquad
+\w{SE}_c^{i}:=\frac{\sqrt{\widehat{\w{lrv}}_c^{\,i}}}{\w{bets}_c},\qquad L=8 .
+\]
+Products that would reach before the first week are left out. The first sum treats weeks as unrelated. The second adds the relation between a week and each of the \(L\) weeks before it, with weights that fall from \(8/9\) at one week to \(1/9\) at eight. This is the Newey--West estimate of the variance of a sum of dependent terms; with these weights it cannot be negative.
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why the lag terms matter.} Weekly surprises are not independent. An option jumps in value during a selloff and decays back if it expires worthless, so a loss week tends to be followed by gain weeks. In the worked example the one-week correlation is \(-0.40\). Leaving the lag terms out would overstate the variance by a wide margin.
+\item \textbf{Why \(L=8\), and which way it errs.} The longest bet is open 60 calendar days, so two of its pieces are at most eight weeks apart: eight lags reach every pair. The weights shrink the lag terms rather than count them in full. With the negative lag terms typical of option positions, that makes the standard error larger than the unweighted sum would (169 against 107 in the worked example), so the test errs on the strict side. Doubling both the lags and the block length to 16 on the first 32-stock run changed the number of flags from 46 to 45.
+\item \textbf{Why a ratio.} With \(\theta\) the true mean, \(\widehat\theta-\theta=\sum_h\left(P_h-\theta\,\w{expo}_h\right)/\w{bets}_c\) exactly, because the exposures sum to the number of bets. The variance of that sum, divided by the square of the number of bets, is the variance of the estimate; \(\varepsilon\) is the same sum with \(\widehat\theta\) for \(\theta\).
+\end{itemize}
+
+\head{7. The test statistic and its reference distribution}
+
+\[
+\w{tstat}_c^{i}:=\frac{\widehat\theta_c^{\,i}}{\w{SE}_c^{i}} .
+\]
+
+\plain{The statistic says how many standard errors the average sits above zero. To turn it into a probability we do not assume a bell curve, because option results are lopsided: many small gains and a few large losses. Instead we rebuild the history thousands of times from blocks of its own weeks and see how large the statistic gets by chance alone.}
+
+\textbf{One draw.} With \(\lvert\mathcal W\rvert=313\) weeks and blocks of 8 weeks, draw \(\lceil 313/8\rceil=40\) starting weeks uniformly from \(\mathcal W\). Each start contributes itself and the 7 weeks after it, wrapping from the last week to the first. Join the 40 blocks and keep the first 313 weeks. Call the resulting list of weeks \(\mathcal W^{\star o}\). In the \(O=9{,}999\) joint draws the same list is used for every cell, both sides and every stock.
+
+\textbf{The statistic on a draw.} With sums over the list \(\mathcal W^{\star o}\) in its drawn order,
+\[
+\w{bets}_c^{\star o}:=\sum_{h}\w{expo}_{c,h},\qquad
+\widehat\theta_c^{\,i\star o}:=\frac{\sum_h P_{c,h}^{i}}{\w{bets}_c^{\star o}},\qquad
+\w{tstat}_c^{i\star o}:=\frac{\widehat\theta_c^{\,i\star o}-\widehat\theta_c^{\,i}}{\w{SE}_c^{i\star o}},
+\]
+where \(\w{SE}_c^{i\star o}\) is the formula of section 6 applied to the drawn weeks in their drawn order, with \(\widehat\theta_c^{\,i\star o}\) and \(\w{bets}_c^{\star o}\) in place of \(\widehat\theta_c^{\,i}\) and \(\w{bets}_c\). Subtracting \(\widehat\theta_c^{\,i}\) centres the draws on the null: they show how far the statistic strays when the true mean equals the observed one. A draw is \emph{valid} for the pair \((c,i)\) only if \(\w{bets}_c^{\star o}\ge 0.25\,\w{bets}_c\) and \(\w{SE}_c^{i\star o}>0\).
+
+\textbf{The \(p\)-value.} Let \(\w{val}\) be the number of valid draws of the pair and \(\w{exc}\) the number of them with \(\w{tstat}_c^{i\star o}\ge\w{tstat}_c^{i}\). After the joint draws,
+\[
+\w{pval}_c^{i}:=\frac{1+\w{exc}}{1+\w{val}} .
+\]
+It is the share of reshuffled histories in which chance alone produced a statistic at least as large as the one observed.
+
+\textbf{More draws for the smallest values.} With 9,999 draws no value below 0.0001 can be measured, and the correction of section 8 needs smaller ones when the family is large. So a pair with \(\w{exc}<50\) gets further draws of its own, made the same way, until it reaches 50 or its valid draws reach 1,000,000 (checked after each batch of 20,000). If the extra draws bring it to 50, \(\w{pval}:=50/\w{val}\), with \(\w{val}\) counted up to the draw that gave the fiftieth; otherwise the formula above is used with the totals. A pair that already had 50 or more after the joint draws keeps the formula above. This is the sequential rule of Besag and Clifford (1991). The correction of section 8 uses each pair's own \(p\)-value only, so these extra draws need not be shared across pairs.
+
+\textbf{Too few valid draws.} A pair with fewer than 90 percent of its joint draws valid is not flagged: \(\w{pval}:=1\). This can happen for a stock listed for only part of the window.
+
+\textbf{Reproduction.} Joint draws: numpy \texttt{default\_rng(20261203)}; extra draws: \texttt{default\_rng(20261204)}, pairs in table order.
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Why blocks.} Reshuffling single weeks would break the link between a loss week and the weeks after it. Blocks of 8 weeks, the same length as \(L\), keep it.
+\item \textbf{Why the ratio is recomputed on each draw.} A draw that happens to contain no loss week has a higher mean and a much smaller standard error, so its statistic is large. Those draws push the bar up for the sell side. This is how the method charges for lopsided results: in the worked example the 5 percent bar is 2.16, against 1.645 for a bell curve.
+\end{itemize}
+
+\head{8. Correcting for the number of tests, and the flag}
+
+\plain{With thousands of tests, some will look significant by luck. We do not demand that no flag at all is false, which in practice flags nothing. We accept that, on average, no more than one flag in ten is expected to be false.}
+
+\textbf{The family.} \(\mathcal F\) is the set of all pairs \((c,i)\) of one run that meet the minimum data rule: every stock of the run, every cell, both sides. The run on the stocks examined before 3 December 2026 (the original 32 and the others pulled earlier) is one family. The run on the stocks pulled afterwards is a second family, made of those stocks only.
+
+\textbf{The rule (Benjamini--Hochberg, level 0.10).} Sort the \(\lvert\mathcal F\rvert\) values of pval from smallest to largest and write \(\w{pval}_{(1)}\le\dots\le\w{pval}_{(\lvert\mathcal F\rvert)}\); ties may be ordered either way. Let
+\[
+\w{cut}:=\max\left\lbrace \text{rank}:\ \w{pval}_{(\text{rank})}\le 0.10\cdot\frac{\text{rank}}{\lvert\mathcal F\rvert}\right\rbrace,
+\]
+with \(\w{cut}=0\) if no rank qualifies.
+
+\textbf{The flag.} The pair \((c,i)\) is flagged when its pval is among the \(\w{cut}\) smallest. A flag with \(i=s\) reads: the options of cell \(c\) were overpriced by more than the spread. A flag with \(i=b\) reads: they were underpriced by more than the spread.
+
+\textbf{What the level means.} Among the flagged pairs, the expected share that are false is at most 10 percent. The guarantee is proven when the tests are independent or positively related. Here the cells of one stock are positively related within a side, and the two sides of one cell are negatively related; the second relation means about half the family can never be flagged, which makes the rule stricter, not looser. The level is therefore taken as approximate. The stricter alternative, allowing no false flag at all, was rejected by the owner on 3 December 2026 as too conservative to be useful: on the first run it flagged nothing.
+
+\textbf{A small invented example of the rule.} Suppose the family has 5 pairs and the sorted values are 0.004, 0.030, 0.050, 0.200, 0.700. The lines \(0.10\cdot\text{rank}/5\) are 0.02, 0.04, 0.06, 0.08, 0.10. Ranks 1, 2 and 3 are under their lines and rank 4 is not, so \(\w{cut}=3\) and three pairs are flagged. These five numbers are made up for illustration.
+
+\head{9. The 2023 sign check}
+
+For each flagged pair, the estimate of section 5 is recomputed on the expiries dated in 2023 and reported with its sign and its number of bets. It is not a test and does not change a flag: one calm year is too short to confirm or refute anything. Its use is to show plainly whether the miscalibration kept its direction.
+
+\head{10. Worked example with real numbers}
+
+Cell: AAPL, puts, 22 to 35 days to expiry, distance \(-2.5\le z<-2\), sell side. Prices are split-adjusted.
+
+\textbf{One option.} 25 January 2019, expiry 1 March 2019, so \(t=35\). Strike 32.50, stock price 39.44, bid 0.0875, ask 0.1075, at-the-money implied volatility 0.29865, growth 1.00230. The stock closed at 43.7425 on 1 March.
+\[
+\kappa^{\text{iv}}=0.29865\times\sqrt{35/365}=0.09248,\qquad
+z=\frac{\ln(32.50/39.44)}{0.09248}=\frac{-0.19354}{0.09248}=-2.093,
+\]
+\[
+\w{pay}=\max(32.50-43.7425,\,0)=0,\qquad
+\w{res}^{s}=100\times\frac{0.0875\times 1.00230-0}{39.44}=0.2224 .
+\]
+It was the only strike of the cell that day, so the day's value is 0.2224.
+
+\textbf{One bet.} The expiry was in the cell on ten sessions, 25 January to 7 February, with one to five strikes each day. The ten daily values are 0.2224, 0.1859, 0.1943, 0.1789, 0.1421, 0.1609, 0.1404, 0.1351, 0.1265, 0.1328. Their average is the bet: \(1.6193/10=0.1619\).
+
+\textbf{The estimate.} The cell has 310 bets, expiring 27 January 2017 to 30 December 2022 in 72 year-months. In 5.2 percent of them at least one option paid anything. The worst are \(-8.09\) (20 March 2020), \(-1.88\) (31 May 2019) and \(-1.35\) (23 November 2018).
+\[
+\widehat\theta=\frac{44.1386}{310}=0.1424\ \text{percent of the stock price per bet}.
+\]
+
+\textbf{The weekly sums.} Over the 313 weeks, \(\sum_h P_h=44.1386\) and \(\sum_h \w{expo}_h=310.0000\), the same total and the same count. A quiet week, 16 to 22 February 2019: \(P=0.1634\), \(\w{expo}=0.8366\), so \(\varepsilon=0.1634-0.1424\times 0.8366=0.0443\). The worst week, 14 to 20 March 2020: \(P=-13.546\), \(\w{expo}=1.027\), \(\varepsilon=-13.692\). The week of 22 to 28 February 2020 has \(\varepsilon=-11.005\).
+
+\textbf{The standard error.}
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+lag \(\ell\) & \(\sum_h \varepsilon_h \varepsilon_{h-\ell}\) & weight & contribution \\
+\midrule
+0 & 610.923 & 1 & 610.923 \\
+1 & \(-245.870\) & 0.8889 & \(-437.102\) \\
+2 & \(-98.334\) & 0.7778 & \(-152.964\) \\
+3 & 156.643 & 0.6667 & 208.857 \\
+4 & \(-6.398\) & 0.5556 & \(-7.109\) \\
+5 & \(-54.716\) & 0.4444 & \(-48.636\) \\
+6 & \(-13.894\) & 0.3333 & \(-9.262\) \\
+7 & 9.050 & 0.2222 & 4.022 \\
+8 & 1.593 & 0.1111 & 0.354 \\
+\midrule
+\multicolumn{3}{l}{\(\widehat{\w{lrv}}\)} & 169.082 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The contribution of a lag is twice its weight times its sum (once for lag 0); the entries are rounded.
+\[
+\w{SE}=\frac{\sqrt{169.082}}{310}=\frac{13.0031}{310}=0.04195,\qquad \w{tstat}=\frac{0.1424}{0.04195}=3.39 .
+\]
+
+\textbf{The \(p\)-value.} In the example's own 9,999 draws, 70 gave a statistic of 3.39 or more. That is 50 or more, so no extra draws are needed and \(\w{pval}=71/10{,}000=0.0071\). The 95th percentile of the drawn statistics is 2.16 and the 99th is 3.19.
+
+\textbf{The flag.} Whether 0.0071 is flagged depends on its rank in the family of the run, by the rule of section 8. For example, in a family of 3,072 pairs it is flagged if at least 219 pairs have a pval of 0.0071 or less, because \(0.10\times 219/3072=0.0071\).
+
+\head{11. Constants fixed by this document}
+
+\begin{center}
+\begin{tabular}{p{0.30\textwidth}p{0.30\textwidth}p{0.32\textwidth}}
+\toprule
+Constant & Value & Source \\
+\midrule
+Option kind & single options, out of the money & owner, 3 December \\
+Price tested & bid to sell, ask to buy & owner, 3 December \\
+Days to expiry & 8 to 60; buckets 8--14, 15--21, 22--35, 36--60 & pre-registration T6 \\
+Distance scale & at-the-money implied volatility; 2.5 percent band; a tradable quote in the band or no test & Amendment 2; owner, 3 December \\
+Distance bins & width 0.5, from 0 to 3 & pre-registration T6 \\
+Test window & expiries to 31 December 2022 & owner, 3 December \\
+Minimum data & 20 bets in 12 year-months & carried from the first run \\
+Lags \(L\) & 8 weeks, Bartlett weights & this document \\
+Block length & 8 weeks, circular & this document \\
+Joint draws \(O\) & 9,999 & this document \\
+Extra draws & to 50 exceedances or 1,000,000 & review, 3 December \\
+Draw valid if & drawn bets at least 0.25 of bets & this document \\
+Pair testable if & at least 90 percent of joint draws valid & review, 3 December \\
+Correction & false discovery rate, level 0.10 & owner, 3 December \\
+Family & all eligible pairs of one run & this document \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\head{12. What the test cannot do}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{A loss that never happened is not in the data.} If a cell's history holds no large loss, no reshuffling can invent one, and its standard error is small for that reason. The window was chosen to include March 2020, late 2018 and 2022 so that most cells contain stress, but a stock that only rose can still pass. Sizing the tail is the job of the risk model that follows this test, not of the test.
+\item \textbf{Cells of one stock share their expiries.} Their tests are related, so the flags of one stock are closer to one finding than to several.
+\item \textbf{A flag is not a trade.} It says the price was wrong beyond the spread on average, against realised outcomes. Position size, crash protection and capital are decided later.
+\item \textbf{Not modelled.} Early exercise of American options and per-contract fees. Both make the seller's result look slightly better than it would be.
+\item \textbf{Low-priced stocks mostly drop out.} With strikes a half dollar apart on a three-dollar stock, a strike within 2.5 percent of the price is rare, so the at-the-money rule of section 4 leaves few sessions. In the run on the 200 examined securities the rule removed 93,590 of the 1.84 million stock-session-expiry rows read, about a third of them in names that later died.
+\end{itemize}
+
+\head{13. Open before the test is run on new stocks}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item The vendor's implied volatility has not been recomputed independently.
+\item The grid of 48 cells per stock is inherited. A coarser grid would give each test more data; the owner has not decided.
+\end{itemize}
+\end{document}
