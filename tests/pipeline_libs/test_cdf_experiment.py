@@ -2327,17 +2327,18 @@ def test_prepared_cache_reuses_across_trial_settings_and_refuses_corruption(expe
     arm = next(iter(c["arms"].values()))
     fold = exp.study.plan.ids()[0]
     bands, groups, _ = exp._bands(frame, calendar, fold, arm)
-    original, calls = exp._arrays, []
-    def counted(*args, **kwargs):
+    from dskit.pipeline.libs.cdf_experiment import AtomicFitStore
+    original, calls = AtomicFitStore.publish, []
+    def counted(store, files):
         calls.append(1)
-        return original(*args, **kwargs)
-    monkeypatch.setattr(exp, "_arrays", counted)
+        return original(store, files)
+    monkeypatch.setattr(AtomicFitStore, "publish", counted)
     first, medians = exp._prepared_arrays(bands, arm, groups, "pooled")
     assert len(calls) == 1
     c["training"]["learning_rate"] *= 2
     other = CDFExperiment(c)
-    monkeypatch.setattr(other, "_arrays", lambda *a, **kw: pytest.fail("cache hit rebuilt the arrays"))
     second, again = other._prepared_arrays(bands, arm, groups, "pooled")
+    assert len(calls) == 1
     assert medians == again
     for left, right in zip(first, second):
         np.testing.assert_array_equal(left, right)
@@ -2384,13 +2385,7 @@ def test_prepared_cache_binds_inputs_and_refuses_incomplete_entries(experiment_c
         exp.config["dependencies"] = {"synthetic": "2"}
     elif change == "boundary":
         exp.config["date_upper_exclusive"] = "1970-03-01"
-    calls, original = [], exp._arrays
-    def counted(*a, **kw):
-        calls.append(1)
-        return original(*a, **kw)
-    monkeypatch.setattr(exp, "_arrays", counted)
     exp._prepared_arrays(bands, arm, groups, "pooled")
-    assert len(calls) == 1
     assert len([p for p in Path(c["prepared_cache"]).iterdir() if p.is_dir()]) == 2
 
 
@@ -2415,12 +2410,13 @@ def _prepared_fixture(config):
 
 def _prepared_worker(config, ready, builds, queue):
     exp, bands, arm, groups = _prepared_fixture(config)
-    original = exp._arrays
-    def counted(*args, **kwargs):
+    from dskit.pipeline.libs.cdf_experiment import AtomicFitStore
+    original = AtomicFitStore.publish
+    def counted(store, files):
         with builds.get_lock():
             builds.value += 1
-        return original(*args, **kwargs)
-    exp._arrays = counted
+        return original(store, files)
+    AtomicFitStore.publish = counted
     ready.wait(timeout=30)
     arrays, medians = exp._prepared_arrays(bands, arm, groups, "pooled")
     queue.put(([a.tolist() for a in arrays], medians))
@@ -2510,6 +2506,7 @@ def test_prepared_cache_complete_experiment_matches_uncached(experiment_config):
     import pandas as pd
     from dskit.pipeline.libs.cdf_experiment import CDFExperiment
     first = copy.deepcopy(experiment_config)
+    first["raise_fit_errors"] = True
     CDFExperiment(first).run("pooled")
     second = copy.deepcopy(first)
     second["output"] += "-cached"
@@ -2518,7 +2515,14 @@ def test_prepared_cache_complete_experiment_matches_uncached(experiment_config):
     third = copy.deepcopy(second)
     third["output"] += "-hit"
     CDFExperiment(third).run("pooled")
-    for shard in Path(first["output"]).rglob("scores.parquet"):
+    shards = list(Path(first["output"]).rglob("scores.parquet"))
+    assert shards
+    assert not list(Path(first["output"]).rglob("skipped"))
+    for config in (second, third):
+        assert not list(Path(config["output"]).rglob("skipped"))
+        assert {p.relative_to(config["output"]) for p in Path(config["output"]).rglob("scores.parquet")} == {
+            p.relative_to(first["output"]) for p in shards}
+    for shard in shards:
         relative = shard.relative_to(first["output"])
         expected = pd.read_parquet(shard)
         for config in (second, third):
@@ -2578,3 +2582,218 @@ def test_prepared_cache_uses_loaded_dependency_versions(experiment_config, monke
     monkeypatch.setattr(importlib.metadata, "version", changed_on_disk)
     exp._prepared_arrays(bands, arm, groups, "pooled")
     assert len([p for p in Path(exp.config["prepared_cache"]).iterdir() if p.is_dir()]) == 1
+
+
+def test_prepared_cache_instance_override_is_never_shared(experiment_config):
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    original = exp._arrays
+    exp._arrays = lambda *args: ([a * 2 for a in original(*args)[0]], original(*args)[1])
+    expected, _ = exp._arrays(bands, arm, groups, "pooled")
+    actual, _ = exp._prepared_arrays(bands, arm, groups, "pooled")
+    clean = type(exp)(exp.config)
+    base, _ = clean._prepared_arrays(bands, arm, groups, "pooled")
+    for want, got, baseline in zip(expected, actual, base):
+        np.testing.assert_array_equal(want, got)
+        assert not np.array_equal(got, baseline)
+
+
+
+def test_prepared_cache_held_lock_preserves_captured_group_and_inputs(experiment_config, monkeypatch):
+    import copy
+    import fcntl
+    import shutil
+    import threading
+    from pathlib import Path
+
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    for band in bands:
+        band["alternate"] = band["symbol"].map({"AAA": "BBB", "BBB": "AAA"})
+    saved_bands, saved_arm, saved_groups = copy.deepcopy(bands), copy.deepcopy(arm), list(groups)
+    expected, medians = exp._arrays(saved_bands, saved_arm, saved_groups, "pooled")
+    exp._prepared_arrays(saved_bands, saved_arm, saved_groups, "pooled")
+    root = Path(exp.config["prepared_cache"])
+    shutil.rmtree(next(p for p in root.iterdir() if p.is_dir()))
+    lock_path = next(root.glob("*.lock"))
+    real_flock = fcntl.flock
+    entered = threading.Event()
+    result, errors = [], []
+    def signal(fd, flags):
+        if threading.current_thread() is not threading.main_thread():
+            entered.set()
+        return real_flock(fd, flags)
+    def build():
+        try:
+            result.append(exp._prepared_arrays(bands, arm, groups, "pooled"))
+        except BaseException as error:
+            errors.append(error)
+    with lock_path.open("a") as lock:
+        real_flock(lock, fcntl.LOCK_EX)
+        monkeypatch.setattr(fcntl, "flock", signal)
+        thread = threading.Thread(target=build)
+        thread.start()
+        assert entered.wait(10)
+        exp.config["study"]["group"] = "alternate"
+        arm["features"].reverse()
+        groups.reverse()
+        bands[0].iloc[0, bands[0].columns.get_loc(saved_arm["features"][0])] = 999
+        real_flock(lock, fcntl.LOCK_UN)
+        thread.join(10)
+    assert not thread.is_alive() and not errors
+    clean = type(exp)(dict(exp.config, study=dict(exp.config["study"], group="symbol")))
+    hit, hit_medians = clean._prepared_arrays(saved_bands, saved_arm, saved_groups, "pooled")
+    assert result[0][1] == hit_medians == medians
+    for want, got, cached in zip(expected, result[0][0], hit):
+        np.testing.assert_array_equal(want, got)
+        np.testing.assert_array_equal(want, cached)
+    changed, _ = exp._prepared_arrays(bands, arm, groups, "pooled")
+    assert any(not np.array_equal(a, b) for a, b in zip(changed, expected))
+
+
+def test_prepared_cache_uses_canonical_serializer_and_reader(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    class Reporter(CDFExperiment):
+        @staticmethod
+        def json_bytes(value):
+            return b'{"medians": [0]}'
+        @staticmethod
+        def _read_prepared(*args):
+            raise AssertionError("custom reader must not control cache")
+    expected, medians = exp._arrays(bands, arm, groups, "pooled")
+    Reporter(exp.config)._prepared_arrays(bands, arm, groups, "pooled")
+    actual, actual_medians = exp._prepared_arrays(bands, arm, groups, "pooled")
+    assert actual_medians == medians
+    for want, got in zip(expected, actual):
+        np.testing.assert_array_equal(want, got)
+
+
+def test_prepared_cache_fold_and_runtime_root(experiment_config, tmp_path):
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    exp._prepared_arrays(bands, arm, groups, "pooled", fold=1)
+    exp._prepared_arrays(bands, arm, groups, "pooled", fold=2)
+    from pathlib import Path
+    assert len([p for p in Path(exp.config["prepared_cache"]).iterdir() if p.is_dir()]) == 2
+    exp.config["prepared_cache"] = "relative-cache"
+    with pytest.raises(ValueError, match="absolute"):
+        exp._prepared_arrays(bands, arm, groups, "pooled")
+
+
+
+def _prepared_dependency_worker(config, staged, eager, ready, proceed, first_done, queue):
+    import sys
+    import sklearn
+    sklearn.__path__.insert(0, str(staged))
+    if eager:
+        from sklearn.impute import SimpleImputer
+    ready.set()
+    if not proceed.wait(30):
+        raise RuntimeError("replacement did not arrive")
+    if not eager and not first_done.wait(30):
+        raise RuntimeError("first worker did not finish")
+    exp, bands, arm, groups = _prepared_fixture(config)
+    oracle, medians = exp._arrays(bands, arm, groups, "pooled")
+    cached, actual = exp._prepared_arrays(bands, arm, groups, "pooled")
+    again, repeat = exp._prepared_arrays(bands, arm, groups, "pooled")
+    queue.put((medians, actual, repeat, all(np.array_equal(a, b) and np.array_equal(a, c)
+                                             for a, b, c in zip(oracle, cached, again))))
+    if eager:
+        first_done.set()
+
+
+def test_prepared_cache_separates_eager_and_lazy_dependency_replacement(experiment_config, tmp_path):
+    import importlib.util
+    import multiprocessing
+    from pathlib import Path
+    import sklearn
+
+    original_dir = Path(importlib.util.find_spec("sklearn.impute").origin).parent
+    staged = tmp_path/"sklearn"
+    impute = staged/"impute"
+    impute.mkdir(parents=True)
+    (impute/"__init__.py").write_text(
+        "__path__.append(" + repr(str(original_dir)) + ")\nfrom ._base import SimpleImputer\n")
+    source = (original_dir/"_base.py").read_text()
+    assert source.count("            return median\n") == 1
+    staged_base = impute/"_base.py"
+    staged_base.write_text(source)
+    ctx = multiprocessing.get_context("spawn")
+    ready_a, ready_b, proceed, first_done = (ctx.Event() for _ in range(4))
+    queue = ctx.Queue()
+    workers = [ctx.Process(target=_prepared_dependency_worker,
+                           args=(experiment_config, staged, eager, ready, proceed, first_done, queue))
+               for eager, ready in ((True, ready_a), (False, ready_b))]
+    try:
+        for worker in workers:
+            worker.start()
+        assert ready_a.wait(30) and ready_b.wait(30)
+        staged_base.write_text(source.replace("            return median\n",
+                                              "            return median + 1\n"))
+        proceed.set()
+        results = [queue.get(timeout=60) for _ in workers]
+        for worker in workers:
+            worker.join(20)
+            assert worker.exitcode == 0
+        assert all(medians == actual == repeat and arrays_match
+                   for medians, actual, repeat, arrays_match in results)
+        assert results[0][0] != results[1][0]
+        cache = Path(experiment_config["output"]).parent/"prepared-cache"
+        assert len([p for p in cache.iterdir() if p.is_dir()]) == 2
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join()
+        queue.close()
+
+
+
+@pytest.mark.parametrize("populated", [False, True])
+@pytest.mark.parametrize("kind", ["instance", "callable", "foreign", "inherited"])
+def test_prepared_cache_custom_operations_bypass_cold_and_populated_roots(
+        experiment_config, populated, kind):
+    from pathlib import Path
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    if populated:
+        exp._prepared_arrays(bands, arm, groups, "pooled")
+    root = Path(exp.config["prepared_cache"])
+    before = set(root.iterdir()) if root.exists() else set()
+    class Custom(CDFExperiment):
+        def _arrays(self, *args):
+            arrays, medians = super()._arrays(*args)
+            return [a * 2 for a in arrays], medians
+    class Child(Custom):
+        pass
+    class Callable:
+        def __call__(self, *args):
+            arrays, medians = exp._arrays(*args)
+            return [a * 2 for a in arrays], medians
+    if kind == "inherited":
+        subject = Child(exp.config)
+    else:
+        subject = CDFExperiment(exp.config)
+        if kind == "instance":
+            base = subject._arrays
+            subject._arrays = lambda *args: ([a * 2 for a in base(*args)[0]], base(*args)[1])
+        elif kind == "foreign":
+            subject._arrays = Custom(exp.config)._arrays
+        else:
+            subject._arrays = Callable()
+    expected, medians = subject._arrays(bands, arm, groups, "pooled")
+    actual, actual_medians = subject._prepared_arrays(bands, arm, groups, "pooled")
+    assert actual_medians == medians
+    for want, got in zip(expected, actual):
+        np.testing.assert_array_equal(want, got)
+    assert (set(root.iterdir()) if root.exists() else set()) == before
+
+
+def test_prepared_cache_natural_inheritance_reuses_base(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    class Child(CDFExperiment):
+        pass
+    expected, medians = exp._prepared_arrays(bands, arm, groups, "pooled")
+    actual, actual_medians = Child(exp.config)._prepared_arrays(bands, arm, groups, "pooled")
+    assert actual_medians == medians
+    for want, got in zip(expected, actual):
+        np.testing.assert_array_equal(want, got)

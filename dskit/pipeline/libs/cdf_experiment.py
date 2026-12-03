@@ -16,6 +16,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import types
 
 from dskit.pipeline.base import value_hash
 from dskit.pipeline.node import atomic_write
@@ -725,49 +726,42 @@ class CDFExperiment:
         raise ValueError("no configuration meets parameter budget; counts="+str(attempts))
 
     def _arrays(self, bands, arm, groups, regime, medians=None, raw=None):
-        import numpy as np
         from sklearn.impute import SimpleImputer
-        raw = [b[arm["features"]].to_numpy(dtype=float) for b in bands] if raw is None else raw
-        if any(np.isinf(v).any() for v in raw):
-            raise IntegrityError("infinite input feature")
-        if medians is None:
-            imputer = SimpleImputer(strategy="median", keep_empty_features=True).fit(raw[0])
-            medians = imputer.statistics_.tolist()
-        arrays = [np.where(np.isnan(v), medians, v).astype("float32") for v in raw]
-        if regime == "pooled":
-            lookup = {g:i for i,g in enumerate(groups)}
-            for i,b in enumerate(bands):
-                onehot = np.zeros((len(b), len(groups)), dtype="float32")
-                onehot[np.arange(len(b)), [lookup[g] for g in b[self.config["study"]["group"]]]] = 1
-                arrays[i] = np.column_stack((arrays[i], onehot))
-        return arrays, medians
+        raw, codes = _capture_arrays(bands, arm, groups, regime, self.config["study"]["group"], raw)
+        return _prepare_numeric(raw, codes, len(groups), medians, SimpleImputer)
 
-    def _prepared_arrays(self, bands, arm, groups, regime):
+    def _prepared_arrays(self, bands, arm, groups, regime, fold=None):
         """Reuse immutable, verified preprocessing across cooperating trial processes."""
         import numpy as np
 
+        operation = self._arrays
         root = self.config.get("prepared_cache")
-        if root is None or type(self)._arrays is not CDFExperiment._arrays:
+        if root is None or not (isinstance(operation, types.MethodType)
+                                and operation.__self__ is self
+                                and operation.__func__ is _ORIGINAL_ARRAYS):
             # Private preprocessing overrides keep their original uncached path;
             # this owner cannot attest their code or their external dependencies.
-            return self._arrays(bands, arm, groups, regime)
+            return operation(bands, arm, groups, regime)
+        if not isinstance(root, str) or not Path(root).is_absolute():
+            raise ValueError("prepared_cache must be an absolute directory")
         import fcntl  # Shared cache locking requires POSIX (including WSL2).
         import pandas as pd
         import sklearn
+        from sklearn.impute import SimpleImputer
         c = copy.deepcopy(self.config)
-        study, arm, groups = c["study"], copy.deepcopy(arm), list(groups)
+        study, arm, groups = c["study"], copy.deepcopy(arm), copy.deepcopy(list(groups))
         identifiers = list(dict.fromkeys([*study["identity"], study["group"]]))
         columns = list(dict.fromkeys([*identifiers, *arm["features"]]))
         # One captured snapshot supplies both identity and construction. Training
         # medians never see calibration/validation values.
         snapshots = [b[columns].copy(deep=True) for b in bands]
-        raw = [np.array(b[arm["features"]], dtype=float, order="C", copy=True) for b in snapshots]
+        raw, codes = _capture_arrays(snapshots, arm, groups, regime, study["group"])
         identity = {
-            "version": 1, "panel": c["panel_sha256"], "arm": arm, "groups": list(groups), "regime": regime,
+            "version": 2, "fold": fold, "panel": c["panel_sha256"], "arm": arm, "groups": list(groups), "regime": regime,
             "study": {k: study[k] for k in ("identity", "group", "date", "end", "fold_table")},
             "bounds": [c["date_upper_exclusive"], c["end_upper_exclusive"], c.get("refit_full_train", False)],
             "source_pins": c["source_hashes"], "dependencies": c["dependencies"],
-            "code": {"source": AtomicFitStore.file_hash(__file__), "loaded": _LOADED_CODE_SHA256},
+            "code": {"source": AtomicFitStore.file_hash(__file__), "loaded": _LOADED_CODE_SHA256, "imputer": _imputer_fingerprint(SimpleImputer)},
             "runtime": {"numpy": np.__version__, "pandas": pd.__version__,
                         "scikit-learn": sklearn.__version__},
             "python": list(sys.version_info[:3]),
@@ -784,14 +778,14 @@ class CDFExperiment:
         with (directory/(key + ".lock")).open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if not store.path.exists():
-                arrays, medians = self._arrays(snapshots, arm, groups, regime, raw=raw)
-                files = {"metadata.json": self.json_bytes({"medians": medians})}
+                arrays, medians = _prepare_numeric(raw, codes, len(groups), None, SimpleImputer)
+                files = {"metadata.json": _CANONICAL_JSON({"medians": medians})}
                 for i, array in enumerate(arrays):
                     buffer = io.BytesIO()
                     np.save(buffer, array, allow_pickle=False)
                     files[f"array-{i}.npy"] = buffer.getvalue()
                 store.publish(files)
-            return self._read_prepared(store, shapes, len(arm["features"]))
+            return _CANONICAL_READ(store, shapes, len(arm["features"]))
 
     @staticmethod
     def _read_prepared(store, shapes, features):
@@ -826,7 +820,7 @@ class CDFExperiment:
         import numpy as np
         store = AtomicFitStore(path, identity)
         s = self.config["study"]
-        arrays, medians = self._prepared_arrays(bands, arm, groups, regime)
+        arrays, medians = self._prepared_arrays(bands, arm, groups, regime, identity.get("fold"))
         if path.exists():
             record = store.verify()
             metadata = json.loads((path/"metadata.json").read_text())
@@ -1369,6 +1363,53 @@ class CDFExperiment:
         atomic_write(str(self.output/f"status-{regime}-{worker}.json"),
                      self.json_bytes({"status": "queue_exhausted", "updated": time.time(), **devices_status()}))
 
+
+
+def _capture_arrays(bands, arm, groups, regime, group_field, raw=None):
+    import numpy as np
+    raw = ([np.array(b[arm["features"]], dtype=float, order="C", copy=True) for b in bands]
+           if raw is None else raw)
+    codes = None
+    if regime == "pooled":
+        lookup = {g: i for i, g in enumerate(groups)}
+        codes = [np.array([lookup[g] for g in b[group_field]], dtype=int) for b in bands]
+    return raw, codes
+
+
+def _prepare_numeric(raw, codes, group_count, medians, imputer_class):
+    import numpy as np
+    if any(np.isinf(v).any() for v in raw):
+        raise IntegrityError("infinite input feature")
+    if medians is None:
+        medians = imputer_class(strategy="median", keep_empty_features=True).fit(raw[0]).statistics_.tolist()
+    arrays = [np.where(np.isnan(v), medians, v).astype("float32") for v in raw]
+    if codes is not None:
+        for i, code in enumerate(codes):
+            onehot = np.zeros((len(code), group_count), dtype="float32")
+            onehot[np.arange(len(code)), code] = 1
+            arrays[i] = np.column_stack((arrays[i], onehot))
+    return arrays, medians
+
+
+def _imputer_fingerprint(cls):
+    """Identify loaded estimator methods, including decorated implementations."""
+    result = {}
+    for owner in cls.__mro__:
+        for name, member in vars(owner).items():
+            if isinstance(member, (staticmethod, classmethod)):
+                member = member.__func__
+            seen = set()
+            while isinstance(member, types.FunctionType) and id(member) not in seen:
+                seen.add(id(member))
+                key = owner.__module__ + "." + owner.__qualname__ + "." + name + ":" + str(len(seen))
+                result[key] = hashlib.sha256(marshal.dumps(member.__code__)).hexdigest()
+                member = getattr(member, "__wrapped__", None)
+    return result
+
+
+_ORIGINAL_ARRAYS = CDFExperiment._arrays
+_CANONICAL_JSON = CDFExperiment.json_bytes
+_CANONICAL_READ = CDFExperiment._read_prepared
 
 if __name__ == "__main__":
     import argparse
