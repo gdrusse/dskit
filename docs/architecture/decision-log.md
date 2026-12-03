@@ -39993,3 +39993,31 @@ MLP, two seeds, after warmup, had median 4.765 ms and 18,874,368 bytes extra
 peak allocated GPU memory over seven calls. This measurement is fixture-specific;
 full-batch inference again scales device memory with the request. Native Python
 3.11 and MPS were unavailable. No full repository suite or real study ran.
+
+
+Superseding review (2026-12-03): fresh lenses on 62e3e858 found numerical
+definedness and near-deterministic errors, ordinary long-sequence sparse-work
+regressions, and prepared-cache snapshot and implementation-identity defects.
+The correction retains the approved fsum owner and 1e-9 contract: paired raw
+high/low lag sums, binary64 conditioning and likelihood-rounding checks route
+only uncertain deletion/sequence pairs to the literal owner. Prepared-cache
+construction will use a single captured immutable numerical snapshot, bind the
+actual preprocessing and serialization owners, and identify the loaded imputer
+implementation before publication. Earlier review and timing evidence above
+remain historical, not approval of this correction.
+
+
+Superseding correction validation: raw binary64 high/low lag sums and
+operand-specific RSS and likelihood estimates retain direct owner fallback
+for uncertain individual sequences. The RSS allowance is empirical, not a
+proof. When the original statistic fails the interval-tolerance screen,
+a midpoint is used only if the entire ordered finite interval lies strictly
+within the unchanged tolerance; removing that path reproduced an ordinary
+million-row work failure. Literal owner definedness and shifted signed AR
+counterexamples, mixed selective fallback, 240,000 uniform and 240,000 to
+1,000,000 IID sparse-work checks, and the literal jackknife-SE oracle passed.
+The complete metrics and distribution-score modules passed 174 tests with 10
+inapplicable generic registry-conformance skips. On synthetic IID data, median
+4-by-1,000 jackknife time was 22.62 ms and 64 sparse deletions across
+16-by-1,000 took 0.546 ms, each over five warmed calls. Native Python 3.11
+was unavailable; no full repository suite or real study ran.

@@ -1688,3 +1688,104 @@ def test_berkowitz_tiny_ar_residual_matches_owner(rho):
         keep[rows] = False
         expected = BerkowitzTest().evaluate(pit[keep].tolist())["statistic"]
         assert estimator.delete(rows) == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+
+
+def test_berkowitz_five_pit_deletion_keeps_owner_definedness():
+    from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator
+    pit = np.array([.2206592240033331, .217352255189052, .21570956115949452,
+                    .21489092051034214, .2144822778459321])
+    frame = sequence_frame([[0.0]*len(pit)])
+    state, scope, _, _ = berkowitz_estimator(frame, uniform_rows(len(pit)), uniform_rows(len(pit)))
+    estimator = _BerkowitzEstimator(state, scope, pit)
+    assert math.isnan(estimator.delete(np.array([0])))
+
+
+@pytest.mark.parametrize("rho", [-.999, .999])
+@pytest.mark.parametrize("noise", [0., 1e-10])
+def test_berkowitz_nearly_deterministic_shifted_deletion(rho, noise):
+    from statistics import NormalDist
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+    from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator
+    rng = np.random.default_rng(17)
+    z = [.55]
+    for _ in range(120):
+        z.append(.13 + rho*(z[-1]-.13) + noise*rng.normal())
+    pit = np.array([NormalDist().cdf(v) for v in z])
+    frame = sequence_frame([[0.0]*len(pit)])
+    state, scope, _, _ = berkowitz_estimator(frame, uniform_rows(len(pit)), uniform_rows(len(pit)))
+    estimator = _BerkowitzEstimator(state, scope, pit)
+    expected = BerkowitzTest().evaluate(pit[1:].tolist())["statistic"]
+    assert estimator.delete(np.array([0])) == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+
+
+def test_berkowitz_mixed_deletion_falls_back_only_uncertain_sequence(monkeypatch):
+    from statistics import NormalDist
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+    from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator
+    z = [.55]
+    for _ in range(120):
+        z.append(.13 - .999*(z[-1]-.13))
+    rng = np.random.default_rng(101)
+    pits = np.array([NormalDist().cdf(v) for v in z] +
+                    [NormalDist().cdf(float(v)) for v in rng.normal(size=len(z))])
+    frame = sequence_frame([[0.0]*len(z), [0.0]*len(z)])
+    state, scope, _, _ = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    estimator = _BerkowitzEstimator(state, scope, pits)
+    groups = [np.array([0, len(z)])]
+    expected = np.mean([BerkowitzTest().evaluate(pits[1:len(z)].tolist())["statistic"],
+                        BerkowitzTest().evaluate(pits[len(z)+1:].tolist())["statistic"]])
+    owner = estimator.test.evaluate
+    visits = []
+    def counted(values):
+        visits.append(values)
+        return owner(values)
+    monkeypatch.setattr(estimator.test, "evaluate", counted)
+    assert estimator.deletions(groups)[0] == pytest.approx(expected, rel=1e-9, abs=1e-9)
+    assert len(visits) == 1
+    assert visits[0] == pits[1:len(z)].tolist()
+
+
+
+@pytest.mark.parametrize("n, seed, drops", [
+    (240000, 2, [37]),
+    (300000, 2, [17, 1001, 20102]), (300000, 4, [17, 1001, 20102]),
+    (1000000, 2, [17, 1001, 20102]), (1000000, 4, [17, 1001, 20102]),
+])
+def test_berkowitz_long_iid_sparse_deletions_do_not_revisit_rows(monkeypatch, n, seed, drops):
+    from statistics import NormalDist
+    from types import SimpleNamespace
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+    from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator
+    z = np.random.default_rng(seed).normal(size=n)
+    pit = np.array([NormalDist().cdf(float(v)) for v in z])
+    rows = np.arange(n)
+    state = SimpleNamespace(codes={"sequence": np.zeros(n, dtype=int), "date": rows})
+    estimator = _BerkowitzEstimator(state, SimpleNamespace(rows=rows), pit)
+    def fail(*args, **kwargs):
+        pytest.fail("long ordinary sparse deletion revisited sequence")
+    monkeypatch.setattr(estimator.test, "evaluate", fail)
+    monkeypatch.setattr(estimator, "_rebuilt_deletions", fail)
+    groups = [np.array([i]) for i in drops]
+    values = estimator.deletions(groups)
+    owner = BerkowitzTest()
+    for row, actual in zip(drops, values):
+        expected = owner.evaluate(np.delete(pit, row).tolist())["statistic"]
+        assert actual == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+
+
+def test_berkowitz_long_uniform_sparse_deletion_never_revisits_owner(monkeypatch):
+    from types import SimpleNamespace
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+    from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator
+    n = 240000
+    pit = np.random.default_rng(2).uniform(size=n)
+    rows = np.arange(n)
+    state = SimpleNamespace(codes={"sequence": np.zeros(n, dtype=int), "date": rows})
+    estimator = _BerkowitzEstimator(state, SimpleNamespace(rows=rows), pit)
+    expected = BerkowitzTest().evaluate(np.delete(pit, 37).tolist())["statistic"]
+    monkeypatch.setattr(estimator.test, "evaluate",
+                        lambda *args: pytest.fail("uniform sparse deletion revisited owner"))
+    assert estimator.delete(np.array([37])) == pytest.approx(expected, rel=1e-9, abs=1e-9)
