@@ -39933,3 +39933,15 @@ preserve reviewed implementation/test/EXTENDING blobs and this ADR's original
 contract prefix. Future real runs still require approved source pins, storage
 registration/admission and study authority. The two clean lenses close this
 candidate; integrate and push the authorized work.
+
+
+Post-lock correction (2026-12-03): independent review found that sequential
+rounding in the numerical owner and cancellation in the likelihood exceeded
+the 1e-9 contract on long, well-conditioned sequences, including nonzero LR.
+Two new long-sequence cases first failed against literal BerkowitzTest at
+bda868154cf160d3ebd6b297aa800dba6b9efcc8. A conservative
+floating-point and fit-conditioning screen now routes uncertain fits to that
+owner, including after deletion reconstruction. This is an error estimate,
+not a proof for arbitrary floating-point inputs. The focused Berkowitz tests
+passed 32/32; the 16-by-1,000 synthetic jackknife took 0.05 seconds and the
+sparse-work regression passed. No full repository suite or real study ran.

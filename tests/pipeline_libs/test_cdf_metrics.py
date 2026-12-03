@@ -1536,3 +1536,22 @@ def test_berkowitz_downdate_bridges_runs_and_removes_boundary_pits(deleted):
     kept = _Scope(state, np.setdiff1d(scope.rows, deleted), "all", "all")
     expected = _BerkowitzEstimator(state, kept, pit).value()
     assert estimator.delete(np.asarray(deleted)) == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+
+@pytest.mark.parametrize("n, amplitude", [(40002, 1.0000001), (100002, 1.01)])
+def test_berkowitz_long_rounding_matches_owner_for_deletion_families(n, amplitude):
+    from statistics import NormalDist
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+
+    pattern = np.array([amplitude, amplitude, -amplitude, -amplitude])
+    outcomes = [4 * NormalDist().cdf(float(z)) - 2 for z in np.resize(pattern, n)]
+    frame = sequence_frame([outcomes])
+    frame["quote_date"] = [f"d{i:06d}" for i in range(n)]
+    _, _, estimator, pit = berkowitz_estimator(frame, uniform_rows(n), uniform_rows(n))
+    groups = [np.array([0]), np.array([n-1]), np.arange(17, 19), np.array([2, 17, n-3]),
+              np.arange(n//3, n//3 + 1000)]
+    for rows, actual in zip(groups, estimator.deletions(groups)):
+        kept = np.ones(n, dtype=bool)
+        kept[rows] = False
+        expected = BerkowitzTest().evaluate(pit[kept].tolist())["statistic"]
+        assert actual == pytest.approx(expected, rel=1e-9, abs=1e-9)

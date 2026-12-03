@@ -825,8 +825,26 @@ class _BerkowitzEstimator(_DeletionEstimator):
             yy = total(y * y)
             restricted = -0.5 * (yy + pairs * math.log(2 * math.pi))
             stat = np.maximum(0.0, -2.0 * (restricted - loglik))
-            clear = (sxx > _BERKOWITZ_OWNER_RTOL * (sxx + pairs * mx * mx)) & (rss > _BERKOWITZ_OWNER_RTOL * yy)
+            scale = np.maximum(yy, sxx + pairs * mx * mx)
+            clear = ((sxx > _BERKOWITZ_OWNER_RTOL * (sxx + pairs * mx * mx)) &
+                     (rss > _BERKOWITZ_OWNER_RTOL * yy) &
+                     _BerkowitzEstimator._rounding_clear(pairs, stat, scale, sxx, rss))
         return stat, clear
+
+    @staticmethod
+    def _rounding_clear(n, statistic, scale, sxx, rss):
+        """Screen sequential-sum error and amplify for small fit denominators.
+
+        A sequential sum has first-order error of order eps*n times its
+        absolute sum; the likelihood and cached moments have scale O(n).
+        Sixteen covers the moment and likelihood operations, while the ratios
+        account for sensitivity of the slope and log residual variance.
+        """
+        import numpy as np
+
+        condition = np.maximum.reduce([np.ones_like(scale), scale/sxx, scale/rss])
+        budget = 16 * np.finfo(float).eps * n * np.maximum(n, scale) * condition
+        return budget < 1e-9 * np.maximum(1, np.abs(statistic))
 
     @staticmethod
     def _mean(stat):
@@ -899,7 +917,8 @@ class _BerkowitzEstimator(_DeletionEstimator):
             clear = (np.isfinite(statistic) &
                      (sxx > _BERKOWITZ_OWNER_RTOL*(sxx + n*mx*mx)) &
                      (rss > _BERKOWITZ_OWNER_RTOL*np.maximum(raw_yy, scale)) &
-                     (sxx > _BERKOWITZ_OWNER_RTOL*scale))
+                     (sxx > _BERKOWITZ_OWNER_RTOL*scale) &
+                     self._rounding_clear(np.diff(self.start)[seq], statistic, scale, sxx, rss))
         new = np.where(live, statistic, np.nan)
         bounds = np.searchsorted(pairs // count, np.arange(len(groups) + 1))
         out = []
