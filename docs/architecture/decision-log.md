@@ -40021,3 +40021,89 @@ inapplicable generic registry-conformance skips. On synthetic IID data, median
 4-by-1,000 jackknife time was 22.62 ms and 64 sparse deletions across
 16-by-1,000 took 0.546 ms, each over five warmed calls. Native Python 3.11
 was unavailable; no full repository suite or real study ran.
+
+
+Terra-only final closure (2026-12-03). The owner changed the remaining fix
+and review roles to GPT-6.1 Terra and asked the coordinator to prevent scope
+creep. Reviewed candidate: 22d78840933372043203912e3861f6e5e8519b88;
+audit base: 2fb939d762bfdf52c6af0d31c3abd1d9dcdb0bf3; integration base:
+bda868154cf160d3ebd6b297aa800dba6b9efcc8. The earlier negative reviews are
+superseded by the corrected code and the two completed reports below, not
+rewritten or treated as clean.
+
+Terra corrections close the demonstrated numerical/definedness and ordinary
+sparse-work families, including shifted nearly deterministic AR sequences,
+long IID sequences and mixed safe/uncertain groups. The public fsum owner
+and strict max(relative 1e-9, absolute 1e-9) comparison remain unchanged.
+The returned midpoint, when needed, must fit wholly within that same
+tolerance of both finite ordered interval endpoints. The RSS allowance
+remains an empirical conditioning estimate; no universal proof is claimed.
+
+Cache correction c18499f5 binds the captured preprocessing operation and
+numeric/group snapshot, the actual loaded imputer implementation, and fixed
+cache serialization/verification. It closes the demonstrated live-setting,
+instance-override, report-serializer and eager/lazy dependency collisions.
+Existing public config validation is preserved. The pooled lifecycle test
+now requires successful runs and nonempty matching score inventories.
+4dbbe14e removes unused imports while retaining the eager-import test effect.
+
+Retained independent final reports in this thread:
+- /root/terra_efficiency_authority_r3, GPT-6.1 Terra, correctness/authority:
+  Critical 0 / Major 0 / Minor 0 / Nit 0. No proven findings. Independently
+  ran the cdf_metrics, cdf_experiment and distribution_scores scopes: 431
+  passed, 12 skipped; 1,200 randomized AR/deletion comparisons against the
+  literal owner passed. Inspected the cache lifecycle and changed prediction
+  and Julia boundaries. It did not independently rerun every cache fault,
+  Julia or CUDA case.
+- /root/terra_efficiency_integration_r3, GPT-6.1 Terra, tests/integration:
+  Critical 0 / Major 0 / Minor 0 / Nit 0. No proven findings. Focused
+  prepared_cache or berkowitz selection across test_cdf_experiment.py and
+  test_cdf_metrics.py: 91 passed, 300 deselected, 44.86 seconds; 3,920
+  fixture NumPy deprecation warnings. Examined strict independent oracles,
+  actual work counters, mutation/override/dependency regressions and
+  nonvacuous lifecycle assertions. Prediction and Julia blobs match the
+  previously tested commits; this lens relied on that retained runtime
+  evidence rather than repeating those suites.
+
+Commands used the WSL2 /home/russell/dskit/.venv/bin/python interpreter,
+PYTHONDONTWRITEBYTECODE=1, one OMP/OpenBLAS/MKL thread, TMPDIR=/dev/shm,
+and pytest -p no:cacheprovider. The report identifiers retain the actual
+tool transcripts and commands. The 12 skips are inapplicable generic
+registry conformance and unavailable optional NeuralForecast, not failures
+hidden by changing tests.
+
+Additional author evidence: metrics/owner 174 passed with 10 inapplicable
+conformance skips; experiment plus cdf_faults 547 passed with two optional
+NeuralForecast skips, followed by 35 final cache checks including the later
+override additions and real two-process eager/lazy imputer replacement.
+The unchanged full prediction module had 875 passing tests, and the prior
+independent CPU/CUDA comparisons and checkpoint tests remain applicable.
+The unchanged Julia code retains its earlier suite and parity evidence.
+
+Performance limits are explicit: 22.62 ms for the synthetic 4-by-1,000
+jackknife and 0.546 ms for 64 sparse deletions across 16-by-1,000 are warmed
+fixture medians. On a tiny 38/10/6-row, 42-feature fixture, verified cache
+hits took 2.726 ms versus 0.750 ms uncached; integrity/identity overhead
+dominates there. Historical cache speedups above are not measurements of
+this final implementation. Full-batch prediction again scales device memory
+with request size; the earlier 64x batch-memory claim is withdrawn.
+
+Native Python 3.11, MPS, physical power-loss behavior and the entire floating
+domain were not tested. Hostile interpreter or rewritten-manifest
+authentication is outside the approved cache boundary. No real study, HPO,
+replay, protected data or frozen study configuration changed. RAM admission
+refusals were honored; no reserve reduction or existing-job interruption
+was used. There is no unresolved Minor/Nit backlog in the final reports.
+
+Root checks: seven affected Python files have the same 53 Ruff findings as
+the audit base, with zero new diagnostics; git diff --check is clean.
+The lock binds 13 source/test/EXTENDING blobs from the reviewed commit
+and its entire reviewed ADR prefix (SHA-256
+887f69e267d00234ac16decac32d3078ab8459e10e8c2b43157eee5431db5384).
+Only evidence and re-entry/archive text may follow this lock. Verify their
+unchanged reviewed identities, the documentation checks and upstream
+dependencies before the already authorized integration and push.
+
+Closure verification: tests/docs/test_budgets.py passed 4/4; the 13 reviewed
+blobs and reviewed ADR prefix remain unchanged. Upstream main was still
+bda86815. Only the four existing evidence/handoff/archive files changed.
