@@ -39945,3 +39945,9 @@ owner, including after deletion reconstruction. This is an error estimate,
 not a proof for arbitrary floating-point inputs. The focused Berkowitz tests
 passed 32/32; the 16-by-1,000 synthetic jackknife took 0.05 seconds and the
 sparse-work regression passed. No full repository suite or real study ran.
+
+Follow-up probes cover both signs of near-unit AR slope with small residual
+variance. The screen scales accumulated-error exposure by moment/residual
+ratios, reflecting the likelihood's sensitivity to residual error. These
+fallbacks sacrifice sparse-deletion speed when the estimate is uncertain.
+Berkowitz-focused validation passed 36/36; ordinary sparse work stayed fast.

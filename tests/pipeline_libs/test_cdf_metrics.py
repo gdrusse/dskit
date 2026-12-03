@@ -1555,3 +1555,25 @@ def test_berkowitz_long_rounding_matches_owner_for_deletion_families(n, amplitud
         kept[rows] = False
         expected = BerkowitzTest().evaluate(pit[kept].tolist())["statistic"]
         assert actual == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+
+@pytest.mark.parametrize("rho", [-0.999, 0.999])
+@pytest.mark.parametrize("noise", [0.003, 0.01])
+def test_berkowitz_correlated_residuals_match_literal_owner(rho, noise):
+    from statistics import NormalDist
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+
+    rng = np.random.default_rng(202)
+    z = np.empty(5000)
+    z[0] = 0.5
+    for i in range(1, len(z)):
+        z[i] = rho*z[i-1] + noise*rng.normal()
+    outcomes = [4*NormalDist().cdf(float(v))-2 for v in z]
+    frame = sequence_frame([outcomes])
+    _, _, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(z)), uniform_rows(len(z)))
+    groups = [np.array([0]), np.array([211]), np.arange(123, 145), np.array([8, 321, 2010])]
+    for rows, actual in zip(groups, estimator.deletions(groups)):
+        keep = np.ones(len(z), dtype=bool)
+        keep[rows] = False
+        expected = BerkowitzTest().evaluate(pit[keep].tolist())["statistic"]
+        assert actual == pytest.approx(expected, rel=1e-9, abs=1e-9)
