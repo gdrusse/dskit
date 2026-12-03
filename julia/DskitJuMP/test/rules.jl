@@ -231,3 +231,20 @@ end
     err = refusal(() -> D.scenario_cvar(pm, fill(W0, 4), [1], 1.5))
     @test err isa D.Refusal && err.kind == "bad_request"
 end
+
+@testset "already-feasible sizes do not enumerate smaller portfolios" begin
+    # A zero-profit book is already within its cap at any position size. Checking
+    # it should cost by contracts/scenarios, not enumerate all possible unit counts.
+    profit, base = zeros(100, 32), fill(1000.0, 32)
+    small, large = ones(Int, 100), fill(1000, 100)
+    for units in (small, large, Int32.(large), view(large, :))
+        got = D.scale_to_cvar(profit, base, units, 0.75, 0.08)
+        @test got == units
+        @test got isa Vector{Int}
+        @test got !== units
+    end
+    # Calls above warm compilation; relative allocations avoid machine-speed limits.
+    small_bytes = @allocated D.scale_to_cvar(profit, base, small, 0.75, 0.08)
+    large_bytes = @allocated D.scale_to_cvar(profit, base, large, 0.75, 0.08)
+    @test large_bytes <= 4 * small_bytes
+end
