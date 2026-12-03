@@ -861,7 +861,7 @@ def test_berkowitz_deletions_equal_rebuilding_without_the_cluster():
         fast = estimator.deletions(groups)
         slow = [_BerkowitzEstimator(state, _Scope(state, np.setdiff1d(scope.rows, rows), "all", "all"),
                                     pit).value() for rows in groups]
-        np.testing.assert_array_equal(np.asarray(fast), np.asarray(slow))
+        np.testing.assert_allclose(fast, slow, rtol=1e-9, atol=1e-9, equal_nan=True)
 
 
 def test_berkowitz_jackknife_scales_to_twenty_thousand_rows():
@@ -1497,3 +1497,42 @@ def test_leaderboard_is_deterministic_and_ordered_by_p_then_identifier():
     assert row["null_mean_pass_count"] == first.null["mean_pass_count"]
     assert first.selection["se"] == entry(first.metrics.table, "P_gain", "better", "neutral")["cluster_se"]
     assert first.selection["best"] == "better"
+
+
+def test_berkowitz_sparse_deletions_do_not_revisit_whole_sequences(monkeypatch):
+    rng = np.random.default_rng(71)
+    frame = sequence_frame([rng.uniform(-1.8, 1.8, 500) for _ in range(8)])
+    _, scope, estimator, _ = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    original, visited = estimator._tests, []
+    def counted(index, segment, count):
+        visited.append(len(index))
+        return original(index, segment, count)
+    monkeypatch.setattr(estimator, "_tests", counted)
+    codes = scope.codes()[0]
+    groups = [scope.rows[codes == g] for g in range(int(codes.max()+1))]
+    values = estimator.deletions(groups)
+    assert np.isfinite(values).all()
+    assert sum(visited) <= 4*len(frame)
+
+
+def test_berkowitz_large_downdate_uses_stable_reconstruction():
+    from statistics import NormalDist
+    from dskit.pipeline.distribution_scores import BerkowitzTest
+    rng = np.random.default_rng(431)
+    z = np.r_[rng.normal(size=100_000), rng.normal(scale=1e-5, size=100)]
+    outcomes = [4*NormalDist().cdf(float(v))-2 for v in z]
+    frame = sequence_frame([outcomes])
+    _, _, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    expected = BerkowitzTest().evaluate(pit[-100:].tolist())["statistic"]
+    assert estimator.delete(np.arange(100_000)) == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+
+@pytest.mark.parametrize("deleted", [[0], [11], [2, 3, 4], [0, 1, 8, 9, 10, 11], [2, 5], list(range(12))])
+def test_berkowitz_downdate_bridges_runs_and_removes_boundary_pits(deleted):
+    from dskit.pipeline.libs.cdf_metrics import _BerkowitzEstimator, _Scope
+    frame = sequence_frame([[.2, -.7, 4., .6, -.2, -4., .8, -.1, .3, -.6, .1, .5],
+                            [.1, .2, -.2, .4, -.5, .6, -.7, .8, -.4, .2, .6, -.1]])
+    state, scope, estimator, pit = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
+    kept = _Scope(state, np.setdiff1d(scope.rows, deleted), "all", "all")
+    expected = _BerkowitzEstimator(state, kept, pit).value()
+    assert estimator.delete(np.asarray(deleted)) == pytest.approx(expected, rel=1e-9, abs=1e-9)

@@ -2314,3 +2314,212 @@ def test_grid_tail_is_required_exactly_with_the_reference_population(forecast_ex
     spec["grid_tail"] = 4.
     with pytest.raises(ValueError, match="grid_tail"):
         exp._forecast_spec(spec)
+
+
+def test_prepared_cache_reuses_across_trial_settings_and_refuses_corruption(experiment_config, monkeypatch):
+    from pathlib import Path
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment, IntegrityError
+    c = experiment_config
+    c["prepared_cache"] = str(Path(c["output"]).parent/"prepared-cache")
+    exp = CDFExperiment(c)
+    frame = exp.load_panel()
+    calendar = exp.study.plan.calendar(frame)
+    arm = next(iter(c["arms"].values()))
+    fold = exp.study.plan.ids()[0]
+    bands, groups, _ = exp._bands(frame, calendar, fold, arm)
+    original, calls = exp._arrays, []
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(exp, "_arrays", counted)
+    first, medians = exp._prepared_arrays(bands, arm, groups, "pooled")
+    assert len(calls) == 1
+    c["training"]["learning_rate"] *= 2
+    other = CDFExperiment(c)
+    monkeypatch.setattr(other, "_arrays", lambda *a, **kw: pytest.fail("cache hit rebuilt the arrays"))
+    second, again = other._prepared_arrays(bands, arm, groups, "pooled")
+    assert medians == again
+    for left, right in zip(first, second):
+        np.testing.assert_array_equal(left, right)
+        with pytest.raises(ValueError):
+            right[0, 0] = 999
+    entry = next(p for p in Path(c["prepared_cache"]).iterdir() if p.is_dir())
+    (entry/"array-0.npy").write_bytes(b"corrupt")
+    with pytest.raises(IntegrityError):
+        other._prepared_arrays(bands, arm, groups, "pooled")
+
+
+@pytest.mark.parametrize("change", ["feature_value", "row_order", "feature_order", "group_order",
+                                    "code", "dependency", "boundary", "partial"])
+def test_prepared_cache_binds_inputs_and_refuses_incomplete_entries(experiment_config, monkeypatch, change):
+    import copy
+    from pathlib import Path
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment, IntegrityError
+    c = experiment_config
+    c["prepared_cache"] = str(Path(c["output"]).parent/"prepared-cache")
+    exp = CDFExperiment(c)
+    frame = exp.load_panel()
+    calendar = exp.study.plan.calendar(frame)
+    arm = copy.deepcopy(next(iter(c["arms"].values())))
+    bands, groups, _ = exp._bands(frame, calendar, exp.study.plan.ids()[0], arm)
+    exp._prepared_arrays(bands, arm, groups, "pooled")
+    if change == "partial":
+        entry = next(p for p in Path(c["prepared_cache"]).iterdir() if p.is_dir())
+        (entry/"complete.json").unlink()
+        with pytest.raises(IntegrityError):
+            exp._prepared_arrays(bands, arm, groups, "pooled")
+        return
+    bands = tuple(b.copy() for b in bands)
+    if change == "feature_value":
+        bands[0].loc[bands[0].index[0], arm["features"][0]] += 1
+    elif change == "row_order":
+        bands = (bands[0].iloc[::-1], *bands[1:])
+    elif change == "feature_order":
+        arm["features"] = list(reversed(arm["features"]))
+    elif change == "group_order":
+        groups = list(reversed(groups))
+    elif change == "code":
+        exp.config["source_hashes"] = {"changed-owner.py": "a"*64}
+    elif change == "dependency":
+        exp.config["dependencies"] = {"synthetic": "2"}
+    elif change == "boundary":
+        exp.config["date_upper_exclusive"] = "1970-03-01"
+    calls, original = [], exp._arrays
+    def counted(*a, **kw):
+        calls.append(1)
+        return original(*a, **kw)
+    monkeypatch.setattr(exp, "_arrays", counted)
+    exp._prepared_arrays(bands, arm, groups, "pooled")
+    assert len(calls) == 1
+    assert len([p for p in Path(c["prepared_cache"]).iterdir() if p.is_dir()]) == 2
+
+
+def test_prepared_cache_setting_is_absolute_and_optional(experiment_config):
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    for value in ("relative", "", None, 3, {}):
+        with pytest.raises(ValueError, match="prepared_cache"):
+            CDFExperiment(dict(experiment_config, prepared_cache=value))
+    assert "prepared_cache" not in CDFExperiment(experiment_config).config
+
+
+def _prepared_fixture(config):
+    from pathlib import Path
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    config["prepared_cache"] = str(Path(config["output"]).parent/"prepared-cache")
+    exp = CDFExperiment(config)
+    frame = exp.load_panel()
+    arm = next(iter(config["arms"].values()))
+    bands, groups, _ = exp._bands(frame, exp.study.plan.calendar(frame), exp.study.plan.ids()[0], arm)
+    return exp, bands, arm, groups
+
+
+def _prepared_worker(config, ready, builds, queue):
+    exp, bands, arm, groups = _prepared_fixture(config)
+    original = exp._arrays
+    def counted(*args, **kwargs):
+        with builds.get_lock():
+            builds.value += 1
+        return original(*args, **kwargs)
+    exp._arrays = counted
+    ready.wait(timeout=30)
+    arrays, medians = exp._prepared_arrays(bands, arm, groups, "pooled")
+    queue.put(([a.tolist() for a in arrays], medians))
+
+
+def test_prepared_cache_two_processes_publish_once(experiment_config):
+    import multiprocessing
+    from pathlib import Path
+    exp, _, _, _ = _prepared_fixture(experiment_config)
+    ctx = multiprocessing.get_context("spawn")
+    builds, ready, queue = ctx.Value("i", 0), ctx.Barrier(2), ctx.Queue()
+    workers = [ctx.Process(target=_prepared_worker, args=(experiment_config, ready, builds, queue))
+               for _ in range(2)]
+    try:
+        for process in workers:
+            process.start()
+        results = [queue.get(timeout=45) for _ in workers]
+        for process in workers:
+            process.join(timeout=20)
+            assert process.exitcode == 0
+        assert results[0] == results[1] and builds.value == 1
+        root = Path(exp.config["prepared_cache"])
+        assert len([p for p in root.iterdir() if p.is_dir()]) == 1
+        assert not list(root.glob("*.pending-*"))
+    finally:
+        for process in workers:
+            if process.is_alive():
+                process.terminate()
+                process.join()
+        queue.close()
+
+
+def test_prepared_cache_hashes_and_builds_the_same_snapshot(experiment_config, monkeypatch):
+    import copy
+    from dskit.pipeline.libs.cdf_experiment import AtomicFitStore
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    expected, medians = exp._arrays(bands, arm, groups, "pooled")
+    saved_bands, saved_arm = [b.copy(deep=True) for b in bands], copy.deepcopy(arm)
+    original = AtomicFitStore.file_hash
+    def mutate(path):
+        # The key's source hash is read after capturing input rows and values.
+        bands[0].loc[:, arm["features"][0]] = 999
+        arm["features"].reverse()
+        return original(path)
+    monkeypatch.setattr(AtomicFitStore, "file_hash", staticmethod(mutate))
+    got, actual = exp._prepared_arrays(bands, arm, groups, "pooled")
+    monkeypatch.setattr(AtomicFitStore, "file_hash", staticmethod(original))
+    again, cached = exp._prepared_arrays(saved_bands, saved_arm, groups, "pooled")
+    assert actual == cached == medians
+    for left, right, hit in zip(expected, got, again):
+        np.testing.assert_array_equal(left, right)
+        np.testing.assert_array_equal(left, hit)
+
+
+@pytest.mark.parametrize("bad", ["inventory", "shape", "dtype", "nonfinite", "medians"])
+def test_prepared_cache_valid_hashes_do_not_replace_schema_checks(experiment_config, monkeypatch, bad):
+    import io
+    from dskit.pipeline.libs.cdf_experiment import AtomicFitStore, IntegrityError
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    original = AtomicFitStore.publish
+    def malformed(store, files):
+        files = dict(files)
+        if bad == "inventory":
+            files["extra"] = b"extra"
+        elif bad == "medians":
+            files["metadata.json"] = b'{"medians": [true]}'
+        else:
+            array = np.load(io.BytesIO(files["array-0.npy"]), allow_pickle=False)
+            if bad == "shape":
+                array = array[:-1]
+            elif bad == "dtype":
+                array = array.astype("float64")
+            else:
+                array[0, 0] = np.inf
+            buffer = io.BytesIO()
+            np.save(buffer, array, allow_pickle=False)
+            files["array-0.npy"] = buffer.getvalue()
+        return original(store, files)
+    monkeypatch.setattr(AtomicFitStore, "publish", malformed)
+    with pytest.raises(IntegrityError, match="prepared cache"):
+        exp._prepared_arrays(bands, arm, groups, "pooled")
+
+
+def test_prepared_cache_complete_experiment_matches_uncached(experiment_config):
+    import copy
+    from pathlib import Path
+    import pandas as pd
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    first = copy.deepcopy(experiment_config)
+    CDFExperiment(first).run("pooled")
+    second = copy.deepcopy(first)
+    second["output"] += "-cached"
+    second["prepared_cache"] = str(Path(first["output"]).parent/"prepared-cache")
+    CDFExperiment(second).run("pooled")
+    third = copy.deepcopy(second)
+    third["output"] += "-hit"
+    CDFExperiment(third).run("pooled")
+    for shard in Path(first["output"]).rglob("scores.parquet"):
+        relative = shard.relative_to(first["output"])
+        expected = pd.read_parquet(shard)
+        for config in (second, third):
+            pd.testing.assert_frame_equal(expected, pd.read_parquet(Path(config["output"])/relative))

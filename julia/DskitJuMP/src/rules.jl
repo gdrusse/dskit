@@ -111,6 +111,20 @@ function choose_units(::EqualRiskRule, profit, base_wealth, upper, q::ScenarioPa
     return scale_to_cvar(profit, base_wealth, start, q.alpha, q.beta)
 end
 
+# A loose bound for every candidate dot product and CVaR intermediate.
+# The factor 64 covers dot/sum rounding (n*eps < 1/4), base/loss subtraction,
+# tail excess and division by 1-alpha. Unsupported or extreme inputs keep
+# the original evaluation path, including its nonfinite-wealth refusals.
+function _finite_greedy_candidates(profit, base, upper, alpha)
+    eltype(profit) === Float64 || return false
+    n = max(length(upper), length(base))
+    n * eps(Float64) < 0.25 || return false
+    magnitude = maximum(abs, base; init=0.0) +
+                length(upper) * Float64(maximum(upper; init=0)) *
+                maximum(abs, profit; init=0.0)
+    return isfinite(magnitude) && magnitude < floatmax(Float64) * (1-alpha) / 64
+end
+
 function choose_units(::GreedyRule, profit, base_wealth, upper, q::ScenarioParams)
     x = zeros(Int, length(upper))
     # `scenario_outcome`'s checks and its CVaR, step for step, without the logs a candidate
@@ -120,10 +134,14 @@ function choose_units(::GreedyRule, profit, base_wealth, upper, q::ScenarioParam
     current = cvar_of(x)
     within_cvar(current, q.beta, w0) || over_cap(q.beta, w0)
     gains = vec(sum(profit; dims=2)) ./ size(profit, 2)  # the exact expected gain of one unit
+    finite_candidates = _finite_greedy_candidates(profit, base, upper, alpha)
     while true
         best, best_key, best_cvar = 0, (-Inf, -Inf), current
         for a in eachindex(x)
             (x[a] < upper[a] && gains[a] > 0) || continue
+            # Every possible key is <= (Inf, gain); strict ties retain the
+            # earlier incumbent. Skip only when arithmetic cannot refuse.
+            finite_candidates && (Inf, gains[a]) <= best_key && continue
             x[a] += 1
             cvar = cvar_of(x)
             x[a] -= 1

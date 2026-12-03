@@ -68,6 +68,17 @@ package does and what ships, `CLAUDE.md` how to work in it.
   per process instead of once per fold. `project()` still runs per
   instance and MUST return fresh objects; the scan refuses a projection
   that hands the shared list itself downstream. The base never reuses.
+- **CDF experiment preprocessing** (ADR-0341) — optional
+  `CDFExperiment.prepared_cache` is an absolute directory shared by trial
+  templates. It reuses float32 feature arrays and fit-only imputation medians
+  across model settings. Inputs, row/band/feature/group order, preprocessing
+  code, dependencies and bounds identify each entry; a POSIX file lock
+  coordinates builders (WSL2/Linux/macOS). Every hit verifies content and schema and maps arrays read-only.
+  Incomplete/corrupt entries refuse; this is cooperative-writer integrity,
+  not authentication against a rewritten manifest. Register the cache and
+  reserve its output/scratch peaks under storage policy before real trials.
+  Existing configs stay opt-out. Changes to pinned source still require
+  refreshed, approved provenance; cache hits do not bypass those checks.
 - **Metrics** — `register_metric` (`metrics.py`); `logloss`/`brier` ship.
 - **Distribution forecasts** (ADR-0168) — a forecast is a SAMPLE SET per
   row (`samples`), scored in the document's reference units by

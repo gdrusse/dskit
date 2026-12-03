@@ -734,9 +734,10 @@ class _BerkowitzEstimator(_DeletionEstimator):
 
     :class:`~dskit.pipeline.distribution_scores.BerkowitzTest` owns the statistic. Here it is computed for
     many sequences at once: the owner's normal transform once per row, then its AR(1) fit and likelihood
-    ratio with the same formulas as per-sequence sums, so a deletion re-tests every sequence it touches in
-    one pass. A fit near either of the owner's degeneracy checks (within :data:`_BERKOWITZ_OWNER_RTOL`) goes
-    to the owner itself, so a reason never turns on rounding; tests pin the agreement on randomized sequences.
+    ratio with the same formulas as per-sequence sums. Deletions downdate cached centred lag moments,
+    subtract touched pairs and add bridges over deleted runs. Uncertain downdates reconstruct the
+    touched sequences; fits near the owner's degeneracy checks go to the owner itself. Tests pin
+    agreement and refusal reasons, including cancellation after a large deletion.
     """
 
     #: Reason per code; code 0 is a defined statistic.
@@ -766,6 +767,23 @@ class _BerkowitzEstimator(_DeletionEstimator):
         count = int(segment[-1] + 1) if len(rows) else 0
         self.start = np.searchsorted(segment, np.arange(count + 1))
         self.stat, self.reason = self._tests(np.arange(len(rows)), segment, count)
+        # Centred moments reduce cancellation; boundary rows are placeholders until
+        # removed, and their separate census forbids scoring any surviving boundary.
+        self._z_finite = np.nan_to_num(self.z)
+        self._centre = (np.bincount(segment, weights=self._z_finite, minlength=count)
+                        / np.maximum(1, np.diff(self.start)))
+        self._boundary_count = np.bincount(segment[self.boundary], minlength=count)
+        edges = np.flatnonzero(segment[1:] == segment[:-1])
+        self._lag_sums = self._pair_sums(edges, edges + 1, segment[edges], segment[edges], count)
+
+    def _pair_sums(self, left, right, sequence, task, count):
+        """Sum centred lag moments, plus raw y squared, for each independent task."""
+        import numpy as np
+
+        x = self._z_finite[left] - self._centre[sequence]
+        y = self._z_finite[right] - self._centre[sequence]
+        terms = (x, y, x*x, y*y, x*y, self._z_finite[right]**2)
+        return np.asarray([np.bincount(task, weights=v, minlength=count) for v in terms])
 
     def _tests(self, index, segment, count):
         """Return ``(statistic, reason code)`` per sequence; ``index`` holds ranks in order, ``segment`` each's."""
@@ -827,6 +845,76 @@ class _BerkowitzEstimator(_DeletionEstimator):
         return self.deletions([rows])[0]
 
     def deletions(self, groups):
+        """Downdate touched lag moments; reconstruct numerically uncertain deletions."""
+        import numpy as np
+
+        if not len(groups):
+            return []
+        nrows, count = len(self.rows), len(self.stat)
+        flat = np.concatenate([np.asarray(rows, dtype=int) for rows in groups])
+        if not len(flat):
+            return [self.value()]*len(groups)
+        drop = np.searchsorted(self.rows, flat)
+        if (drop >= nrows).any() or not np.array_equal(self.rows[drop], flat):
+            raise ValueError("deleted row outside the estimator's scope")
+        group = np.repeat(np.arange(len(groups)), [len(rows) for rows in groups])
+        # Deleting the same row twice still deletes it only once.
+        holes = np.unique(group*nrows + self.rank[drop])
+        rank = holes % nrows
+        sequence = np.searchsorted(self.start[1:], rank, side="right")
+        pairs, task = np.unique((holes // nrows)*count + sequence, return_inverse=True)
+        seq = pairs % count
+        tasks = len(pairs)
+        # Every original edge touching a hole is subtracted exactly once.
+        edges = np.unique(np.r_[task[rank > self.start[sequence]]*nrows +
+                                rank[rank > self.start[sequence]] - 1,
+                                task[rank + 1 < self.start[sequence + 1]]*nrows +
+                                rank[rank + 1 < self.start[sequence + 1]]])
+        etask, left = edges // nrows, edges % nrows
+        removed = self._pair_sums(left, left + 1, seq[etask], etask, tasks)
+        # Reconnect the surviving neighbours of each maximal run of holes.
+        first = np.r_[True, (task[1:] != task[:-1]) | (rank[1:] != rank[:-1] + 1)]
+        last = np.r_[(task[1:] != task[:-1]) | (rank[1:] != rank[:-1] + 1), True]
+        bridge_task, left, right = task[first], rank[first] - 1, rank[last] + 1
+        live_bridge = ((left >= self.start[seq[bridge_task]]) &
+                       (right < self.start[seq[bridge_task] + 1]))
+        bridge_task, left, right = bridge_task[live_bridge], left[live_bridge], right[live_bridge]
+        added = self._pair_sums(left, right, seq[bridge_task], bridge_task, tasks)
+        totals = self._lag_sums[:, seq] - removed + added
+        pits = np.diff(self.start)[seq] - np.bincount(task, minlength=tasks)
+        boundary = self._boundary_count[seq] - np.bincount(
+            task, weights=self.boundary[rank], minlength=tasks)
+        live = (pits >= self.test.MIN_PITS) & (boundary == 0)
+        n = pits - 1
+        sx, sy, xx, yy, xy, raw_yy = totals
+        with np.errstate(divide="ignore", invalid="ignore"):
+            sxx, syy, sxy = xx - sx*sx/n, yy - sy*sy/n, xy - sx*sy/n
+            rss = syy - sxy*sxy/sxx
+            statistic = np.maximum(0., raw_yy - n*(np.log(rss/n) + 1.))
+            mx = sx/n + self._centre[seq]
+            # Compare against pre-subtraction scales too: a tiny, well-conditioned
+            # surviving sample can still lose all its precision in a huge downdate.
+            scale = np.maximum.reduce([np.abs(self._lag_sums[:, seq]).sum(axis=0),
+                                       np.abs(removed).sum(axis=0), np.abs(added).sum(axis=0)])
+            clear = (np.isfinite(statistic) &
+                     (sxx > _BERKOWITZ_OWNER_RTOL*(sxx + n*mx*mx)) &
+                     (rss > _BERKOWITZ_OWNER_RTOL*np.maximum(raw_yy, scale)) &
+                     (sxx > _BERKOWITZ_OWNER_RTOL*scale))
+        new = np.where(live, statistic, np.nan)
+        bounds = np.searchsorted(pairs // count, np.arange(len(groups) + 1))
+        out = []
+        for g in range(len(groups)):
+            values = self.stat.copy()
+            values[seq[bounds[g]:bounds[g + 1]]] = new[bounds[g]:bounds[g + 1]]
+            out.append(self._mean(values))
+        uncertain = np.unique((pairs // count)[live & ~clear])
+        if len(uncertain):
+            rebuilt = self._rebuilt_deletions([groups[g] for g in uncertain])
+            for g, value in zip(uncertain, rebuilt):
+                out[g] = value
+        return out
+
+    def _rebuilt_deletions(self, groups):
         """Return the estimate after each deletion, re-testing every touched sequence in batched passes.
 
         Each (deletion, touched sequence) pair is that sequence's chronological rows less the deleted ones;

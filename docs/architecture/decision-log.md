@@ -39801,3 +39801,66 @@ child's `theta_hypotheses.py` (delegation only), READMEs.
 **Owner answer (2026-12-01).** The child config lives in `index_options`: all
 of this work is for index_options only, nothing for other children. Weights
 data stays an open question; synthetic only until the owner names a source.
+
+## ADR-0341 — Reuse invariant work and bound prediction memory (owner approved 2026-12-02)
+
+**Authority.** The owner requested the remaining efficiency changes from the
+review of main at 2fb939d7, skeptic review, merge and push. This authorizes
+implementation and synthetic tests, not research fits, HPO or replay. Reuse
+existing files and owners; no new package, study window or selection rule.
+
+**Scope.** cdf_metrics, predictive_cdf, cdf_experiment and their existing tests;
+DskitCopulas and DskitJuMP and their existing tests; pipeline documentation.
+The preceding already-feasible CVaR early return is included.
+
+**Decisions and acceptance contract.**
+
+1. Berkowitz deletions cache per-sequence lag sufficient statistics. Remove
+   lag pairs touching deleted rows and add the pair bridging each deleted run.
+   Boundary PITs, short sequences, chronological grouping and mean-of-defined-
+   sequences rules remain the owner's. Numerically ill-conditioned downdates
+   use the existing reconstruction/owner fallback. Statistics agree with the
+   arithmetic owner within 1e-9 relative/absolute tolerance; refusal reasons
+   remain identical. Tests include deletions of adjacent runs/endpoints,
+   removed boundary PITs, constant/nearly degenerate sequences and shuffled
+   scoped rows. Ordinary sparse deletions must not revisit whole sequences.
+2. Copula factors stay local to a fixed dispersion matrix. Group origins by
+   observed-coordinate pattern and process one group at a time: only one
+   factor is retained, including when every pattern is unique. Restore
+   original output order; pair/full values remain identical.
+3. Greedy MIO skips candidates whose theoretical best ranking key cannot
+   beat the exact incumbent: once risk is nonpositive, its ratio is infinity
+   and only a strictly larger gain can win. A conservative magnitude check
+   first proves that skipped arithmetic cannot overflow or change refusals.
+   All other candidates use the original full matrix product. This narrower
+   exact dominance rule avoids a floating-point approximation to cap/rank
+   decisions; winning units, ties and refusals remain identical.
+4. MixtureMLPCDF.curve bounds feature scaling, device inputs and forward
+   passes by the existing batch_size. Preserve component/seed order, type,
+   heads and empty-input behavior. Numerical output parity uses the existing
+   inference/checkpoint tolerances (rtol 1e-6, atol 1e-7). CUDA allocator
+   memory is reusable between calls; curve no longer flushes its cache.
+   Training's cleanup stays unchanged.
+5. CDFExperiment gains optional prepared_cache (an absolute directory).
+   Absent means today's behavior and config identity. This is an opt-in
+   immutable content-addressed memo, shared across trial processes, reusing
+   AtomicFitStore and file locks. Store only feature arrays and training
+   medians, never fitted models, GP state or validation-derived fit statistics.
+   Bind actual ordered input feature bytes and row identities/group labels,
+   source/code and dependency versions, panel pin, arm, group/feature order,
+   regime, fold/bounds and preprocessing policy. Constructor provenance and
+   holdout checks remain mandatory. Hits verify hashes, inventory, schema,
+   shapes and medians before use. Corrupt/incomplete entries refuse; concurrent
+   builders lock one key and publish atomically. Capture the exact input
+   snapshot used for both hashing and building. No unsafe pickle loading.
+   Trust scope: cooperative DSKit writers and accidental corruption;
+   self-recorded hashes do not authenticate a hostile rewritten manifest.
+   Frozen study configs stay unchanged; a shared root must be declared by
+   future trial templates and admitted under the normal storage policy.
+
+**Review gates.** Before the persistent-cache implementation, independent
+Phase-0 review of identity, mutation, partial publication and concurrent
+callers. Each optimization gets a failing work/allocation/batch regression,
+independent numerical parity and measured synthetic timing/memory. Two fresh
+final lenses review one immutable candidate; zero unresolved Critical/Major,
+focused suites, source-pin implications disclosed, then merge and push.

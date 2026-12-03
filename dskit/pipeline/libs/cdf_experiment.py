@@ -268,6 +268,10 @@ class CDFExperiment:
     listed column has a value (``observed_columns`` keeps a row with at least one);
     absent or empty keeps every row, and the document is hashed as written.
     The runner's worker partition is stable; a file lock prevents duplication.
+    Optional prepared_cache is an absolute shared directory for content-verified,
+    read-only preprocessing arrays across trial processes (ADR-0341). It never
+    caches fitted models or skips source/panel/holdout validation. Declaring this
+    root is not storage admission; bulk execution still needs the storage guard.
 
     ADR-0335 options, each absent by default (old documents keep their behaviour and hash):
     ``training.context_sources`` routes each local loss term to the study's fixed
@@ -282,7 +286,7 @@ class CDFExperiment:
             "candidates", "training", "capacity", "source_hashes", "dependencies",
             "date_upper_exclusive", "end_upper_exclusive"}
     OPTIONAL_KEYS = {"refit_full_train", "tickers_sha256", "training_telemetry", "raise_fit_errors",
-                     "reference_population"}
+                     "reference_population", "prepared_cache"}
     #: The keys of the optional ``reference_population`` block (ADR-0335 R4): the column role whose
     #: true rows form each fold's one reference population. Absent: every arm keeps its own references.
     REFERENCE_POPULATION_KEYS = {"eligible"}
@@ -302,6 +306,9 @@ class CDFExperiment:
                 or type(config.get("training_telemetry", True)) is not bool
                 or type(config.get("raise_fit_errors", False)) is not bool):
             raise ValueError("invalid experiment keys")
+        if "prepared_cache" in config and (not isinstance(config["prepared_cache"], str)
+                or not Path(config["prepared_cache"]).is_absolute()):
+            raise ValueError("prepared_cache must be an absolute directory")
         if config.get("refit_full_train") and config["training"].get("patience") is not None:
             raise ValueError("full training refit requires patience=None; select epochs in a prior fit")
         if "reference_population" in config:
@@ -712,10 +719,10 @@ class CDFExperiment:
                     return params, count
         raise ValueError("no configuration meets parameter budget; counts="+str(attempts))
 
-    def _arrays(self, bands, arm, groups, regime, medians=None):
+    def _arrays(self, bands, arm, groups, regime, medians=None, raw=None):
         import numpy as np
         from sklearn.impute import SimpleImputer
-        raw = [b[arm["features"]].to_numpy(dtype=float) for b in bands]
+        raw = [b[arm["features"]].to_numpy(dtype=float) for b in bands] if raw is None else raw
         if any(np.isinf(v).any() for v in raw):
             raise IntegrityError("infinite input feature")
         if medians is None:
@@ -730,11 +737,86 @@ class CDFExperiment:
                 arrays[i] = np.column_stack((arrays[i], onehot))
         return arrays, medians
 
+    def _prepared_arrays(self, bands, arm, groups, regime):
+        """Reuse immutable, verified preprocessing across cooperating trial processes."""
+        import numpy as np
+
+        root = self.config.get("prepared_cache")
+        if root is None:
+            return self._arrays(bands, arm, groups, regime)
+        import fcntl  # Shared cache locking requires POSIX (including WSL2).
+        c = copy.deepcopy(self.config)
+        study, arm, groups = c["study"], copy.deepcopy(arm), list(groups)
+        identifiers = list(dict.fromkeys([*study["identity"], study["group"]]))
+        columns = list(dict.fromkeys([*identifiers, *arm["features"]]))
+        # One captured snapshot supplies both identity and construction. Training
+        # medians never see calibration/validation values.
+        snapshots = [b[columns].copy(deep=True) for b in bands]
+        raw = [np.array(b[arm["features"]], dtype=float, order="C", copy=True) for b in snapshots]
+        identity = {
+            "version": 1, "panel": c["panel_sha256"], "arm": arm, "groups": list(groups), "regime": regime,
+            "study": {k: study[k] for k in ("identity", "group", "date", "end", "fold_table")},
+            "bounds": [c["date_upper_exclusive"], c["end_upper_exclusive"], c.get("refit_full_train", False)],
+            "source_pins": c["source_hashes"], "dependencies": c["dependencies"],
+            "code": AtomicFitStore.file_hash(__file__),
+            "runtime": {k: importlib.metadata.version(k) for k in ("numpy", "pandas", "scikit-learn")},
+            "python": list(sys.version_info[:3]),
+            "bands": [{"shape": list(a.shape), "dtype": a.dtype.str,
+                       "features": hashlib.sha256(memoryview(a)).hexdigest(),
+                       "rows": value_hash(b[identifiers].values.tolist())} for b, a in zip(snapshots, raw)],
+        }
+        directory = Path(root)
+        key = value_hash(identity)
+        directory.mkdir(parents=True, exist_ok=True)
+        store = AtomicFitStore(directory/key, identity)
+        shapes = [(len(b), len(arm["features"]) + (len(groups) if regime == "pooled" else 0))
+                  for b in snapshots]
+        with (directory/(key + ".lock")).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not store.path.exists():
+                arrays, medians = self._arrays(snapshots, arm, groups, regime, raw=raw)
+                files = {"metadata.json": self.json_bytes({"medians": medians})}
+                for i, array in enumerate(arrays):
+                    buffer = io.BytesIO()
+                    np.save(buffer, array, allow_pickle=False)
+                    files[f"array-{i}.npy"] = buffer.getvalue()
+                store.publish(files)
+            return self._read_prepared(store, shapes, len(arm["features"]))
+
+    @staticmethod
+    def _read_prepared(store, shapes, features):
+        """Verify a complete entry and return read-only mapped arrays and fresh medians."""
+        import numpy as np
+
+        try:
+            record = store.verify()
+            expected = {"metadata.json", *(f"array-{i}.npy" for i in range(len(shapes)))}
+            if set(record["files"]) != expected:
+                raise IntegrityError("prepared cache payload inventory mismatch")
+            metadata = json.loads((store.path/"metadata.json").read_bytes())
+            if not isinstance(metadata, dict) or set(metadata) != {"medians"}:
+                raise IntegrityError("prepared cache metadata schema mismatch")
+            medians = metadata["medians"]
+            if (not isinstance(medians, list) or len(medians) != features
+                    or not all(number_ok(v) for v in medians)):
+                raise IntegrityError("prepared cache medians mismatch")
+            arrays = []
+            for i, shape in enumerate(shapes):
+                array = np.load(store.path/f"array-{i}.npy", mmap_mode="r", allow_pickle=False)
+                if array.shape != shape or array.dtype != np.dtype("float32") or not np.isfinite(array).all():
+                    raise IntegrityError("prepared cache array schema mismatch")
+                arrays.append(array)
+            return arrays, medians
+        except IntegrityError:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            raise IntegrityError("unreadable prepared cache") from error
+
     def _fit(self, path, identity, params, bands, arm, groups, regime):
         import numpy as np
         store = AtomicFitStore(path, identity)
         s = self.config["study"]
-        arrays, medians = self._arrays(bands, arm, groups, regime)
+        arrays, medians = self._prepared_arrays(bands, arm, groups, regime)
         if path.exists():
             record = store.verify()
             metadata = json.loads((path/"metadata.json").read_text())

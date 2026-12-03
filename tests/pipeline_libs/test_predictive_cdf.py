@@ -7622,3 +7622,52 @@ def test_a_declared_context_column_of_json_text_is_parsed_and_identity_bound():
     swapped = _context_frame(ctx=[json.dumps(r) for r in records[::-1]])
     with pytest.raises(ValueError, match="identity mismatch"):
         _context_study(decision_context="ctx")._decision_context_rows(swapped)
+
+
+@pytest.mark.parametrize("kind", ["mlp", "gru", "lstm", "cnn", "external"])
+def test_mixture_prediction_bounds_scaling_and_forward_batches(kind, monkeypatch):
+    torch = pytest.importorskip("torch")
+    torch.set_num_threads(1)
+    model = _speed_fit(kind, epochs=1)
+    x = np.random.default_rng(91).normal(size=(23, 4))
+    # Independent unbatched forward is the existing inference arithmetic.
+    with torch.no_grad():
+        xx = torch.tensor(model._scaled_features(x), dtype=torch.float32)
+        hh = torch.tensor(model._heads(x), dtype=torch.long)
+        parts = [model._forward(net, xx, hh) for net in model.models]
+        expected = [np.concatenate([part[j].exp().numpy()/len(parts) if j == 0 else
+                                    part[j].numpy() for part in parts], axis=1)
+                    for j in range(3)]
+    forward, scaled = model._forward, model._scaled_features
+    seen = []
+    def bounded_forward(net, xx, hh):
+        seen.append(len(xx))
+        assert len(xx) <= model.batch_size
+        return forward(net, xx, hh)
+    def bounded_scale(rows):
+        assert len(rows) <= model.batch_size
+        return scaled(rows)
+    monkeypatch.setattr(model, "_forward", bounded_forward)
+    monkeypatch.setattr(model, "_scaled_features", bounded_scale)
+    result = model.curve(x)
+    for name, values in zip(("weights", "means", "scales"), expected):
+        np.testing.assert_allclose(getattr(result, name), values, rtol=1e-6, atol=1e-7)
+    assert sum(seen) == len(x)*len(model.models)
+
+
+def test_cuda_prediction_reuses_allocator_and_bounds_device_rows(monkeypatch):
+    torch = _cuda_or_skip(monkeypatch)
+    model = _speed_fit("mlp", device="cuda", epochs=1, seeds=[7])
+    forward = model._forward
+    sizes = []
+    def checked(net, xx, hh):
+        sizes.append(len(xx))
+        assert xx.is_cuda and len(xx) <= model.batch_size
+        return forward(net, xx, hh)
+    monkeypatch.setattr(model, "_forward", checked)
+    monkeypatch.setattr(torch.cuda, "empty_cache",
+                        lambda: pytest.fail("prediction flushed the reusable CUDA allocator"))
+    x = np.random.default_rng(3).normal(size=(23, 4))
+    first, second = model.curve(x), model.curve(x)
+    np.testing.assert_array_equal(first.weights, second.weights)
+    assert max(sizes) == model.batch_size

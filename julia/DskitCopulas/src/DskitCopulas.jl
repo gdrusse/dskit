@@ -319,13 +319,12 @@ end
 """
 The full-dimension log copula density of one origin over the cells `observed` (indices), from
 the Cholesky factor of the observed sub-matrix: log f_R(z) minus the marginal log densities.
-`factors` holds the factor of each distinct `observed` already met (`_observed_factor` of the
-same sub-matrix, so the same factor), and gains this one's.
+The factor belongs to the current observed-coordinate group, so other groups'
+dense factors need not stay in memory.
 """
-function _full_term(dist, factors, matrix, observed, z, marginal, df)
+function _full_term(dist, factor, observed, z, marginal, df)
     d = length(observed)
     d < 2 && return 0.0
-    factor = get!(() -> _observed_factor(matrix, observed), factors, observed)
     solved = ldiv!(factor.L, copy(z))
     q = sum(abs2, solved)
     logdet = 2.0 * sum(log, diag(factor.L))
@@ -339,18 +338,27 @@ function _origin_terms(pits, order, pairs, matrix, df, epsilon, columns)
     dist = _distribution(df)
     observed = .!isnan.(pits)
     quantiles, marginal = _transforms(pits, observed, dist, epsilon, df)
-    factors = Dict{Vector{Int},Cholesky{Float64,Matrix{Float64}}}()  # one factor per observed-cell pattern
-    rows = map(axes(pits, 1)) do i
+    # Group row positions, not factors. Process each pattern once and retain only
+    # its factor; all-unique patterns have O(d^2), not O(origins*d^2), factor memory.
+    groups = Dict{Vector{Int},Vector{Int}}()
+    for i in axes(pits, 1)
         present = [j for j in columns if observed[i, j]]
-        full = _full_term(dist, factors, matrix, present, quantiles[i, present], marginal[i, present], df)
-        pair, count = 0.0, 0
-        for (j, k) in pairs
-            observed[i, j] && observed[i, k] || continue
-            pair += _pair_term(dist, matrix[j, k], quantiles[i, j], quantiles[i, k], marginal[i, j],
-                               marginal[i, k], df)
-            count += 1
+        push!(get!(Vector{Int}, groups, present), i)
+    end
+    rows = [(origin=order[i], cells=0, full=0.0, pair=0.0, pair_terms=0) for i in axes(pits, 1)]
+    for (present, indices) in groups
+        factor = length(present) < 2 ? nothing : _observed_factor(matrix, present)
+        for i in indices
+            full = _full_term(dist, factor, present, quantiles[i, present], marginal[i, present], df)
+            pair, count = 0.0, 0
+            for (j, k) in pairs
+                observed[i, j] && observed[i, k] || continue
+                pair += _pair_term(dist, matrix[j, k], quantiles[i, j], quantiles[i, k], marginal[i, j],
+                                   marginal[i, k], df)
+                count += 1
+            end
+            rows[i] = (origin=order[i], cells=length(present), full, pair, pair_terms=count)
         end
-        (origin=order[i], cells=length(present), full, pair, pair_terms=count)
     end
     return rows
 end
