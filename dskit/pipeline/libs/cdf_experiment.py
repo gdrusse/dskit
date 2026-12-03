@@ -9,6 +9,7 @@ import importlib.metadata
 import importlib.util
 import io
 import json
+import marshal
 import os
 import re
 from pathlib import Path
@@ -22,6 +23,10 @@ from dskit.pipeline.records import number_ok
 from dskit.pipeline.libs.predictive_cdf import (
     AUTO_DEVICE, DEVICE_KINDS, ChronologicalCDFStudy, HorizonEmpiricalCDF, TorchCDF,
     resolve_device)
+
+# Capture the code that is executing, before a cooperative source replacement
+# can change __file__. This hashes the module code object without filesystem I/O.
+_LOADED_CODE_SHA256 = hashlib.sha256(marshal.dumps(sys._getframe().f_code)).hexdigest()
 
 __all__ = ["AtomicFitStore", "CDFExperiment", "IntegrityError"]
 NODE_KINDS = ()
@@ -742,9 +747,13 @@ class CDFExperiment:
         import numpy as np
 
         root = self.config.get("prepared_cache")
-        if root is None:
+        if root is None or type(self)._arrays is not CDFExperiment._arrays:
+            # Private preprocessing overrides keep their original uncached path;
+            # this owner cannot attest their code or their external dependencies.
             return self._arrays(bands, arm, groups, regime)
         import fcntl  # Shared cache locking requires POSIX (including WSL2).
+        import pandas as pd
+        import sklearn
         c = copy.deepcopy(self.config)
         study, arm, groups = c["study"], copy.deepcopy(arm), list(groups)
         identifiers = list(dict.fromkeys([*study["identity"], study["group"]]))
@@ -758,8 +767,9 @@ class CDFExperiment:
             "study": {k: study[k] for k in ("identity", "group", "date", "end", "fold_table")},
             "bounds": [c["date_upper_exclusive"], c["end_upper_exclusive"], c.get("refit_full_train", False)],
             "source_pins": c["source_hashes"], "dependencies": c["dependencies"],
-            "code": AtomicFitStore.file_hash(__file__),
-            "runtime": {k: importlib.metadata.version(k) for k in ("numpy", "pandas", "scikit-learn")},
+            "code": {"source": AtomicFitStore.file_hash(__file__), "loaded": _LOADED_CODE_SHA256},
+            "runtime": {"numpy": np.__version__, "pandas": pd.__version__,
+                        "scikit-learn": sklearn.__version__},
             "python": list(sys.version_info[:3]),
             "bands": [{"shape": list(a.shape), "dtype": a.dtype.str,
                        "features": hashlib.sha256(memoryview(a)).hexdigest(),

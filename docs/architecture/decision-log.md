@@ -39857,6 +39857,10 @@ The preceding already-feasible CVaR early return is included.
    self-recorded hashes do not authenticate a hostile rewritten manifest.
    Frozen study configs stay unchanged; a shared root must be declared by
    future trial templates and admitted under the normal storage policy.
+   Bind the executing module code object as well as the disk source, and
+   loaded dependency versions. A worker surviving source/package replacement
+   cannot share another implementation's entry. Private preprocessing overrides
+   retain the uncached path rather than claiming their dependencies are pinned.
 
 **Review gates.** Before the persistent-cache implementation, independent
 Phase-0 review of identity, mutation, partial publication and concurrent

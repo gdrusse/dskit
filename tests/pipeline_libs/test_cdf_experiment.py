@@ -2523,3 +2523,58 @@ def test_prepared_cache_complete_experiment_matches_uncached(experiment_config):
         expected = pd.read_parquet(shard)
         for config in (second, third):
             pd.testing.assert_frame_equal(expected, pd.read_parquet(Path(config["output"])/relative))
+
+
+def test_prepared_cache_separates_loaded_workers_after_source_replacement(experiment_config, tmp_path):
+    import copy
+    from pathlib import Path
+    import dskit.pipeline.libs.cdf_experiment as owner
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    source = Path(owner.__file__).read_text()
+    path = tmp_path/"worker.py"
+    def load(text):
+        path.write_text(text)
+        namespace = {"__name__": "_prepared_worker_version", "__file__": str(path)}
+        exec(compile(text, str(path), "exec"), namespace)
+        return namespace["CDFExperiment"](copy.deepcopy(exp.config))
+    old = load(source)
+    original = 'np.where(np.isnan(v), medians, v).astype("float32")'
+    assert source.count(original) == 1
+    new = load(source.replace(original, '('+original+' * 2)'))
+    before, _ = old._prepared_arrays(bands, arm, groups, "pooled")
+    after, _ = new._prepared_arrays(bands, arm, groups, "pooled")
+    expected, _ = new._arrays(bands, arm, groups, "pooled")
+    assert not np.array_equal(before[0], expected[0])
+    for got, want in zip(after, expected):
+        np.testing.assert_array_equal(got, want)
+    assert len([p for p in Path(exp.config["prepared_cache"]).iterdir() if p.is_dir()]) == 2
+
+
+def test_prepared_cache_bypasses_custom_preprocessing(experiment_config):
+    from pathlib import Path
+    from dskit.pipeline.libs.cdf_experiment import CDFExperiment
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    exp._prepared_arrays(bands, arm, groups, "pooled")
+    class DifferentPreparation(CDFExperiment):
+        def _arrays(self, *args, **kwargs):
+            arrays, medians = super()._arrays(*args, **kwargs)
+            return [a*2 for a in arrays], medians
+    custom = DifferentPreparation(exp.config)
+    expected, _ = custom._arrays(bands, arm, groups, "pooled")
+    actual, _ = custom._prepared_arrays(bands, arm, groups, "pooled")
+    for want, got in zip(expected, actual):
+        np.testing.assert_array_equal(want, got)
+    assert len([p for p in Path(exp.config["prepared_cache"]).iterdir() if p.is_dir()]) == 1
+
+
+def test_prepared_cache_uses_loaded_dependency_versions(experiment_config, monkeypatch):
+    import importlib.metadata
+    from pathlib import Path
+    exp, bands, arm, groups = _prepared_fixture(experiment_config)
+    exp._prepared_arrays(bands, arm, groups, "pooled")
+    original = importlib.metadata.version
+    def changed_on_disk(name):
+        return original(name)+"-replacement"
+    monkeypatch.setattr(importlib.metadata, "version", changed_on_disk)
+    exp._prepared_arrays(bands, arm, groups, "pooled")
+    assert len([p for p in Path(exp.config["prepared_cache"]).iterdir() if p.is_dir()]) == 1

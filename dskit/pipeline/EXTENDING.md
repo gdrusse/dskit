@@ -77,6 +77,9 @@ package does and what ships, `CLAUDE.md` how to work in it.
   Incomplete/corrupt entries refuse; this is cooperative-writer integrity,
   not authentication against a rewritten manifest. Register the cache and
   reserve its output/scratch peaks under storage policy before real trials.
+  Executing module bytecode and loaded dependency versions distinguish workers
+  surviving source/package replacement; custom private preprocessing overrides
+  use the uncached path.
   Existing configs stay opt-out. Changes to pinned source still require
   refreshed, approved provenance; cache hits do not bypass those checks.
 - **Metrics** — `register_metric` (`metrics.py`); `logloss`/`brier` ship.
