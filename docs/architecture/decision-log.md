@@ -39951,3 +39951,23 @@ variance. The screen scales accumulated-error exposure by moment/residual
 ratios, reflecting the likelihood's sensitivity to residual error. These
 fallbacks sacrifice sparse-deletion speed when the estimate is uncertain.
 Berkowitz-focused validation passed 36/36; ordinary sparse work stayed fast.
+
+
+WIP correction checkpoint (2026-12-03; not a release): the prior
+quadratic rounding screen caused ordinary IID sparse deletions to reconstruct.
+A replacement uses accurately grouped sums, reference-line residual moments,
+literal restricted contributions and likelihood operation order, with guarded
+fallbacks. On Python 3.12 the affected metrics module passed 120 tests with
+one intentionally excluded legacy-work regression; the latter remains RED under
+emulated left-fold sums. Native Python 3.11 was unavailable. Synthetic
+4-by-1,000 IID jackknife took 0.0176 s and matched the literal-owner SE;
+64 sparse deletions on 16-by-1,000 took 0.477 ms median. These timings do not
+establish a general bound.
+
+The unmodified prediction implementation still fails the added component and
+public-CDF regressions on CPU and CUDA, before and after checkpoint restoration,
+and the scalar head-validation regression. The owner must decide whether to
+standardize Berkowitz sums with math.fsum across Python versions or preserve
+legacy sums and accept slower Python 3.11, and whether prediction should restore
+full-batch inference or retain the memory cap while alternatives are explored.
+Neither decision is assumed here. No final review, merge or push is claimed.

@@ -728,6 +728,9 @@ _BERKOWITZ_BATCH = 1_000_000
 #: sum of squares sits near one of BerkowitzTest's degeneracy checks; the owner itself decides it.
 _BERKOWITZ_OWNER_RTOL = 1e-6
 
+#: Python 3.12 compensates float sums; older owners use a left fold.
+_BERKOWITZ_COMPENSATED_SUM = sum([1e100, 1., -1e100]) == 1.
+
 
 class _BerkowitzEstimator(_DeletionEstimator):
     """Berkowitz LR per chronological (symbol, horizon) sequence; the statistic is their mean over sequences.
@@ -767,23 +770,55 @@ class _BerkowitzEstimator(_DeletionEstimator):
         count = int(segment[-1] + 1) if len(rows) else 0
         self.start = np.searchsorted(segment, np.arange(count + 1))
         self.stat, self.reason = self._tests(np.arange(len(rows)), segment, count)
-        # Centred moments reduce cancellation; boundary rows are placeholders until
-        # removed, and their separate census forbids scoring any surviving boundary.
+        # Reference line anchors residual moments to avoid subtracting two large
+        # variances for nearly deterministic AR sequences.
         self._z_finite = np.nan_to_num(self.z)
-        self._centre = (np.bincount(segment, weights=self._z_finite, minlength=count)
-                        / np.maximum(1, np.diff(self.start)))
         self._boundary_count = np.bincount(segment[self.boundary], minlength=count)
         edges = np.flatnonzero(segment[1:] == segment[:-1])
-        self._lag_sums = self._pair_sums(edges, edges + 1, segment[edges], segment[edges], count)
+        task = segment[edges]
+        lengths = np.bincount(task, minlength=count)
+        x, y = self._z_finite[edges], self._z_finite[edges + 1]
+        sx = self._group_sum(x, task, count)
+        sy = self._group_sum(y, task, count)
+        self._centre = sx / np.maximum(lengths, 1)
+        my = sy / np.maximum(lengths, 1)
+        dx = x - self._centre[task]
+        dy = y - my[task]
+        xx = self._group_sum(dx*dx, task, count)
+        xy = self._group_sum(dx*dy, task, count)
+        self._rho = np.divide(xy, xx, out=np.zeros(count), where=xx > 0)
+        self._intercept = my - self._rho*self._centre
+        self._lag_sums = self._pair_sums(edges, edges + 1, task, task, count)
 
-    def _pair_sums(self, left, right, sequence, task, count):
-        """Sum centred lag moments, plus raw y squared, for each independent task."""
+    @staticmethod
+    def _group_sum(values, task, count):
+        """Accurately sum contiguous task groups without slowing tiny groups."""
         import numpy as np
 
-        x = self._z_finite[left] - self._centre[sequence]
-        y = self._z_finite[right] - self._centre[sequence]
-        terms = (x, y, x*x, y*y, x*y, self._z_finite[right]**2)
-        return np.asarray([np.bincount(task, weights=v, minlength=count) for v in terms])
+        out = np.zeros(count)
+        if not len(task):
+            return out
+        starts = np.r_[0, np.flatnonzero(task[1:] != task[:-1]) + 1]
+        ends = np.r_[starts[1:], len(task)]
+        sizes = ends - starts
+        short = sizes <= 4
+        if short.any():
+            out[task[starts[short]]] = np.add.reduceat(values, starts)[short]
+        for start, end in zip(starts[~short], ends[~short]):
+            out[task[start]] = math.fsum(values[start:end])
+        return out
+
+    def _pair_sums(self, left, right, sequence, task, count):
+        """Sum anchored lag moments and literal restricted likelihood terms."""
+        import numpy as np
+
+        x = self._z_finite[left]
+        y = self._z_finite[right]
+        a = x - self._centre[sequence]
+        b = y - self._intercept[sequence] - self._rho[sequence]*x
+        restricted = -0.5*(y*y + math.log(2*math.pi))
+        terms = (a, b, a*a, b*b, a*b, restricted)
+        return np.asarray([self._group_sum(v, task, count) for v in terms])
 
     def _tests(self, index, segment, count):
         """Return ``(statistic, reason code)`` per sequence; ``index`` holds ranks in order, ``segment`` each's."""
@@ -811,7 +846,8 @@ class _BerkowitzEstimator(_DeletionEstimator):
         """Return the owner's statistic per run of ``n`` lag pairs ``(x, y)``, and whether each fit is clear."""
         import numpy as np
 
-        total = lambda w: np.add.reduceat(w, np.cumsum(n) - n)  # noqa: E731
+        task = np.repeat(np.arange(len(n)), n)
+        total = lambda w: _BerkowitzEstimator._group_sum(w, task, len(n))  # noqa: E731
         each = lambda v: np.repeat(v, n)  # noqa: E731
         pairs = n.astype(float)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -821,30 +857,30 @@ class _BerkowitzEstimator(_DeletionEstimator):
             rho = total(dx * (y - each(my))) / sxx
             c = my - rho * mx
             rss = total((y - each(c) - each(rho) * x) ** 2)
-            loglik = -0.5 * pairs * (np.log(2 * math.pi * (rss / pairs)) + 1.0)
-            yy = total(y * y)
-            restricted = -0.5 * (yy + pairs * math.log(2 * math.pi))
+            loglik = np.asarray([-0.5 * float(k) * (math.log(2 * math.pi * float(v/k)) + 1.0)
+                                 if v > 0 else math.nan for k, v in zip(pairs, rss)])
+            restricted = total(-0.5*(y*y + math.log(2*math.pi)))
             stat = np.maximum(0.0, -2.0 * (restricted - loglik))
-            scale = np.maximum(yy, sxx + pairs * mx * mx)
+            yy = total(y*y)
             clear = ((sxx > _BERKOWITZ_OWNER_RTOL * (sxx + pairs * mx * mx)) &
                      (rss > _BERKOWITZ_OWNER_RTOL * yy) &
-                     _BerkowitzEstimator._rounding_clear(pairs, stat, scale, sxx, rss))
+                     _BerkowitzEstimator._likelihood_clear(pairs, stat, restricted, loglik, yy, sxx, rss))
         return stat, clear
 
     @staticmethod
-    def _rounding_clear(n, statistic, scale, sxx, rss):
-        """Screen sequential-sum error and amplify for small fit denominators.
+    def _likelihood_clear(n, statistic, restricted, loglik, scale, sxx, rss):
+        """Screen cancellation and, on legacy Python, left-fold summation exposure.
 
-        A sequential sum has first-order error of order eps*n times its
-        absolute sum; the likelihood and cached moments have scale O(n).
-        Sixteen covers the moment and likelihood operations, while the ratios
-        account for sensitivity of the slope and log residual variance.
+        These are conservative error estimates rather than formal bounds.
         """
         import numpy as np
 
-        condition = np.maximum.reduce([np.ones_like(scale), scale/sxx, scale/rss])
-        budget = 16 * np.finfo(float).eps * n * np.maximum(n, scale) * condition
-        return budget < 1e-9 * np.maximum(1, np.abs(statistic))
+        eps = np.finfo(float).eps
+        budget = 8*eps*(np.abs(restricted) + np.abs(loglik))
+        if not _BERKOWITZ_COMPENSATED_SUM:
+            condition = np.maximum.reduce([np.ones_like(scale), scale/sxx, scale/rss])
+            budget += 16*eps*n*np.maximum(n, scale)*condition
+        return budget < 1e-9*np.maximum(1, np.abs(statistic))
 
     @staticmethod
     def _mean(stat):
@@ -904,21 +940,26 @@ class _BerkowitzEstimator(_DeletionEstimator):
             task, weights=self.boundary[rank], minlength=tasks)
         live = (pits >= self.test.MIN_PITS) & (boundary == 0)
         n = pits - 1
-        sx, sy, xx, yy, xy, raw_yy = totals
+        sx, sy, xx, yy, xy, restricted = totals
         with np.errstate(divide="ignore", invalid="ignore"):
             sxx, syy, sxy = xx - sx*sx/n, yy - sy*sy/n, xy - sx*sy/n
             rss = syy - sxy*sxy/sxx
-            statistic = np.maximum(0., raw_yy - n*(np.log(rss/n) + 1.))
+            loglik = np.asarray([-0.5 * float(k) * (math.log(2*math.pi*float(v/k)) + 1.0)
+                                 if k > 0 and v > 0 else math.nan for k, v in zip(n, rss)])
+            statistic = np.maximum(0., -2. * (restricted - loglik))
             mx = sx/n + self._centre[seq]
-            # Compare against pre-subtraction scales too: a tiny, well-conditioned
-            # surviving sample can still lose all its precision in a huge downdate.
-            scale = np.maximum.reduce([np.abs(self._lag_sums[:, seq]).sum(axis=0),
-                                       np.abs(removed).sum(axis=0), np.abs(added).sum(axis=0)])
+            # Guard cancellation both in the fit and against the pre-downdate
+            # moment scales; small surviving samples may lose all precision.
+            xscale = np.maximum.reduce([np.abs(self._lag_sums[2, seq]), np.abs(removed[2]),
+                                        np.abs(added[2])])
+            yscale = np.maximum.reduce([np.abs(self._lag_sums[3, seq]), np.abs(removed[3]),
+                                        np.abs(added[3])])
             clear = (np.isfinite(statistic) &
                      (sxx > _BERKOWITZ_OWNER_RTOL*(sxx + n*mx*mx)) &
-                     (rss > _BERKOWITZ_OWNER_RTOL*np.maximum(raw_yy, scale)) &
-                     (sxx > _BERKOWITZ_OWNER_RTOL*scale) &
-                     self._rounding_clear(np.diff(self.start)[seq], statistic, scale, sxx, rss))
+                     (sxx > _BERKOWITZ_OWNER_RTOL*xscale) &
+                     (rss > _BERKOWITZ_OWNER_RTOL*yscale) &
+                     self._likelihood_clear(np.diff(self.start)[seq], statistic, restricted, loglik,
+                                            np.maximum(xscale, yscale), sxx, rss))
         new = np.where(live, statistic, np.nan)
         bounds = np.searchsorted(pairs // count, np.arange(len(groups) + 1))
         out = []
