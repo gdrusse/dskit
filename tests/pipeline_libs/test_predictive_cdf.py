@@ -7625,7 +7625,7 @@ def test_a_declared_context_column_of_json_text_is_parsed_and_identity_bound():
 
 
 @pytest.mark.parametrize("kind", ["mlp", "gru", "lstm", "cnn", "external"])
-def test_mixture_prediction_bounds_scaling_and_forward_batches(kind, monkeypatch):
+def test_mixture_prediction_uses_full_forward(kind, monkeypatch):
     torch = pytest.importorskip("torch")
     torch.set_num_threads(1)
     model = _speed_fit(kind, epochs=1)
@@ -7642,10 +7642,10 @@ def test_mixture_prediction_bounds_scaling_and_forward_batches(kind, monkeypatch
     seen = []
     def bounded_forward(net, xx, hh):
         seen.append(len(xx))
-        assert len(xx) <= model.batch_size
+        assert len(xx) == len(x)
         return forward(net, xx, hh)
     def bounded_scale(rows):
-        assert len(rows) <= model.batch_size
+        assert len(rows) == len(x)
         return scaled(rows)
     monkeypatch.setattr(model, "_forward", bounded_forward)
     monkeypatch.setattr(model, "_scaled_features", bounded_scale)
@@ -7655,14 +7655,14 @@ def test_mixture_prediction_bounds_scaling_and_forward_batches(kind, monkeypatch
     assert sum(seen) == len(x)*len(model.models)
 
 
-def test_cuda_prediction_reuses_allocator_and_bounds_device_rows(monkeypatch):
+def test_cuda_prediction_reuses_allocator_with_full_device_rows(monkeypatch):
     torch = _cuda_or_skip(monkeypatch)
     model = _speed_fit("mlp", device="cuda", epochs=1, seeds=[7])
     forward = model._forward
     sizes = []
     def checked(net, xx, hh):
         sizes.append(len(xx))
-        assert xx.is_cuda and len(xx) <= model.batch_size
+        assert xx.is_cuda and len(xx) == 23
         return forward(net, xx, hh)
     monkeypatch.setattr(model, "_forward", checked)
     monkeypatch.setattr(torch.cuda, "empty_cache",
@@ -7670,7 +7670,7 @@ def test_cuda_prediction_reuses_allocator_and_bounds_device_rows(monkeypatch):
     x = np.random.default_rng(3).normal(size=(23, 4))
     first, second = model.curve(x), model.curve(x)
     np.testing.assert_array_equal(first.weights, second.weights)
-    assert max(sizes) == model.batch_size
+    assert max(sizes) == len(x)
 
 
 @pytest.mark.parametrize("device, activation, multiplier, threshold", [

@@ -1596,7 +1596,6 @@ def test_berkowitz_iid_sparse_deletions_never_revisit_owner(monkeypatch, n):
 
 def test_berkowitz_jackknife_matches_literal_owner_variance(monkeypatch):
     from statistics import NormalDist
-    from dskit.pipeline.distribution_scores import BerkowitzTest
     from dskit.pipeline.libs.cdf_metrics import _Jackknife
 
     rng = np.random.default_rng(981)
@@ -1624,33 +1623,30 @@ def test_berkowitz_jackknife_matches_literal_owner_variance(monkeypatch):
 
 
 
-def test_berkowitz_emulated_legacy_owner_guards_long_sums_and_keeps_short_sparse(monkeypatch):
+def test_berkowitz_owner_uses_standardized_summation(monkeypatch):
     from statistics import NormalDist
     import dskit.pipeline.distribution_scores as scores
-    import dskit.pipeline.libs.cdf_metrics as metrics
 
+    n = 40002
+    pattern = np.resize([1.0000001, 1.0000001, -1.0000001, -1.0000001], n)
+    pit = [NormalDist().cdf(float(z)) for z in pattern]
+    z = [NormalDist().inv_cdf(u) for u in pit]
+    x, y = z[:-1], z[1:]
+    mx, my = math.fsum(x)/len(x), math.fsum(y)/len(y)
+    xx = math.fsum((v-mx)**2 for v in x)
+    rho = math.fsum((a-mx)*(b-my) for a, b in zip(x, y))/xx
+    intercept = my-rho*mx
+    variance = math.fsum((b-intercept-rho*a)**2 for a, b in zip(x, y))/len(y)
+    restricted = math.fsum(-.5*(v*v + math.log(2*math.pi)) for v in y)
+    likelihood = -.5*len(y)*(math.log(2*math.pi*variance)+1)
+    expected = max(0., -2*(restricted-likelihood))
     def left_sum(values, start=0):
         total = start
         for value in values:
             total += value
         return total
-
     monkeypatch.setattr(scores, "sum", left_sum, raising=False)
-    monkeypatch.setattr(metrics, "_BERKOWITZ_COMPENSATED_SUM", False)
-    rng = np.random.default_rng(65)
-    short = sequence_frame([[4*NormalDist().cdf(float(z))-2 for z in rng.normal(size=64)] for _ in range(4)])
-    _, _, estimator, pit = berkowitz_estimator(short, uniform_rows(len(short)), uniform_rows(len(short)))
-    expected = owner_mean(owner_sequences(short, pit, np.arange(len(short)) != 7))
-    monkeypatch.setattr(estimator, "_rebuilt_deletions", lambda *args: pytest.fail("short sparse rebuilt"))
-    assert estimator.delete(np.array([7])) == pytest.approx(expected, rel=1e-9, abs=1e-9)
-
-    n = 40002
-    pattern = np.resize([1.0000001, 1.0000001, -1.0000001, -1.0000001], n)
-    frame = sequence_frame([[4*NormalDist().cdf(float(z))-2 for z in pattern]])
-    _, _, estimator, pit = berkowitz_estimator(frame, uniform_rows(n), uniform_rows(n))
-    expected = scores.BerkowitzTest().evaluate(pit[1:].tolist())["statistic"]
-    assert estimator.delete(np.array([0])) == pytest.approx(expected, rel=1e-9, abs=1e-9)
-
+    assert scores.BerkowitzTest().evaluate(pit)["statistic"] == expected
 
 
 def test_berkowitz_shuffled_subset_duplicate_deletions_and_rebuild_match_owner():
@@ -1673,21 +1669,6 @@ def test_berkowitz_shuffled_subset_duplicate_deletions_and_rebuild_match_owner()
     assert estimator.delete(groups[0]) == pytest.approx(expected(groups[0]), rel=1e-9, abs=1e-9)
     np.testing.assert_allclose(estimator._rebuilt_deletions(groups[:3]), [expected(g) for g in groups[:3]],
                                rtol=1e-9, atol=1e-9, equal_nan=True)
-
-
-
-def test_berkowitz_emulated_legacy_iid_sparse_work(monkeypatch):
-    from statistics import NormalDist
-    import dskit.pipeline.libs.cdf_metrics as metrics
-
-    monkeypatch.setattr(metrics, "_BERKOWITZ_COMPENSATED_SUM", False)
-    rng = np.random.default_rng(91)
-    frame = sequence_frame([[4*NormalDist().cdf(float(z))-2 for z in rng.normal(size=1000)]
-                            for _ in range(16)])
-    _, _, estimator, _ = berkowitz_estimator(frame, uniform_rows(len(frame)), uniform_rows(len(frame)))
-    monkeypatch.setattr(estimator, "_rebuilt_deletions",
-                        lambda *args: pytest.fail("legacy IID sparse deletion reconstructed rows"))
-    estimator.deletions([np.array([i]) for i in np.linspace(0, len(frame)-1, 64, dtype=int)])
 
 
 

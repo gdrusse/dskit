@@ -3832,44 +3832,30 @@ class MixtureMLPCDF(_MixtureParameterCDF):
         Returns
         -------
         MixtureCurve
-            Ensemble curve; components times seeds Gaussian terms. Scaling and
-            device forward passes use at most batch_size rows at a time.
-
-        Raises
-        ------
-        ValueError
-            Invalid feature rows or a head absent from the fitted population.
+            Ensemble curve; components times seeds Gaussian terms.
         """
         import numpy as np
         import torch
 
-        x = np.asarray(x)
-        if not len(x):
-            self._scaled_features(x)  # Preserve the scaler's empty-input refusal.
-        outputs = None
+        heads = self._heads(x)
+        if not set(heads).issubset(self.seen_heads):
+            raise ValueError("unseen head requested")
+        hh = torch.tensor(heads, dtype=torch.long, device=self.device)
+        xx = torch.tensor(self._scaled_features(x), dtype=torch.float32, device=self.device)
+        weights, means, scales = [], [], []
         with torch.no_grad():
-            for start in range(0, len(x), self.batch_size):
-                stop = min(start + self.batch_size, len(x))
-                rows = x[start:stop]
-                heads = self._heads(rows)
-                if not set(heads).issubset(self.seen_heads):
-                    raise ValueError("unseen head requested")
-                hh = torch.tensor(heads, dtype=torch.long, device=self.device)
-                xx = torch.tensor(self._scaled_features(rows), dtype=torch.float32, device=self.device)
-                for seed, model in enumerate(self.models):
-                    logw, mu, sigma = self._forward(model, xx, hh)
-                    # One transfer per seed/batch avoids three device synchronizations.
-                    blocks = torch.stack((logw.exp(), mu, sigma)).cpu().numpy()
-                    blocks[0] /= len(self.models)
-                    width = blocks[0].shape[1]
-                    if outputs is None:
-                        outputs = [np.empty((len(x), width*len(self.models)), dtype=b.dtype) for b in blocks]
-                    for out, block in zip(outputs, blocks):
-                        out[start:stop, seed*width:(seed + 1)*width] = block
-                # Release live tensors each batch; CUDA keeps free blocks for reuse.
-                del xx, hh, logw, mu, sigma, blocks
-        return self._curve(*outputs)
-
+            for model in self.models:
+                logw, mu, sigma = self._forward(model, xx, hh)
+                weights.append(logw.exp().cpu().numpy()/len(self.models))
+                means.append(mu.cpu().numpy())
+                scales.append(sigma.cpu().numpy())
+        result = self._curve(np.concatenate(weights, 1), np.concatenate(means, 1),
+                             np.concatenate(scales, 1))
+        # The tensors hold no reference cycles, so dropping them frees them; a full
+        # gc.collect here cost ~0.1 s per call, seven calls per model and ticker-fold
+        # in a pooled study (ADR-0236 amendment 2).
+        del xx, hh, logw, mu, sigma
+        return result
 
 
 class DecisionRegionScores:

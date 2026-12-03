@@ -655,7 +655,7 @@ class BerkowitzTest(CalibrationTest):
         fit = self._ar1(z[:-1], z[1:])
         if fit is None:
             return {"statistic": None, "pvalue": None}
-        restricted = sum(-0.5 * (v * v + math.log(2 * math.pi)) for v in z[1:])
+        restricted = math.fsum(-0.5 * (v * v + math.log(2 * math.pi)) for v in z[1:])
         stat = max(0.0, -2.0 * (restricted - fit.loglik))
         return {
             "statistic": stat, "pvalue": self._chi2_sf3(stat),
@@ -666,13 +666,13 @@ class BerkowitzTest(CalibrationTest):
     def _ar1(x, y):
         """OLS AR(1) fit with its Gaussian log-likelihood, or ``None`` if degenerate."""
         n = len(y)
-        mx, my = sum(x) / n, sum(y) / n
-        sxx = sum((a - mx) ** 2 for a in x)
+        mx, my = math.fsum(x) / n, math.fsum(y) / n
+        sxx = math.fsum((a - mx) ** 2 for a in x)
         if sxx <= 0.0:
             return None
-        rho = sum((a - mx) * (b - my) for a, b in zip(x, y)) / sxx
+        rho = math.fsum((a - mx) * (b - my) for a, b in zip(x, y)) / sxx
         c = my - rho * mx
-        var = sum((b - c - rho * a) ** 2 for a, b in zip(x, y)) / n
+        var = math.fsum((b - c - rho * a) ** 2 for a, b in zip(x, y)) / n
         if var <= 0.0:
             return None
         loglik = -0.5 * n * (math.log(2 * math.pi * var) + 1.0)

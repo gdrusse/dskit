@@ -728,8 +728,6 @@ _BERKOWITZ_BATCH = 1_000_000
 #: sum of squares sits near one of BerkowitzTest's degeneracy checks; the owner itself decides it.
 _BERKOWITZ_OWNER_RTOL = 1e-6
 
-#: Python 3.12 compensates float sums; older owners use a left fold.
-_BERKOWITZ_COMPENSATED_SUM = sum([1e100, 1., -1e100]) == 1.
 
 
 class _BerkowitzEstimator(_DeletionEstimator):
@@ -869,17 +867,11 @@ class _BerkowitzEstimator(_DeletionEstimator):
 
     @staticmethod
     def _likelihood_clear(n, statistic, restricted, loglik, scale, sxx, rss):
-        """Screen cancellation and, on legacy Python, left-fold summation exposure.
-
-        These are conservative error estimates rather than formal bounds.
-        """
+        """Screen cancellation with a conservative floating-point error estimate."""
         import numpy as np
 
         eps = np.finfo(float).eps
         budget = 8*eps*(np.abs(restricted) + np.abs(loglik))
-        if not _BERKOWITZ_COMPENSATED_SUM:
-            condition = np.maximum.reduce([np.ones_like(scale), scale/sxx, scale/rss])
-            budget += 16*eps*n*np.maximum(n, scale)*condition
         return budget < 1e-9*np.maximum(1, np.abs(statistic))
 
     @staticmethod

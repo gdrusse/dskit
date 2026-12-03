@@ -39971,3 +39971,25 @@ standardize Berkowitz sums with math.fsum across Python versions or preserve
 legacy sums and accept slower Python 3.11, and whether prediction should restore
 full-batch inference or retain the memory cap while alternatives are explored.
 Neither decision is assumed here. No final review, merge or push is claimed.
+
+
+Owner-approved amendment (2026-12-03): preserve the original full-batch
+prediction arithmetic and reusable CUDA allocator; the new per-call device
+row cap is withdrawn. Standardize BerkowitzTest summation using math.fsum on
+all supported Python versions, preserving its statistical formula while
+accepting small numerical differences from Python 3.11's former left fold.
+
+
+Amendment validation: independent fsum-owner portability, periodic and
+near-deterministic AR, deletion-family and literal jackknife-SE checks pass;
+ordinary IID sparse deletions do not reconstruct on the tested Python 3.12.
+The metrics and numerical-owner modules passed 162 tests with 10 inapplicable
+generic registry-conformance skips. The complete prediction module passed 875
+tests, including actual CUDA and restored-checkpoint component and public-CDF
+comparisons. Its 19 warnings are exchange_calendars/NumPy deprecations.
+
+A synthetic 32,768-row full-batch CUDA call on RTX 5060 Ti with a [64,64]
+MLP, two seeds, after warmup, had median 4.765 ms and 18,874,368 bytes extra
+peak allocated GPU memory over seven calls. This measurement is fixture-specific;
+full-batch inference again scales device memory with the request. Native Python
+3.11 and MPS were unavailable. No full repository suite or real study ran.
