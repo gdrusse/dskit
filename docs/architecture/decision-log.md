@@ -39868,3 +39868,68 @@ callers. Each optimization gets a failing work/allocation/batch regression,
 independent numerical parity and measured synthetic timing/memory. Two fresh
 final lenses review one immutable candidate; zero unresolved Critical/Major,
 focused suites, source-pin implications disclosed, then merge and push.
+
+
+**Final closure evidence (2026-12-02).** Base: 2fb939d7. Reviewed code:
+b6731dd4908f0fdc266f2f8fc766a106955d8426, including the preceding 1fc0a3b6
+and 132a2c7d. Owner explicitly authorized implementation, skeptic review,
+merge and push. No real study, HPO, replay, protected-data access or frozen
+configuration change was performed.
+
+The first candidate's two independent lenses both found one Major: a loaded
+worker could hash replaced disk source and publish incompatible preprocessing
+under a new worker's key. b6731dd4 binds executing module code and loaded
+dependency versions; private preprocessing overrides retain uncached behavior.
+Three genuine old-code regressions failed before correction and pass now.
+
+Both fresh final reports are retained in this thread under the identifiers
+below. Each reports **Critical 0 / Major 0 / Minor 0 / Nit 0**, no required
+correction; no Minor/Nit backlog. The following excerpts preserve their
+reported evidence rather than treating the author's tests as independent review.
+
+- **/root/efficiency_final_authority_v2, GPT-6, correctness/authority:**
+  "Scoped final correctness/authority review passes" for b6731dd4.
+  Independently passed 56 cache/lifecycle and 38 statistical/prediction tests;
+  1,268 multi-sequence Berkowitz comparisons, 144 downdates up to 300,000 rows,
+  and 80 scope refusals; 908 greedy and 900 scaling comparisons; 197 copula
+  assertions plus 100 exact baseline cases; 60 CPU/CUDA comparisons covering
+  encoders, heads, seeds, families and batch sizes. Empty/head refusals passed.
+  Working tree unchanged; no production execution. Two harness include-path
+  errors were corrected before the 100-case copula result; no repository failure.
+- **/root/efficiency_final_integration_v2, GPT-6, tests/integration:**
+  "Clean final test-quality/integration verdict" for b6731dd4.
+  Independently passed 57 focused tests and 54 cache-enabled lifecycle tests;
+  960 Berkowitz deletions plus 80 full-value/refusal-census comparisons;
+  72 CPU/CUDA prediction comparisons, 24 checkpoint restores and 48 empty-input
+  checks; 318 greedy and 300 scaling cases; 197 copula assertions plus 100
+  exact baseline comparisons. Seventeen Python baseline/mutant cases failed
+  as intended. Julia probes distinguished 101 versus 5,051 greedy products,
+  4,800 versus 3,615,704 bytes for the large feasible scaling fixture, and
+  2 versus 24 live copula factor buffers. An overly broad reviewer assumption
+  about the overflow guard was corrected; exact comparisons passed.
+
+Author validation totals: 1,668 unique Python checks passed, two optional
+NeuralForecast checks skipped; Julia 1.13.4: JuMP 2,266, Copulas 197,
+Chain 585 and MioChain 126 assertions passed (3,174 total). Cache correction
+rerun: entire experiment module 243 passed / two skipped, 40 targeted
+import/provenance checks passed. No full repository suite. Ruff has no new
+findings; 53 existing findings match the unchanged base. Diff checks passed.
+
+Synthetic warm-median evidence and commands are retained in 132a2c7d and
+b6731dd4: Berkowitz 0.453378 to 0.012748 seconds (35.6x); final verified
+prepared-cache hit 0.148164 to 0.046157 seconds (3.21x), first write 0.205532;
+greedy positive book 3.204972 to 0.069959 milliseconds (45.8x). Arrays/medians
+match exactly; Berkowitz delta was at most 7.25e-13 on the timing fixture.
+GPU batch512 on 32,768 rows reduced extra allocated memory 21,233,664 to
+331,776 bytes (64x), but increased latency 7.322 to 41.585 milliseconds.
+At 128 rows latency stayed about 0.800 milliseconds. This is a memory/latency
+tradeoff, not an end-to-end HPO or solver speed claim.
+
+Limits: focused synthetic checks; optional NeuralForecast, MPS, physical
+power-loss durability and hostile-interpreter/rewritten-manifest authentication
+were not tested. The approved cache integrity scope is cooperative writers.
+No additional code changes follow the lock; handoff/archive/evidence edits
+preserve reviewed implementation/test/EXTENDING blobs and this ADR's original
+contract prefix. Future real runs still require approved source pins, storage
+registration/admission and study authority. The two clean lenses close this
+candidate; integrate and push the authorized work.
