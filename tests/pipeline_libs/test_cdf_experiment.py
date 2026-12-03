@@ -2680,11 +2680,10 @@ def test_prepared_cache_fold_and_runtime_root(experiment_config, tmp_path):
 
 
 def _prepared_dependency_worker(config, staged, eager, ready, proceed, first_done, queue):
-    import sys
     import sklearn
     sklearn.__path__.insert(0, str(staged))
     if eager:
-        from sklearn.impute import SimpleImputer
+        __import__("sklearn.impute")
     ready.set()
     if not proceed.wait(30):
         raise RuntimeError("replacement did not arrive")
@@ -2704,7 +2703,6 @@ def test_prepared_cache_separates_eager_and_lazy_dependency_replacement(experime
     import importlib.util
     import multiprocessing
     from pathlib import Path
-    import sklearn
 
     original_dir = Path(importlib.util.find_spec("sklearn.impute").origin).parent
     staged = tmp_path/"sklearn"
