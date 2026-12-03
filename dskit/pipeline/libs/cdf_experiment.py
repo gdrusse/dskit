@@ -9,12 +9,14 @@ import importlib.metadata
 import importlib.util
 import io
 import json
+import marshal
 import os
 import re
 from pathlib import Path
 import sys
 import tempfile
 import time
+import types
 
 from dskit.pipeline.base import value_hash
 from dskit.pipeline.node import atomic_write
@@ -22,6 +24,10 @@ from dskit.pipeline.records import number_ok
 from dskit.pipeline.libs.predictive_cdf import (
     AUTO_DEVICE, DEVICE_KINDS, ChronologicalCDFStudy, HorizonEmpiricalCDF, TorchCDF,
     resolve_device)
+
+# Capture the code that is executing, before a cooperative source replacement
+# can change __file__. This hashes the module code object without filesystem I/O.
+_LOADED_CODE_SHA256 = hashlib.sha256(marshal.dumps(sys._getframe().f_code)).hexdigest()
 
 __all__ = ["AtomicFitStore", "CDFExperiment", "IntegrityError"]
 NODE_KINDS = ()
@@ -268,6 +274,10 @@ class CDFExperiment:
     listed column has a value (``observed_columns`` keeps a row with at least one);
     absent or empty keeps every row, and the document is hashed as written.
     The runner's worker partition is stable; a file lock prevents duplication.
+    Optional prepared_cache is an absolute shared directory for content-verified,
+    read-only preprocessing arrays across trial processes (ADR-0341). It never
+    caches fitted models or skips source/panel/holdout validation. Declaring this
+    root is not storage admission; bulk execution still needs the storage guard.
 
     ADR-0335 options, each absent by default (old documents keep their behaviour and hash):
     ``training.context_sources`` routes each local loss term to the study's fixed
@@ -282,7 +292,7 @@ class CDFExperiment:
             "candidates", "training", "capacity", "source_hashes", "dependencies",
             "date_upper_exclusive", "end_upper_exclusive"}
     OPTIONAL_KEYS = {"refit_full_train", "tickers_sha256", "training_telemetry", "raise_fit_errors",
-                     "reference_population"}
+                     "reference_population", "prepared_cache"}
     #: The keys of the optional ``reference_population`` block (ADR-0335 R4): the column role whose
     #: true rows form each fold's one reference population. Absent: every arm keeps its own references.
     REFERENCE_POPULATION_KEYS = {"eligible"}
@@ -302,6 +312,9 @@ class CDFExperiment:
                 or type(config.get("training_telemetry", True)) is not bool
                 or type(config.get("raise_fit_errors", False)) is not bool):
             raise ValueError("invalid experiment keys")
+        if "prepared_cache" in config and (not isinstance(config["prepared_cache"], str)
+                or not Path(config["prepared_cache"]).is_absolute()):
+            raise ValueError("prepared_cache must be an absolute directory")
         if config.get("refit_full_train") and config["training"].get("patience") is not None:
             raise ValueError("full training refit requires patience=None; select epochs in a prior fit")
         if "reference_population" in config:
@@ -712,29 +725,102 @@ class CDFExperiment:
                     return params, count
         raise ValueError("no configuration meets parameter budget; counts="+str(attempts))
 
-    def _arrays(self, bands, arm, groups, regime, medians=None):
-        import numpy as np
+    def _arrays(self, bands, arm, groups, regime, medians=None, raw=None):
         from sklearn.impute import SimpleImputer
-        raw = [b[arm["features"]].to_numpy(dtype=float) for b in bands]
-        if any(np.isinf(v).any() for v in raw):
-            raise IntegrityError("infinite input feature")
-        if medians is None:
-            imputer = SimpleImputer(strategy="median", keep_empty_features=True).fit(raw[0])
-            medians = imputer.statistics_.tolist()
-        arrays = [np.where(np.isnan(v), medians, v).astype("float32") for v in raw]
-        if regime == "pooled":
-            lookup = {g:i for i,g in enumerate(groups)}
-            for i,b in enumerate(bands):
-                onehot = np.zeros((len(b), len(groups)), dtype="float32")
-                onehot[np.arange(len(b)), [lookup[g] for g in b[self.config["study"]["group"]]]] = 1
-                arrays[i] = np.column_stack((arrays[i], onehot))
-        return arrays, medians
+        raw, codes = _capture_arrays(bands, arm, groups, regime, self.config["study"]["group"], raw)
+        return _prepare_numeric(raw, codes, len(groups), medians, SimpleImputer)
+
+    def _prepared_arrays(self, bands, arm, groups, regime, fold=None):
+        """Reuse immutable, verified preprocessing across cooperating trial processes."""
+        import numpy as np
+
+        operation = self._arrays
+        root = self.config.get("prepared_cache")
+        if root is None or not (isinstance(operation, types.MethodType)
+                                and operation.__self__ is self
+                                and operation.__func__ is _ORIGINAL_ARRAYS):
+            # Private preprocessing overrides keep their original uncached path;
+            # this owner cannot attest their code or their external dependencies.
+            return operation(bands, arm, groups, regime)
+        if not isinstance(root, str) or not Path(root).is_absolute():
+            raise ValueError("prepared_cache must be an absolute directory")
+        import fcntl  # Shared cache locking requires POSIX (including WSL2).
+        import pandas as pd
+        import sklearn
+        from sklearn.impute import SimpleImputer
+        c = copy.deepcopy(self.config)
+        study, arm, groups = c["study"], copy.deepcopy(arm), copy.deepcopy(list(groups))
+        identifiers = list(dict.fromkeys([*study["identity"], study["group"]]))
+        columns = list(dict.fromkeys([*identifiers, *arm["features"]]))
+        # One captured snapshot supplies both identity and construction. Training
+        # medians never see calibration/validation values.
+        snapshots = [b[columns].copy(deep=True) for b in bands]
+        raw, codes = _capture_arrays(snapshots, arm, groups, regime, study["group"])
+        identity = {
+            "version": 2, "fold": fold, "panel": c["panel_sha256"], "arm": arm, "groups": list(groups), "regime": regime,
+            "study": {k: study[k] for k in ("identity", "group", "date", "end", "fold_table")},
+            "bounds": [c["date_upper_exclusive"], c["end_upper_exclusive"], c.get("refit_full_train", False)],
+            "source_pins": c["source_hashes"], "dependencies": c["dependencies"],
+            "code": {"source": AtomicFitStore.file_hash(__file__), "loaded": _LOADED_CODE_SHA256, "imputer": _imputer_fingerprint(SimpleImputer)},
+            "runtime": {"numpy": np.__version__, "pandas": pd.__version__,
+                        "scikit-learn": sklearn.__version__},
+            "python": list(sys.version_info[:3]),
+            "bands": [{"shape": list(a.shape), "dtype": a.dtype.str,
+                       "features": hashlib.sha256(memoryview(a)).hexdigest(),
+                       "rows": value_hash(b[identifiers].values.tolist())} for b, a in zip(snapshots, raw)],
+        }
+        directory = Path(root)
+        key = value_hash(identity)
+        directory.mkdir(parents=True, exist_ok=True)
+        store = AtomicFitStore(directory/key, identity)
+        shapes = [(len(b), len(arm["features"]) + (len(groups) if regime == "pooled" else 0))
+                  for b in snapshots]
+        with (directory/(key + ".lock")).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not store.path.exists():
+                arrays, medians = _prepare_numeric(raw, codes, len(groups), None, SimpleImputer)
+                files = {"metadata.json": _CANONICAL_JSON({"medians": medians})}
+                for i, array in enumerate(arrays):
+                    buffer = io.BytesIO()
+                    np.save(buffer, array, allow_pickle=False)
+                    files[f"array-{i}.npy"] = buffer.getvalue()
+                store.publish(files)
+            return _CANONICAL_READ(store, shapes, len(arm["features"]))
+
+    @staticmethod
+    def _read_prepared(store, shapes, features):
+        """Verify a complete entry and return read-only mapped arrays and fresh medians."""
+        import numpy as np
+
+        try:
+            record = store.verify()
+            expected = {"metadata.json", *(f"array-{i}.npy" for i in range(len(shapes)))}
+            if set(record["files"]) != expected:
+                raise IntegrityError("prepared cache payload inventory mismatch")
+            metadata = json.loads((store.path/"metadata.json").read_bytes())
+            if not isinstance(metadata, dict) or set(metadata) != {"medians"}:
+                raise IntegrityError("prepared cache metadata schema mismatch")
+            medians = metadata["medians"]
+            if (not isinstance(medians, list) or len(medians) != features
+                    or not all(number_ok(v) for v in medians)):
+                raise IntegrityError("prepared cache medians mismatch")
+            arrays = []
+            for i, shape in enumerate(shapes):
+                array = np.load(store.path/f"array-{i}.npy", mmap_mode="r", allow_pickle=False)
+                if array.shape != shape or array.dtype != np.dtype("float32") or not np.isfinite(array).all():
+                    raise IntegrityError("prepared cache array schema mismatch")
+                arrays.append(array)
+            return arrays, medians
+        except IntegrityError:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            raise IntegrityError("unreadable prepared cache") from error
 
     def _fit(self, path, identity, params, bands, arm, groups, regime):
         import numpy as np
         store = AtomicFitStore(path, identity)
         s = self.config["study"]
-        arrays, medians = self._arrays(bands, arm, groups, regime)
+        arrays, medians = self._prepared_arrays(bands, arm, groups, regime, identity.get("fold"))
         if path.exists():
             record = store.verify()
             metadata = json.loads((path/"metadata.json").read_text())
@@ -1277,6 +1363,53 @@ class CDFExperiment:
         atomic_write(str(self.output/f"status-{regime}-{worker}.json"),
                      self.json_bytes({"status": "queue_exhausted", "updated": time.time(), **devices_status()}))
 
+
+
+def _capture_arrays(bands, arm, groups, regime, group_field, raw=None):
+    import numpy as np
+    raw = ([np.array(b[arm["features"]], dtype=float, order="C", copy=True) for b in bands]
+           if raw is None else raw)
+    codes = None
+    if regime == "pooled":
+        lookup = {g: i for i, g in enumerate(groups)}
+        codes = [np.array([lookup[g] for g in b[group_field]], dtype=int) for b in bands]
+    return raw, codes
+
+
+def _prepare_numeric(raw, codes, group_count, medians, imputer_class):
+    import numpy as np
+    if any(np.isinf(v).any() for v in raw):
+        raise IntegrityError("infinite input feature")
+    if medians is None:
+        medians = imputer_class(strategy="median", keep_empty_features=True).fit(raw[0]).statistics_.tolist()
+    arrays = [np.where(np.isnan(v), medians, v).astype("float32") for v in raw]
+    if codes is not None:
+        for i, code in enumerate(codes):
+            onehot = np.zeros((len(code), group_count), dtype="float32")
+            onehot[np.arange(len(code)), code] = 1
+            arrays[i] = np.column_stack((arrays[i], onehot))
+    return arrays, medians
+
+
+def _imputer_fingerprint(cls):
+    """Identify loaded estimator methods, including decorated implementations."""
+    result = {}
+    for owner in cls.__mro__:
+        for name, member in vars(owner).items():
+            if isinstance(member, (staticmethod, classmethod)):
+                member = member.__func__
+            seen = set()
+            while isinstance(member, types.FunctionType) and id(member) not in seen:
+                seen.add(id(member))
+                key = owner.__module__ + "." + owner.__qualname__ + "." + name + ":" + str(len(seen))
+                result[key] = hashlib.sha256(marshal.dumps(member.__code__)).hexdigest()
+                member = getattr(member, "__wrapped__", None)
+    return result
+
+
+_ORIGINAL_ARRAYS = CDFExperiment._arrays
+_CANONICAL_JSON = CDFExperiment.json_bytes
+_CANONICAL_READ = CDFExperiment._read_prepared
 
 if __name__ == "__main__":
     import argparse

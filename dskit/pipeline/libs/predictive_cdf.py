@@ -3855,8 +3855,6 @@ class MixtureMLPCDF(_MixtureParameterCDF):
         # gc.collect here cost ~0.1 s per call, seven calls per model and ticker-fold
         # in a pooled study (ADR-0236 amendment 2).
         del xx, hh, logw, mu, sigma
-        if self.device.startswith("cuda"):
-            torch.cuda.empty_cache()
         return result
 
 

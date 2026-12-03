@@ -39801,3 +39801,309 @@ child's `theta_hypotheses.py` (delegation only), READMEs.
 **Owner answer (2026-12-01).** The child config lives in `index_options`: all
 of this work is for index_options only, nothing for other children. Weights
 data stays an open question; synthetic only until the owner names a source.
+
+## ADR-0341 — Reuse invariant work and bound prediction memory (owner approved 2026-12-02)
+
+**Authority.** The owner requested the remaining efficiency changes from the
+review of main at 2fb939d7, skeptic review, merge and push. This authorizes
+implementation and synthetic tests, not research fits, HPO or replay. Reuse
+existing files and owners; no new package, study window or selection rule.
+
+**Scope.** cdf_metrics, predictive_cdf, cdf_experiment and their existing tests;
+DskitCopulas and DskitJuMP and their existing tests; pipeline documentation.
+The preceding already-feasible CVaR early return is included.
+
+**Decisions and acceptance contract.**
+
+1. Berkowitz deletions cache per-sequence lag sufficient statistics. Remove
+   lag pairs touching deleted rows and add the pair bridging each deleted run.
+   Boundary PITs, short sequences, chronological grouping and mean-of-defined-
+   sequences rules remain the owner's. Numerically ill-conditioned downdates
+   use the existing reconstruction/owner fallback. Statistics agree with the
+   arithmetic owner within 1e-9 relative/absolute tolerance; refusal reasons
+   remain identical. Tests include deletions of adjacent runs/endpoints,
+   removed boundary PITs, constant/nearly degenerate sequences and shuffled
+   scoped rows. Ordinary sparse deletions must not revisit whole sequences.
+2. Copula factors stay local to a fixed dispersion matrix. Group origins by
+   observed-coordinate pattern and process one group at a time: only one
+   factor is retained, including when every pattern is unique. Restore
+   original output order; pair/full values remain identical.
+3. Greedy MIO skips candidates whose theoretical best ranking key cannot
+   beat the exact incumbent: once risk is nonpositive, its ratio is infinity
+   and only a strictly larger gain can win. A conservative magnitude check
+   first proves that skipped arithmetic cannot overflow or change refusals.
+   All other candidates use the original full matrix product. This narrower
+   exact dominance rule avoids a floating-point approximation to cap/rank
+   decisions; winning units, ties and refusals remain identical.
+4. MixtureMLPCDF.curve bounds feature scaling, device inputs and forward
+   passes by the existing batch_size. Preserve component/seed order, type,
+   heads and empty-input behavior. Numerical output parity uses the existing
+   inference/checkpoint tolerances (rtol 1e-6, atol 1e-7). CUDA allocator
+   memory is reusable between calls; curve no longer flushes its cache.
+   Training's cleanup stays unchanged.
+5. CDFExperiment gains optional prepared_cache (an absolute directory).
+   Absent means today's behavior and config identity. This is an opt-in
+   immutable content-addressed memo, shared across trial processes, reusing
+   AtomicFitStore and file locks. Store only feature arrays and training
+   medians, never fitted models, GP state or validation-derived fit statistics.
+   Bind actual ordered input feature bytes and row identities/group labels,
+   source/code and dependency versions, panel pin, arm, group/feature order,
+   regime, fold/bounds and preprocessing policy. Constructor provenance and
+   holdout checks remain mandatory. Hits verify hashes, inventory, schema,
+   shapes and medians before use. Corrupt/incomplete entries refuse; concurrent
+   builders lock one key and publish atomically. Capture the exact input
+   snapshot used for both hashing and building. No unsafe pickle loading.
+   Trust scope: cooperative DSKit writers and accidental corruption;
+   self-recorded hashes do not authenticate a hostile rewritten manifest.
+   Frozen study configs stay unchanged; a shared root must be declared by
+   future trial templates and admitted under the normal storage policy.
+   Bind the executing module code object as well as the disk source, and
+   loaded dependency versions. A worker surviving source/package replacement
+   cannot share another implementation's entry. Private preprocessing overrides
+   retain the uncached path rather than claiming their dependencies are pinned.
+
+**Review gates.** Before the persistent-cache implementation, independent
+Phase-0 review of identity, mutation, partial publication and concurrent
+callers. Each optimization gets a failing work/allocation/batch regression,
+independent numerical parity and measured synthetic timing/memory. Two fresh
+final lenses review one immutable candidate; zero unresolved Critical/Major,
+focused suites, source-pin implications disclosed, then merge and push.
+
+
+**Final closure evidence (2026-12-02).** Base: 2fb939d7. Reviewed code:
+b6731dd4908f0fdc266f2f8fc766a106955d8426, including the preceding 1fc0a3b6
+and 132a2c7d. Owner explicitly authorized implementation, skeptic review,
+merge and push. No real study, HPO, replay, protected-data access or frozen
+configuration change was performed.
+
+The first candidate's two independent lenses both found one Major: a loaded
+worker could hash replaced disk source and publish incompatible preprocessing
+under a new worker's key. b6731dd4 binds executing module code and loaded
+dependency versions; private preprocessing overrides retain uncached behavior.
+Three genuine old-code regressions failed before correction and pass now.
+
+Both fresh final reports are retained in this thread under the identifiers
+below. Each reports **Critical 0 / Major 0 / Minor 0 / Nit 0**, no required
+correction; no Minor/Nit backlog. The following excerpts preserve their
+reported evidence rather than treating the author's tests as independent review.
+
+- **/root/efficiency_final_authority_v2, GPT-6, correctness/authority:**
+  "Scoped final correctness/authority review passes" for b6731dd4.
+  Independently passed 56 cache/lifecycle and 38 statistical/prediction tests;
+  1,268 multi-sequence Berkowitz comparisons, 144 downdates up to 300,000 rows,
+  and 80 scope refusals; 908 greedy and 900 scaling comparisons; 197 copula
+  assertions plus 100 exact baseline cases; 60 CPU/CUDA comparisons covering
+  encoders, heads, seeds, families and batch sizes. Empty/head refusals passed.
+  Working tree unchanged; no production execution. Two harness include-path
+  errors were corrected before the 100-case copula result; no repository failure.
+- **/root/efficiency_final_integration_v2, GPT-6, tests/integration:**
+  "Clean final test-quality/integration verdict" for b6731dd4.
+  Independently passed 57 focused tests and 54 cache-enabled lifecycle tests;
+  960 Berkowitz deletions plus 80 full-value/refusal-census comparisons;
+  72 CPU/CUDA prediction comparisons, 24 checkpoint restores and 48 empty-input
+  checks; 318 greedy and 300 scaling cases; 197 copula assertions plus 100
+  exact baseline comparisons. Seventeen Python baseline/mutant cases failed
+  as intended. Julia probes distinguished 101 versus 5,051 greedy products,
+  4,800 versus 3,615,704 bytes for the large feasible scaling fixture, and
+  2 versus 24 live copula factor buffers. An overly broad reviewer assumption
+  about the overflow guard was corrected; exact comparisons passed.
+
+Author validation totals: 1,668 unique Python checks passed, two optional
+NeuralForecast checks skipped; Julia 1.13.4: JuMP 2,266, Copulas 197,
+Chain 585 and MioChain 126 assertions passed (3,174 total). Cache correction
+rerun: entire experiment module 243 passed / two skipped, 40 targeted
+import/provenance checks passed. No full repository suite. Ruff has no new
+findings; 53 existing findings match the unchanged base. Diff checks passed.
+
+Synthetic warm-median evidence and commands are retained in 132a2c7d and
+b6731dd4: Berkowitz 0.453378 to 0.012748 seconds (35.6x); final verified
+prepared-cache hit 0.148164 to 0.046157 seconds (3.21x), first write 0.205532;
+greedy positive book 3.204972 to 0.069959 milliseconds (45.8x). Arrays/medians
+match exactly; Berkowitz delta was at most 7.25e-13 on the timing fixture.
+GPU batch512 on 32,768 rows reduced extra allocated memory 21,233,664 to
+331,776 bytes (64x), but increased latency 7.322 to 41.585 milliseconds.
+At 128 rows latency stayed about 0.800 milliseconds. This is a memory/latency
+tradeoff, not an end-to-end HPO or solver speed claim.
+
+Limits: focused synthetic checks; optional NeuralForecast, MPS, physical
+power-loss durability and hostile-interpreter/rewritten-manifest authentication
+were not tested. The approved cache integrity scope is cooperative writers.
+No additional code changes follow the lock; handoff/archive/evidence edits
+preserve reviewed implementation/test/EXTENDING blobs and this ADR's original
+contract prefix. Future real runs still require approved source pins, storage
+registration/admission and study authority. The two clean lenses close this
+candidate; integrate and push the authorized work.
+
+
+Post-lock correction (2026-12-03): independent review found that sequential
+rounding in the numerical owner and cancellation in the likelihood exceeded
+the 1e-9 contract on long, well-conditioned sequences, including nonzero LR.
+Two new long-sequence cases first failed against literal BerkowitzTest at
+bda868154cf160d3ebd6b297aa800dba6b9efcc8. A conservative
+floating-point and fit-conditioning screen now routes uncertain fits to that
+owner, including after deletion reconstruction. This is an error estimate,
+not a proof for arbitrary floating-point inputs. The focused Berkowitz tests
+passed 32/32; the 16-by-1,000 synthetic jackknife took 0.05 seconds and the
+sparse-work regression passed. No full repository suite or real study ran.
+
+Follow-up probes cover both signs of near-unit AR slope with small residual
+variance. The screen scales accumulated-error exposure by moment/residual
+ratios, reflecting the likelihood's sensitivity to residual error. These
+fallbacks sacrifice sparse-deletion speed when the estimate is uncertain.
+Berkowitz-focused validation passed 36/36; ordinary sparse work stayed fast.
+
+
+WIP correction checkpoint (2026-12-03; not a release): the prior
+quadratic rounding screen caused ordinary IID sparse deletions to reconstruct.
+A replacement uses accurately grouped sums, reference-line residual moments,
+literal restricted contributions and likelihood operation order, with guarded
+fallbacks. On Python 3.12 the affected metrics module passed 120 tests with
+one intentionally excluded legacy-work regression; the latter remains RED under
+emulated left-fold sums. Native Python 3.11 was unavailable. Synthetic
+4-by-1,000 IID jackknife took 0.0176 s and matched the literal-owner SE;
+64 sparse deletions on 16-by-1,000 took 0.477 ms median. These timings do not
+establish a general bound.
+
+The unmodified prediction implementation still fails the added component and
+public-CDF regressions on CPU and CUDA, before and after checkpoint restoration,
+and the scalar head-validation regression. The owner must decide whether to
+standardize Berkowitz sums with math.fsum across Python versions or preserve
+legacy sums and accept slower Python 3.11, and whether prediction should restore
+full-batch inference or retain the memory cap while alternatives are explored.
+Neither decision is assumed here. No final review, merge or push is claimed.
+
+
+Owner-approved amendment (2026-12-03): preserve the original full-batch
+prediction arithmetic and reusable CUDA allocator; the new per-call device
+row cap is withdrawn. Standardize BerkowitzTest summation using math.fsum on
+all supported Python versions, preserving its statistical formula while
+accepting small numerical differences from Python 3.11's former left fold.
+
+
+Amendment validation: independent fsum-owner portability, periodic and
+near-deterministic AR, deletion-family and literal jackknife-SE checks pass;
+ordinary IID sparse deletions do not reconstruct on the tested Python 3.12.
+The metrics and numerical-owner modules passed 162 tests with 10 inapplicable
+generic registry-conformance skips. The complete prediction module passed 875
+tests, including actual CUDA and restored-checkpoint component and public-CDF
+comparisons. Its 19 warnings are exchange_calendars/NumPy deprecations.
+
+A synthetic 32,768-row full-batch CUDA call on RTX 5060 Ti with a [64,64]
+MLP, two seeds, after warmup, had median 4.765 ms and 18,874,368 bytes extra
+peak allocated GPU memory over seven calls. This measurement is fixture-specific;
+full-batch inference again scales device memory with the request. Native Python
+3.11 and MPS were unavailable. No full repository suite or real study ran.
+
+
+Superseding review (2026-12-03): fresh lenses on 62e3e858 found numerical
+definedness and near-deterministic errors, ordinary long-sequence sparse-work
+regressions, and prepared-cache snapshot and implementation-identity defects.
+The correction retains the approved fsum owner and 1e-9 contract: paired raw
+high/low lag sums, binary64 conditioning and likelihood-rounding checks route
+only uncertain deletion/sequence pairs to the literal owner. Prepared-cache
+construction will use a single captured immutable numerical snapshot, bind the
+actual preprocessing and serialization owners, and identify the loaded imputer
+implementation before publication. Earlier review and timing evidence above
+remain historical, not approval of this correction.
+
+
+Superseding correction validation: raw binary64 high/low lag sums and
+operand-specific RSS and likelihood estimates retain direct owner fallback
+for uncertain individual sequences. The RSS allowance is empirical, not a
+proof. When the original statistic fails the interval-tolerance screen,
+a midpoint is used only if the entire ordered finite interval lies strictly
+within the unchanged tolerance; removing that path reproduced an ordinary
+million-row work failure. Literal owner definedness and shifted signed AR
+counterexamples, mixed selective fallback, 240,000 uniform and 240,000 to
+1,000,000 IID sparse-work checks, and the literal jackknife-SE oracle passed.
+The complete metrics and distribution-score modules passed 174 tests with 10
+inapplicable generic registry-conformance skips. On synthetic IID data, median
+4-by-1,000 jackknife time was 22.62 ms and 64 sparse deletions across
+16-by-1,000 took 0.546 ms, each over five warmed calls. Native Python 3.11
+was unavailable; no full repository suite or real study ran.
+
+
+Terra-only final closure (2026-12-03). The owner changed the remaining fix
+and review roles to GPT-6.1 Terra and asked the coordinator to prevent scope
+creep. Reviewed candidate: 22d78840933372043203912e3861f6e5e8519b88;
+audit base: 2fb939d762bfdf52c6af0d31c3abd1d9dcdb0bf3; integration base:
+bda868154cf160d3ebd6b297aa800dba6b9efcc8. The earlier negative reviews are
+superseded by the corrected code and the two completed reports below, not
+rewritten or treated as clean.
+
+Terra corrections close the demonstrated numerical/definedness and ordinary
+sparse-work families, including shifted nearly deterministic AR sequences,
+long IID sequences and mixed safe/uncertain groups. The public fsum owner
+and strict max(relative 1e-9, absolute 1e-9) comparison remain unchanged.
+The returned midpoint, when needed, must fit wholly within that same
+tolerance of both finite ordered interval endpoints. The RSS allowance
+remains an empirical conditioning estimate; no universal proof is claimed.
+
+Cache correction c18499f5 binds the captured preprocessing operation and
+numeric/group snapshot, the actual loaded imputer implementation, and fixed
+cache serialization/verification. It closes the demonstrated live-setting,
+instance-override, report-serializer and eager/lazy dependency collisions.
+Existing public config validation is preserved. The pooled lifecycle test
+now requires successful runs and nonempty matching score inventories.
+4dbbe14e removes unused imports while retaining the eager-import test effect.
+
+Retained independent final reports in this thread:
+- /root/terra_efficiency_authority_r3, GPT-6.1 Terra, correctness/authority:
+  Critical 0 / Major 0 / Minor 0 / Nit 0. No proven findings. Independently
+  ran the cdf_metrics, cdf_experiment and distribution_scores scopes: 431
+  passed, 12 skipped; 1,200 randomized AR/deletion comparisons against the
+  literal owner passed. Inspected the cache lifecycle and changed prediction
+  and Julia boundaries. It did not independently rerun every cache fault,
+  Julia or CUDA case.
+- /root/terra_efficiency_integration_r3, GPT-6.1 Terra, tests/integration:
+  Critical 0 / Major 0 / Minor 0 / Nit 0. No proven findings. Focused
+  prepared_cache or berkowitz selection across test_cdf_experiment.py and
+  test_cdf_metrics.py: 91 passed, 300 deselected, 44.86 seconds; 3,920
+  fixture NumPy deprecation warnings. Examined strict independent oracles,
+  actual work counters, mutation/override/dependency regressions and
+  nonvacuous lifecycle assertions. Prediction and Julia blobs match the
+  previously tested commits; this lens relied on that retained runtime
+  evidence rather than repeating those suites.
+
+Commands used the WSL2 /home/russell/dskit/.venv/bin/python interpreter,
+PYTHONDONTWRITEBYTECODE=1, one OMP/OpenBLAS/MKL thread, TMPDIR=/dev/shm,
+and pytest -p no:cacheprovider. The report identifiers retain the actual
+tool transcripts and commands. The 12 skips are inapplicable generic
+registry conformance and unavailable optional NeuralForecast, not failures
+hidden by changing tests.
+
+Additional author evidence: metrics/owner 174 passed with 10 inapplicable
+conformance skips; experiment plus cdf_faults 547 passed with two optional
+NeuralForecast skips, followed by 35 final cache checks including the later
+override additions and real two-process eager/lazy imputer replacement.
+The unchanged full prediction module had 875 passing tests, and the prior
+independent CPU/CUDA comparisons and checkpoint tests remain applicable.
+The unchanged Julia code retains its earlier suite and parity evidence.
+
+Performance limits are explicit: 22.62 ms for the synthetic 4-by-1,000
+jackknife and 0.546 ms for 64 sparse deletions across 16-by-1,000 are warmed
+fixture medians. On a tiny 38/10/6-row, 42-feature fixture, verified cache
+hits took 2.726 ms versus 0.750 ms uncached; integrity/identity overhead
+dominates there. Historical cache speedups above are not measurements of
+this final implementation. Full-batch prediction again scales device memory
+with request size; the earlier 64x batch-memory claim is withdrawn.
+
+Native Python 3.11, MPS, physical power-loss behavior and the entire floating
+domain were not tested. Hostile interpreter or rewritten-manifest
+authentication is outside the approved cache boundary. No real study, HPO,
+replay, protected data or frozen study configuration changed. RAM admission
+refusals were honored; no reserve reduction or existing-job interruption
+was used. There is no unresolved Minor/Nit backlog in the final reports.
+
+Root checks: seven affected Python files have the same 53 Ruff findings as
+the audit base, with zero new diagnostics; git diff --check is clean.
+The lock binds 13 source/test/EXTENDING blobs from the reviewed commit
+and its entire reviewed ADR prefix (SHA-256
+887f69e267d00234ac16decac32d3078ab8459e10e8c2b43157eee5431db5384).
+Only evidence and re-entry/archive text may follow this lock. Verify their
+unchanged reviewed identities, the documentation checks and upstream
+dependencies before the already authorized integration and push.
+
+Closure verification: tests/docs/test_budgets.py passed 4/4; the 13 reviewed
+blobs and reviewed ADR prefix remain unchanged. Upstream main was still
+bda86815. Only the four existing evidence/handoff/archive files changed.

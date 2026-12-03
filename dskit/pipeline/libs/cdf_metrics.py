@@ -729,14 +729,15 @@ _BERKOWITZ_BATCH = 1_000_000
 _BERKOWITZ_OWNER_RTOL = 1e-6
 
 
+
 class _BerkowitzEstimator(_DeletionEstimator):
     """Berkowitz LR per chronological (symbol, horizon) sequence; the statistic is their mean over sequences.
 
     :class:`~dskit.pipeline.distribution_scores.BerkowitzTest` owns the statistic. Here it is computed for
     many sequences at once: the owner's normal transform once per row, then its AR(1) fit and likelihood
-    ratio with the same formulas as per-sequence sums, so a deletion re-tests every sequence it touches in
-    one pass. A fit near either of the owner's degeneracy checks (within :data:`_BERKOWITZ_OWNER_RTOL`) goes
-    to the owner itself, so a reason never turns on rounding; tests pin the agreement on randomized sequences.
+    ratio with the same formulas as per-sequence sums. Deletions downdate high/low raw lag moments,
+    subtract touched pairs and add bridges over deleted runs. Uncertain individual sequences go to the
+    literal owner. Tests pin agreement and refusal reasons, including cancellation after a large deletion.
     """
 
     #: Reason per code; code 0 is a defined statistic.
@@ -766,6 +767,65 @@ class _BerkowitzEstimator(_DeletionEstimator):
         count = int(segment[-1] + 1) if len(rows) else 0
         self.start = np.searchsorted(segment, np.arange(count + 1))
         self.stat, self.reason = self._tests(np.arange(len(rows)), segment, count)
+        self._z_finite = np.nan_to_num(self.z)
+        self._boundary_count = np.bincount(segment[self.boundary], minlength=count)
+        edges = np.flatnonzero(segment[1:] == segment[:-1])
+        self._lag_sums = self._pair_sums(edges, edges + 1, segment[edges], count)
+
+    @staticmethod
+    def _group_sum(values, task, count):
+        """Accurately sum contiguous task groups."""
+        import numpy as np
+
+        out = np.zeros(count)
+        if not len(task):
+            return out
+        starts = np.r_[0, np.flatnonzero(task[1:] != task[:-1]) + 1]
+        ends = np.r_[starts[1:], len(task)]
+        for start, end in zip(starts, ends):
+            out[task[start]] = math.fsum(values[start:end])
+        return out
+
+    @staticmethod
+    def _two_sum(a, b):
+        """Return a binary64 sum and its error under round-to-nearest."""
+        total = a + b
+        delta = total - a
+        return total, (a - (total - delta)) + (b - delta)
+
+    def _pair_sums(self, left, right, task, count):
+        """Return high and low parts of six raw moments per contiguous task."""
+        import itertools
+        import numpy as np
+
+        x, y = self._z_finite[left], self._z_finite[right]
+        terms = np.asarray((x, y, x*x, y*y, x*y, -.5*(y*y + math.log(2*math.pi))))
+        out = np.zeros((2, 6, count))
+        if not len(task):
+            return out
+        starts = np.r_[0, np.flatnonzero(task[1:] != task[:-1]) + 1]
+        ends = np.r_[starts[1:], len(task)]
+        short = ends - starts <= 4
+        selected = starts[short]
+        sizes = (ends - starts)[short]
+        high = np.zeros((6, len(selected)))
+        low = np.zeros_like(high)
+        for i in range(4):
+            present = sizes > i
+            values = np.zeros_like(high)
+            values[:, present] = terms[:, selected[present] + i]
+            high, error = self._two_sum(high, values)
+            low += error
+        high, error = self._two_sum(high, low)
+        out[0, :, task[selected]] = high.T
+        out[1, :, task[selected]] = error.T
+        for start, end in zip(starts[~short], ends[~short]):
+            for j in range(6):
+                values = terms[j, start:end]
+                high = math.fsum(values)
+                out[0, j, task[start]] = high
+                out[1, j, task[start]] = math.fsum(itertools.chain(values, [-high]))
+        return out
 
     def _tests(self, index, segment, count):
         """Return ``(statistic, reason code)`` per sequence; ``index`` holds ranks in order, ``segment`` each's."""
@@ -793,7 +853,8 @@ class _BerkowitzEstimator(_DeletionEstimator):
         """Return the owner's statistic per run of ``n`` lag pairs ``(x, y)``, and whether each fit is clear."""
         import numpy as np
 
-        total = lambda w: np.add.reduceat(w, np.cumsum(n) - n)  # noqa: E731
+        task = np.repeat(np.arange(len(n)), n)
+        total = lambda w: _BerkowitzEstimator._group_sum(w, task, len(n))  # noqa: E731
         each = lambda v: np.repeat(v, n)  # noqa: E731
         pairs = n.astype(float)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -803,12 +864,24 @@ class _BerkowitzEstimator(_DeletionEstimator):
             rho = total(dx * (y - each(my))) / sxx
             c = my - rho * mx
             rss = total((y - each(c) - each(rho) * x) ** 2)
-            loglik = -0.5 * pairs * (np.log(2 * math.pi * (rss / pairs)) + 1.0)
-            yy = total(y * y)
-            restricted = -0.5 * (yy + pairs * math.log(2 * math.pi))
+            loglik = np.asarray([-0.5 * float(k) * (math.log(2 * math.pi * float(v/k)) + 1.0)
+                                 if v > 0 else math.nan for k, v in zip(pairs, rss)])
+            restricted = total(-0.5*(y*y + math.log(2*math.pi)))
             stat = np.maximum(0.0, -2.0 * (restricted - loglik))
-            clear = (sxx > _BERKOWITZ_OWNER_RTOL * (sxx + pairs * mx * mx)) & (rss > _BERKOWITZ_OWNER_RTOL * yy)
+            yy = total(y*y)
+            clear = ((sxx > _BERKOWITZ_OWNER_RTOL * (sxx + pairs * mx * mx)) &
+                     (rss > _BERKOWITZ_OWNER_RTOL * yy) &
+                     _BerkowitzEstimator._likelihood_clear(pairs, stat, restricted, loglik, yy, sxx, rss))
         return stat, clear
+
+    @staticmethod
+    def _likelihood_clear(n, statistic, restricted, loglik, scale, sxx, rss):
+        """Screen cancellation with a conservative floating-point error estimate."""
+        import numpy as np
+
+        eps = np.finfo(float).eps
+        budget = 8*eps*(np.abs(restricted) + np.abs(loglik))
+        return budget < 1e-9*np.maximum(1, np.abs(statistic))
 
     @staticmethod
     def _mean(stat):
@@ -827,6 +900,121 @@ class _BerkowitzEstimator(_DeletionEstimator):
         return self.deletions([rows])[0]
 
     def deletions(self, groups):
+        """Downdate touched lag moments; reconstruct numerically uncertain deletions."""
+        import numpy as np
+
+        if not len(groups):
+            return []
+        nrows, count = len(self.rows), len(self.stat)
+        flat = np.concatenate([np.asarray(rows, dtype=int) for rows in groups])
+        if not len(flat):
+            return [self.value()]*len(groups)
+        drop = np.searchsorted(self.rows, flat)
+        if (drop >= nrows).any() or not np.array_equal(self.rows[drop], flat):
+            raise ValueError("deleted row outside the estimator's scope")
+        group = np.repeat(np.arange(len(groups)), [len(rows) for rows in groups])
+        # Deleting the same row twice still deletes it only once.
+        holes = np.unique(group*nrows + self.rank[drop])
+        rank = holes % nrows
+        sequence = np.searchsorted(self.start[1:], rank, side="right")
+        pairs, task = np.unique((holes // nrows)*count + sequence, return_inverse=True)
+        seq = pairs % count
+        tasks = len(pairs)
+        # Every original edge touching a hole is subtracted exactly once.
+        edges = np.unique(np.r_[task[rank > self.start[sequence]]*nrows +
+                                rank[rank > self.start[sequence]] - 1,
+                                task[rank + 1 < self.start[sequence + 1]]*nrows +
+                                rank[rank + 1 < self.start[sequence + 1]]])
+        etask, left = edges // nrows, edges % nrows
+        removed = self._pair_sums(left, left + 1, etask, tasks)
+        # Reconnect the surviving neighbours of each maximal run of holes.
+        first = np.r_[True, (task[1:] != task[:-1]) | (rank[1:] != rank[:-1] + 1)]
+        last = np.r_[(task[1:] != task[:-1]) | (rank[1:] != rank[:-1] + 1), True]
+        bridge_task, left, right = task[first], rank[first] - 1, rank[last] + 1
+        live_bridge = ((left >= self.start[seq[bridge_task]]) &
+                       (right < self.start[seq[bridge_task] + 1]))
+        bridge_task, left, right = bridge_task[live_bridge], left[live_bridge], right[live_bridge]
+        added = self._pair_sums(left, right, bridge_task, tasks)
+        base = self._lag_sums[:, :, seq]
+        # Six-part sums use error-free transforms across all tasks; the trail
+        # tracks low-part rounding for the restricted likelihood interval.
+        high = np.zeros((6, tasks))
+        trail = np.zeros_like(high)
+        for part in (base[0], base[1], -removed[0], -removed[1], added[0], added[1]):
+            high, error = self._two_sum(high, part)
+            trail += error
+        totals, remainder = self._two_sum(high, trail)
+        pits = np.diff(self.start)[seq] - np.bincount(task, minlength=tasks)
+        boundary = self._boundary_count[seq] - np.bincount(
+            task, weights=self.boundary[rank], minlength=tasks)
+        live = (pits >= self.test.MIN_PITS) & (boundary == 0)
+        n = pits - 1
+        x, y, xx, yy, xy, restricted = totals
+        unit = 2.0**-53
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            mx, my = x/n, y/n
+            v, w, cov = xx-x*mx, yy-y*my, xy-mx*y
+            rho = cov/v
+            c = my-rho*mx
+            rss = w-rho*cov
+            xscale = base[0, 2] + removed[0, 2] + added[0, 2]
+            yscale = base[0, 3] + removed[0, 3] + added[0, 3]
+            # Empirical binary64 allowance split by raw moment rounding,
+            # centering/slope, literal residual rounding and coefficient error.
+            # It is not a formal bound; unclear cases go to the owner.
+            a, d, r = np.abs(mx), np.abs(my), np.abs(rho)
+            magnitude = np.sqrt(yscale) + np.sqrt(n)*np.abs(c) + r*np.sqrt(xscale)
+            centre = (n*d*d + 2*r*(np.sqrt(xscale*yscale) + n*a*d) +
+                      r*r*(xscale + n*a*a))
+            bound = (unit*(3*yscale + rss + 8*centre) +
+                     2*unit*np.sqrt(rss)*(magnitude + np.sqrt(rss)) +
+                     2*unit*rss + (16*unit)**2*xscale*yscale/v)
+            below = np.nextafter(restricted, -np.inf)
+            above = np.nextafter(restricted, np.inf)
+            err = (16*unit*(np.abs(base[1, 5]) + np.abs(removed[1, 5]) +
+                            np.abs(added[1, 5]) + np.abs(trail[5]) + np.abs(remainder[5])) +
+                   8*np.nextafter(0., 1.))
+            rlo = np.where(remainder[5]-err > -.5*(restricted-below), restricted, below)
+            rhi = np.where(remainder[5]+err < .5*(above-restricted), restricted, above)
+            def likelihood(q, r):
+                arg = 2*math.pi*(q/n)
+                logs = np.fromiter((math.log(float(v)) if v > 0 and math.isfinite(v) else math.nan
+                                    for v in arg), dtype=float, count=tasks)
+                return np.maximum(0., -2*(r-(-.5*n*(logs+1.))))
+            statistic = likelihood(rss, restricted)
+            low, upper = likelihood(rss+bound, rhi), likelihood(rss-bound, rlo)
+            valid = (np.isfinite(statistic) & np.isfinite(low) & np.isfinite(upper) &
+                     (low <= upper) & (v > 16*unit*xscale) & (w > 0) & (rss > bound))
+            tolerance = 1e-9*np.maximum(1., low)
+            clear = valid & (np.maximum(np.abs(statistic-low), np.abs(upper-statistic)) < tolerance)
+            # Keep the original result when clear. Otherwise a midpoint may
+            # represent the whole interval within the same strict tolerance.
+            middle = low + (upper-low)/2
+            radius = np.nextafter(np.maximum(middle-low, upper-middle), np.inf)
+            safe_tolerance = np.nextafter(tolerance, -np.inf)
+            midpoint_clear = (valid & ~clear & np.isfinite(middle) &
+                              (middle >= low) & (middle <= upper) & (radius < safe_tolerance))
+            statistic = np.where(midpoint_clear, middle, statistic)
+            clear |= midpoint_clear
+        new = np.where(live, statistic, np.nan)
+        # Visit only each uncertain task's chronological sequence. A refusal by
+        # the numerical owner removes that sequence from the group mean.
+        for t in np.flatnonzero(live & ~clear):
+            mask = (task == t)
+            start, end = self.start[seq[t]:seq[t]+2]
+            keep = np.ones(end-start, dtype=bool)
+            keep[rank[mask]-start] = False
+            owner = self.test.evaluate(self.pit[start:end][keep].tolist())["statistic"]
+            new[t] = math.nan if owner is None else owner
+        bounds = np.searchsorted(pairs // count, np.arange(len(groups) + 1))
+        out = []
+        for g in range(len(groups)):
+            values = self.stat.copy()
+            values[seq[bounds[g]:bounds[g + 1]]] = new[bounds[g]:bounds[g + 1]]
+            out.append(self._mean(values))
+        return out
+
+    def _rebuilt_deletions(self, groups):
         """Return the estimate after each deletion, re-testing every touched sequence in batched passes.
 
         Each (deletion, touched sequence) pair is that sequence's chronological rows less the deleted ones;

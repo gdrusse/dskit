@@ -18,7 +18,7 @@ end
 
 using Dates: Date, Day
 using Distributions: Chisq
-using LinearAlgebra: Symmetric, eigmin
+using LinearAlgebra: Symmetric, eigmin, I
 using Random
 
 const OPTIONS = (score_pairs=[(1, 2)], min_overlap=2, shrinkage=.2, eigen_floor=.01,
@@ -411,4 +411,34 @@ end
     @test_throws ArgumentError exceedance_diagnostics(Xoshiro(7), truth, records, 4002; levels=[.1], draws=0)
     @test_throws ArgumentError copula_model(cells, [1.0 1.5; 1.5 1.0]; df=4, cutoff=1, score_pairs=[(1, 2)],
                                             epsilon=1e-6)
+end
+
+# Track retained factor buffers, not cumulative allocations: unique patterns must
+# not keep every dense Cholesky alive until scoring finishes.
+struct FactorProbeMatrix <: AbstractMatrix{Float64}
+    data::Matrix{Float64}
+    factors::Vector{WeakRef}
+    live::Base.RefValue{Int}
+end
+Base.size(m::FactorProbeMatrix) = size(m.data)
+Base.getindex(m::FactorProbeMatrix, i::Int, j::Int) = m.data[i, j]
+function DskitCopulas._observed_factor(m::FactorProbeMatrix, observed)
+    factor = DskitCopulas._observed_factor(m.data, observed)
+    push!(m.factors, WeakRef(factor.factors))
+    GC.gc()
+    m.live[] = max(m.live[], count(r -> r.value !== nothing, m.factors))
+    return factor
+end
+
+@testset "origin scoring retains at most one pattern group of factors" begin
+    rng = Xoshiro(73)
+    pits = rand(rng, 24, 16)
+    for i in axes(pits, 1), j in axes(pits, 2)
+        rand(rng) < 0.25 && (pits[i,j] = NaN)
+    end
+    matrix = FactorProbeMatrix(Matrix{Float64}(I, 16, 16), WeakRef[], Ref(0))
+    got = DskitCopulas._origin_terms(pits, collect(1:24), [(1,2)], matrix, Inf, 1e-6, collect(1:16))
+    @test [r.origin for r in got] == collect(1:24)
+    @test matrix.live[] <= 2  # previous RHS value may still be live at assignment
+    @test length(matrix.factors) == length(unique([findall(!isnan, row) for row in eachrow(pits)]))
 end

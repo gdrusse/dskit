@@ -231,3 +231,55 @@ end
     err = refusal(() -> D.scenario_cvar(pm, fill(W0, 4), [1], 1.5))
     @test err isa D.Refusal && err.kind == "bad_request"
 end
+
+@testset "already-feasible sizes do not enumerate smaller portfolios" begin
+    # A zero-profit book is already within its cap at any position size. Checking
+    # it should cost by contracts/scenarios, not enumerate all possible unit counts.
+    profit, base = zeros(100, 32), fill(1000.0, 32)
+    small, large = ones(Int, 100), fill(1000, 100)
+    for units in (small, large, Int32.(large), view(large, :))
+        got = D.scale_to_cvar(profit, base, units, 0.75, 0.08)
+        @test got == units
+        @test got isa Vector{Int}
+        @test got !== units
+    end
+    # Calls above warm compilation; relative allocations avoid machine-speed limits.
+    small_bytes = @allocated D.scale_to_cvar(profit, base, small, 0.75, 0.08)
+    large_bytes = @allocated D.scale_to_cvar(profit, base, large, 0.75, 0.08)
+    @test large_bytes <= 4 * small_bytes
+end
+
+struct GreedyProductProbe <: AbstractMatrix{Float64}
+    data::Matrix{Float64}
+    products::Base.RefValue{Int}
+end
+Base.size(m::GreedyProductProbe) = size(m.data)
+Base.getindex(m::GreedyProductProbe, i::Int, j::Int) = m.data[i, j]
+function D.units_wealth(m::GreedyProductProbe, base::Vector{Float64}, units::AbstractVector{<:Integer})
+    m.products[] += 1
+    return D.units_wealth(m.data, base, units)
+end
+
+@testset "greedy avoids full products for provably losing candidates" begin
+    profit = GreedyProductProbe(repeat(reshape(collect(100.0:-1:1), :, 1), 1, 32), Ref(0))
+    units = D.rule_units(D.GreedyRule(), profit, fill(1000.0, 32), ones(Int, 100),
+                         Dict{String,Any}("alpha"=>0.75, "beta"=>0.08))
+    @test units == ones(Int, 100)
+    @test profit.products[] <= 2size(profit, 1)
+end
+
+@testset "greedy screening preserves near-cap, near-tie and cancelling choices" begin
+    for magnitude in (1.0, 1e8, 1e15), alpha in (0.5, 0.75, 1-1e-12)
+        profit = [3.0 3.0 3.0 -4.0; 3.0 3.0 3.0 -4.0;
+                  magnitude -magnitude magnitude -magnitude]
+        profit[2,4] = nextfloat(profit[2,4])
+        base, upper = fill(1000.0, 4), [3,3,1]
+        cvar = D.scenario_outcome(profit, base, [1,0,0], alpha).cvar
+        for beta in (max(0.0, cvar/1000), max(0.0, prevfloat(cvar/1000)), 0.02)
+            expected = greedy_by_outcome(profit, base, upper, alpha, beta)
+            got = D.rule_units(D.GreedyRule(), profit, base, upper,
+                               Dict{String,Any}("alpha"=>alpha, "beta"=>beta))
+            @test got == expected
+        end
+    end
+end

@@ -443,7 +443,8 @@ within_cvar(cvar::Real, beta::Real, w0::Real) = cvar <= beta * w0 + BINDING_TOL 
 
 The one owner of integer down-scaling to a CVaR target (ADR-0338): the units
 `floor(s * units)`, one common scale `s` in [0, 1] for every contract, at the largest `s`
-whose exact CVaR at `alpha` (`scenario_cvar`, `scenario_outcome`'s) is at most `beta w0`. Only the scales
+whose exact CVaR at `alpha` (`scenario_cvar`, `scenario_outcome`'s) is at most `beta w0`. The original
+units are checked first; smaller scales are enumerated only when needed. Only the scales
 where some contract's count changes (`j / units[a]`) are tried, from the largest down, in
 exact rational arithmetic; `units` that already meet the target come back unchanged. It
 scales and never re-optimises: a vector that is no common scale of `units` is never
@@ -465,8 +466,13 @@ function scale_to_cvar(profit::AbstractMatrix{<:Real}, base_wealth::AbstractVect
     b = checked_beta(beta)
     all(u -> u <= MAX_SCALED_UNITS, units) ||
         refuse("bad_request", "scale_to_cvar takes at most $(MAX_SCALED_UNITS) units per contract, got $(maximum(units))")
+    # The first scale is always one: validate and test it before allocating all
+    # smaller scales. Return a fresh Int vector, as the enumerated path does.
+    x = Int[u for u in units]
+    out = scenario_cvar(profit, base_wealth, x, alpha)
+    within_cvar(out.cvar, b, out.w0) && return x
     scales = sort!(unique!(push!(Rational{Int}[j // u for u in units if u > 0 for j in 0:u], 1 // 1)); rev=true)
-    for s in scales
+    for s in Iterators.drop(scales, 1)
         x = Int[fld(s.num * u, s.den) for u in units]
         out = scenario_cvar(profit, base_wealth, x, alpha)
         within_cvar(out.cvar, b, out.w0) && return x

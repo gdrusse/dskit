@@ -7622,3 +7622,92 @@ def test_a_declared_context_column_of_json_text_is_parsed_and_identity_bound():
     swapped = _context_frame(ctx=[json.dumps(r) for r in records[::-1]])
     with pytest.raises(ValueError, match="identity mismatch"):
         _context_study(decision_context="ctx")._decision_context_rows(swapped)
+
+
+@pytest.mark.parametrize("kind", ["mlp", "gru", "lstm", "cnn", "external"])
+def test_mixture_prediction_uses_full_forward(kind, monkeypatch):
+    torch = pytest.importorskip("torch")
+    torch.set_num_threads(1)
+    model = _speed_fit(kind, epochs=1)
+    x = np.random.default_rng(91).normal(size=(23, 4))
+    # Independent unbatched forward is the existing inference arithmetic.
+    with torch.no_grad():
+        xx = torch.tensor(model._scaled_features(x), dtype=torch.float32)
+        hh = torch.tensor(model._heads(x), dtype=torch.long)
+        parts = [model._forward(net, xx, hh) for net in model.models]
+        expected = [np.concatenate([part[j].exp().numpy()/len(parts) if j == 0 else
+                                    part[j].numpy() for part in parts], axis=1)
+                    for j in range(3)]
+    forward, scaled = model._forward, model._scaled_features
+    seen = []
+    def bounded_forward(net, xx, hh):
+        seen.append(len(xx))
+        assert len(xx) == len(x)
+        return forward(net, xx, hh)
+    def bounded_scale(rows):
+        assert len(rows) == len(x)
+        return scaled(rows)
+    monkeypatch.setattr(model, "_forward", bounded_forward)
+    monkeypatch.setattr(model, "_scaled_features", bounded_scale)
+    result = model.curve(x)
+    for name, values in zip(("weights", "means", "scales"), expected):
+        np.testing.assert_allclose(getattr(result, name), values, rtol=1e-6, atol=1e-7)
+    assert sum(seen) == len(x)*len(model.models)
+
+
+def test_cuda_prediction_reuses_allocator_with_full_device_rows(monkeypatch):
+    torch = _cuda_or_skip(monkeypatch)
+    model = _speed_fit("mlp", device="cuda", epochs=1, seeds=[7])
+    forward = model._forward
+    sizes = []
+    def checked(net, xx, hh):
+        sizes.append(len(xx))
+        assert xx.is_cuda and len(xx) == 23
+        return forward(net, xx, hh)
+    monkeypatch.setattr(model, "_forward", checked)
+    monkeypatch.setattr(torch.cuda, "empty_cache",
+                        lambda: pytest.fail("prediction flushed the reusable CUDA allocator"))
+    x = np.random.default_rng(3).normal(size=(23, 4))
+    first, second = model.curve(x), model.curve(x)
+    np.testing.assert_array_equal(first.weights, second.weights)
+    assert max(sizes) == len(x)
+
+
+@pytest.mark.parametrize("device, activation, multiplier, threshold", [
+    ("cpu", "silu", 100, 7.728447914123535),
+    ("cuda", "relu", 30, -8.910822868347168),
+])
+@pytest.mark.parametrize("restored", [False, True])
+@pytest.mark.parametrize("check", ["components", "probabilities"])
+def test_mixture_prediction_matches_full_forward_on_scaled_inputs(device, activation, multiplier, threshold,
+                                                                   restored, check, tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    if device == "cuda":
+        _cuda_or_skip(monkeypatch)
+    torch.set_num_threads(1)
+    model = _speed_fit("mlp", device=device, epochs=1, activation=activation, hidden=[64, 64])
+    if restored:
+        model.save_checkpoint(tmp_path/"fit")
+        model = predictive_cdf.TorchCDF.load_checkpoint(tmp_path/"fit")
+    x = multiplier*np.random.default_rng(9).normal(size=(101, 4))
+    with torch.no_grad():
+        xx = torch.tensor(model._scaled_features(x), dtype=torch.float32, device=model.device)
+        hh = torch.tensor(model._heads(x), dtype=torch.long, device=model.device)
+        parts = [model._forward(net, xx, hh) for net in model.models]
+        expected = [np.concatenate([part[j].exp().cpu().numpy()/len(parts) if j == 0 else
+                                    part[j].cpu().numpy() for part in parts], axis=1)
+                    for j in range(3)]
+    oracle = model._curve(*expected)
+    actual = model.curve(x)
+    if check == "components":
+        for name in ("weights", "means", "scales"):
+            np.testing.assert_allclose(getattr(actual, name), getattr(oracle, name), rtol=1e-6, atol=1e-7)
+    else:
+        np.testing.assert_allclose(actual.cdf(threshold), oracle.cdf(threshold), rtol=1e-6, atol=1e-7)
+
+
+
+def test_mixture_prediction_scalar_input_preserves_head_validation():
+    model = _speed_model("mlp", epochs=1, head_features=[0, 1], feature_indices=[2, 3])
+    with pytest.raises(ValueError, match="head feature positions outside input"):
+        model.curve(np.array(1.0))
