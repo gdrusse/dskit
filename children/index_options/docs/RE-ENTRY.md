@@ -24,7 +24,7 @@ Updated 2026-12-05 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 ## Blocked / owner decisions
 
 - C: 3.5 GiB free against a 5 GiB reserve on 2026-12-05: the storage guard refuses every guarded job until space is freed. Holdout 2024-25 (A0003) stays sealed.
-- Unmerged proposal: branch `opus/stock-onboarding-20261204` (a larger intake framework, ADR-0342 PROPOSED). The owner chose the standardized scripts instead; delete or keep is the owner's call.
+- The larger intake-framework proposal (branch `opus/stock-onboarding-20261204`, ADR-0342 PROPOSED, never merged) was deleted on 2026-12-05 at the owner's word; the standardized scripts in `onboard/` replace it. Per-expiry bets and weekly sums of the run: `test-results-20261204/{bets,weekly}-admitted.parquet`.
 - Alarmed batches stay excluded (never cleared). The one exception, by the owner: a batch whose only alarm is date coverage and that passes on trading sessions.
 - Recorders `pmquant-poly-updown-wss` and `crypto-polymarket-recorder` are stopped but still enabled; owner's call.
 
