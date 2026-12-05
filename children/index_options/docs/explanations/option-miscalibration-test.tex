@@ -15,13 +15,58 @@
 \raggedbottom
 \begin{document}
 {\LARGE\textbf{The option miscalibration test}}\par
-{\large From end-of-day quotes to a test statistic for each cell, and from the statistics to flags}\par
+{\large From the vendor's raw data to a test statistic for each cell, and from the statistics to flags}\par
 
-Owner: Russell. Version of 3 December 2026 by Claude Fable 5.2, revised after an independent review by Claude Opus 5.5 the same day. This document stands alone: every symbol is defined here. Where a symbol already exists in \emph{MIO: from forecasts to joint scenarios} it keeps its meaning and is marked (existing); the others are marked (new). New quantities are named by short upright words so that no letter of the MIO is given a second meaning.
+Owner: Russell. Version of 4 December 2026 by Claude Fable 5.2. The version of 3 December was reviewed by Claude Opus 5.5; this version adds section 0 (from raw data to rows), the single family over all stocks, and section 14 (the stocks and the result). This document stands alone: every symbol is defined here. Where a symbol already exists in \emph{MIO: from forecasts to joint scenarios} it keeps its meaning and is marked (existing); the others are marked (new). New quantities are named by short upright words so that no letter of the MIO is given a second meaning.
 
 \head{Summary}
 
 For one stock, one range of days to expiry, one range of distance from the stock price and one option type, we ask whether the option was priced wrong by more than the bid-ask spread, on average, over 2017 to 2022. ``Wrong'' is measured against what the options actually paid: a premium that the market charges for bearing crash risk counts as miscalibration here. Each expiry gives one observation. The average of those observations is divided by a standard error built from the weekly gains and losses of the same positions, so that a crash is counted once, in the weeks it happened. The ratio is compared with a reference distribution made by reshuffling blocks of weeks, and the resulting \(p\)-values are corrected for the number of tests by a false discovery rate of 10 percent. The test measures miscalibration; it does not size or select trades.
+
+\head{0. From the vendor's raw data to the rows the test reads}
+
+\plain{Before any statistic is computed, the raw data of each stock passes a fixed set of checks. A batch of data that trips an alarm is left out and never repaired. A stock with too many holes is left out whole. Nothing is ever filled in, smoothed or estimated to replace a missing value. What survives is a table with one row per stock, day and expiry; sections 4 to 9 start from that table.}
+
+The symbols \(n\) (stock), \(d\) (session), \(\tau\) (expiry) and \(k\) (contract) are those of section 3. Four terms are used here ahead of their definitions in section 4. A quote is \emph{tradable} when its bid is above zero and its ask is at least its bid; it is \emph{two-sided} under the same condition. The \emph{mark} is the midpoint of bid and ask. The \emph{split factor} is the number of new shares per old share in a stock split, by which earlier prices and strikes are divided. The steps run in this order for every pull of new stocks. Two steps were introduced after the first stocks had been examined, and those exceptions are stated where they apply.
+
+\textbf{Step 1. Which stocks are pulled.} Stocks are chosen by a rule fixed before any outcome is seen: the rank of the stock's options by average daily contract volume in a December, among single stocks only (funds, indices and second share classes are excluded). A stock chosen from a December is \emph{admitted} from the following 1 January: only its sessions from that date on are used for entry (section 5), so no stock is tested on data from before the information that selected it. A later ticker of an admitted company takes that company's date. A ticker whose class no recorded source decides is not pulled. A stock already tested is not pulled again.
+
+\textbf{Step 2. What is pulled.} For each ticker and each session from 3 January 2017 to 29 December 2023, the vendor's end-of-day record of every listed contract \(k\): expiry, strike \(s_k\), type, \(\w{bid}_{k,d}\), \(\w{ask}_{k,d}\), the vendor's implied volatility \(\w{iv}_{k,d}\) (new) and the stock price the vendor attaches to the record, \(\w{und}_{k,d}\) (new). No date from 2024 on is requested, and every later read of these files carries the same date limit.
+
+\textbf{Step 3. Batch alarms.} The pull arrives in batches of at most 200 ticker-sessions, usually one ticker over about nine months. A batch is \emph{alarmed}, and all of it is left out for good, if any of the following holds over its records: a duplicated record; more than 0.01 percent of quotes with \(\w{bid}>\w{ask}\); more than 0.1 percent with \(\w{bid}=\w{ask}\) (both among quotes with a positive ask); more than 10 percent with no quote, counted from the ticker's first quoted date; more than 60 percent with a zero bid; more than 15 percent with the vendor's volatility error code; more than 10 percent with placeholder values of magnitude \(10^5\) or more; any record dated 2024 or later; a jump of more than 1000 times in the typical number of records per day against the previous batch; or, for one ticker with a span of at least 20 days, more than 8 percent of the days in its span missing. By the owner's decision of 4 December 2026 the last check counts trading sessions (dates on which at least ten tickers have records), so a market holiday is not a missing day. The pulls made before that date counted weekdays, which is stricter: what they excluded stays excluded. In the last pull five batches whose only alarm was this one were judged again on sessions and admitted, each with no session missing. An alarm is never cleared by hand and an alarmed batch is never repaired.
+
+\textbf{Step 4. Which company a ticker is.} Each ticker is matched to one company and one \emph{security} over a stated span of dates, from recorded sources (exchange listing files and the price vendor's records of name changes, splits and delistings). A ticker later reused by another company keeps only its own company's dates. A company that changed ticker is one security under both tickers. A stock that went bankrupt and re-listed is two securities. A blank-cheque company before its merger is counted as a separate security from the merged company. Where no recorded source settles the question, the ticker is left out and listed; it is not decided from memory.
+
+\textbf{Step 5. Stock prices.} For a stock that still trades, split-adjusted daily closes come from the price source used for the first stocks of the study. For a stock that stopped trading, that source has no series, so its prices are the median of \(\w{und}_{k,d}\) over the day's records, accepted only if they agree with a second, independent price source: at least 98 percent of the days both sources cover must agree within 1 percent, and every split must be confirmed by both. A stock with no accepted price series is left out. A session is also left out when the close and the vendor's \(\w{und}\) differ by more than 1 percent after the split factor.
+
+\textbf{Step 6. One row per stock, session and expiry.} From the batches that passed step 3, a row \((n,d,\tau)\) is built when all of these exist: an expiry 8 to 60 calendar days ahead and before 2024; a finite positive \(S_{n,d}\); at least two strikes with a two-sided quote; a finite positive at-the-money volatility \(\w{atm}_{n\tau,d}\) (section 4); and the expiry price \(p_{n\tau}\) (section 4), dated after \(d\). A row missing any of these is not built. The counts of rows refused, by reason, are recorded.
+
+\textbf{Step 7. Stock-level checks.} A stock is left out whole if any of these fails.
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \emph{Early coverage.} In each of 2017, 2018 and 2019 in which the ticker has at least 20 days of records, at least 90 percent of those days must give a row.
+\item \emph{Whole-life coverage.} In every year in which the security's life holds at least 20 trading sessions, at least 90 percent of those sessions must give a row; and no gap of more than 10 calendar days inside the life may be unexplained. This check was introduced on 3 December 2026 and applies to the three later pulls. The securities examined before that date were judged by early coverage and the audit, not by this check.
+\item \emph{Independent audit.} A random sample of the stock's records is compared, by separate code, with the raw payload and with a fresh request to the vendor, and a sample of rows is recomputed. Any mismatch leaves the stock out. No stock of the last pull failed it.
+\end{itemize}
+
+\textbf{Step 8. Row-level quote quality.} With \(\w{atm}\) the at-the-money volatility of section 4, define for a row the spread of its at-the-money quotes, its distance from the day's other expiries and its distance from the previous session:
+\[
+\w{spr}_{n\tau,d}:=\operatorname*{mean}_{k\ \text{tradable in the band}}\frac{\w{ask}_{k,d}-\w{bid}_{k,d}}{\w{mark}_{k,d}},
+\]
+\[
+\w{dev}^{\text{term}}_{n\tau,d}:=\left\lvert\ln\w{atm}_{n\tau,d}-\operatorname*{median}_{\tau'\ne\tau}\ln\w{atm}_{n\tau',d}\right\rvert,\quad
+\w{dev}^{\text{prev}}_{n\tau,d}:=\left\lvert\ln\frac{\w{atm}_{n\tau,d}}{\w{atm}_{n\tau,d^{-}}}\right\rvert,
+\]
+where the band is the 2.5 percent band of section 4, \(d^{-}\) is the stock's previous session with rows, and if the expiry was not listed at \(d^{-}\) the median over that session's expiries is used. Call the quotes of a row \emph{thin} when \(\w{spr}>0.5\) or fewer than two contracts in the band can be traded. A row is left out in any of three cases. (a) \(\w{dev}^{\text{term}}>0.4\) and \(\w{dev}^{\text{prev}}>0.4\) and its quotes are thin: the volatility disagrees with both its neighbours and rests on wide or almost absent quotes. (b) \(\w{atm}_{n\tau,d}>3\), that is above 300 percent a year, and its quotes are thin. (c) \(\w{dev}^{\text{prev}}>0.7\), its quotes are thin, and the jump is not shared by the day's other expiries, where shared means that the median change of the other expiries has the same sign and at least half the size. A row for which a deviation cannot be computed is not left out by the case that needs it. These are the quote-quality rules of the pre-registration (Amendment 5 with addendum 1).
+
+\textbf{Step 9. No tradable quote at the money.} A row with no tradable contract in the band is not used (section 4). The program that builds the rows can estimate a volatility from neighbouring strikes when no contract in the band has a positive vendor volatility. No such row is used: an automatic check counts, for every stock, the used rows without a positive vendor volatility in the band, and a stock with any is refused (section 14 gives the count).
+
+\textbf{Step 10. Distribution check.} For every stock an automatic check reads the rows and quotes the test would use and refuses the stock if any of these holds: a missing or non-finite price, scale or growth; days to expiry outside 8 to 60; more than 5 percent of rows whose volatility exactly repeats the previous session's for the same expiry (stale data); any growth factor below 1 or above 1.02; any used row without a positive vendor volatility in the band; or more than 0.1 percent of tradable quotes that offer free money, meaning a strike further from the stock price whose bid is above a nearer strike's ask. A refused stock is left out of the test automatically, and a stock with no check on record stops the run. Two things are reported for the owner's review and do not refuse the stock, because both can be real: more than 0.1 percent of rows with a volatility below 3 percent or above 500 percent a year (owner's decision of 5 December 2026, section 14), and the largest one-day move of the stock.
+
+\textbf{Step 11. The interest rate.} Each row is given \(\w{gro}_{\tau,d}\) (section 4) from the rate published before \(d\). A row with no published rate would be refused; none occurs.
+
+\textbf{Nothing is filled.} At no step is a missing bid, ask, volatility, price or rate replaced by a neighbour, an average or a model value. The only uses of an earlier value are where the definition itself calls for one: the rate ``published before \(d\)''; the expiry price when the stock has no close on the expiry date (its last close before it, which covers both a market holiday and a stock that had stopped trading); and, in step 8, the previous session's median volatility when the expiry was not yet listed. When a held contract has no quote on a session, no mark is invented for that session: its change in value is booked on the next session that has a quote (section 6). That moves the change into a later week, by at most the length of the gap, and leaves the estimate of section 5 unchanged.
+
+\textbf{What the steps removed.} Table 1 counts the stocks. Of the rows of the kept stocks, step 8 removed under 1 percent and step 9 about 10 percent (section 14).
 
 \head{1. The question and the hypotheses}
 
@@ -35,7 +80,7 @@ Rejecting \(H_0\) for \(i=s\) says the options of the cell were overpriced beyon
 
 \head{2. Reading the notation}
 
-\(:=\) means ``is defined as''. \(n\in N\) means \(n\) is a member of the set \(N\), and \(\lvert N\rvert\) is the number of members. \(\#\lbrace\cdot\rbrace\) counts the items that meet the condition in the braces. A hat marks an estimate. A star marks a quantity recomputed on a bootstrap draw. \(\ln\) is the natural logarithm, \(\exp\) its inverse, \(\max\) the larger of two numbers, \(\lceil\cdot\rceil\) rounding up. A superscript says which kind of piece is meant (side, option type); a subscript says which stock, expiry, session, cell or week. A quantity written as an upright word (bid, ask, mark, pay, gro, rate, res, bet, share, expo, lrv, tstat, pval) is one quantity, not a product of letters.
+\(:=\) means ``is defined as''. \(n\in N\) means \(n\) is a member of the set \(N\), and \(\lvert N\rvert\) is the number of members. \(\#\lbrace\cdot\rbrace\) counts the items that meet the condition in the braces. A hat marks an estimate. A star marks a quantity recomputed on a bootstrap draw. \(\ln\) is the natural logarithm, \(\exp\) its inverse, \(\max\) the larger of two numbers, \(\lceil\cdot\rceil\) rounding up. A superscript says which kind of piece is meant (side, option type); a subscript says which stock, expiry, session, cell or week. A quantity written as an upright word (bid, ask, mark, und, iv, atm, spr, dev, pay, gro, rate, res, bet, share, expo, sur, lrv, tstat, val, exc, pval, Fam, cut) is one quantity, not a product of letters.
 
 \head{3. Sets and indices}
 
@@ -70,15 +115,15 @@ Rejecting \(H_0\) for \(i=s\) says the options of the cell were overpriced beyon
 \plain{For every stock, day and expiry we read each listed option's bid and ask, the stock's price that day, and later the stock's price at expiry. Distance from the stock price is measured in units of how far the market itself expected the stock to move.}
 
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
-\item \(S_{n,d}\) (existing): the split-adjusted price of stock \(n\) at session \(d\), in dollars per share. Here it is the underlying price carried with the option chain.
+\item \(S_{n,d}\) (existing): the split-adjusted price of stock \(n\) at session \(d\), in dollars per share. Here it is the median, over the session's records of the expiry, of the stock price the vendor attaches to each record (\(\w{und}\), section 0).
 \item \(p_{n\tau}\) (existing as \(p_{nt}\)): the expiry price: the split-adjusted close of stock \(n\) on the expiry date \(\tau\); if the stock has no close that day, its last close before it. A stock that stopped trading before the expiry (acquired, delisted, bankrupt) keeps its last close, and those expiries stay in the test.
 \item \(\w{bid}_{k,d}\), \(\w{ask}_{k,d}\) (existing words): the end-of-day bid and ask of contract \(k\) at session \(d\), dollars per share.
 \item \(\w{mark}_{k,d}:=\tfrac12\left(\w{bid}_{k,d}+\w{ask}_{k,d}\right)\) (existing word): the mid-market mark.
 \item \(\w{pay}_{k}\) (new): what the option owes at expiry, per share: \(\max(s_k-p_{n\tau},0)\) for a put and \(\max(p_{n\tau}-s_k,0)\) for a call.
 \item \(\w{rate}_d\) (new): the latest effective federal funds rate published strictly before session \(d\), as a decimal per year.
 \item \(\w{gro}_{\tau,d}:=\exp\left(\w{rate}_d\,t_{\tau,d}/365\right)\) (new): the growth of one dollar from session \(d\) to expiry. It moves the premium, received or paid at \(d\), to the expiry date.
-\item \(\sigma_{n\tau,d}\) (new): the at-the-money implied volatility of the expiry: the average of the vendor's implied volatility over the listed contracts of that expiry, calls and puts alike, whose strike is within 2.5 percent of \(S_{n,d}\) and whose vendor volatility is positive (the vendor writes zero where it cannot solve for one). It is used only if at least one contract in that band can be traded (defined below). Otherwise the stock, session and expiry is not used. Nothing is interpolated: on the 1,523,051 rows of the examined-stock run, every row has at least one contract with a positive vendor volatility in the band.
-\item \(\kappa^{\text{iv}}_{n\tau,d}:=\sigma_{n\tau,d}\sqrt{t_{\tau,d}/365}\) (new): the scale: the size of move to expiry that the at-the-money options imply. The label iv separates it from the MIO's \(\kappa_{nt}\), which is built from past returns.
+\item \(\w{atm}_{n\tau,d}\) (new): the at-the-money implied volatility of the expiry: the average of the vendor's implied volatility over the listed contracts of that expiry, calls and puts alike, whose strike is within 2.5 percent of \(S_{n,d}\) and whose vendor volatility is above zero and at most 100, that is 10,000 percent a year (the vendor writes zero where it cannot solve for one). It is used only if at least one contract in that band can be traded (defined below). Otherwise the stock, session and expiry is not used. Nothing is interpolated: on the 1,523,051 rows of the examined-stock run, every row has at least one contract with a positive vendor volatility in the band.
+\item \(\kappa^{\text{iv}}_{n\tau,d}:=\w{atm}_{n\tau,d}\sqrt{t_{\tau,d}/365}\) (new): the scale: the size of move to expiry that the at-the-money options imply. The label iv separates it from the MIO's \(\kappa_{nt}\), which is built from past returns.
 \item \(z_{k,d}:=\ln\left(s_k/S_{n,d}\right)/\kappa^{\text{iv}}_{n\tau,d}\) (existing form, new scale): the distance of the strike from the stock price in units of the scale. Negative below the stock price, positive above.
 \end{itemize}
 
@@ -107,7 +152,7 @@ The seller receives the bid and owes the payoff. The buyer pays the ask and rece
 \]
 Each pair (entry session, contract) is a \emph{position} with \(\w{share}_{k,d}:=1/\left(\lvert\mathcal D_{c,\tau}\rvert\,\lvert K_{c,\tau,d}\rvert\right)\); the shares of one bet sum to 1 and \(\w{bet}_{c,\tau}^{i}=\sum\w{share}_{k,d}\,\w{res}_{k,d}^{i}\).
 
-\textbf{The window.} \(\mathcal M_c\) is the set of expiries \(\tau\) of stock \(n\) with \(\mathcal D_{c,\tau}\ne\emptyset\) and \(\tau\le\) 31 December 2022. Sessions start on 3 January 2017, so the first expiries of 2017 have only the entry days from that date on. \(\w{bets}_c:=\lvert\mathcal M_c\rvert\) is the number of bets. Nothing dated 2024 or later is read. Expiries in 2023 are kept out of the test and used only for the sign check of section 9.
+\textbf{The window.} \(\mathcal M_c\) is the set of expiries \(\tau\) of stock \(n\) with \(\mathcal D_{c,\tau}\ne\emptyset\) and \(\tau\le\) 31 December 2022. For a stock of the two volume-ranked pulls, only sessions from its admission date on (step 1 of section 0) count as entry days. Sessions start on 3 January 2017, so the first expiries of 2017 have only the entry days from that date on. \(\w{bets}_c:=\lvert\mathcal M_c\rvert\) is the number of bets. Nothing dated 2024 or later is read. Expiries in 2023 are kept out of the test and used only for the sign check of section 9.
 
 \textbf{The estimate.}
 \[
@@ -147,13 +192,13 @@ The estimate is unchanged; it is only written as a ratio of weekly sums.
 
 \textbf{The week's surprise.}
 \[
-\varepsilon_{c,h}^{i}:=P_{c,h}^{i}-\widehat\theta_c^{\,i}\,\w{expo}_{c,h}.
+\w{sur}_{c,h}^{i}:=P_{c,h}^{i}-\widehat\theta_c^{\,i}\,\w{expo}_{c,h}.
 \]
 It is the week's result minus what the week would have earned at the average rate, given how much was open. The surprises sum to zero.
 
 \textbf{The standard error.}
 \[
-\widehat{\w{lrv}}_c^{\,i}:=\sum_{h\in\mathcal W}\left(\varepsilon_{c,h}^{i}\right)^2+2\sum_{\ell=1}^{L}\left(1-\frac{\ell}{L+1}\right)\sum_{h\in\mathcal W}\varepsilon_{c,h}^{i}\,\varepsilon_{c,h-\ell}^{i},\qquad
+\widehat{\w{lrv}}_c^{\,i}:=\sum_{h\in\mathcal W}\left(\w{sur}_{c,h}^{i}\right)^2+2\sum_{\ell=1}^{L}\left(1-\frac{\ell}{L+1}\right)\sum_{h\in\mathcal W}\w{sur}_{c,h}^{i}\,\w{sur}_{c,h-\ell}^{i},\qquad
 \w{SE}_c^{i}:=\frac{\sqrt{\widehat{\w{lrv}}_c^{\,i}}}{\w{bets}_c},\qquad L=8 .
 \]
 Products that would reach before the first week are left out. The first sum treats weeks as unrelated. The second adds the relation between a week and each of the \(L\) weeks before it, with weights that fall from \(8/9\) at one week to \(1/9\) at eight. This is the Newey--West estimate of the variance of a sum of dependent terms; with these weights it cannot be negative.
@@ -161,7 +206,7 @@ Products that would reach before the first week are left out. The first sum trea
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item \textbf{Why the lag terms matter.} Weekly surprises are not independent. An option jumps in value during a selloff and decays back if it expires worthless, so a loss week tends to be followed by gain weeks. In the worked example the one-week correlation is \(-0.40\). Leaving the lag terms out would overstate the variance by a wide margin.
 \item \textbf{Why \(L=8\), and which way it errs.} The longest bet is open 60 calendar days, so two of its pieces are at most eight weeks apart: eight lags reach every pair. The weights shrink the lag terms rather than count them in full. With the negative lag terms typical of option positions, that makes the standard error larger than the unweighted sum would (169 against 107 in the worked example), so the test errs on the strict side. Doubling both the lags and the block length to 16 on the first 32-stock run changed the number of flags from 46 to 45.
-\item \textbf{Why a ratio.} With \(\theta\) the true mean, \(\widehat\theta-\theta=\sum_h\left(P_h-\theta\,\w{expo}_h\right)/\w{bets}_c\) exactly, because the exposures sum to the number of bets. The variance of that sum, divided by the square of the number of bets, is the variance of the estimate; \(\varepsilon\) is the same sum with \(\widehat\theta\) for \(\theta\).
+\item \textbf{Why a ratio.} With \(\theta\) the true mean, \(\widehat\theta-\theta=\sum_h\left(P_h-\theta\,\w{expo}_h\right)/\w{bets}_c\) exactly, because the exposures sum to the number of bets. The variance of that sum, divided by the square of the number of bets, is the variance of the estimate; \(\w{sur}\) is the same sum with \(\widehat\theta\) for \(\theta\).
 \end{itemize}
 
 \head{7. The test statistic and its reference distribution}
@@ -192,7 +237,7 @@ It is the share of reshuffled histories in which chance alone produced a statist
 
 \textbf{Too few valid draws.} A pair with fewer than 90 percent of its joint draws valid is not flagged: \(\w{pval}:=1\). This can happen for a stock listed for only part of the window.
 
-\textbf{Reproduction.} Joint draws: numpy \texttt{default\_rng(20261203)}; extra draws: \texttt{default\_rng(20261204)}, pairs in table order.
+\textbf{Reproduction.} Joint draws: numpy \texttt{default\_rng(20261203)}. Extra draws: each pair has its own stream, \texttt{default\_rng([20261204, r])}, where \(r\) counts from zero down the results table: the sell rows first, cells sorted by security and then by cell label, then the buy rows in the same order. Pairs can therefore be computed in any order. The first run, on the stocks examined before 3 December, used one shared stream \texttt{default\_rng(20261204)} for the extra draws. A different stream gives slightly different \(p\)-values, so a few pairs at the edge of the rule of section 8 can change sides; section 14 gives the count.
 
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item \textbf{Why blocks.} Reshuffling single weeks would break the link between a loss week and the weeks after it. Blocks of 8 weeks, the same length as \(L\), keep it.
@@ -203,11 +248,11 @@ It is the share of reshuffled histories in which chance alone produced a statist
 
 \plain{With thousands of tests, some will look significant by luck. We do not demand that no flag at all is false, which in practice flags nothing. We accept that, on average, no more than one flag in ten is expected to be false.}
 
-\textbf{The family.} \(\mathcal F\) is the set of all pairs \((c,i)\) of one run that meet the minimum data rule: every stock of the run, every cell, both sides. The run on the stocks examined before 3 December 2026 (the original 32 and the others pulled earlier) is one family. The run on the stocks pulled afterwards is a second family, made of those stocks only.
+\textbf{The family.} \(\w{Fam}\) is the set of all pairs \((c,i)\) of one run that meet the minimum data rule: every stock of the run, every cell, both sides. By the owner's decision of 4 December 2026 a run covers every stock that has passed section 0, old and new together, so there is one family and one correction. When stocks are added, the whole set is tested again as one family; flags of earlier runs can therefore change, and the latest run is the one that counts.
 
-\textbf{The rule (Benjamini--Hochberg, level 0.10).} Sort the \(\lvert\mathcal F\rvert\) values of pval from smallest to largest and write \(\w{pval}_{(1)}\le\dots\le\w{pval}_{(\lvert\mathcal F\rvert)}\); ties may be ordered either way. Let
+\textbf{The rule (Benjamini--Hochberg, level 0.10).} Sort the \(\lvert\w{Fam}\rvert\) values of pval from smallest to largest and write \(\w{pval}_{(1)}\le\dots\le\w{pval}_{(\lvert\w{Fam}\rvert)}\); ties may be ordered either way. Let
 \[
-\w{cut}:=\max\left\lbrace \text{rank}:\ \w{pval}_{(\text{rank})}\le 0.10\cdot\frac{\text{rank}}{\lvert\mathcal F\rvert}\right\rbrace,
+\w{cut}:=\max\left\lbrace \text{rank}:\ \w{pval}_{(\text{rank})}\le 0.10\cdot\frac{\text{rank}}{\lvert\w{Fam}\rvert}\right\rbrace,
 \]
 with \(\w{cut}=0\) if no rank qualifies.
 
@@ -243,13 +288,13 @@ It was the only strike of the cell that day, so the day's value is 0.2224.
 \widehat\theta=\frac{44.1386}{310}=0.1424\ \text{percent of the stock price per bet}.
 \]
 
-\textbf{The weekly sums.} Over the 313 weeks, \(\sum_h P_h=44.1386\) and \(\sum_h \w{expo}_h=310.0000\), the same total and the same count. A quiet week, 16 to 22 February 2019: \(P=0.1634\), \(\w{expo}=0.8366\), so \(\varepsilon=0.1634-0.1424\times 0.8366=0.0443\). The worst week, 14 to 20 March 2020: \(P=-13.546\), \(\w{expo}=1.027\), \(\varepsilon=-13.692\). The week of 22 to 28 February 2020 has \(\varepsilon=-11.005\).
+\textbf{The weekly sums.} Over the 313 weeks, \(\sum_h P_h=44.1386\) and \(\sum_h \w{expo}_h=310.0000\), the same total and the same count. A quiet week, 16 to 22 February 2019: \(P=0.1634\), \(\w{expo}=0.8366\), so \(\w{sur}=0.1634-0.1424\times 0.8366=0.0443\). The worst week, 14 to 20 March 2020: \(P=-13.546\), \(\w{expo}=1.027\), \(\w{sur}=-13.692\). The week of 22 to 28 February 2020 has \(\w{sur}=-11.005\).
 
 \textbf{The standard error.}
 \begin{center}
 \begin{tabular}{rrrr}
 \toprule
-lag \(\ell\) & \(\sum_h \varepsilon_h \varepsilon_{h-\ell}\) & weight & contribution \\
+lag \(\ell\) & \(\sum_h \w{sur}_h \w{sur}_{h-\ell}\) & weight & contribution \\
 \midrule
 0 & 610.923 & 1 & 610.923 \\
 1 & \(-245.870\) & 0.8889 & \(-437.102\) \\
@@ -291,11 +336,20 @@ Minimum data & 20 bets in 12 year-months & carried from the first run \\
 Lags \(L\) & 8 weeks, Bartlett weights & this document \\
 Block length & 8 weeks, circular & this document \\
 Joint draws \(O\) & 9,999 & this document \\
-Extra draws & to 50 exceedances or 1,000,000 & review, 3 December \\
+Extra draws & to 50 exceedances or 1,000,000 valid draws, checked after each batch of 20,000 & review, 3 December \\
 Draw valid if & drawn bets at least 0.25 of bets & this document \\
 Pair testable if & at least 90 percent of joint draws valid & review, 3 December \\
 Correction & false discovery rate, level 0.10 & owner, 3 December \\
-Family & all eligible pairs of one run & this document \\
+Family & all eligible pairs of all stocks, one run & owner, 4 December \\
+Grid & 48 cells per stock & owner, 4 December \\
+Coverage and batch alarms & judged on trading sessions & owner, 4 December \\
+Admission & from 1 January after the selecting December & Path A0009 \\
+Batch alarm limits & as listed in step 3 of section 0 & data validation \\
+Price agreement & 98 percent of days within 1 percent; session basis within 1 percent & step 5 of section 0 \\
+Coverage & 90 percent of sessions, early years and whole life; no unexplained gap over 10 days & step 7 of section 0 \\
+Row quality & deviations 0.4, spread 0.5, two contracts & Amendment 5, addendum 1 \\
+Distribution check & no missing value, no interpolated row; stale 5 percent; free money 0.1 percent & owner, 4 December \\
+Volatility outside 3 to 500 percent & reported above 0.1 percent of rows, stock kept & owner, 5 December \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -307,13 +361,76 @@ Family & all eligible pairs of one run & this document \\
 \item \textbf{Cells of one stock share their expiries.} Their tests are related, so the flags of one stock are closer to one finding than to several.
 \item \textbf{A flag is not a trade.} It says the price was wrong beyond the spread on average, against realised outcomes. Position size, crash protection and capital are decided later.
 \item \textbf{Not modelled.} Early exercise of American options and per-contract fees. Both make the seller's result look slightly better than it would be.
-\item \textbf{Low-priced stocks mostly drop out.} With strikes a half dollar apart on a three-dollar stock, a strike within 2.5 percent of the price is rare, so the at-the-money rule of section 4 leaves few sessions. In the run on the 200 examined securities the rule removed 93,590 of the 1.84 million stock-session-expiry rows read, about a third of them in names that later died.
+\item \textbf{Low-priced stocks mostly drop out.} With strikes a half dollar apart on a three-dollar stock, a strike within 2.5 percent of the price is rare, so the at-the-money rule of section 4 leaves few sessions. For the 200 securities examined first, the rule removed 86,125 of the 1.61 million rows of the kept stocks, more than a third of them in names that later died.
 \end{itemize}
 
-\head{13. Open before the test is run on new stocks}
+\head{13. Open items}
 
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item The vendor's implied volatility has not been recomputed independently.
-\item The grid of 48 cells per stock is inherited. A coarser grid would give each test more data; the owner has not decided.
+\item Tickers left out at step 4 of section 0 because no recorded source settles their identity can be added once a source is recorded.
+\item Some stocks failed whole-life coverage partly because batches were left out by the earlier, weekday-based form of the missing-days alarm. Re-judging those batches on trading sessions may restore a few of them.
+\item Whole-life coverage (step 7 of section 0) has not been run on the 200 securities examined first.
+\item SHEL, the later ticker of a company admitted in 2018, was held to 2023 in this run and so has no testable cell. The standard procedure gives it 2018 from the next run.
+\item The standard procedure reproduces the validation of the last pull exactly. Its test step, with admission and the distribution check built in, has not yet been run end to end.
 \end{itemize}
+
+\head{14. The stocks and the result of the run of 4 December 2026}
+
+\plain{Every stock that passed section 0, from all pulls, was tested in one run with one correction. Of 24,996 cells, 1,960 are flagged, all but one as overpriced: a seller at the bid kept money after paying what the options owed. At most about one flag in ten is expected to be false.}
+
+\textbf{Table 1. The stocks.} A stock that went bankrupt and listed again counts as two securities.
+\begin{center}
+\small\begin{tabular}{p{0.30\textwidth}p{0.11\textwidth}p{0.11\textwidth}p{0.13\textwidth}p{0.11\textwidth}}
+\toprule
+Pull & Tickers pulled & Passing section 0 & With rows from admission & With a testable cell \\
+\midrule
+Examined before 3 December (four earlier pulls) & & 200 & 200 & 190 \\
+Next 100 by December 2016 volume, and top 250 by volume of each December 2017 to 2022 & 455 & 340 & 318 & 264 \\
+Ranks 251 to 400 by volume of each December 2017 to 2022 & 282 & 210 & 209 & 160 \\
+\midrule
+Total & & 750 & 727 & 614 \\
+\bottomrule
+\end{tabular}
+\end{center}
+``With rows from admission'' counts the securities that still have a row once sessions before their admission date are set aside (step 1 of section 0); 45 of them have no expiry inside the test window. Left out of the last pull's 282 tickers: 13 failed early coverage and one the price check, 23 failed whole-life coverage, 33 have no recorded source that settles their identity, one had already been tested and one returned no option data. Left out of the two pulls before it: 56 stocks with incomplete coverage and 6 already tested; the other tickers dropped failed steps 4 to 7. The owner decided on 4 December 2026 that the stocks with incomplete coverage and with unsettled identity stay out.
+
+\textbf{Rows.} Over all kept stocks, 4,606,064 rows were read. Step 8 removed 25,962 (0.6 percent) and step 9 removed 449,880 (9.8 percent). Of the 2,607,171 rows left in the two volume-ranked groups, 585,524 are dated before the stock's admission and are not used for entry. That leaves 3,544,698 rows: 1,523,051 for the securities examined first and 2,021,647 for the others.
+
+\textbf{The tests.} \(\lvert\mathcal C^{\text{test}}\rvert=24{,}996\) cells meet the minimum data rule, in 614 securities. Each is tested on both sides, so \(\lvert\w{Fam}\rvert=49{,}992\). The weekly sums of every security reproduce its bets to within \(10^{-12}\) (the identity of section 6). The other 113 securities have no cell with 20 bets in 12 distinct months.
+
+\textbf{The flags.} At level 0.10, 1,960 pairs are flagged: 1,959 on the sell side and 1 on the buy side, in 428 securities. The largest flagged \(p\)-value is 0.0039 and the smallest flagged statistic is 1.61. At level 0.05 the count is 1,748. By the meaning of the level, at most about 196 of the 1,960 are expected to be false.
+\begin{center}
+\begin{tabular}{lr@{\qquad}lr@{\qquad}lr}
+\toprule
+Type & Flags & Days to expiry & Flags & Distance bin & Flags \\
+\midrule
+Calls & 1,237 & 8 to 14 & 754 & 0 to 0.5 & 44 \\
+Puts & 723 & 15 to 21 & 547 & 0.5 to 1 & 93 \\
+ & & 22 to 35 & 400 & 1 to 1.5 & 236 \\
+ & & 36 to 60 & 259 & 1.5 to 2 & 422 \\
+ & & & & 2 to 2.5 & 552 \\
+ & & & & 2.5 to 3 & 613 \\
+\bottomrule
+\end{tabular}
+\end{center}
+By pull, 551 flags are in the stocks examined first, 1,043 in the next two pulls and 366 in the last. Short-dated cells flag more often: 12.2 percent of sell tests at 8 to 14 days against 4.2 percent at 36 to 60. Their estimates are smaller in percent of the stock price (median 0.11 against 0.42 among flagged sell cells), but their standard errors are smaller still (median 0.13 against 0.47 over all sell cells).
+
+\textbf{The buy side.} The single buy flag is a near-the-money call cell of one stock, with 61 bets and none in 2023.
+
+\textbf{The 2023 sign check.} Of the 1,960 flagged pairs, 1,719 have bets in 2023 and 1,374 of those (80 percent) kept their sign.
+
+\textbf{Against the first run.} The first run, on the stocks examined before 3 December alone, flagged 525 pairs. In the single family of all stocks all 525 are still flagged, and those stocks have 551 flags. The worked example of section 10 is not among them: its \(p\)-value of 0.0071 is above the largest flagged value in either run.
+
+\textbf{Random draws.} Run again on the first stocks alone with the per-pair streams of section 7, the test flags 522 pairs where the shared stream flagged 525; nine pairs at the edge of the rule change sides. Flags that close to the edge depend on the draws.
+
+\textbf{Length of history.} A stock with a short history in the window has fewer bets, so a larger estimate is needed to pass. Among flagged sell cells the median estimate is 0.30 percent of the stock price for stocks with two years or less in the window, 0.14 for two to four years and 0.09 for longer, with medians of 52, 63 and 132 bets. The difference reflects both the fewer bets and the kind of stock: short histories are mostly recent, volatile listings. No minimum length of history is imposed beyond the minimum data rule.
+
+\textbf{What the flags do not show.} About half of the flagged sell cells (48 percent; 49, 51 and 46 percent in the three groups of history length) never had a losing expiry in the window (the first point of section 12). Their flags say the options were overpriced over what happened; how much could be lost in what did not happen is the question for the risk model that follows this test.
+
+\textbf{A correction made on 4 December.} A first version of this run used every session from 2017 for every stock, including sessions before a stock's admission, and flagged 2,069 of 57,220 tests. An independent review caught the error. Of those 2,069, 1,541 remain flagged here. The earlier files are kept beside the corrected ones and marked superseded.
+
+\textbf{The distribution check (step 10 of section 0).} Run on all 750 securities, over 4.13 million rows and 248 million tradable quotes: no missing or non-finite value; no used row without a positive vendor volatility in the band, so no interpolated volatility is used anywhere; no growth factor or days to expiry out of range; at most 4.6 percent of a stock's rows repeat the previous session's volatility; and 54 quotes in all offer free money, at most 0.003 percent of any stock's quotes. Eight securities exceed the limit on volatilities outside 3 to 500 percent a year: AMC and GME, whose volatility went above 500 percent in the short squeeze of January 2021, and AIMT, ATHN, IPOF, LOGM, PSTH and TIF, takeover targets and blank-cheque companies whose price was pinned and whose volatility fell below 3 percent. The owner reviewed these on 5 December 2026: they are real market events, not faults in the data, so the eight are kept, and a volatility outside the range is from then on reported for review instead of refusing the stock. Five of the eight have testable cells (AMC, ATHN, GME, PSTH and TIF); they carry 19 of the 1,960 flags.
+
+\textbf{Where the results are.} In the folder\\ \texttt{/mnt/d/survivorship-20261201/test-results-20261204/}:\\ \texttt{results-admitted.csv} (every test),\\ \texttt{flagged-cells-admitted.csv} (the 1,960),\\ \texttt{stocks-tested-admitted.csv} (the 614),\\ \texttt{admission-years.csv} and \texttt{profile/} (the distribution check of every stock).
 \end{document}
