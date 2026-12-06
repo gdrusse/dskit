@@ -263,20 +263,20 @@ def test_the_record_grammar_of_a_source_is_refused(source, key):
     assert any(f"unknown key {key!r}" in problem for problem in problems), problems
 
 
-def test_shrink_keeps_a_loadable_file_of_the_first_rows(tmp_path):
-    for shape in ((1000, 3), (1000,)):
-        path = str(tmp_path / f"a{len(shape)}.npy")
-        full = np.lib.format.open_memmap(path, mode="w+", dtype="float32", shape=shape)
-        full[...] = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)
-        full.flush()
-        del full
-        TablePanelBuild._shrink(np, path, 7)
-        back = np.load(path)
-        assert back.shape == (7, *shape[1:])
-        np.testing.assert_array_equal(back, np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)[:7])
-        assert os.path.getsize(path) == np.load(path, mmap_mode="r").offset + back.nbytes
-    with pytest.raises(ValueError, match="cannot shrink"):
-        TablePanelBuild._shrink(np, path, 2000)
+@pytest.mark.parametrize("width", [None, 3])
+def test_an_appended_file_is_a_plain_npy_of_exactly_the_rows_written(tmp_path, width):
+    path = str(tmp_path / "a.npy")
+    blocks = [np.arange(n * (width or 1), dtype=np.float64).reshape((n, width) if width else (n,)) + n
+              for n in (5, 0, 1000, 7)]
+    writer = tp._NpyAppender(np, path, "float32", width)
+    for block in blocks:
+        writer.append(block)
+    writer.close()
+    back = np.load(path)
+    assert back.dtype == np.float32 and back.flags.c_contiguous
+    np.testing.assert_array_equal(back, np.concatenate(blocks).astype(np.float32))
+    mapped = np.load(path, mmap_mode="r")
+    assert os.path.getsize(path) == mapped.offset + back.nbytes and mapped.shape == back.shape
 
 
 def test_a_drifted_panel_file_fails_verification(source, tmp_path):

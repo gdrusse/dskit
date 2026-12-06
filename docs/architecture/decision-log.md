@@ -40181,3 +40181,20 @@ vectorized splits equal `split_of`; purge and embargo; scaler statistics from
 train rows only; losses equal the per-row owners; a `walkforward` run whose
 `aggregate.mean` is the fold mean; a final refit scored on a later window.
 Peak memory measured on a synthetic 5M-row panel and recorded here.
+
+**Measured (2026-12-05, synthetic, WSL2, 4 threads).** 5,000,000 rows x 60
+float features in 50 Parquet members; panel features file 1.12 GiB. Peak
+resident memory per process (`ru_maxrss`): build 0.45 GiB in 5.3 s (plain
+appends, no mapping); L1 logistic (saga, 20 iterations, standardised in
+place) on 3,715,997 purged train rows 1.28 GiB, of which the float32 train
+matrix is 0.83 GiB; LightGBM defaults on the same rows 1.81 GiB. Scoring
+582,171 masked validation rows took 1.3 s and 4.5 s. So the peak is the
+train matrix plus the estimator's own working memory, below the panel size
+plus model. The benchmark bypassed the store (no member hashing). These are
+fixture numbers, not a measurement of any real dataset.
+
+**Implementation notes.** The builder appends with plain writes and
+finalises each `.npy` header when the row count is known, and `gather` reads
+windows with plain reads, so neither needs a writable mapping (a panel root
+on a 9p or exFAT volume works) and mapped pages do not count against the
+fit. Standardisation statistics come from the fitted (purged) rows.

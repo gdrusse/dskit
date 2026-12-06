@@ -231,9 +231,8 @@ class TablePanelBuild(ParquetStreamRows):
         return {"panel": directory, "manifest": panel.manifest}
 
     def _build(self, snapshots, identity, directory):
-        """Write every bounded batch into ``<directory>.pending``, shrink, hash and rename into place."""
+        """Append every bounded batch to files in ``<directory>.pending``, then hash and rename into place."""
         import numpy as np
-        import pyarrow.parquet as pq
 
         from dskit.pipeline.workflow import path_hash
 
@@ -242,40 +241,36 @@ class TablePanelBuild(ParquetStreamRows):
         for _snap, rel, path, digest in members:
             if not self._verified_bytes_ok(path, digest):
                 raise ValueError(f"{self.key}: {rel!r} no longer matches manifest sha256 {digest}")
-        ceiling = sum(pq.ParquetFile(path).metadata.num_rows for _snap, _rel, path, _digest in members)
-        if not ceiling:
-            raise ValueError(f"{self.key}: the pinned members hold no row")
         pending = directory + ".pending"
         shutil.rmtree(pending, ignore_errors=True)
         os.makedirs(pending)
+        names = {"features": _FILES["features"][0], "label": _FILES["label"][0], "time": _FILES["time"][0],
+                 **{("key", key): _KEY_FILE.format(i) for i, key in enumerate(keys)}}
+        files = {}
         try:
-            names = {"features": _FILES["features"][0], "label": _FILES["label"][0], "time": _FILES["time"][0],
-                     **{("key", key): _KEY_FILE.format(i) for i, key in enumerate(keys)}}
-            arrays = {
-                slot: np.lib.format.open_memmap(
-                    os.path.join(pending, name), mode="w+", dtype=_FILES.get(slot, (None, _KEY_DTYPE))[1],
-                    shape=(ceiling, len(features)) if slot == "features" else (ceiling,))
-                for slot, name in names.items()}
+            for slot, name in names.items():
+                files[slot] = _NpyAppender(np, os.path.join(pending, name), _FILES.get(slot, (None, _KEY_DTYPE))[1],
+                                           len(features) if slot == "features" else None)
             tally = _BuildTally(self.params.get("max_categories", DEFAULT_MAX_CATEGORIES))
             for snap, rel, path, _digest in members:
-                self._write_member(np, snap, rel, path, arrays, tally)
+                self._write_member(np, snap, rel, path, files, tally)
             if not tally.rows:
                 raise ValueError(f"{self.key}: no row survives the bounds and the missing rule")
-            for slot, name in names.items():
-                arrays[slot].flush()
-                del arrays[slot]
-                self._shrink(np, os.path.join(pending, name), tally.rows)
+            for appender in files.values():
+                appender.close()
             manifest = self._manifest(identity, snapshots, tally, {
                 name: path_hash(os.path.join(pending, name)) for name in names.values()})
             atomic_write(os.path.join(pending, MANIFEST_NAME),
                          json.dumps(manifest, sort_keys=True, indent=1).encode("utf-8"))
             os.replace(pending, directory)
         except BaseException:
+            for appender in files.values():
+                appender.abandon()
             shutil.rmtree(pending, ignore_errors=True)
             raise
 
-    def _write_member(self, np, snap, rel, path, arrays, tally):
-        """Append one member's bounded batches to the open arrays, honouring the missing rule."""
+    def _write_member(self, np, snap, rel, path, files, tally):
+        """Append one member's bounded batches to the open files, honouring the missing rule."""
         features, label, time, keys, dates = self._names()
         source_of = {out: src for src, out in snap["columns"].items()}
         reader = DateBoundedParquet(path, list(snap["columns"]), snap["read_bounds"])
@@ -298,35 +293,13 @@ class TablePanelBuild(ParquetStreamRows):
                 raise ValueError(f"{where}: {int(missing.sum())} row(s) hold a null or NaN feature or label "
                                  "and missing='refuse'")
             keep = ~missing
-            span = slice(tally.rows, tally.rows + int(keep.sum()))
-            arrays["features"][span] = block[keep]
-            arrays["label"][span] = target[keep]
+            files["features"].append(block[keep])
+            files["label"].append(target[keep])
             for name in (time, *keys):
                 column = _ArrowColumn(batch.column(source_of[name]), name, where)
                 codes = column.days_ms() if name in dates else column.integers(tally.vocabulary(name))
-                arrays["time" if name == time else ("key", name)][span] = codes[keep]
-            tally.rows = span.stop
-
-    @staticmethod
-    def _shrink(np, path, rows):
-        """Cut an over-allocated ``.npy`` file down to its first ``rows`` rows, rewriting the header in place."""
-        with open(path, "r+b") as handle:
-            version = np.lib.format.read_magic(handle)
-            prefix = handle.tell() + (2 if version == (1, 0) else 4)
-            read = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
-            shape, fortran, dtype = read(handle)
-            offset = handle.tell()
-            if fortran or rows > shape[0]:
-                raise ValueError(f"cannot shrink {path}: Fortran order or {rows} > {shape[0]} rows")
-            header = repr({"descr": np.lib.format.dtype_to_descr(dtype), "fortran_order": False,
-                           "shape": (rows, *shape[1:])})
-            room = offset - prefix
-            if len(header) + 1 > room:
-                raise ValueError(f"cannot shrink {path}: the new header does not fit the old one")
-            handle.seek(prefix)
-            handle.write((header + " " * (room - len(header) - 1) + "\n").encode("latin1"))
-            row_bytes = dtype.itemsize * int(np.prod(shape[1:], dtype=np.int64))
-            handle.truncate(offset + rows * row_bytes)
+                files["time" if name == time else ("key", name)].append(codes[keep])
+            tally.rows += int(keep.sum())
 
     def _manifest(self, identity, snapshots, tally, shas):
         """Return the manifest dict: layout, names, vocabularies, the row census and per-file sha256."""
@@ -348,6 +321,46 @@ class TablePanelBuild(ParquetStreamRows):
             "sources": self._identity(snapshots),
             "files": shas,
         }
+
+
+class _NpyAppender:
+    """One ``.npy`` file written by appending row blocks with plain writes (no mapping, any filesystem).
+
+    The row count is unknown until the last batch, so the header is written with room for any
+    count and rewritten, padded to the same length, by :meth:`close`.
+    """
+
+    #: The header reserves room for any row count below this.
+    _ROOM_ROWS = 2 ** 62
+    #: Bytes before the header text of a version 1.0 file: the magic string and the two-byte length.
+    _PREFIX = 10
+
+    def __init__(self, np, path, dtype, width=None):
+        self._np, self.dtype, self.width, self.rows = np, np.dtype(dtype), width, 0
+        self._handle = open(path, "wb")
+        np.lib.format.write_array_header_1_0(self._handle, self._header(self._ROOM_ROWS))
+        self._data_offset = self._handle.tell()
+
+    def _header(self, rows):
+        shape = (rows,) if self.width is None else (rows, self.width)
+        return {"descr": self._np.lib.format.dtype_to_descr(self.dtype), "fortran_order": False, "shape": shape}
+
+    def append(self, block):
+        """Write one block of rows (``(n,)`` or ``(n, width)``) at the end of the file."""
+        self._np.ascontiguousarray(block, dtype=self.dtype).tofile(self._handle)
+        self.rows += len(block)
+
+    def close(self):
+        """Rewrite the header with the true row count and close the file."""
+        text = repr(self._header(self.rows))
+        room = self._data_offset - self._PREFIX
+        self._handle.seek(self._PREFIX)
+        self._handle.write((text + " " * (room - len(text) - 1) + "\n").encode("latin1"))
+        self._handle.close()
+
+    def abandon(self):
+        """Close the file without finalising it (the build failed)."""
+        self._handle.close()
 
 
 class _Vocabulary:
@@ -587,10 +600,12 @@ class TablePanel:
             raise ValueError(f"panel has no feature column(s) {absent}")
         return [self.columns.index(name) for name in names]
 
-    def gather(self, rows, columns, chunk_rows=DEFAULT_CHUNK_ROWS, out=None):
+    def gather(self, rows, columns, chunk_rows=DEFAULT_CHUNK_ROWS):
         """Return the float32 ``(len(rows), len(columns))`` block of the given rows and feature columns.
 
-        Rows are read ``chunk_rows`` at a time, so the only large allocation is the result.
+        The file is read in windows of ``chunk_rows`` panel rows with plain sequential reads (a
+        window holding no wanted row is skipped), so the only large allocation is the result and
+        no page of the mapping is touched.
 
         Parameters
         ----------
@@ -599,9 +614,7 @@ class TablePanel:
         columns : list of int
             Panel feature column indices.
         chunk_rows : int, optional
-            Rows gathered per step.
-        out : numpy.ndarray, optional
-            A float32 array of the result's shape to fill instead of allocating.
+            Panel rows read per step.
 
         Returns
         -------
@@ -610,14 +623,20 @@ class TablePanel:
         """
         import numpy as np
 
-        if out is None:
-            out = np.empty((len(rows), len(columns)), dtype=np.float32)
-        whole = columns == list(range(self.features.shape[1]))
-        for start in range(0, len(rows), chunk_rows):
-            piece = rows[start:start + chunk_rows]
-            lo, hi = int(piece[0]), int(piece[-1]) + 1
-            block = self.features[lo:hi] if hi - lo == len(piece) else self.features[piece]
-            out[start:start + len(piece)] = block if whole else np.asarray(block)[:, columns]
+        rows = np.asarray(rows, dtype=np.int64)
+        out = np.empty((len(rows), len(columns)), dtype=np.float32)
+        width = self.features.shape[1]
+        whole = list(columns) == list(range(width))
+        path = os.path.join(self.directory, _FILES["features"][0])
+        edges = np.searchsorted(rows, np.arange(0, len(self.time) + chunk_rows, chunk_rows))
+        for start, stop in zip(edges[:-1], edges[1:]):
+            if start == stop:
+                continue
+            lo, hi = int(rows[start]), int(rows[stop - 1]) + 1
+            span = np.fromfile(path, dtype=np.float32, count=(hi - lo) * width,
+                               offset=self.features.offset + lo * width * self.features.itemsize).reshape(-1, width)
+            block = span if hi - lo == stop - start else span[rows[start:stop] - lo]
+            out[start:stop] = block if whole else block[:, columns]
         return out
 
     def fingerprint(self):
