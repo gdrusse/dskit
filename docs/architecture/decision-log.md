@@ -40171,7 +40171,7 @@ non-time splits, event split policies, imputation.
 **Files.** New `dskit/pipeline/libs/table_panel.py` (build, reader, rows) and
 `dskit/pipeline/libs/table_fit.py` (fit, score); new tests
 `tests/pipeline_libs/test_table_panel.py` and `test_table_fit.py`; edits to
-`dskit/pipeline/libs/sklearn.py` (hooks, `from_fitted`, `predict_proba`) and
+`dskit/pipeline/libs/sklearn.py` (hooks, `fit_inplace`, `predict_proba`) and
 `dskit/pipeline/README.md` (What ships, layout, test list). No kind is
 registered: wiring is by import path.
 

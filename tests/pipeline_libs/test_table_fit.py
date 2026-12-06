@@ -60,6 +60,19 @@ class Spy(LogisticRegression):
         return super().fit(matrix, labels)
 
 
+class InplaceSpy(StandardizedEstimator):
+    """A standardized estimator that records which fit door the node used and the matrix it left behind."""
+
+    def fit(self, matrix, labels):
+        SEEN["door"] = "fit"
+        return super().fit(matrix, labels)
+
+    def fit_inplace(self, matrix, labels, chunk_rows=262144):
+        out = super().fit_inplace(matrix, labels, chunk_rows)
+        SEEN.update(door="fit_inplace", dtype=matrix.dtype, column_means=matrix.mean(axis=0, dtype=float))
+        return out
+
+
 def fit_params(**over):
     """An L1-free logistic fit on standardized features, purged on the expiry key."""
     params = {"estimator": STANDARD, "estimator_params": {"estimator": LOGIT, "C": 0.5},
@@ -384,3 +397,42 @@ def test_a_final_refit_scores_a_later_window_through_run(source, panel, tmp_path
         ((time > end) & (time <= end + 40 * DAY_MS) & scored).sum())
     assert result.outputs["train_score"]["metrics"]["loss"] > 0.0
     assert TablePanel.open(result.outputs["data"]["panel"]).manifest["identity"] == panel.manifest["identity"]
+
+
+def test_the_node_fits_through_fit_inplace_and_leaves_the_matrix_standardized(panel_dir, tmp_path):
+    SEEN.clear()
+    params = fit_params(estimator="tests.pipeline_libs.test_table_fit.InplaceSpy")
+    SklearnTableFit("model", params).run(ctx(tmp_path, SPLITS), {"panel": panel_dir})
+    assert SEEN["door"] == "fit_inplace" and SEEN["dtype"] == np.float32
+    np.testing.assert_allclose(SEEN["column_means"], 0.0, atol=1e-5)      # the float32 matrix was overwritten
+
+
+def test_a_label_that_is_not_binary_refuses_the_score(source, fitted, tmp_path):
+    from dskit.pipeline.libs.table_panel import TablePanelBuild
+
+    _frame, out = fitted
+    odd = TablePanelBuild("panel", build_params(source, tmp_path / "p", label="x1", features=["x0", "y", "b"])).run(
+        ctx(tmp_path), {})
+    signal = type("Signal", (), {"estimator": out["signal"].estimator, "features": ("x0", "y", "b"),
+                                 "artifact_path": ""})()
+    with pytest.raises(ValueError, match="exactly 0 or 1"):
+        TableBinaryScore("val", {"split": "val"}).run(ctx(tmp_path, SPLITS), {"panel": odd["panel"], "signal": signal})
+
+
+def test_a_pinned_model_loads_through_a_document_and_scores_the_same(source, tmp_path):
+    panels, runs = str(tmp_path / "panels"), str(tmp_path / "runs")
+    splits = {"kind": "time", "train_end_ms": SPLITS.train_end_ms, "val_start_ms": SPLITS.val_start_ms,
+              "val_end_ms": SPLITS.val_end_ms, "test_end_ms": SPLITS.test_end_ms}
+    nodes = pipeline(source, panels)
+    first = run_document(PipelineDocument.from_obj(
+        {"name": "tablefit-train", "pipeline": nodes, "outputs": {"run_root": runs}, "splits": splits}),
+        asof="2026-01-01")
+    assert first.state == "ran", first.error
+    nodes = pipeline(source, panels)
+    nodes["model"].update(mode="load", artifact=first.outputs["model"]["artifact_path"])
+    again = run_document(PipelineDocument.from_obj(
+        {"name": "tablefit-load", "pipeline": nodes, "outputs": {"run_root": runs}, "splits": splits}),
+        asof="2026-01-01")
+    assert again.state == "ran", again.error
+    assert again.outputs["model"]["metrics"]["loaded"] == 1.0
+    assert again.outputs["val_score"]["metrics"] == first.outputs["val_score"]["metrics"]

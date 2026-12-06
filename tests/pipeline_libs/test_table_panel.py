@@ -33,6 +33,7 @@ TENORS = (10, 20, 30, 45)                # days from a row's date to its expiry
 GROUPS = ("A", "B")
 FEATURES = ["x0", "x1", "b"]
 NULL_ROWS, NAN_ROW = (7, 300), 41        # row numbers (per the plain list) with a null / NaN x0
+NULL_LABEL_ROW, NULL_LATE_FEATURE_ROW = 100, 200   # a null label, and a null in a feature that is not the first
 COLUMNS = {name: name for name in ("d", "e", "sym", "scored", "n", "x0", "x1", "b", "y")}
 
 
@@ -60,6 +61,8 @@ def make_rows(seed=0):
     for at in NULL_ROWS:
         rows[at]["x0"] = None
     rows[NAN_ROW]["x0"] = float("nan")
+    rows[NULL_LABEL_ROW]["y"] = None
+    rows[NULL_LATE_FEATURE_ROW]["x1"] = None
     return rows
 
 
@@ -113,7 +116,8 @@ def expected_rows(rows):
     """The plain rows the declared bounds and the drop rule keep, in member (symbol) order."""
     seal, e_seal = date.fromisoformat(SEAL), date(2023, 9, 1)
     kept = [row for row in rows if date.fromisoformat(row["d"]) < seal and row["e"] < e_seal]
-    return [row for row in kept if row["x0"] is not None and not math.isnan(row["x0"])]
+    whole = [row for row in kept if None not in (row["x0"], row["x1"], row["y"])]
+    return [row for row in whole if not math.isnan(row["x0"])]
 
 
 def ctx(tmp_path, splits=None, fold_index=None):
@@ -165,7 +169,7 @@ def test_the_manifest_counts_what_was_read_and_what_was_dropped(panel, rows):
     seal, e_seal = date.fromisoformat(SEAL), date(2023, 9, 1)
     bounded = [r for r in rows if date.fromisoformat(r["d"]) < seal and r["e"] < e_seal]
     assert panel.manifest["rows_read"] == len(bounded)
-    assert panel.manifest["rows_missing"] == len(bounded) - len(expected_rows(rows)) == 3
+    assert panel.manifest["rows_missing"] == len(bounded) - len(expected_rows(rows)) == 5
     assert panel.manifest["dates"] == ["d", "e"] and panel.manifest["missing"] == "drop"
     assert panel.fingerprint()["identity"] == os.path.basename(panel.directory)
 
@@ -387,3 +391,76 @@ def test_a_purge_column_that_is_not_an_instant_refuses(panel, purge):
     with pytest.raises(ValueError, match="is not an instant"):
         TableRows(panel, SPLITS[1], purge=purge)
     assert len(TableRows(panel, SPLITS[1], purge="d").rows("train")) == len(TableRows(panel, SPLITS[1]).rows("train"))
+
+
+def test_a_null_label_or_a_null_late_feature_is_dropped_never_read_as_zero(panel, rows):
+    kept = set(np.asarray(panel.column("n")).tolist())
+    gone = {rows[at]["n"] for at in (*NULL_ROWS, NAN_ROW, NULL_LABEL_ROW, NULL_LATE_FEATURE_ROW)}
+    assert len(gone) == 5 and not gone & kept
+    for name, values in (("y", pa.array([1, None], type=pa.int8())), ("x1", pa.array([3, None]))):
+        _numbers, missing = tp._ArrowColumn(values, name, "w").numbers(np.float64)
+        assert missing.tolist() == [False, True]
+
+
+def test_every_knob_and_the_read_bounds_move_the_panel_identity(source):
+    base = build_params(source, "/nowhere")
+    variants = [
+        base,
+        dict(base, sources=[dict(source, read_bounds={"d": {"end_before": "2023-06-01"}, "e": {"end_before": "2023-09-01"}})]),
+        dict(base, sources=[dict(source, read_bounds={"d": {"end_before": SEAL}})]),
+        dict(base, sources=[dict(source, columns=dict(COLUMNS, junk="junk"))]),
+        dict(base, missing="refuse"),
+        dict(base, keys=["e", "sym", "scored"]),
+        dict(base, keys=["sym", "scored", "n"], time="e", dates=["e"]),
+        dict(base, keys=["e", "sym", "scored", "n"], dates=["d", "e"], max_categories=7),
+        dict(base, features=["x1", "x0", "b"]),
+        dict(base, features=["x0", "x1"], label="b"),
+    ]
+    identities = []
+    for params in variants:
+        node = TablePanelBuild("panel", params)
+        identities.append(node._panel_identity(node._snapshots()))
+    assert len(set(identities)) == len(variants)
+    again = TablePanelBuild("panel", dict(base, batch_rows=5, root="/elsewhere"))
+    assert again._panel_identity(again._snapshots()) == identities[0]          # placement and batching are not identity
+
+
+def test_a_tighter_bound_in_the_same_root_builds_another_panel(source, tmp_path):
+    loose = TablePanelBuild("panel", build_params(source, tmp_path / "p")).run(ctx(tmp_path), {})
+    sealed = dict(source, read_bounds={"d": {"end_before": "2023-03-01"}, "e": {"end_before": "2023-09-01"}})
+    tight = TablePanelBuild("panel", build_params(sealed, tmp_path / "p")).run(ctx(tmp_path), {})
+    assert tight["panel"] != loose["panel"]
+    assert TablePanel.open(tight["panel"]).time.max() == ms(date(2023, 2, 28)) < TablePanel.open(loose["panel"]).time.max()
+
+
+ON = ms(date(2023, 4, 1))                 # a row instant: rows are stamped at UTC midnight
+ON_SPLITS = [
+    TimeSplitConfig(train_end_ms=ON, val_end_ms=ON + 20 * DAY_MS, test_end_ms=ON + 30 * DAY_MS),
+    TimeSplitConfig(train_start_ms=ON - 30 * DAY_MS, train_end_ms=ON, val_start_ms=ON + 5 * DAY_MS,
+                    val_end_ms=ON + 20 * DAY_MS, cal_start_ms=ON + 10 * DAY_MS, test_end_ms=ON + 30 * DAY_MS),
+]
+
+
+@pytest.mark.parametrize("splits", ON_SPLITS)
+def test_a_row_exactly_on_a_cut_lands_where_split_of_puts_it(panel, splits):
+    time = np.asarray(panel.time)
+    edges = [getattr(splits, name) for name in ("train_start_ms", "train_end_ms", "val_start_ms", "cal_start_ms",
+                                                "val_end_ms", "test_end_ms") if getattr(splits, name) is not None]
+    assert all((time == edge).any() for edge in edges)                 # every cut has rows exactly on it
+    owner = np.array([splits.split_of(SimpleNamespace(asof_ms=int(t), cluster=None)) for t in time])
+    cut = TableRows(panel, splits)
+    for name in ("train", "val", "cal", "test"):
+        np.testing.assert_array_equal(cut.rows(name), np.flatnonzero(owner == name), err_msg=name)
+    assert (time[cut.rows("train")] == splits.train_end_ms).any()       # the bound itself trains
+    assert (time[cut.rows("val")] > splits.train_end_ms).all()
+    assert (time[cut.rows("test")] == splits.test_end_ms).any()
+
+
+def test_a_purge_instant_exactly_on_the_train_end_still_trains_and_one_past_it_does_not(panel):
+    splits = ON_SPLITS[0]
+    expiry, time = np.asarray(panel.column("e")), np.asarray(panel.time)
+    kept = TableRows(panel, splits, purge="e").rows("train")
+    on = np.flatnonzero((expiry == splits.train_end_ms) & (time <= splits.train_end_ms))
+    past = np.flatnonzero((expiry == splits.train_end_ms + DAY_MS) & (time <= splits.train_end_ms))
+    assert len(on) and len(past) and set(on) <= set(kept) and not set(past) & set(kept)
+    assert expiry[kept].max() == splits.train_end_ms
