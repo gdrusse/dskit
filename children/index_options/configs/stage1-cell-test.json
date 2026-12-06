@@ -14,7 +14,7 @@
             "root": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/ob",
             "source": "stage1-cell-test-inputs-expiry",
             "stream": "files",
-            "snapshot": "f4f763ecbd7c128b523c99b8ec4c3b0f391cf8265b5d213fe36f56e4c39ab9ea",
+            "snapshot": "b7ee4dd81c8b8225046f8af7d6d629d074b02c7c9119f2519e5dbb4bcdf5e48a",
             "include": [
               "bets-expiry.parquet"
             ],
@@ -87,7 +87,7 @@
             "root": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/ob",
             "source": "stage1-cell-test-inputs-expiry",
             "stream": "files",
-            "snapshot": "f4f763ecbd7c128b523c99b8ec4c3b0f391cf8265b5d213fe36f56e4c39ab9ea",
+            "snapshot": "b7ee4dd81c8b8225046f8af7d6d629d074b02c7c9119f2519e5dbb4bcdf5e48a",
             "include": [
               "weekly-expiry.parquet"
             ],
