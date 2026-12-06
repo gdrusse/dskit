@@ -87,7 +87,7 @@ class TablePanelBuild(ParquetStreamRows):
     params : dict
         ``sources`` (required): as :class:`ParquetStreamRows`, without ``where`` and
         ``iso_fields``. ``features`` (list of str, required): numeric or boolean columns, stored
-        float32 in this order. ``label`` (str, required): a numeric or boolean column, stored
+        float32 in this order (an integer beyond 2**24 loses precision there). ``label`` (str, required): a numeric or boolean column, stored
         float64. ``time`` (str, required): the split instant, an integer epoch-ms column, a
         timestamp, or a calendar day named in ``dates``. ``keys`` (list of str, default ``[]``):
         integer, boolean, calendar-day or text columns stored int64; text is dictionary-coded and
@@ -297,7 +297,8 @@ class TablePanelBuild(ParquetStreamRows):
             files["label"].append(target[keep])
             for name in (time, *keys):
                 column = _ArrowColumn(batch.column(source_of[name]), name, where)
-                codes = column.days_ms() if name in dates else column.integers(tally.vocabulary(name))
+                codes = (column.days_ms() if name in dates else column.instants() if name == time
+                         else column.integers(tally.vocabulary(name)))
                 files["time" if name == time else ("key", name)].append(codes[keep])
             tally.rows += int(keep.sum())
 
@@ -364,14 +365,24 @@ class _NpyAppender:
 
 
 class _Vocabulary:
-    """One text key's value -> code map, grown in first-seen order."""
+    """One key's kind (text or number, pinned on first use) and, for text, its value -> code map."""
 
     def __init__(self, name, limit):
-        self.name, self.limit, self.codes, self.used = name, limit, {}, False
+        self.name, self.limit, self.codes, self.kind = name, limit, {}, None
+
+    @property
+    def used(self):
+        """Whether the key is text, so its vocabulary belongs in the manifest."""
+        return self.kind == "text"
+
+    def pin(self, kind, where):
+        """Record the key's kind on first use; refuse a later batch of the other kind."""
+        if self.kind not in (None, kind):
+            raise ValueError(f"{where}: key {self.name!r} is {kind} here but {self.kind} in an earlier batch")
+        self.kind = kind
 
     def encode(self, np, values):
         """Return the global codes of one batch's distinct ``values`` (a list of str), in order."""
-        self.used = True
         for value in values:
             if value not in self.codes:
                 if len(self.codes) >= self.limit:
@@ -449,8 +460,38 @@ class _ArrowColumn:
         days = pc.cast(pc.cast(self.array, pa.date32()), pa.int32()).to_numpy(zero_copy_only=False)
         return days.astype(np.int64) * DAY_MS
 
+    def _whole_numbers(self, np, pa, pc):
+        """Return an integer or timestamp column as int64 (a timestamp as epoch ms); uint64 refuses."""
+        kind = self.array.type
+        if pa.types.is_uint64(kind):
+            self._refuse("a column that fits int64 (uint64 can wrap)")
+        if pa.types.is_timestamp(kind):
+            return pc.cast(pc.cast(self.array, pa.timestamp("ms", tz=kind.tz)), pa.int64()).to_numpy(
+                zero_copy_only=False)
+        return self.array.to_numpy(zero_copy_only=False).astype(np.int64)
+
+    def instants(self):
+        """Return the split-instant column as int64 epoch ms: an integer or a timestamp, nothing else.
+
+        Text or a boolean refuses: a time that is a calendar day must be listed in ``dates``, and a
+        dictionary code compared with a split cut would put every row in train.
+        """
+        import numpy as np
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        kind = self.array.type
+        if not (pa.types.is_timestamp(kind) or pa.types.is_integer(kind)):
+            self._refuse("an integer epoch-ms or timestamp column (list a calendar-day time in dates)")
+        self._no_nulls()
+        return self._whole_numbers(np, pa, pc)
+
     def integers(self, vocabulary):
-        """Return an integer, boolean, timestamp or text column as int64 (text through ``vocabulary``)."""
+        """Return an integer, boolean, timestamp or text key as int64 (text through ``vocabulary``).
+
+        The key's kind (text or number) is pinned by ``vocabulary`` on its first batch, so a member
+        that stores the same key the other way refuses instead of mixing codes with raw values.
+        """
         import numpy as np
         import pyarrow as pa
         import pyarrow.compute as pc
@@ -460,14 +501,12 @@ class _ArrowColumn:
         if not (text or pa.types.is_timestamp(kind) or pa.types.is_boolean(kind) or pa.types.is_integer(kind)):
             self._refuse("an integer, boolean, timestamp or text column (a calendar day belongs in dates)")
         self._no_nulls()
+        vocabulary.pin("text" if text else "number", self.where)
         if text:
             coded = pc.dictionary_encode(self.array)
             lookup = vocabulary.encode(np, coded.dictionary.to_pylist())
             return lookup[coded.indices.to_numpy(zero_copy_only=False)]
-        if pa.types.is_timestamp(kind):
-            return pc.cast(pc.cast(self.array, pa.timestamp("ms", tz=kind.tz)), pa.int64()).to_numpy(
-                zero_copy_only=False)
-        return self.array.to_numpy(zero_copy_only=False).astype(np.int64)
+        return self._whole_numbers(np, pa, pc)
 
 
 class TablePanel:
@@ -668,7 +707,8 @@ class TableRows:
     splits : object or None
         ``ctx.splits``.
     purge : str, optional
-        The time column or a key whose instant must also precede the train end.
+        The time column or a calendar-day key (one of the panel's ``dates``) whose instant must
+        also precede the train end.
 
     Examples
     --------
@@ -691,6 +731,9 @@ class TableRows:
                 f"kind {getattr(splits, 'kind', None)!r}, policy {getattr(splits, 'policy', None)!r}")
         if purge is not None:
             panel.column(purge)
+            if purge != panel.manifest["time"] and purge not in panel.dates:
+                raise ValueError(f"purge column {purge!r} is not an instant: name the time column or a key listed "
+                                 f"in the panel's dates {panel.dates}")
 
     def _in_split(self, np, split):
         """Return the boolean row mask of ``split``: the ``TimeSplitConfig.split_of`` rule on arrays."""

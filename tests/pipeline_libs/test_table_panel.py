@@ -220,6 +220,8 @@ def test_missing_refuse_is_the_default_and_names_the_count(source, tmp_path):
     ({"features": ["sym"], "keys": [], "dates": ["d"]}, "expected a boolean, integer or float"),
     ({"dates": ["d", "n"], "keys": ["n"]}, "expected a date column or ISO"),
     ({"max_categories": 1, "keys": ["sym"], "dates": ["d"]}, "max_categories=1"),
+    ({"dates": ["e"]}, "expected an integer epoch-ms or timestamp"),          # a text time outside dates
+    ({"time": "scored", "keys": ["e"], "dates": ["e"]}, "expected an integer epoch-ms or timestamp"),
 ])
 def test_a_column_of_the_wrong_type_refuses_by_name(source, tmp_path, over, message):
     with pytest.raises(ValueError, match=message):
@@ -229,7 +231,7 @@ def test_a_column_of_the_wrong_type_refuses_by_name(source, tmp_path, over, mess
 def test_a_null_key_and_an_infinite_feature_refuse(tmp_path):
     column = tp._ArrowColumn(pa.array([1, None]), "k", "w")
     with pytest.raises(ValueError, match="holds 1 null"):
-        column.integers(None)
+        column.integers(tp._Vocabulary("k", 9))
     with pytest.raises(ValueError, match="infinite"):
         tp._ArrowColumn(pa.array([1.0, float("inf")]), "f", "w").numbers(np.float32)
     with pytest.raises(ValueError, match="infinite"):          # finite as float64, inf once narrowed
@@ -237,7 +239,9 @@ def test_a_null_key_and_an_infinite_feature_refuse(tmp_path):
     values, missing = tp._ArrowColumn(pa.array([True, None, False]), "f", "w").numbers(np.float32)
     assert values.tolist() == [1.0, 0.0, 0.0] and missing.tolist() == [False, True, False]
     stamps = pa.array([datetime(2023, 1, 2, 3, tzinfo=timezone.utc)], type=pa.timestamp("us", tz="UTC"))
-    assert tp._ArrowColumn(stamps, "t", "w").integers(None).tolist() == [ms(date(2023, 1, 2)) + 3 * 3_600_000]
+    assert tp._ArrowColumn(stamps, "t", "w").instants().tolist() == [ms(date(2023, 1, 2)) + 3 * 3_600_000]
+    assert tp._ArrowColumn(stamps, "t", "w").integers(tp._Vocabulary("t", 9)).tolist() == [
+        ms(date(2023, 1, 2)) + 3 * 3_600_000]
 
 
 @pytest.mark.parametrize("over, message", [
@@ -361,3 +365,25 @@ def test_other_split_kinds_policies_and_names_refuse(panel):
         TableRows(panel, SPLITS[0]).rows("holdout")
     with pytest.raises(ValueError, match="no key"):
         TableRows(panel, SPLITS[0], purge="nope")
+
+
+def test_a_key_keeps_one_kind_and_an_unsigned_64_bit_column_refuses():
+    words = tp._Vocabulary("k", 9)
+    assert tp._ArrowColumn(pa.array(["a", "b", "a"]), "k", "w").integers(words).tolist() == [0, 1, 0]
+    assert tp._ArrowColumn(pa.array(["b", "c"]), "k", "w").integers(words).tolist() == [1, 2]
+    with pytest.raises(ValueError, match="is number here but text in an earlier batch"):
+        tp._ArrowColumn(pa.array([5, 7]), "k", "w").integers(words)
+    numbers = tp._Vocabulary("n", 9)
+    assert tp._ArrowColumn(pa.array([5, 7]), "n", "w").integers(numbers).tolist() == [5, 7] and not numbers.used
+    with pytest.raises(ValueError, match="is text here but number in an earlier batch"):
+        tp._ArrowColumn(pa.array(["a"]), "n", "w").integers(numbers)
+    for call in (lambda c: c.integers(tp._Vocabulary("u", 9)), lambda c: c.instants()):
+        with pytest.raises(ValueError, match="uint64 can wrap"):
+            call(tp._ArrowColumn(pa.array([2 ** 63 + 5], type=pa.uint64()), "u", "w"))
+
+
+@pytest.mark.parametrize("purge", ["n", "sym", "scored"])
+def test_a_purge_column_that_is_not_an_instant_refuses(panel, purge):
+    with pytest.raises(ValueError, match="is not an instant"):
+        TableRows(panel, SPLITS[1], purge=purge)
+    assert len(TableRows(panel, SPLITS[1], purge="d").rows("train")) == len(TableRows(panel, SPLITS[1]).rows("train"))
