@@ -1,0 +1,9 @@
+{
+  "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/inputs",
+  "as_of": "2026-12-06T00:00:00+00:00",
+  "stream": "files",
+  "include": [
+    "*.parquet"
+  ],
+  "notes": "Registration input, not a run input: the stage-1 cell test's weekly mark-to-market sums and per-expiry bets, acquired with the localblobs connector as source stage1-cell-test-inputs, stream files, into the onboarding root /mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/ob. THE ONLY PLACE THE INPUT FOLDER IS NAMED. Members: weekly-allexpiry-build.parquet (test-results-20261204/weekly-admitted.parquet, positions of every expiry to 2022-12-31), weekly-window-2017-2019-build.parquet (test-window-2017-2019/all/weekly.parquet, positions with expiry <= 2019-12-31 only: the series the existing 2017-2019 flags were tested on) and bets-admitted.parquet. Each is the original file plus two columns the existing nodes need: on the weekly files week_end (the reader demands a calendar-date bound at the read; wk counts W-FRI weeks from the week ending 2017-01-06, so week_end = 2017-01-06 + 7*wk days), on the bets expiry_month (the first 7 characters of expiry), and on all three series = symbol|cell (the join kind takes a one-field key). Nothing dated 2024 or later is in any member. For a new build: set `path` and `as_of`, re-register, acquire, and put the new manifest pin in stage1-cell-test.json."
+}
