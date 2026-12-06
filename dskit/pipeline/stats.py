@@ -96,6 +96,7 @@ __all__ = [
     "max_drawdown",
     "max_informative_horizon",
     "newey_west_mean",
+    "newey_west_ratio",
     "no_correction",
     "no_information_test",
     "payoff_ratio",
@@ -542,6 +543,75 @@ def newey_west_mean(values, lags=0):
         "p_value": _norm_sf(t),
         "lags": lags,
     }
+
+
+def newey_west_ratio(values, exposure, lags=0):
+    """One-sided HAC t-test that the ratio ``sum(values) / sum(exposure)`` is at most zero.
+
+    The ratio statistic of a series observed with unequal exposure: ``theta = sum(P) / sum(A)``, residuals
+    ``e[t] = P[t] - theta * A[t]`` (they sum to zero, so nothing is centred), the Bartlett long-run sum
+    ``Omega = sum(e[t]^2) + 2 * sum_j (1 - j / (lags + 1)) * sum_t e[t] * e[t - j]`` and
+    ``se = sqrt(max(Omega, 0)) / sum(A)``. A step with exposure 0 and value 0 has residual 0 but still
+    separates its neighbours by one lag. With every exposure 1 this is :func:`newey_west_mean`.
+
+    Parameters
+    ----------
+    values : list or tuple of float
+        Time-ordered sums of the tested quantity, one per step.
+    exposure : list or tuple of float
+        The exposure of each step, the same length.
+    lags : int
+        Bartlett truncation, ``0 <= lags < n``.
+
+    Returns
+    -------
+    dict
+        ``{"n", "exposure", "mean", "se", "t", "p_value", "lags"}``. ``mean`` is ``None`` when the total
+        exposure is not positive; ``se``, ``t`` and ``p_value`` are ``None`` then and when the long-run
+        sum is not positive (no variance: a sign rule is not evidence).
+
+    Raises
+    ------
+    ValueError
+        On fewer than two steps, lengths that differ, a non-finite cell, or ``lags`` outside ``[0, n)``.
+
+    Examples
+    --------
+    Two units of exposure earning 1 and 3, then one unit earning 2::
+
+        out = newey_west_ratio([4.0, 2.0], [2.0, 1.0], lags=0)
+        # -> out["mean"] == 2.0 and out["se"] is None (every residual is 0)
+    """
+    series = []
+    for name, cells in (("values", values), ("exposure", exposure)):
+        if not isinstance(cells, (list, tuple)):
+            raise ValueError(f"{name} must be a list or tuple of numbers, got {type(cells).__name__}")
+        for i, v in enumerate(cells):
+            if not number_ok(v):
+                raise ValueError(f"{name}[{i}] must be a finite number, got {v!r}")
+        series.append([float(v) for v in cells])
+    profit, weight = series
+    n = len(profit)
+    if len(weight) != n:
+        raise ValueError(f"values and exposure must have one length, got {n} and {len(weight)}")
+    if n < 2:
+        raise ValueError(f"newey_west_ratio needs at least 2 steps, got {n}")
+    lags = _check_lags(lags, n)
+    total = math.fsum(weight)
+    out = {"n": n, "exposure": total, "mean": None, "se": None, "t": None, "p_value": None, "lags": lags}
+    if total <= 0.0:
+        return out
+    theta = math.fsum(profit) / total
+    out["mean"] = theta
+    residual = [p - theta * a for p, a in zip(profit, weight)]
+    omega = math.fsum(e * e for e in residual)
+    for lag in range(1, lags + 1):
+        omega += 2.0 * (1.0 - lag / (lags + 1)) * math.fsum(map(operator.mul, residual[lag:], residual))
+    if omega <= 0.0:
+        return out
+    se = math.sqrt(omega) / total
+    out.update(se=se, t=theta / se, p_value=_norm_sf(theta / se))
+    return out
 
 
 def no_information_test(y, yhat, mu=None, lags=0, horizon=None):

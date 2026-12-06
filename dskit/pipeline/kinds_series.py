@@ -28,6 +28,23 @@ are counted) and tests it like any series; unpaired it is the difference of the 
 square root of the sum of the two Newey-West variances, a difference of independent series. A side with no usable row
 leaves the contrast empty (``mean`` null, ``hac_withheld`` naming the side), never a refusal that would lose the run.
 
+**The ratio statistic** (``exposure_field``, ADR-0265 Amendment 6). A row may carry an exposure beside its
+value (a week's profit and the positions that earned it). Both are summed per bucket, and the group statistic is
+the ratio of :func:`~dskit.pipeline.stats.newey_west_ratio`: ``sum(value) / sum(exposure)``, residuals
+``value - ratio * exposure``, a Bartlett standard error over ``lags``. Every group then lies on ONE grid, the
+sorted union of the buckets any usable row falls in: a bucket in which a group has no row holds value 0 and
+exposure 0, so a lag counts grid buckets, not the group's own rows. ``value_field`` may then be a list: every
+group is tested once per field (the two sides of one position), the fields sharing the group's exposure. In
+this mode ``bucket_agg`` is ``sum``, ``lags`` is declared, sums are taken in row order, and the Sharpe,
+interval, hurdle and contrast knobs are refused.
+
+**A family** (``family``: ``alpha`` and optional ``corrections``, the keys of ``CrossSectionIC``) decides every
+``by`` group of every value field at once through :func:`~dskit.pipeline.kinds_stats.family_decisions`; the
+group ``all`` is never a member. The p-value a member enters with comes from the hook
+:meth:`StampSeriesStats._test_p_values` (here the one-sided normal ``p_value``; a tier-2 subclass substitutes a
+resampled one), and a withheld statistic stays in the family at ``p = 1``. The output ``tests`` then holds one
+row per member, in family order: the fields in declared order, then the groups by their ``by`` values.
+
 Import cost: stdlib and the pipeline core only. Wired by import path
 (``dskit.pipeline.kinds_series:StampSeriesStats``); :data:`NODE_KINDS` is empty and nothing registers.
 """
@@ -35,14 +52,26 @@ Import cost: stdlib and the pipeline core only. Wired by import path
 from __future__ import annotations
 
 import math
+from array import array
 from collections.abc import Mapping
 from datetime import date
 
 from dskit.pipeline.document import is_node_ref
-from dskit.pipeline.kinds_stats import block_bootstrap_interval, iso_date, series_statistics
+from dskit.pipeline.kinds_stats import (
+    block_bootstrap_interval,
+    corrections_problems,
+    family_decisions,
+    iso_date,
+    series_statistics,
+)
 from dskit.pipeline.node import Node, check_int_param, reject_unknown_params
 from dskit.pipeline.records import number_ok
-from dskit.pipeline.stats import CalendarBlockBootstrap, EdgePaddedCalendarBlockBootstrap, sharpe_ratio
+from dskit.pipeline.stats import (
+    CalendarBlockBootstrap,
+    EdgePaddedCalendarBlockBootstrap,
+    newey_west_ratio,
+    sharpe_ratio,
+)
 
 __all__ = ["BUCKETS", "BUCKET_AGGS", "NODE_KINDS", "StampSeriesStats"]
 
@@ -54,6 +83,11 @@ BUCKET_AGGS = ("mean", "sum")
 _ALL = "all"
 _BOOTSTRAP_KEYS = ("block_days", "replicates", "seed", "level")
 _CONTRAST_KEYS = ("field", "plus", "minus", "paired")
+_FAMILY_KEYS = ("alpha", "corrections")
+#: What the ratio statistic leaves undefined, so a document that declares both is refused.
+_NOT_WITH_EXPOSURE = ("periods_per_year", "h_steps", "min_stamps", "bootstrap", "hurdle", "contrast")
+#: The prefix of a ``tests`` row's decision fields, one per correction.
+_REJECTED = "rejected_"
 
 
 def _bucket_key(stamp_date, bucket):
@@ -90,7 +124,13 @@ class StampSeriesStats(Node):
         ``hac_withheld``, ``sharpe``, ``sharpe_annualized``, ``sharpe_analytic`` and, when declared,
         ``ci`` / ``sharpe_ci`` / ``hurdle``) and ``contrast`` (null when undeclared).
     ``records``
-        One row per group and bucket in stamp order: ``group``, ``stamp``, ``value``, ``n_rows``.
+        One row per group and bucket in stamp order: ``group``, ``stamp``, ``value``, ``n_rows``. With
+        ``exposure_field``: ``group``, ``stamp``, ``n_rows``, ``exposure`` and one key per value field, for the
+        buckets the group has rows in.
+    ``tests``
+        Empty without ``family``. With it, one row per family member: the ``by`` fields, ``group``,
+        ``value_field``, the member's statistics (:attr:`_TEST_FIELDS`), ``p_family`` (the p-value it entered
+        with, null when withheld) and ``rejected_<correction>`` per correction.
 
     Parameters
     ----------
@@ -101,7 +141,10 @@ class StampSeriesStats(Node):
         >= 1, default 1), ``min_stamps`` (int >= 2, default 2), ``bootstrap`` (``block_days``,
         ``replicates``, ``seed``, ``level``, all required), ``hurdle`` (a Sharpe; needs ``bootstrap`` and
         ``periods_per_year``) and ``contrast`` (``field``, ``plus``, ``minus`` and optional ``paired``,
-        default true).
+        default true), ``exposure_field`` (a row field; then ``value_field`` may be a list of distinct
+        fields, ``bucket_agg`` must be ``sum``, ``lags`` an int, and ``periods_per_year``, ``h_steps``,
+        ``min_stamps``, ``bootstrap``, ``hurdle`` and ``contrast`` are refused) and ``family`` (``alpha`` in
+        (0, 1) and optional ``corrections``; needs ``by``).
 
     Examples
     --------
@@ -117,9 +160,14 @@ class StampSeriesStats(Node):
     """
 
     role = "transform"
-    outputs = ("summary", "records")
+    outputs = ("summary", "records", "tests")
     _PARAMS = ("stamp_field", "value_field", "by", "bucket", "bucket_agg", "periods_per_year", "lags",
-               "h_steps", "min_stamps", "bootstrap", "hurdle", "contrast")
+               "h_steps", "min_stamps", "bootstrap", "hurdle", "contrast", "exposure_field", "family")
+    #: The statistics a ``tests`` row copies from its member's block, when the block has them.
+    _TEST_FIELDS = ("n_rows", "n_stamps", "n_grid", "exposure", "mean", "se", "t", "p_value", "lags",
+                    "hac_withheld")
+    #: The other keys of a ``tests`` row; with :attr:`_TEST_FIELDS` they are closed to ``by`` names.
+    _TEST_KEYS = ("group", "value_field", "p_family")
 
     @classmethod
     def serving_effect(cls, params, verified_run_evidence):
@@ -132,7 +180,9 @@ class StampSeriesStats(Node):
         problems = []
         for name in ("stamp_field", "value_field"):
             value = params.get(name)
-            if not is_node_ref(value) and (not isinstance(value, str) or not value):
+            if name == "value_field" and isinstance(value, list):
+                problems += cls._value_list_problems(params)
+            elif not is_node_ref(value) and (not isinstance(value, str) or not value):
                 problems.append(f"{name} must be a non-empty string, got {value!r}")
         by = params.get("by")
         if "by" in params and not is_node_ref(by):
@@ -140,6 +190,58 @@ class StampSeriesStats(Node):
                 problems.append(f"by must be a non-empty list of field names, got {by!r}")
             elif len(set(by)) < len(by):
                 problems.append("by names must be distinct")
+        return problems
+
+    @classmethod
+    def _value_list_problems(cls, params):
+        """Problems with a ``value_field`` that is a list."""
+        fields = params["value_field"]
+        if not fields or not all(isinstance(v, str) and v for v in fields) or len(set(fields)) < len(fields):
+            return [f"value_field as a list must hold distinct non-empty field names, got {fields!r}"]
+        if "exposure_field" not in params:
+            return ["value_field as a list needs exposure_field: several fields are tested on one exposure"]
+        return []
+
+    @classmethod
+    def _exposure_problems(cls, params):
+        """Problems with ``exposure_field`` and with the knobs the ratio statistic leaves undefined."""
+        if "exposure_field" not in params or is_node_ref(params["exposure_field"]):
+            return []
+        field = params["exposure_field"]
+        if not isinstance(field, str) or not field:
+            return [f"exposure_field must be a non-empty string, got {field!r}"]
+        problems = [f"{name} is not defined with exposure_field" for name in _NOT_WITH_EXPOSURE if name in params]
+        if not is_node_ref(params.get("bucket_agg")) and params.get("bucket_agg") != "sum":
+            problems.append("exposure_field needs bucket_agg 'sum': values and exposures add up within a bucket")
+        if not is_node_ref(params.get("lags")) and params.get("lags") is None:
+            problems.append("exposure_field needs lags declared: the ratio statistic has no default band")
+        values = params.get("value_field")
+        if field == values or (isinstance(values, list) and field in values):
+            problems.append("exposure_field may not be a value field")
+        return problems
+
+    @classmethod
+    def _family_problems(cls, params):
+        """Problems with the ``family`` block and with ``by`` names a ``tests`` row could not carry."""
+        family = params.get("family")
+        if "family" not in params or is_node_ref(family):
+            return []
+        if not isinstance(family, dict):
+            return [f"family must be a dict, got {family!r}"]
+        problems = [f"family: unknown key {k!r}, allowed: {list(_FAMILY_KEYS)}"
+                    for k in sorted(set(family) - set(_FAMILY_KEYS))]
+        alpha = family.get("alpha")
+        if not is_node_ref(alpha) and not (number_ok(alpha) and not isinstance(alpha, bool) and 0 < alpha < 1):
+            problems.append(f"family.alpha must be a number in (0, 1), got {alpha!r}")
+        if "corrections" in family and not is_node_ref(family["corrections"]):
+            problems += ["family." + m for m in corrections_problems(family["corrections"])]
+        by = params.get("by")
+        if "by" not in params:
+            problems.append("family needs by: its members are the by groups")
+        elif isinstance(by, list):
+            taken = [name for name in by if isinstance(name, str) and (
+                name in cls._TEST_FIELDS + cls._TEST_KEYS or name.startswith(_REJECTED))]
+            problems += [f"by name {name!r} is a field of the tests rows; rename the row field" for name in taken]
         return problems
 
     @classmethod
@@ -218,32 +320,44 @@ class StampSeriesStats(Node):
         problems = []
         reject_unknown_params(problems, params, cls._PARAMS)
         for check in (cls._names_problems, cls._choice_problems, cls._bootstrap_problems,
-                      cls._contrast_problems):
+                      cls._contrast_problems, cls._exposure_problems, cls._family_problems):
             problems += check(params)
         return problems
 
     # -- intake --------------------------------------------------------------------------------
 
+    def _stamp(self, index, row):
+        """The calendar date of one row's stamp, refusing a row without one by its index."""
+        where = f"{self.key}: row {index}"
+        if not isinstance(row, Mapping):
+            raise ValueError(f"{where} must be a mapping, got {type(row).__name__}")
+        field = self.params["stamp_field"]
+        if row.get(field) is None:
+            raise ValueError(f"{where} lacks the stamp field {field!r}")
+        return iso_date(row[field])
+
+    @staticmethod
+    def _by_name(by, values):
+        """The group name of one tuple of ``by`` values."""
+        return "|".join(f"{field}={value}" for field, value in zip(by, values))
+
     def _collect(self, rows):
-        """Group the usable rows into ``{group: {bucket key: [stamp date, values]}}`` and count the drops."""
+        """Group the usable rows into ``{group: {bucket key: [stamp date, values]}}``; count the drops; name the ``by`` groups."""
         p = self.params
         by, bucket = p.get("by") or [], p.get("bucket", "day")
         contrast_field = (p.get("contrast") or {}).get("field")
-        groups, dropped = {}, {}
+        groups, dropped, members = {}, {}, {}
         for index, row in enumerate(rows):
-            where = f"{self.key}: row {index}"
-            if not isinstance(row, Mapping):
-                raise ValueError(f"{where} must be a mapping, got {type(row).__name__}")
-            if row.get(p["stamp_field"]) is None:
-                raise ValueError(f"{where} lacks the stamp field {p['stamp_field']!r}")
-            stamp = iso_date(row[p["stamp_field"]])
+            stamp = self._stamp(index, row)
             value = row.get(p["value_field"])
             if isinstance(value, bool) or not number_ok(value):
                 dropped["value_not_a_number"] = dropped.get("value_not_a_number", 0) + 1
                 continue
             names = [_ALL]
             if by:
-                names.append("|".join(f"{field}={row.get(field)}" for field in by))
+                values = tuple(row.get(field) for field in by)
+                names.append(self._by_name(by, values))
+                members.setdefault(names[-1], values)
             if contrast_field:
                 names.append(f"{contrast_field}={row.get(contrast_field)}")
             key = _bucket_key(stamp, bucket)
@@ -251,7 +365,7 @@ class StampSeriesStats(Node):
                 cell = groups.setdefault(name, {}).setdefault(key, [stamp, []])
                 cell[0] = min(cell[0], stamp)
                 cell[1].append(float(value))
-        return groups, dropped
+        return groups, dropped, members
 
     def _series(self, cells):
         """The bucket-ordered ``(keys, stamps, values, row counts)`` of one group's buckets."""
@@ -334,6 +448,179 @@ class StampSeriesStats(Node):
         block.update(paired=paired, plus=spec["plus"], minus=spec["minus"])
         return block
 
+    # -- the ratio statistic -------------------------------------------------------------------
+
+    def _value_fields(self):
+        """The tested value fields, in declared order."""
+        declared = self.params["value_field"]
+        return list(declared) if isinstance(declared, list) else [declared]
+
+    def _test_name(self, field, group):
+        """The name of one test: the group, prefixed by its value field when several are declared."""
+        return f"value={field}|{group}" if isinstance(self.params["value_field"], list) else group
+
+    def _collect_ratio(self, rows):
+        """Sum the usable rows into ``{member: {bucket key: [n rows, exposure, value...]}}`` on one grid.
+
+        The member ``all`` holds every row; a ``by`` member is keyed by the tuple of its ``by`` values.
+        Returns the cells, the grid ``{bucket key: earliest stamp}`` and the drop counts.
+        """
+        p = self.params
+        by, bucket = p.get("by") or [], p.get("bucket", "day")
+        numeric = [p["exposure_field"], *self._value_fields()]
+        cells, grid, dropped = {_ALL: {}}, {}, {}
+        for index, row in enumerate(rows):
+            stamp = self._stamp(index, row)
+            numbers = [row.get(field) for field in numeric]
+            bad = next((field for field, v in zip(numeric, numbers) if isinstance(v, bool) or not number_ok(v)), None)
+            if bad is not None:
+                reason = "exposure_not_a_number" if bad == p["exposure_field"] else "value_not_a_number"
+                dropped[reason] = dropped.get(reason, 0) + 1
+                continue
+            key = _bucket_key(stamp, bucket)
+            if key not in grid or stamp < grid[key]:
+                grid[key] = stamp
+            for member in (_ALL, tuple(row.get(field) for field in by)) if by else (_ALL,):
+                buckets = cells.setdefault(member, {})
+                cell = buckets.get(key)
+                if cell is None:
+                    buckets[key] = [1, *(float(v) for v in numbers)]
+                else:
+                    cell[0] += 1
+                    for slot, v in enumerate(numbers, start=1):
+                        cell[slot] += v
+        return cells, grid, dropped
+
+    def _ratio_block(self, values, exposure, n_rows, n_stamps):
+        """The statistics block of one value series and its exposure, both on the grid."""
+        lags, n = self.params["lags"], len(values)
+        block = {"n_rows": n_rows, "n_stamps": n_stamps, "n_grid": n, "exposure": math.fsum(exposure),
+                 "mean": None, "se": None, "t": None, "p_value": None, "lags": lags, "hac_withheld": ""}
+        if n < 2:
+            block["hac_withheld"] = "fewer than 2 grid buckets: no HAC statistic is reported"
+        elif lags >= n:
+            block["hac_withheld"] = f"the Bartlett band ({lags} lag(s)) spans the {n}-bucket grid: no HAC statistic is reported"
+        else:
+            stats = newey_west_ratio(list(values), list(exposure), lags)
+            block.update(mean=stats["mean"], se=stats["se"], t=stats["t"], p_value=stats["p_value"])
+            if stats["mean"] is None:
+                block["hac_withheld"] = "no positive exposure"
+            elif stats["t"] is None:
+                block["hac_withheld"] = "no_variance"
+        return block
+
+    def _ratio_members(self, cells, grid):
+        """Lay every member on the grid: the blocks by test name, the series rows and the family members."""
+        p = self.params
+        by, fields = p.get("by") or [], self._value_fields()
+        order = sorted(grid, key=grid.get)
+        position = {key: i for i, key in enumerate(order)}
+        stamps = [grid[key].isoformat() for key in order]
+        groups = sorted((m for m in cells if m != _ALL), key=lambda m: tuple(str(v) for v in m))
+        blocks, records, members = {}, [], {field: [] for field in fields}
+        for member in [_ALL, *groups]:
+            group = _ALL if member == _ALL else self._by_name(by, member)
+            buckets = cells.pop(member)
+            exposure = array("d", bytes(8 * len(order)))
+            series = [array("d", bytes(8 * len(order))) for _ in fields]
+            n_rows = 0
+            for key in sorted(buckets, key=position.get):
+                cell, at = buckets[key], position[key]
+                n_rows += cell[0]
+                exposure[at] = cell[1]
+                record = {"group": group, "stamp": stamps[at], "n_rows": cell[0], "exposure": cell[1]}
+                for field, values, v in zip(fields, series, cell[2:]):
+                    values[at] = v
+                    record[field] = v
+                records.append(record)
+            for field, values in zip(fields, series):
+                name = self._test_name(field, group)
+                blocks[name] = self._ratio_block(values, exposure, n_rows, len(buckets))
+                if member != _ALL:
+                    members[field].append({"name": name, "group": group, "value_field": field,
+                                           "by": dict(zip(by, member)), "stats": blocks[name],
+                                           "values": values, "exposure": exposure})
+        return blocks, records, [m for field in fields for m in members[field]], stamps
+
+    # -- the family ----------------------------------------------------------------------------
+
+    def _test_p_values(self, members):
+        """The p-value every family member enters with: the hook a resampling subclass overrides.
+
+        Parameters
+        ----------
+        members : list of dict
+            The members in family order: ``name``, ``group``, ``value_field``, ``by``, ``stats`` (the
+            member's block) and, with ``exposure_field``, ``values`` and ``exposure`` on the grid.
+
+        Returns
+        -------
+        list of dict
+            One per member: ``p_family`` (``None`` when withheld) and any further field its ``tests`` row
+            reports.
+        """
+        return [{"p_family": member["stats"]["p_value"]} for member in members]
+
+    def _decide(self, members):
+        """The family block and the ``tests`` rows; ``(None, [])`` when no family is declared."""
+        family = self.params.get("family")
+        if family is None:
+            return None, []
+        reads = self._test_p_values(members)
+        decided = {"alpha": family["alpha"], "p": {}, "withheld": [], "decisions": {}}
+        if members:
+            decided = family_decisions({m["name"]: r["p_family"] for m, r in zip(members, reads)},
+                                       family["alpha"], family.get("corrections"))
+        rows = []
+        for member, read in zip(members, reads):
+            row = {**member["by"], "group": member["group"], "value_field": member["value_field"],
+                   **{k: member["stats"][k] for k in self._TEST_FIELDS if k in member["stats"]}, **read}
+            row.update({_REJECTED + name: verdicts[member["name"]] for name, verdicts in decided["decisions"].items()})
+            rows.append(row)
+        decided["size"] = len(members)
+        decided["rejected"] = {name: sum(verdicts.values()) for name, verdicts in decided["decisions"].items()}
+        return decided, rows
+
+    def _run_ratio(self, rows):
+        """The ratio mode: every group on one grid, tested per value field."""
+        p = self.params
+        cells, grid, dropped = self._collect_ratio(rows)
+        blocks, records, members, stamps = self._ratio_members(cells, grid)
+        family, tests = self._decide(members)
+        summary = {
+            "stage": f"{p.get('bucket', 'day')} ratio of {p['value_field']} to {p['exposure_field']} by {p['stamp_field']}"
+                     + (f" per {p['by']}" if p.get("by") else ""),
+            "rows_in": len(rows), "dropped": dropped, "n_grid": len(stamps),
+            "grid": {"first": stamps[0], "last": stamps[-1]} if stamps else None,
+            "groups": blocks, "contrast": None}
+        if family is not None:
+            summary["family"] = family
+        return {"summary": summary, "records": records, "tests": tests}
+
+    def _run_plain(self, rows):
+        """The plain mode: every group's own bucket series, tested."""
+        p = self.params
+        groups, dropped, by_values = self._collect(rows)
+        blocks, records = {}, []
+        for name, cells in sorted(groups.items(), key=lambda kv: (kv[0] != _ALL, kv[0])):
+            _keys, stamps, values, counts = self._series(cells)
+            blocks[name] = self._block(stamps, values, sum(counts))
+            records += [{"group": name, "stamp": s.isoformat(), "value": v, "n_rows": c}
+                        for s, v, c in zip(stamps, values, counts)]
+        summary = {
+            "stage": f"{p.get('bucket', 'day')} series of {p['value_field']} by {p['stamp_field']}"
+                     + (f" per {p['by']}" if p.get("by") else ""),
+            "rows_in": len(rows), "dropped": dropped, "groups": blocks,
+            "contrast": self._contrast(groups)}
+        by = p.get("by") or []
+        members = [{"name": name, "group": name, "value_field": p["value_field"], "by": dict(zip(by, values)),
+                    "stats": blocks[name]}
+                   for name, values in sorted(by_values.items(), key=lambda kv: tuple(str(v) for v in kv[1]))]
+        family, tests = self._decide(members)
+        if family is not None:
+            summary["family"] = family
+        return {"summary": summary, "records": records, "tests": tests}
+
     def run(self, ctx, inputs):
         """Build every group's series and test it.
 
@@ -347,26 +634,14 @@ class StampSeriesStats(Node):
         Returns
         -------
         dict
-            ``summary`` and ``records`` as the class docstring states.
+            ``summary``, ``records`` and ``tests`` as the class docstring states.
 
         Raises
         ------
         ValueError
-            A row that is not a mapping, lacks the stamp or has a non-ISO one; a contrast side with no
-            usable row.
+            A row that is not a mapping, lacks the stamp or has a non-ISO one.
         """
-        p = self.params
-        groups, dropped = self._collect(inputs["records"])
-        blocks, records = {}, []
-        for name, cells in sorted(groups.items(), key=lambda kv: (kv[0] != _ALL, kv[0])):
-            _keys, stamps, values, counts = self._series(cells)
-            blocks[name] = self._block(stamps, values, sum(counts))
-            records += [{"group": name, "stamp": s.isoformat(), "value": v, "n_rows": c}
-                        for s, v, c in zip(stamps, values, counts)]
-        summary = {
-            "stage": f"{p.get('bucket', 'day')} series of {p['value_field']} by {p['stamp_field']}"
-                     + (f" per {p['by']}" if p.get("by") else ""),
-            "rows_in": len(inputs["records"]), "dropped": dropped, "groups": blocks,
-            "contrast": self._contrast(groups)}
-        self.log.info("%s: %d row(s), %d group(s)", self.key, summary["rows_in"], len(blocks))
-        return {"summary": summary, "records": records}
+        rows = inputs["records"]
+        out = self._run_ratio(rows) if "exposure_field" in self.params else self._run_plain(rows)
+        self.log.info("%s: %d row(s), %d group(s)", self.key, out["summary"]["rows_in"], len(out["summary"]["groups"]))
+        return out

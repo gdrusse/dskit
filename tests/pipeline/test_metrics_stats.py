@@ -1397,3 +1397,47 @@ def test_sample_quantile_refuses_bad_input(values, q):
 
     with pytest.raises(ValueError):
         sample_quantile(values, q)
+
+
+class TestNeweyWestRatio:
+    """ADR-0265 Amendment 6: the ratio statistic of a series observed with unequal exposure."""
+
+    def test_unit_exposure_is_the_newey_west_mean(self):
+        from dskit.pipeline.stats import newey_west_mean, newey_west_ratio
+        values = [0.02, -0.01, 0.03, 0.01, -0.02, 0.04, 0.0, 0.02, 0.01, -0.01]
+        for lags in (0, 1, 3):
+            ratio, mean = newey_west_ratio(values, [1.0] * 10, lags), newey_west_mean(values, lags)
+            assert (ratio["mean"], ratio["se"], ratio["t"], ratio["p_value"]) == pytest.approx(
+                (mean["mean"], mean["se"], mean["t"], mean["p_value"]))
+            assert ratio["exposure"] == 10.0 and ratio["lags"] == lags and ratio["n"] == 10
+
+    def test_the_statistic_by_hand(self):
+        from dskit.pipeline.stats import newey_west_ratio
+        out = newey_west_ratio([3.0, 1.0, 2.0], [1.0, 2.0, 1.0], lags=1)
+        theta = 6.0 / 4.0
+        e = [3.0 - theta, 1.0 - 2 * theta, 2.0 - theta]                       # 1.5, -2.0, 0.5
+        omega = sum(x * x for x in e) + 2 * 0.5 * (e[1] * e[0] + e[2] * e[1])
+        assert out["mean"] == pytest.approx(theta) and out["se"] == pytest.approx(math.sqrt(omega) / 4.0)
+        assert out["t"] == pytest.approx(theta / out["se"])
+        assert out["p_value"] == pytest.approx(1.0 - NormalDist().cdf(out["t"]))
+
+    def test_a_zero_step_separates_its_neighbours_by_one_lag(self):
+        from dskit.pipeline.stats import newey_west_ratio
+        packed = newey_west_ratio([3.0, 1.0, 2.0], [1.0, 2.0, 1.0], lags=1)
+        spaced = newey_west_ratio([3.0, 0.0, 1.0, 0.0, 2.0], [1.0, 0.0, 2.0, 0.0, 1.0], lags=1)
+        e = [1.5, -2.0, 0.5]
+        assert spaced["mean"] == pytest.approx(packed["mean"])
+        assert spaced["se"] == pytest.approx(math.sqrt(sum(x * x for x in e)) / 4.0) and spaced["se"] != pytest.approx(packed["se"])
+
+    def test_no_exposure_and_no_variance_withhold(self):
+        from dskit.pipeline.stats import newey_west_ratio
+        assert newey_west_ratio([1.0, 2.0], [0.0, 0.0])["mean"] is None
+        flat = newey_west_ratio([4.0, 2.0], [2.0, 1.0], lags=0)
+        assert flat["mean"] == 2.0 and flat["se"] is None and flat["t"] is None and flat["p_value"] is None
+
+    def test_refusals(self):
+        from dskit.pipeline.stats import newey_west_ratio
+        for args in (([1.0], [1.0], 0), ([1.0, 2.0], [1.0], 0), ([1.0, float("nan")], [1.0, 1.0], 0),
+                     ([1.0, 2.0], [1.0, 1.0], 2), ([1.0, 2.0], [1.0, 1.0], -1), ("ab", [1.0, 1.0], 0)):
+            with pytest.raises(ValueError):
+                newey_west_ratio(*args)
