@@ -32,6 +32,10 @@ from dskit.pipeline.node import DEFAULT_NODE_KINDS, Node, atomic_write, reject_u
 __all__ = ["ArrowBoundaryFile", "DateBoundedParquet", "SQLiteParquetIndex", "NODE_KINDS", "ParquetFrameCache", "ParquetRows",
            "ParquetStreamRows", "register", "write_arrow_file"]
 
+#: Payload directories already re-hashed in this process, by (real root, manifest sha256, stream):
+#: ``ParquetStreamRows`` re-verifies a whole snapshot once per process, not on every call.
+_VERIFIED_PAYLOADS = {}
+
 
 def _sha256(path):
     """Return a file's sha256 hex digest by the pipeline's one file-hash rule (``path_hash``)."""
@@ -1271,15 +1275,23 @@ class ParquetStreamRows(Node):
         return problems
 
     def _snapshots(self):
-        """Resolve explicit, verified manifests; never infer a latest inventory."""
+        """Resolve explicit, verified manifests; never infer a latest inventory.
+
+        The whole-snapshot re-hash runs once per process and pin (``_VERIFIED_PAYLOADS``); every
+        member's bytes are still checked against its manifest digest before it is scanned.
+        """
+        import os
         from pathlib import Path
 
         from dskit.onboarding.observations import read_manifest, snapshot_hash, verified_payload_dir
 
         snapshots = []
         for source in self.params["sources"]:
-            payload = Path(verified_payload_dir(
-                source["root"], source["snapshot"], source["stream"]))
+            key = (os.path.realpath(source["root"]), source["snapshot"], source["stream"])
+            if key not in _VERIFIED_PAYLOADS:
+                _VERIFIED_PAYLOADS[key] = verified_payload_dir(
+                    source["root"], source["snapshot"], source["stream"])
+            payload = Path(_VERIFIED_PAYLOADS[key])
             snapshot_dir = payload.parent.parent
             manifest = read_manifest(str(snapshot_dir))
             if snapshot_hash(manifest) != source["snapshot"]:
