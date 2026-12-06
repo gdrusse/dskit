@@ -40149,12 +40149,14 @@ existing sklearn doorway. Runs stay JSON documents driven by the unchanged
 3. `SklearnTableFit(SklearnFit)` (role `train`): input `panel`; gathers the
    train rows of the declared features as one float32 matrix in chunks and
    fits the declared estimator (sklearn or LightGBM by dotted path).
-   `standardize: true` fits `PanelScaler` on the train rows only, scales the
-   matrix in place, and saves a `StandardizedEstimator` carrying those
-   statistics, so the artifact stays an ordinary `SklearnFit` artifact.
-   `SklearnFit.run_train` gains hooks (`_fit`, sidecar extras, load
-   mismatches); `StandardizedEstimator` gains `from_fitted` and
-   `predict_proba`. Behaviour of both for existing documents is unchanged.
+   Standardisation is the existing ADR-0273 doorway: the document names
+   `StandardizedEstimator` as the estimator, and the node calls its new
+   `fit_inplace` (the same statistics as `fit`, learned on the train matrix
+   only, the float32 matrix overwritten chunk by chunk, no float64 copy), so
+   the artifact stays an ordinary `SklearnFit` artifact. An estimator
+   without `fit_inplace` gets `fit`. `SklearnFit.run_train` gains hooks
+   (`_fit`, sidecar extras, load mismatches); `StandardizedEstimator` gains
+   `fit_inplace` and `predict_proba`. Existing documents behave as before.
 4. `TableBinaryScore` (role `score`): inputs `panel`, `signal`; params
    `split`, `metrics` (`logloss`, `brier`, `auc`; the first is
    `metrics.loss`), `mask`, `purge` (train split only; refused when it

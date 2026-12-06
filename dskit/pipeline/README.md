@@ -1191,6 +1191,15 @@ they register only into private registries, never the default one.
 - A lane is `PanelTrain -> PanelScore` in one `walkforward` document; `runs` tabulates every lane's flat metrics per fold.
   Run it with `tests/pipeline_libs/test_panel_zoo_e2e.py` as the worked example (3 folds, `embargo_days: 1`).
 
+**ADR-0342 table panel (tier-2, all by import path):**
+
+- `libs/table_panel.py`: `TablePanelBuild` streams pinned Parquet members (the `ParquetStreamRows` sources and `read_bounds`)
+  into one memory-mapped flat table (float32 features, one label, a time, int64 keys; dates as epoch ms, text dictionary-coded),
+  reused by identity; `TablePanel` opens it read-only; `TableRows` is the one place split rows are cut (purge and mask included).
+- `libs/table_fit.py`: `SklearnTableFit` is `SklearnFit` fed from the panel's train rows (float32, no dict per row;
+  `StandardizedEstimator.fit_inplace` scales on train only); `TableBinaryScore` reports log loss / Brier / AUC on one split
+  and writes per-row `predictions.parquet`. Worked example: `tests/pipeline_libs/test_table_fit.py` (3 folds, then a final refit).
+
 ## Writing your own node
 
 ```python
@@ -1502,6 +1511,7 @@ dskit/pipeline/
 │                      vol_estimators (VolEstimatorFeatures: per-bar rms / EWMA / high-low variance with a gap rule, by import path, ADR-0244),
 │                      option_ledger (OptionStructureLedger: open a leg set at NBBO sides, mark at the mid, settle or exit by a declared rule, optional Black-76 delta hedge (daily, every_n, share threshold or delta-per-contract band_delta; fee, half-spread and short borrow by StaticDeltaHedge.carry_costs, ADR-0339) or fixed forward hedge on child-supplied forwards (ADR-0312); refusals counted; by import path, ADR-0265; HedgePolicyComparison: one book under several hedge blocks on identical paths, per-policy hedge cost, P&L variance, CVaR, peak capital and closeout cost, paired differences from the unhedged and fixed-cadence arms, ADR-0339),
 │                      array_panel, horizon_cdf, panel_score, panel_torch (the panel zoo: one memory-mapped panel, per-horizon CDF heads on one common grid, walk-forward lanes; by import path, ADR-0260)
+│                      table_panel, table_fit (a flat table as memory-mapped arrays; sklearn-style fits and binary scores from it; by import path, ADR-0342)
 │                      binary_market_rows (BinaryMarketRows / QuoteBarRows / FeeScheduleRows over the observations seam, every
 │                      field name a param; FeeColumns over fee_mechanics; by import path, ADR-0256),
 │                      binary_coherence (BinaryCoherence: LP feasibility + 1/spread² projection across linked binaries, a PyomoSolve subclass, ADR-0257),
@@ -1524,6 +1534,7 @@ Tests: `python -m pytest tests/pipeline -q` (tier-1 + purity gate),
 ADR-0243..0247 suites: `tests/pipeline/test_{binary_pricing,binary_scoring,binary_contract_e2e,binary_contract_pins,fee_mechanics,fee_mechanics_pins,kinds_run_write}.py`,
 `tests/pipeline_libs/test_{parquet_series,parquet_series_guards,vol_estimators,vol_estimators_golden}.py`
 ADR-0260: `tests/pipeline_libs/test_{array_panel,horizon_cdf,panel_score,panel_torch,panel_zoo_e2e}.py`; ADR-0262: `tests/pipeline_libs/test_panel_fair_value.py`.
+ADR-0342: `tests/pipeline_libs/test_{table_panel,table_fit}.py`.
 (the `*_golden` file holds the former child's output, frozen in `golden/`).
 ADR-0256: `tests/pipeline/test_binary_decisions.py`, `tests/pipeline_libs/test_binary_market_rows.py`.
 ADR-0265: `tests/pipeline_libs/test_{chain_census,chain_features,chain_events}.py`, `tests/pipeline/test_option_pricing.py`.
