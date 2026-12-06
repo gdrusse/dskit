@@ -464,3 +464,21 @@ def test_a_purge_instant_exactly_on_the_train_end_still_trains_and_one_past_it_d
     past = np.flatnonzero((expiry == splits.train_end_ms + DAY_MS) & (time <= splits.train_end_ms))
     assert len(on) and len(past) and set(on) <= set(kept) and not set(past) & set(kept)
     assert expiry[kept].max() == splits.train_end_ms
+
+
+def test_label_time_dates_and_format_each_move_the_identity_alone(source, monkeypatch):
+    def identity(**over):
+        node = TablePanelBuild("panel", dict(build_params(source, "/nowhere"), **over))
+        return node._panel_identity(node._snapshots())
+
+    wide = [dict(source, columns=dict(COLUMNS, junk="junk"))]
+    plain = {"features": ["x0", "b"], "keys": ["e", "sym"], "dates": []}
+    pairs = [
+        (identity(sources=wide), identity(sources=wide, label="junk")),                    # label only
+        (identity(time="n", **plain), identity(time="x1", **plain)),                       # time only
+        (identity(time="n", **plain), identity(time="n", **dict(plain, dates=["e"]))),     # dates only
+    ]
+    assert all(one != other for one, other in pairs)
+    before = identity()
+    monkeypatch.setattr(tp, "TABLE_FORMAT", tp.TABLE_FORMAT + 1)
+    assert identity() != before

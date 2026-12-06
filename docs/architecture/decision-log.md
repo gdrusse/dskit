@@ -40143,7 +40143,7 @@ existing sklearn doorway. Runs stay JSON documents driven by the unchanged
    is the one place rows are cut: the split of each row is the
    `TimeSplitConfig` rule on the time column (record policy, time kind only;
    agreement with `split_of` pinned by test), train rows additionally need
-   `purge <= train_end_ms` when a purge column is named (strictly before
+   `purge <= train_end_ms` when a purge column (the time or a `dates` key) is named (strictly before
    cutoff minus the embargo, by `_fold_splits`), and an optional mask column
    narrows scored rows.
 3. `SklearnTableFit(SklearnFit)` (role `train`): input `panel`; gathers the

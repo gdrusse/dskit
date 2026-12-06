@@ -74,7 +74,8 @@ class SklearnTableFit(SklearnFit):
         The parent's knobs (``estimator``, ``estimator_params``, ``features``, ``label``,
         ``predict_method``, ``seed``), where ``features`` are panel feature columns and
         ``label`` is the panel's one label, plus ``purge`` (str, optional): the panel's time
-        column or a key whose instant must also be ``<= train_end_ms`` for a row to train, and
+        column or a calendar-day key (one listed in the panel's ``dates``) whose instant must also be
+        ``<= train_end_ms`` for a row to train, and
         ``chunk_rows`` (int ``>= 1``): rows gathered from the memmap per step.
 
     Examples
