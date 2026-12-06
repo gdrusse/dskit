@@ -436,3 +436,9 @@ def test_a_pinned_model_loads_through_a_document_and_scores_the_same(source, tmp
     assert again.state == "ran", again.error
     assert again.outputs["model"]["metrics"]["loaded"] == 1.0
     assert again.outputs["val_score"]["metrics"] == first.outputs["val_score"]["metrics"]
+
+
+def test_auc_on_one_class_refuses_instead_of_reporting_nan():
+    with pytest.raises(ValueError, match="auc is undefined"):
+        BinaryScores.auc(np.array([0.2, 0.4]), np.array([0.0, 0.0]))
+    assert BinaryScores.auc(np.array([0.2, 0.4]), np.array([0.0, 1.0])) == 1.0

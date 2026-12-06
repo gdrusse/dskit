@@ -208,6 +208,10 @@ class BinaryScores:
     def auc(q, y):
         """Return the area under the ROC curve; refuses when only one class is present."""
         from sklearn.metrics import roc_auc_score
+        import numpy as np
+
+        if len(np.unique(y)) < 2:
+            raise ValueError("auc is undefined: the scored rows hold one class only (drop 'auc' or widen the rows)")
 
         return float(roc_auc_score(y, q))
 
