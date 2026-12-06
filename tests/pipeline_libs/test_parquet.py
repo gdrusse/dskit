@@ -1338,6 +1338,15 @@ def test_aggregate_counts_rows_and_distinct_values_and_feeds_iso_fields_and_wher
     assert ParquetStreamRows("w", {"sources": [by_week]}).run(_ctx(tmp_path), {})["records"][0]["week_end"] == "2019-06-07"
 
 
+def test_aggregate_orders_by_every_key_not_only_the_first(blob_store, tmp_path):
+    import datetime as dt
+    weeks = [dt.date(2019, 6, 21), dt.date(2019, 6, 7), dt.date(2019, 6, 14), dt.date(2019, 6, 7)]
+    table = pa.table({"cell": ["a", "a", "a", "b"], "expiry": pa.array([dt.date(2019, 7, 19)] * 4, type=pa.date32()),
+                      "week": pa.array(weeks, type=pa.date32()), "pnl": [1.0, 2.0, 3.0, 4.0], "a": [1.0] * 4, "month": ["m"] * 4})
+    rows = ParquetStreamRows("w", {"sources": [_position_weeks(blob_store, tmp_path, "order", table)]}).run(_ctx(tmp_path), {})["records"]
+    assert [(r["cell"], r["week_end"].day, r["pnl"]) for r in rows] == [("a", 7, 2.0), ("a", 14, 3.0), ("a", 21, 1.0), ("b", 7, 4.0)]
+
+
 def test_aggregate_refuses_a_null_and_a_sum_of_text(blob_store, tmp_path):
     import datetime as dt
     days = pa.array([dt.date(2019, 6, 7)] * 2, type=pa.date32())

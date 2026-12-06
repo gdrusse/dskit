@@ -2934,6 +2934,10 @@ class StampSeriesBlockTest(StampSeriesStats):
                                "sequential_tests": 0, "too_few_valid_draws": 0, "withheld": 0}
         if not members:
             return []
+        if self.params["lags"] >= len(members[0]["values"]):       # the base withheld every member: nothing to resample
+            self._block_summary["withheld"] = len(members)
+            return [{"p_family": None, "p_block": None, "valid_draws": 0, "draws": 0, "exceedances": 0,
+                     "sequential_stopped": False} for _ in members]
         engine = RatioBlockBootstrap(lags=self.params["lags"], **spec)
         got = engine.test(np.vstack([np.frombuffer(m["values"]) for m in members]),
                           np.vstack([np.frombuffer(m["exposure"]) for m in members]))

@@ -33,7 +33,9 @@ value (a week's profit and the positions that earned it). Both are summed per bu
 the ratio of :func:`~dskit.pipeline.stats.newey_west_ratio`: ``sum(value) / sum(exposure)``, residuals
 ``value - ratio * exposure``, a Bartlett standard error over ``lags``. Every group then lies on ONE grid, the
 sorted union of the buckets any usable row falls in: a bucket in which a group has no row holds value 0 and
-exposure 0, so a lag counts grid buckets, not the group's own rows. ``value_field`` may then be a list: every
+exposure 0, so a lag counts grid buckets, not the group's own rows. A row with a non-numeric exposure or value in
+any declared field is dropped for every field. Groups are ordered by the tuple of their ``by`` values read as
+text (``"10"`` before ``"9"``), and two groups whose values print alike refuse. ``value_field`` may then be a list: every
 group is tested once per field (the two sides of one position), the fields sharing the group's exposure. In
 this mode ``bucket_agg`` is ``sum``, ``lags`` is declared, sums are taken in row order, and the Sharpe,
 interval, hurdle and contrast knobs are refused.
@@ -517,6 +519,11 @@ class StampSeriesStats(Node):
         position = {key: i for i, key in enumerate(order)}
         stamps = [grid[key].isoformat() for key in order]
         groups = sorted((m for m in cells if m != _ALL), key=lambda m: tuple(str(v) for v in m))
+        names = [self._by_name(by, m) for m in groups]
+        twice = sorted({name for name in names if names.count(name) > 1} if len(set(names)) < len(names) else ())
+        if twice or _ALL in names:
+            raise ValueError(f"{self.key}: by values of different types print alike, so two groups share the name "
+                             f"{(twice or [_ALL])[0]!r}; give the by fields one type")
         blocks, records, members = {}, [], {field: [] for field in fields}
         for member in [_ALL, *groups]:
             group = _ALL if member == _ALL else self._by_name(by, member)

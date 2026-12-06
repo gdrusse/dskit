@@ -353,10 +353,9 @@ def family_rows():
 def test_the_family_is_every_by_group_of_every_field_decided_by_the_owner(ctx):
     out = run(ctx, family_rows(), **{**RATIO, "value_field": ["sell", "buy"], "by": ["g"], "family": FAMILY})
     tests, family = out["tests"], out["summary"]["family"]
-    # the fields in declared order, then the groups by their by values: "A" before "AA", unlike the names
+    # the fields in declared order, then the groups by their by values
     assert [(t["value_field"], t["g"]) for t in tests] == [
         (f, g) for f in ("sell", "buy") for g in ("A", "AA", "B", "C")]
-    assert sorted(["g=A|x", "g=AA|x"]) == ["g=AA|x", "g=A|x"]
     p = {f"value={t['value_field']}|{t['group']}": t["p_value"] for t in tests}
     want = benjamini_hochberg(p, 0.1)
     assert {name: family["decisions"]["bh"][name] for name in p} == want
@@ -365,6 +364,29 @@ def test_the_family_is_every_by_group_of_every_field_decided_by_the_owner(ctx):
     assert all(t["p_family"] == t["p_value"] for t in tests) and not any("all" in name for name in family["p"])
     assert set(tests[0]) == {"g", "group", "value_field", "n_rows", "n_stamps", "n_grid", "exposure", "mean", "se", "t",
                              "p_value", "lags", "hac_withheld", "p_family", "rejected_bh"}
+
+
+def prefix_rows():
+    """Two by fields whose first values are prefix-related: the tuple order and the name order disagree."""
+    rng = random.Random(5)
+    return [{"d": day(7 * w), "s": s, "c": c, "v": rng.gauss(0.1, 0.2), "a": 1.0}
+            for s in ("GOOGL", "GOOG", "GO") for c in ("put", "call") for w in range(12)]
+
+
+def test_the_family_order_is_the_by_values_tuple_not_the_group_name(ctx):
+    want = sorted((s, c) for s in ("GOOGL", "GOOG", "GO") for c in ("put", "call"))
+    names = [f"s={s}|c={c}" for s, c in want]
+    assert names != sorted(names)                                           # "s=GOOGL|..." sorts before "s=GOOG|..."
+    ratio = run(ctx, prefix_rows(), **{**RATIO, "by": ["s", "c"], "family": FAMILY})
+    assert [(t["s"], t["c"]) for t in ratio["tests"]] == want and [t["group"] for t in ratio["tests"]] == names
+    plain = run(ctx, prefix_rows(), by=["s", "c"], bucket="week", lags=2, family=FAMILY)
+    assert [(t["s"], t["c"]) for t in plain["tests"]] == want
+
+
+def test_by_values_that_print_alike_refuse_instead_of_sharing_a_family_name(ctx):
+    rows = ratio_rows(None, range(6), [0.1] * 6, [1.0] * 6) + ratio_rows("None", range(6), [0.2] * 6, [1.0] * 6)
+    with pytest.raises(ValueError, match="print alike"):
+        run(ctx, rows, by=["g"], **RATIO)
 
 
 def test_a_withheld_member_stays_in_the_family_at_p_one(ctx):

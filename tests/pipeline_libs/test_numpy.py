@@ -2092,6 +2092,24 @@ def test_the_block_test_reproduces_the_locked_script_draw_for_draw():
     assert (want["exceedances"] >= 20).any() and (want["valid"] < 0.9 * 199).any()
 
 
+def test_the_exposure_share_rule_counts_a_tie_and_drops_a_draw_below_it():
+    # blocks of 4 on 8 steps: a draw's exposure is 8 (both starts at 4), 12 (starts 4 and 3 or 5: an exact tie
+    # with half of 24), 16 or more. se* > 0 and t* is finite on every draw, so only the share decides.
+    A = np.array([[5.0, 5.0, 5.0, 5.0, 1.0, 1.0, 1.0, 1.0]] * 2)
+    P = A * np.random.default_rng(9).normal(0.2, 1.0, A.shape)
+    spec = {"block": 4, "replicates": 999, "seed": 4, "min_exposure_share": 0.5, "min_valid_share": 0.5}
+    engine = RatioBlockBootstrap(lags=1, **spec)
+    drawn = A[0][engine.indices(8)].sum(1)
+    below, tie = int((drawn < 12).sum()), int((drawn == 12).sum())
+    assert below > 0 and tie > 0
+    got = engine.test(P, A)
+    assert list(got["valid"]) == [999 - below] * 2                         # ties count, draws below do not
+    want = _locked_reference(P, A, 1, {**spec, "sequential": {"exceedances": 0, "max_draws": 0, "batch": 1, "seed": 0}})
+    assert np.array_equal(got["valid"], want["valid"]) and np.array_equal(got["p"], want["p"])
+    loose = RatioBlockBootstrap(lags=1, **{**spec, "min_exposure_share": 0.0}).test(P, A)
+    assert list(loose["valid"]) == [999, 999]
+
+
 def test_too_few_valid_draws_cannot_be_flagged_and_take_no_extra_draws():
     P, A = _block_matrices()
     got = _engine().test(P, A)
@@ -2197,6 +2215,15 @@ def test_the_node_tests_every_member_with_the_engine_and_decides_the_family_on_i
     assert out["summary"]["family"]["rejected"] == {"bh": sum(decided.values())} and out["summary"]["n_grid"] == 41
     assert out["summary"]["block_test"]["sequential_tests"] == int(want["sequential"].sum()) > 0
     assert out["summary"]["block_test"]["tests"] == 24 and "workers" not in out["summary"]["block_test"]
+
+
+def test_a_band_that_spans_the_grid_withholds_every_member_instead_of_failing_the_run(tmp_path):
+    A = np.ones((3, 3))
+    P = np.array([[0.1, 0.3, -0.2], [0.2, 0.1, 0.4], [-0.1, 0.2, 0.1]])
+    ctx = NodeContext(name="t", asof="2019-12-31", run_dir=str(tmp_path))
+    out = StampSeriesBlockTest("cells", BLOCK_NODE).run(ctx, {"records": _block_rows(P, A, ["x", "y", "z"])})
+    assert all(t["p_family"] is None and t["rejected_bh"] is False and "spans" in t["hac_withheld"] for t in out["tests"])
+    assert out["summary"]["block_test"]["withheld"] == 6 and out["summary"]["family"]["size"] == 6
 
 
 def test_a_member_the_node_withholds_enters_the_family_at_p_one(tmp_path):
