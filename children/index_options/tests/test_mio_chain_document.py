@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 CHILD = Path(__file__).resolve().parents[1]
-EXPLANATIONS = CHILD / "docs/explanations"
+EXPLANATIONS = CHILD / "docs/explanations/archive/mio-chain-20261130"
 DOCUMENT = EXPLANATIONS / "mio-forecast-to-scenarios.tex"
 GENERATED = EXPLANATIONS / "generated"
 INPUT = re.compile(r"\\input\{generated/([^}]+)\}")

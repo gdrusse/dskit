@@ -1,0 +1,80 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=0.65in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage[hidelinks,pdftitle={MIO inputs: sets, parameters and sizes}]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\newcommand{\head}[1]{\vspace{5pt}{\large\textbf{#1}}\par}
+\pagestyle{plain}
+\raggedbottom
+\begin{document}
+{\LARGE\textbf{MIO inputs: sets, parameters and sizes}}\par
+{\large What the cell test and the classifier hand to a later formulation}\par
+
+Owner: Russell. Version of 7 December 2026 by Claude Fable 5.2.
+
+\head{Summary}
+
+This document lists the sets, the parameters and the inputs that the current procedure produces, each with its index sets and its size. It defines no objective, no constraint and no decision variable: no MIO is defined or locked (A0010). The procedure is the option miscalibration test, which chooses the cells (A0012), followed by the in-the-money classifier (A0013). Sizes that depend on the yearly runs are reported in the run memo.
+
+Sources: \emph{The option miscalibration test} (cells, sides, the test, the correction) and \emph{The in-the-money classifier} (features, tuning, yearly scoring). Symbols marked (existing) are the MIO's own; (test) are defined in the first document; (new) are defined here.
+
+\head{Reading the notation}
+
+\(:=\) means ``is defined as''. \(n\in N\) means \(n\) is a member of the set \(N\), and \(\lvert N\rvert\) is the number of members. \(\subseteq\) means ``is part of''. A superscript says which kind of piece is meant (side, year); a subscript says which stock, contract, session, cell or year. A quantity written as an upright word (feat, itm, tstat, pval, dir, clf, prob, bid, ask) is one quantity, not a product of letters.
+
+\head{Sets}
+
+\[
+\begin{aligned}
+&i\in I=\lbrace b,s\rbrace,\qquad j\in J=\lbrace c,p\rbrace,\qquad n\in N,\qquad d:\ \text{session},\qquad k:\ \text{contract},\\
+&\tau:\ \text{expiry date},\qquad g\in\mathcal G,\qquad x\in\mathcal X,\qquad c=(n,g,x,j)\in\mathcal C^{\text{test}},\\
+&u\in\mathcal U=\lbrace 2020,2021,2022,2023\rbrace,\qquad v\in\mathcal V,\qquad (k,d)\in\mathcal S_u,\qquad \mathcal F_u^{i},\qquad \mathcal A_u^{i}\subseteq\mathcal F_u^{i}.
+\end{aligned}
+\]
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \(i\), \(I\); \(j\), \(J\); \(d\); \(k\) (existing): the transaction side (\(b\) buy, \(s\) sell), the option type (\(c\) call, \(p\) put), a trading session, and one option contract (a stock, an expiry, a type and a strike).
+\item \(n\), \(N\) (existing): one stock and the stocks of the dataset, \(\lvert N\rvert=614\). The universe rule is A0009.
+\item \(\tau\) (test): the calendar date of one expiry. \(t_{\tau,d}\) is the calendar days from session \(d\) to \(\tau\); only \(8\le t_{\tau,d}\le 60\) is used.
+\item \(g\), \(\mathcal G\) (test): a bucket of days to expiry; \(\mathcal G=\lbrace 8\text{--}14,\,15\text{--}21,\,22\text{--}35,\,36\text{--}60\rbrace\), \(\lvert\mathcal G\rvert=4\).
+\item \(x\), \(\mathcal X\) (test): a bin of the distance \(z\) from the stock price, width 0.5 from 0 to 3, \(\lvert\mathcal X\rvert=6\).
+\item \(c\), \(\mathcal C^{\text{test}}\) (test; A0006): a cell, one stock with one bucket, one bin and one type. At most \(\lvert N\rvert\,\lvert\mathcal G\rvert\,\lvert\mathcal X\rvert\,\lvert J\rvert=614\times 4\times 6\times 2=29{,}472\) cells. \(c(k,d)\) is the cell that contract \(k\) falls in on session \(d\); a contract changes cell as it nears expiry.
+\item \(u\), \(\mathcal U\) (new): a scored year, \(\lvert\mathcal U\rvert=4\). Its training period is every session and expiry from 2017-01-01 to 31 December of year \(u-1\). Nothing dated 2024 or later is read.
+\item \(\mathcal F_u^{i}\) (test, now per year and per side): the family of year \(u\) and side \(i\): the cells whose bets of side \(i\) in the training period of \(u\) meet the minimum data rule. Sell and buy are separate families (owner, 6 December).
+\item \(\mathcal A_u^{i}\) (new): the cells of \(\mathcal F_u^{i}\) flagged at the false discovery level 0.10. \(\mathcal A_u:=\mathcal A_u^{s}\cup\mathcal A_u^{b}\) is the set of cells scored in year \(u\). Sizes come from the yearly runs and are reported in the run memo; the single pooled run on 2017 to 2019 tested 30,960 pairs and flagged 2,177.
+\item \(v\), \(\mathcal V\) (new): one feature and the selected features, \(\lvert\mathcal V\rvert=9\): option type, distance \(z\), calendar days to expiry, three tenor features, momentum over 5 and 22 sessions, and the count of dividends in the trailing 12 months.
+\item \(\mathcal S_u\) (new): the rows of year \(u\): pairs \((k,d)\) with \(d\) in year \(u\), \(8\le t_{\tau,d}\le 60\) and every feature present. \(\mathcal S_u^{\text{train}}\) is the same for the training period of \(u\), with the expiry also inside it. \(\mathcal S_u^{\text{score}}:=\lbrace (k,d)\in\mathcal S_u:\ c(k,d)\in\mathcal A_u\rbrace\).
+\end{itemize}
+
+\head{Parameters and inputs}
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.25in} >{\raggedright\arraybackslash}p{2.55in} >{\raggedright\arraybackslash}p{1.45in} >{\raggedright\arraybackslash}p{1.35in}@{}}
+\hline
+\textbf{Symbol} & \textbf{Meaning} & \textbf{One for every} & \textbf{Size} \\
+\hline
+\(\text{feat}_{k,d}\in\mathbb R^{\lvert\mathcal V\rvert}\) (new) & the feature values of contract \(k\) on session \(d\) & row \((k,d)\) & 9 numbers \\
+\(\text{itm}_{k}\in\lbrace 0,1\rbrace\) (new) & 1 if contract \(k\) expired in the money & contract & 1 number \\
+\(\text{tstat}_{c}^{i,u}\), \(\text{pval}_{c}^{i,u}\) (test) & the test statistic and its \(p\)-value on the training period of \(u\) & cell, side and year & 1 number each \\
+\(\text{dir}_{c}^{u}\in I\) (new) & the flagged side of cell \(c\in\mathcal A_u\); at most one side of a cell can be flagged & flagged cell and year & 1 label \\
+\(\lambda\in\mathbb R^{7}\) (new) & the frozen classifier setting: learning rate, trees, leaves, minimum rows per leaf, column sample, row sample, L2 penalty & procedure & 7 numbers, same for every \(u\) \\
+\(\text{clf}_{u}\) (new) & the classifier fitted once on \(\mathcal S_u^{\text{train}}\) at \(\lambda\) & year & 751 trees of 4 leaves \\
+\(\text{prob}_{k,d}^{u}\in(0,1)\) (new) & \(\text{clf}_{u}\)'s probability that contract \(k\) expires in the money, given \(\text{feat}_{k,d}\) & row of \(\mathcal S_u\) & 1 number \\
+\(\text{bid}_{k,d}\), \(\text{ask}_{k,d}\) (test) & end-of-day quotes, dollars per share & row & 1 number each \\
+\hline
+\end{tabular}}
+
+\head{What a later formulation may read}
+
+At session \(d\) of year \(u\). For each listed contract \(k\) with \(c(k,d)\in\mathcal A_u\): its cell, the cell's flagged side \(\text{dir}_{c}^{u}\), its probability \(\text{prob}_{k,d}^{u}\), and its quotes. All of them use information dated on or before \(d\), and the cell set and the classifier use nothing after year \(u-1\). How these enter a solve is not defined.
+
+
+\head{The earlier chain}
+
+The forecast chain of 27 to 30 November (a network forecast for 32 stocks, cells of one stock with one expiry rank, calibration counters, a copula and joint scenarios) is not the procedure in use and is not an input here. Its document is kept unchanged in \texttt{docs/explanations/archive/mio-chain-20261130/}. The symbols \(\rho\), \(\mathcal R_n\), \(\mathcal Q\), \(\mathcal Q^{\text{market}}\), \(\mathcal E\), \(Y\) and \(\Omega\) belong to it and have no meaning in this document.
+
+\end{document}

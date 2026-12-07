@@ -24,7 +24,7 @@ TEMPLATE = CHILD / "configs/mio-chain-run-template.json"
 SYNTHETIC = CHILD / "configs/mio-chain-run-synthetic.json"
 ABLATION = CHILD / "configs/mio-chain-run-ablation-synthetic.json"
 PLACEBO = CHILD / "configs/mio-chain-run-placebo-synthetic.json"
-TEX = CHILD / "docs/explanations/generated"
+TEX = CHILD / "docs/explanations/archive/mio-chain-20261130/generated"
 JULIA = CHILD / "julia/MioChain/src/generated"
 STEP_IDS = ("centre", "copula", "scenarios", "solve")
 
