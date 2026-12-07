@@ -2898,7 +2898,7 @@ class StampSeriesBlockTest(StampSeriesStats):
 
     Examples
     --------
-    Weekly profit per unit of exposure, both sides of every cell in one family::
+    Weekly profit per unit of exposure, the sell side of every cell as one family::
 
         node = StampSeriesBlockTest("cells", {
             "stamp_field": "week_end", "value_field": "sell", "exposure_field": "a",

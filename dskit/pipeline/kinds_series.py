@@ -44,7 +44,7 @@ interval, hurdle and contrast knobs are refused.
 group ``all`` is never a member. The p-value a member enters with comes from the hook
 :meth:`StampSeriesStats._test_p_values` (here the one-sided normal ``p_value``; a tier-2 subclass substitutes a
 resampled one), and a withheld statistic stays in the family at ``p = 1``. The output ``tests`` then holds one
-row per member, in family order: the fields in declared order, then the groups by their ``by`` values.
+row per member, in family order: the groups by their ``by`` values.
 
 Import cost: stdlib and the pipeline core only. Wired by import path
 (``dskit.pipeline.kinds_series:StampSeriesStats``); :data:`NODE_KINDS` is empty and nothing registers.

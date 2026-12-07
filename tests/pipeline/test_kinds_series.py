@@ -304,7 +304,7 @@ def test_a_bucket_a_group_has_no_row_in_is_a_zero_step_on_the_common_grid(ctx):
     block = out["summary"]["groups"]["g=late"]
     want = newey_west_ratio([0.0, 0.0, 0.0, 0.3, 0.0, -0.1, 0.4], [0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 1.0], lags=2)
     compact = newey_west_ratio([0.3, -0.1, 0.4], [1.0, 2.0, 1.0], lags=2)
-    assert (block["mean"], block["se"]) == pytest.approx((want["mean"], want["se"]))
+    assert (block["mean"], block["se"], block["t"], block["p_value"]) == pytest.approx((want["mean"], want["se"], want["t"], want["p_value"]))
     assert block["se"] != pytest.approx(compact["se"])                      # the gap week separates the neighbours
     assert block["n_grid"] == 7 and block["n_stamps"] == 3 and block["n_rows"] == 3
     assert [r["stamp"] for r in out["records"] if r["group"] == "g=late"] == [day(21), day(35), day(42)]
