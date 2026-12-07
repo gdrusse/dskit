@@ -1,0 +1,9 @@
+{
+  "path": "/home/russell/data/index_options/scratch/stage1-window-inputs/v20261207/files",
+  "as_of": "2026-12-07T00:00:00+00:00",
+  "stream": "files",
+  "include": [
+    "*.parquet"
+  ],
+  "notes": "Registration input, not a run input: the stage-1 cell test's week-grain inputs, one pair of tables per window, acquired with the localblobs connector as source stage1-cell-test-window-inputs, stream files, into the onboarding root /home/russell/data/index_options/scratch/stage1-window-inputs/v20261207/ob. THE ONLY PLACE THE INPUT FOLDER IS NAMED. A window w<YEAR> is the positions with expiry from 2017-01-01 up to the day before <YEAR>-01-01 (YEAR = the scored year, 2020 .. 2023). Members per window: weekly-w<YEAR>.parquet (symbol, cell, week_end, the weekly sums M, es, eb, a of the window's positions, the cell's bet count n and distinct expiry months G inside the window, and last_expiry = the latest expiry in the row, the date the document bounds at its read) and bet-counts-w<YEAR>.parquet (symbol, cell, n, G, last_expiry). Built by /mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/build-expiry/window_inputs.py YEAR from the expiry-grain tables (variants of the locked wk_build_final.py and wk_build_admit.py that keep the position's expiry), with the expiry bound at its reads. A week label can end up to 6 days after the bound (a position expiring on a Thursday belongs to the week ending Friday); no row holds a position that expires on or after the bound, and nothing dated 2024 or later is in any member. For a new window: run the build step, set `as_of`, re-register, acquire, and put the new manifest pin in the window's document."
+}

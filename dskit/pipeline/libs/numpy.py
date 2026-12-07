@@ -129,6 +129,11 @@ conformance fuzz covering the new names) and override ``validate_params``,
 calling ``super().validate_params(params)`` first —
 :class:`TrailingReturns` is the worked example.
 
+**The block test** (ADR-0265 Amendment 6) is the pack's other member: :class:`RatioBlockBootstrap`, the
+studentized circular-block bootstrap of many ratio statistics on one grid, and
+:class:`StampSeriesBlockTest`, the ``StampSeriesStats`` subclass that decides its family on that p-value.
+It lifts nothing and has no causality guard: it tests series a stdlib node already built.
+
 Import cost: stdlib only — numpy lives strictly inside the helpers
 ``run()`` calls at execute time (``tests/pipeline/test_purity.py``
 enforces this twice, statically and with numpy blocked from a fresh
@@ -143,7 +148,8 @@ from collections import namedtuple
 from dataclasses import is_dataclass, replace
 
 from dskit.pipeline.document import is_node_ref
-from dskit.pipeline.node import Node, reject_unknown_params
+from dskit.pipeline.kinds_series import StampSeriesStats
+from dskit.pipeline.node import Node, check_int_param, reject_unknown_params
 from dskit.pipeline.records import (
     ASOF_FIELD,
     CLUSTER_FIELD,
@@ -157,11 +163,16 @@ from dskit.pipeline.records import (
 __all__ = [
     "ArrayFeatures",
     "ArrayMap",
+    "BLOCK_TEST_CHUNK_ROWS",
+    "BLOCK_TEST_OPTIONAL",
+    "BLOCK_TEST_REQUIRED",
+    "DEFAULT_BLOCK_TEST_WORKERS",
     "DEFAULT_CARRY_FIELDS",
     "DEFAULT_CAUSALITY_CHECK",
     "DEFAULT_CUTS",
     "DEFAULT_DROP_INCOMPLETE",
     "DEFAULT_FIELDS",
+    "DEFAULT_FORWARD_VOL_NAME",
     "DEFAULT_GROUP_FIELD",
     "DEFAULT_LABEL_LEAD",
     "DEFAULT_LABEL_NAME",
@@ -170,15 +181,17 @@ __all__ = [
     "DEFAULT_ORDER_FIELD",
     "DEFAULT_REQUIRE_FIELDS",
     "DEFAULT_RETURN_KIND",
-    "DEFAULT_FORWARD_VOL_NAME",
     "DEFAULT_VOL_PREFIX",
     "ForwardRealizedVol",
     "HorizonLogReturn",
     "LogMid",
     "NODE_KINDS",
     "RETURN_KINDS",
+    "RatioBlockBootstrap",
     "RealizedVolFeatures",
     "ReturnWindows",
+    "SEQUENTIAL_KEYS",
+    "StampSeriesBlockTest",
     "TrailingReturns",
     "accessor_narrowing_problems",
     "lag",
@@ -2575,6 +2588,389 @@ class RealizedVolFeatures(ArrayFeatures):
             _lag_name(prefix, w): np.sqrt(rolling_sum(squared, w) / w)
             for w in self.windows()
         }
+
+
+# ---------------------------------------------------------------------------
+# The studentized circular-block test of a ratio statistic (ADR-0265 Amendment 6)
+# ---------------------------------------------------------------------------
+
+#: Rows of the test matrix one joint-draw task holds: a chunk and its resample stay inside the cache, and
+#: no number depends on it (every sum is along a row).
+BLOCK_TEST_CHUNK_ROWS = 512
+#: One process unless the document asks for more.
+DEFAULT_BLOCK_TEST_WORKERS = 1
+#: The ``block_test`` keys a document must state, and the optional ones.
+BLOCK_TEST_REQUIRED = ("block", "replicates", "seed", "min_exposure_share", "min_valid_share")
+BLOCK_TEST_OPTIONAL = ("sequential", "workers")
+#: The keys of ``block_test.sequential``, all required.
+SEQUENTIAL_KEYS = ("exceedances", "max_draws", "batch", "seed")
+
+#: In a worker process only: the engine (with its run) the pool handed over once, at start.
+_WORKER_ENGINE = None
+
+
+def _adopt_engine(engine):
+    """Pool initializer: keep the engine, so a task carries row numbers and not the matrices."""
+    global _WORKER_ENGINE
+    _WORKER_ENGINE = engine
+
+
+def _worker_joint(rows):
+    """One joint-draw task in a worker."""
+    return _WORKER_ENGINE.joint_counts(rows)
+
+
+def _worker_sequential(index):
+    """One test's sequential draws in a worker."""
+    return _WORKER_ENGINE.sequential_draws(index)
+
+
+class RatioBlockBootstrap:
+    """Studentized circular-block bootstrap p-values of many ratio statistics on one grid.
+
+    Each row of ``values`` and ``exposure`` is one test laid on a common grid of ``T`` steps (a step without
+    a position holds 0 and 0). The statistic is the ratio of
+    :func:`~dskit.pipeline.stats.newey_west_ratio`, here as array arithmetic.
+
+    **The joint draws.** One stream of index vectors is shared by every test: draw ``b`` takes
+    ``ceil(T / block)`` uniform starts from ``numpy.random.default_rng(seed)``, start ``s`` contributes steps
+    ``s .. s + block - 1`` modulo ``T``, and the concatenation is cut to ``T``. On a draw the statistic is
+    recomputed and studentized against the observed one, ``t* = (theta* - theta) / se*``. The draw is valid
+    for a test when ``t*`` is finite, ``se* > 0`` and the resampled exposure is at least
+    ``min_exposure_share`` of the observed exposure. ``p = (1 + #{valid t* >= t}) / (1 + #valid)``; a test
+    with fewer than ``min_valid_share * replicates`` valid draws gets ``p = 1`` and draws no further.
+
+    **The sequential draws** (``sequential``, Besag and Clifford 1991). A test with fewer than
+    ``exceedances`` exceedances draws on from its own stream, ``default_rng([sequential.seed, i])`` for the
+    test in row ``i``, in batches of ``batch`` draws: it stops at the draw that brings the count to
+    ``exceedances`` (then ``p = exceedances / valid draws used``) or once its valid draws reach
+    ``max_draws`` at the end of a batch (then the add-one rule). The row index seeds the stream, so a
+    test's sequential p-value belongs to its place in the matrix.
+
+    **Withheld.** A test whose observed exposure is not positive or whose observed ``t`` is not finite has
+    ``p = nan`` and takes no sequential draw.
+
+    Parameters
+    ----------
+    lags : int
+        The Bartlett truncation, ``>= 0`` and below ``T``.
+    block, replicates, seed : int
+        Steps per block (``>= 1``), joint draws (``>= 1``) and their seed (``>= 0``).
+    min_exposure_share : float
+        In ``[0, 1]``.
+    min_valid_share : float
+        In ``(0, 1]``.
+    sequential : dict or None
+        ``exceedances`` (``>= 1``), ``max_draws`` (``>= 1``), ``batch`` (``>= 1``) and ``seed`` (``>= 0``).
+    workers : int
+        Processes (``>= 1``, started by ``spawn``; each receives the matrices once). No number depends on it.
+
+    Examples
+    --------
+    Two tests on a 40-step grid::
+
+        engine = RatioBlockBootstrap(lags=2, block=4, replicates=999, seed=1,
+                                     min_exposure_share=0.25, min_valid_share=0.9)
+        out = engine.test(values, exposure)     # arrays of shape (2, 40)
+        out["p"]                                # one p-value per row
+    """
+
+    def __init__(self, lags, block, replicates, seed, min_exposure_share, min_valid_share,
+                 sequential=None, workers=DEFAULT_BLOCK_TEST_WORKERS):
+        spec = {"block": block, "replicates": replicates, "seed": seed,
+                "min_exposure_share": min_exposure_share, "min_valid_share": min_valid_share,
+                "workers": workers}
+        if sequential is not None:
+            spec["sequential"] = sequential
+        problems = self.problems(spec)
+        check_int_param(problems, "lags", lags, ge=0)
+        if problems:
+            raise ValueError("; ".join(problems))
+        self.lags, self.block, self.replicates, self.seed = int(lags), int(block), int(replicates), int(seed)
+        self.min_exposure_share, self.min_valid_share = min_exposure_share, min_valid_share
+        self.sequential = None if sequential is None else {key: int(sequential[key]) for key in SEQUENTIAL_KEYS}
+        self.workers = int(workers)
+        self._run = None
+
+    @staticmethod
+    def problems(spec):
+        """Problems with a ``block_test`` declaration, empty when none (shared by the engine and the node)."""
+        if not isinstance(spec, dict):
+            return [f"block_test must be a dict, got {spec!r}"]
+        problems = [f"block_test: unknown key {key!r}"
+                    for key in sorted(set(spec) - set(BLOCK_TEST_REQUIRED + BLOCK_TEST_OPTIONAL))]
+        problems += [f"block_test.{key} is required" for key in BLOCK_TEST_REQUIRED if key not in spec]
+        for key, floor in (("block", 1), ("replicates", 1), ("seed", 0), ("workers", 1)):
+            if key in spec:
+                check_int_param(problems, f"block_test.{key}", spec[key], ge=floor)
+        for key, open_low in (("min_exposure_share", False), ("min_valid_share", True)):
+            share = spec.get(key)
+            if key in spec and not (number_ok(share) and not isinstance(share, bool)
+                                    and (0 < share if open_low else 0 <= share) and share <= 1):
+                problems.append(f"block_test.{key} must be a number in {'(' if open_low else '['}0, 1], got {share!r}")
+        sequential = spec.get("sequential")
+        if "sequential" in spec:
+            if not isinstance(sequential, dict):
+                return problems + [f"block_test.sequential must be a dict, got {sequential!r}"]
+            problems += [f"block_test.sequential: unknown key {key!r}" for key in sorted(set(sequential) - set(SEQUENTIAL_KEYS))]
+            for key in SEQUENTIAL_KEYS:
+                if key not in sequential:
+                    problems.append(f"block_test.sequential.{key} is required")
+                else:
+                    check_int_param(problems, f"block_test.sequential.{key}", sequential[key], ge=0 if key == "seed" else 1)
+        return problems
+
+    def statistics(self, values, exposure):
+        """The ratio, its Bartlett standard error and the exposure total of every row.
+
+        Returns
+        -------
+        tuple of numpy.ndarray
+            ``(theta, se, total)``; a row without positive exposure has ``nan`` in the first two.
+        """
+        import numpy as np
+
+        total = exposure.sum(1)
+        theta = values.sum(1) / np.where(total > 0, total, np.nan)
+        residual = values - theta[:, None] * exposure
+        omega = (residual * residual).sum(1)
+        for lag in range(1, self.lags + 1):
+            omega += 2 * (1 - lag / (self.lags + 1)) * (residual[:, lag:] * residual[:, :-lag]).sum(1)
+        return theta, np.sqrt(np.maximum(omega, 0)) / total, total
+
+    def _blocks(self, starts, n_grid):
+        """The index vectors of block starts (last axis: one start per block), cut to the grid."""
+        import numpy as np
+
+        steps = (starts[..., None] + np.arange(self.block)) % n_grid
+        return steps.reshape(*starts.shape[:-1], -1)[..., :n_grid]
+
+    def indices(self, n_grid):
+        """The joint draws: an int array ``(replicates, n_grid)``, one generator call per draw, in order."""
+        import numpy as np
+
+        rng = np.random.default_rng(self.seed)
+        blocks = -(-n_grid // self.block)
+        return np.array([self._blocks(rng.integers(0, n_grid, blocks), n_grid) for _ in range(self.replicates)])
+
+    def _valid(self, t_star, se_star, total_star, total):
+        """Which draws count for a test."""
+        import numpy as np
+
+        return np.isfinite(t_star) & (total_star >= self.min_exposure_share * total) & (se_star > 0)
+
+    def joint_counts(self, rows):
+        """The exceedance and valid-draw counts of the tests in ``rows`` over the joint draws."""
+        import numpy as np
+
+        run = self._run
+        values, exposure = run["values"][rows], run["exposure"][rows]
+        theta, t, total = run["theta"][rows], run["t"][rows], run["total"][rows]
+        exceed, valid = np.zeros(len(rows)), np.zeros(len(rows))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            for index in run["indices"]:
+                theta_star, se_star, total_star = self.statistics(values[:, index], exposure[:, index])
+                t_star = (theta_star - theta) / se_star
+                ok = self._valid(t_star, se_star, total_star, total)
+                exceed += np.where(ok, t_star >= t, 0)
+                valid += ok
+        return rows, exceed, valid
+
+    def sequential_draws(self, index):
+        """One test's own draws: ``(index, exceedances, valid draws used, stopped at the last exceedance)``."""
+        import numpy as np
+
+        run, rule = self._run, self.sequential
+        values, exposure = run["values"][index], run["exposure"][index]
+        n_grid = len(values)
+        blocks = -(-n_grid // self.block)
+        rng = np.random.default_rng([rule["seed"], int(index)])
+        exceed, used, stopped = run["exceed"][index], run["draws"][index], False
+        with np.errstate(divide="ignore", invalid="ignore"):
+            while exceed < rule["exceedances"] and used < rule["max_draws"]:
+                draw = self._blocks(rng.integers(0, n_grid, (rule["batch"], blocks)), n_grid)
+                theta_star, se_star, total_star = self.statistics(values[draw], exposure[draw])
+                t_star = (theta_star - run["theta"][index]) / se_star
+                ok = self._valid(t_star, se_star, total_star, run["total"][index])
+                hits, counted = np.cumsum(ok & (t_star >= run["t"][index])), np.cumsum(ok)
+                stop = np.searchsorted(hits, rule["exceedances"] - exceed)      # the draw of the last exceedance
+                if stop < rule["batch"]:
+                    used += counted[stop]
+                    exceed, stopped = rule["exceedances"], True
+                else:
+                    used += counted[-1]
+                    exceed += hits[-1]
+        return index, exceed, used, stopped
+
+    def _map(self, task, in_worker, items):
+        """Run ``task`` over ``items`` here, or ``in_worker`` over them in a pool when workers are declared."""
+        if self.workers == 1 or len(items) < 2:
+            yield from map(task, items)
+            return
+        import multiprocessing
+
+        with multiprocessing.get_context("spawn").Pool(
+                min(self.workers, len(items)), initializer=_adopt_engine, initargs=(self,)) as pool:
+            yield from pool.imap_unordered(in_worker, items, chunksize=1)
+
+    def test(self, values, exposure):
+        """Test every row.
+
+        Parameters
+        ----------
+        values, exposure : array-like
+            ``(tests, T)``, one shape, finite.
+
+        Returns
+        -------
+        dict of numpy.ndarray
+            Per row: ``theta``, ``se``, ``t``, ``total``, ``p`` (``nan`` when withheld), ``valid`` (valid
+            joint draws), ``draws`` (valid draws used in all), ``exceedances``, ``stopped``, ``withheld``
+            and ``sequential`` (whether the row drew on).
+
+        Raises
+        ------
+        ValueError
+            Shapes that differ or are not two-dimensional; ``lags`` at or above ``T``.
+        """
+        import numpy as np
+
+        values, exposure = np.ascontiguousarray(values, dtype=float), np.ascontiguousarray(exposure, dtype=float)
+        if values.ndim != 2 or values.shape != exposure.shape:
+            raise ValueError(f"values and exposure must have one shape (tests, T), got {values.shape} and {exposure.shape}")
+        tests, n_grid = values.shape
+        if self.lags >= n_grid:
+            raise ValueError(f"lags ({self.lags}) must be below the grid length ({n_grid})")
+        with np.errstate(divide="ignore", invalid="ignore"):
+            theta, se, total = self.statistics(values, exposure)
+            t = theta / se
+        withheld = ~(np.isfinite(t) & (total > 0))
+        exceed, valid = np.zeros(tests), np.zeros(tests)
+        self._run = {"values": values, "exposure": exposure, "theta": theta, "t": t, "total": total,
+                     "indices": self.indices(n_grid)}
+        try:
+            chunks = np.array_split(np.arange(tests), max(1, -(-tests // BLOCK_TEST_CHUNK_ROWS)))
+            for rows, got_exceed, got_valid in self._map(self.joint_counts, _worker_joint, chunks):
+                exceed[rows], valid[rows] = got_exceed, got_valid
+            enough = valid >= self.min_valid_share * self.replicates
+            draws, stopped, sequential = valid.copy(), np.zeros(tests, bool), np.zeros(tests, bool)
+            if self.sequential is not None:
+                sequential = (exceed < self.sequential["exceedances"]) & enough & ~withheld
+                self._run.update(exceed=exceed, draws=draws)
+                for index, got_exceed, used, stop in list(self._map(
+                        self.sequential_draws, _worker_sequential, [int(i) for i in np.where(sequential)[0]])):
+                    exceed[index], draws[index], stopped[index] = got_exceed, used, stop
+        finally:
+            self._run = None
+        with np.errstate(divide="ignore", invalid="ignore"):
+            p = np.where(stopped, exceed / draws, (1 + exceed) / (1 + draws))
+        p = np.where(enough, p, 1.0)
+        p[withheld] = np.nan
+        return {"theta": theta, "se": se, "t": t, "total": total, "p": p, "valid": valid, "draws": draws,
+                "exceedances": exceed, "stopped": stopped, "withheld": withheld, "sequential": sequential}
+
+
+class StampSeriesBlockTest(StampSeriesStats):
+    """``StampSeriesStats`` whose family is decided on a block-bootstrap p-value (role ``transform``).
+
+    Everything of :class:`~dskit.pipeline.kinds_series.StampSeriesStats` in its ratio mode, plus ``block_test``:
+    every family member is tested by :class:`RatioBlockBootstrap` on the common grid, in family order (the row
+    index that seeds a sequential stream is the member's place in that order), and the family reads that
+    p-value. A member the stdlib statistic withholds is withheld here too.
+
+    Outputs
+    -------
+    ``summary``
+        The base summary plus ``block_test``: the declared settings without ``workers``, ``tests``,
+        ``sequential_tests`` (members that drew on), ``too_few_valid_draws`` and ``withheld``.
+    ``records``
+        As the base.
+    ``tests``
+        The base row plus ``p_block`` (null when withheld), ``valid_draws``, ``draws``, ``exceedances`` and
+        ``sequential_stopped``; ``p_family`` is ``p_block``.
+
+    Parameters
+    ----------
+    params : dict
+        The base's, with ``exposure_field`` and ``family`` REQUIRED, and ``block_test`` REQUIRED: ``block``,
+        ``replicates``, ``seed``, ``min_exposure_share``, ``min_valid_share``, optional ``sequential``
+        (``exceedances``, ``max_draws``, ``batch``, ``seed``) and optional ``workers`` (default 1).
+
+    Examples
+    --------
+    Weekly profit per unit of exposure, the sell side of every cell as one family::
+
+        node = StampSeriesBlockTest("cells", {
+            "stamp_field": "week_end", "value_field": "sell", "exposure_field": "a",
+            "by": ["symbol", "cell"], "bucket": "week", "bucket_agg": "sum", "lags": 8,
+            "block_test": {"block": 8, "replicates": 9999, "seed": 1, "min_exposure_share": 0.25,
+                           "min_valid_share": 0.9},
+            "family": {"alpha": 0.1, "corrections": ["bh"]}})
+        out = node.run(ctx, {"records": rows})
+        [t for t in out["tests"] if t["rejected_bh"]]
+    """
+
+    _PARAMS = StampSeriesStats._PARAMS + ("block_test",)
+    _TEST_KEYS = StampSeriesStats._TEST_KEYS + ("p_block", "valid_draws", "draws", "exceedances",
+                                                "sequential_stopped")
+
+    @classmethod
+    def validate_params(cls, params):
+        """Problems with the declared knobs, empty when none."""
+        problems = super().validate_params(params)
+        if "block_test" not in params:
+            return problems + ["block_test is required"]
+        if not is_node_ref(params["block_test"]):
+            problems += RatioBlockBootstrap.problems(params["block_test"])
+        problems += [f"block_test needs {name}" for name in ("exposure_field", "family") if name not in params]
+        return problems
+
+    def _test_p_values(self, members):
+        """Test every member on the grid; the family reads ``p_block``."""
+        import numpy as np
+
+        spec = self.params["block_test"]
+        self._block_summary = {**{k: v for k, v in spec.items() if k != "workers"}, "tests": len(members),
+                               "sequential_tests": 0, "too_few_valid_draws": 0, "withheld": 0}
+        if not members:
+            return []
+        if self.params["lags"] >= len(members[0]["values"]):       # the base withheld every member: nothing to resample
+            self._block_summary["withheld"] = len(members)
+            return [{"p_family": None, "p_block": None, "valid_draws": 0, "draws": 0, "exceedances": 0,
+                     "sequential_stopped": False} for _ in members]
+        engine = RatioBlockBootstrap(lags=self.params["lags"], **spec)
+        got = engine.test(np.vstack([np.frombuffer(m["values"]) for m in members]),
+                          np.vstack([np.frombuffer(m["exposure"]) for m in members]))
+        withheld = [bool(w) or m["stats"]["t"] is None for w, m in zip(got["withheld"], members)]
+        too_few = got["valid"] < engine.min_valid_share * engine.replicates
+        self._block_summary.update(sequential_tests=int(got["sequential"].sum()),
+                                   too_few_valid_draws=int(too_few.sum()), withheld=sum(withheld))
+        reads = []
+        for i, held in enumerate(withheld):
+            p = None if held else float(got["p"][i])
+            reads.append({"p_family": p, "p_block": p, "valid_draws": int(got["valid"][i]),
+                          "draws": int(got["draws"][i]), "exceedances": int(got["exceedances"][i]),
+                          "sequential_stopped": bool(got["stopped"][i])})
+        return reads
+
+    def run(self, ctx, inputs):
+        """Run the base node, then report what the block test did.
+
+        Parameters
+        ----------
+        ctx : NodeContext
+            The run frame; unused.
+        inputs : dict
+            ``records`` (REQUIRED): mapping rows carrying the stamp, value and exposure fields.
+
+        Returns
+        -------
+        dict
+            ``summary``, ``records`` and ``tests`` as the class docstring states.
+        """
+        out = super().run(ctx, inputs)
+        out["summary"]["block_test"] = self._block_summary
+        return out
 
 
 #: Deliberately EMPTY — this pack registers nothing. The two bases are

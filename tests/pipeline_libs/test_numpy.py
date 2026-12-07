@@ -1988,3 +1988,269 @@ def test_a_dict_subclass_is_read_through_its_own_get():
 
     assert _field_column([{"v": 1.0}, _Loud(v=2.0)], "v", None) == [1.0, "via-get"]
     assert _field_column([_Loud(v=2.0), _Loud(v=3.0)], "v", None) == ["via-get", "via-get"]
+
+
+# ---------------------------------------------------------------------------
+# ADR-0265 Amendment 6: the studentized circular-block test of a ratio statistic
+# ---------------------------------------------------------------------------
+
+from datetime import date, timedelta  # noqa: E402
+
+from dskit.pipeline.libs.numpy import RatioBlockBootstrap, StampSeriesBlockTest  # noqa: E402
+from dskit.pipeline.stats import benjamini_hochberg, newey_west_ratio  # noqa: E402
+
+BLOCK_SPEC = {"block": 4, "replicates": 199, "seed": 5, "min_exposure_share": 0.25, "min_valid_share": 0.9,
+              "sequential": {"exceedances": 20, "max_draws": 3000, "batch": 500, "seed": 6}}
+
+
+def _locked_reference(P, A, lags, spec):
+    """The locked test, transcribed from the study script (wk_test_par.py, 2026-12-03) for a (tests x weeks) matrix.
+
+    An independent restatement on purpose: same expressions, same generator calls, same order. ``n`` (the
+    script's bet count) is the exposure total, which the build's telescoping check makes equal.
+    """
+    L, BLOCK, NB = lags, spec["block"], spec["replicates"]
+    T = P.shape[1]
+    n = A.sum(1)
+    wts = [1 - j / (L + 1) for j in range(1, L + 1)]
+
+    def stat(P, A):
+        nn = A.sum(1)
+        th = P.sum(1) / np.where(nn > 0, nn, np.nan)
+        e = P - th[:, None] * A
+        om = (e * e).sum(1)
+        for j, w in zip(range(1, L + 1), wts):
+            om += 2 * w * (e[:, j:] * e[:, :-j]).sum(1)
+        return th, np.sqrt(np.maximum(om, 0)) / nn, nn
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        th, se, _ = stat(P, A)
+        t = th / se
+        rng = np.random.default_rng(spec["seed"])
+        nb = int(np.ceil(T / BLOCK))
+        ge, valid = np.zeros(len(P)), np.zeros(len(P))
+        for _ in range(NB):
+            idx = ((rng.integers(0, T, nb)[:, None] + np.arange(BLOCK)) % T).ravel()[:T]
+            thb, seb, nnb = stat(P[:, idx], A[:, idx])
+            tb = (thb - th) / seb
+            ok = np.isfinite(tb) & (nnb >= spec["min_exposure_share"] * n) & (seb > 0)
+            tb = np.where(ok, tb, np.nan)
+            ge += np.where(ok, tb >= t, 0)
+            valid += ok
+        seq = spec["sequential"]
+        H, MAXD, BATCH = seq["exceedances"], seq["max_draws"], seq["batch"]
+        draws, stopped = valid.copy(), np.zeros(len(ge), bool)
+        need = np.where((ge < H) & (valid >= spec["min_valid_share"] * NB))[0]
+        for i in need:
+            rng2 = np.random.default_rng([seq["seed"], int(i)])
+            g, du, st = ge[i], draws[i], False
+            while g < H and du < MAXD:
+                idx = ((rng2.integers(0, T, (BATCH, nb))[:, :, None] + np.arange(BLOCK)) % T).reshape(BATCH, -1)[:, :T]
+                thb, seb, nnb = stat(P[i][idx], A[i][idx])
+                tb = (thb - th[i]) / seb
+                ok = np.isfinite(tb) & (nnb >= spec["min_exposure_share"] * n[i]) & (seb > 0)
+                hit, cnt = np.cumsum(ok & (tb >= t[i])), np.cumsum(ok)
+                stop = np.searchsorted(hit, H - g)
+                if stop < BATCH:
+                    du += cnt[stop]
+                    g, st = H, True
+                else:
+                    du += cnt[-1]
+                    g += hit[-1]
+            ge[i], draws[i], stopped[i] = g, du, st
+        p = np.where(stopped, H / draws, (1 + ge) / (1 + draws))
+        p = np.where(valid >= spec["min_valid_share"] * NB, p, 1.0)
+    return {"theta": th, "se": se, "t": t, "p": p, "valid": valid, "draws": draws, "exceedances": ge,
+            "stopped": stopped, "need": need}
+
+
+def _block_matrices(tests=12, weeks=41, seed=3):
+    """Profit and exposure matrices with drifts from none to strong, gap weeks and one thin test."""
+    rng = np.random.default_rng(seed)
+    A = rng.integers(0, 4, (tests, weeks)).astype(float)
+    A[1, :20] = 0.0                                               # a late starter
+    A[2] = 0.0
+    A[2, 7], A[2, 30] = 5.0, 1.0                                  # nearly all exposure in one week: few valid draws
+    drift = np.linspace(-0.3, 0.7, tests)[:, None]
+    P = A * (drift + rng.normal(0, 1.0, (tests, weeks)))
+    return P, A
+
+
+def _engine(lags=3, **over):
+    return RatioBlockBootstrap(lags=lags, **{**BLOCK_SPEC, **over})
+
+
+def test_the_block_test_reproduces_the_locked_script_draw_for_draw():
+    P, A = _block_matrices()
+    got, want = _engine().test(P, A), _locked_reference(P, A, 3, BLOCK_SPEC)
+    for key in ("theta", "se", "t", "valid", "draws", "exceedances", "stopped"):
+        assert np.array_equal(got[key], want[key], equal_nan=True), key
+    live = ~got["withheld"]
+    assert np.array_equal(got["p"][live], want["p"][live])
+    # the fixture exercises every branch of the rule
+    assert len(want["need"]) >= 3 and want["stopped"].any() and (want["draws"] >= 3000).any()
+    assert (want["exceedances"] >= 20).any() and (want["valid"] < 0.9 * 199).any()
+
+
+def test_the_exposure_share_rule_counts_a_tie_and_drops_a_draw_below_it():
+    # blocks of 4 on 8 steps: a draw's exposure is 8 (both starts at 4), 12 (starts 4 and 3 or 5: an exact tie
+    # with half of 24), 16 or more. se* > 0 and t* is finite on every draw, so only the share decides.
+    A = np.array([[5.0, 5.0, 5.0, 5.0, 1.0, 1.0, 1.0, 1.0]] * 2)
+    P = A * np.random.default_rng(9).normal(0.2, 1.0, A.shape)
+    spec = {"block": 4, "replicates": 999, "seed": 4, "min_exposure_share": 0.5, "min_valid_share": 0.5}
+    engine = RatioBlockBootstrap(lags=1, **spec)
+    drawn = A[0][engine.indices(8)].sum(1)
+    below, tie = int((drawn < 12).sum()), int((drawn == 12).sum())
+    assert below > 0 and tie > 0
+    got = engine.test(P, A)
+    assert list(got["valid"]) == [999 - below] * 2                         # ties count, draws below do not
+    want = _locked_reference(P, A, 1, {**spec, "sequential": {"exceedances": 0, "max_draws": 0, "batch": 1, "seed": 0}})
+    assert np.array_equal(got["valid"], want["valid"]) and np.array_equal(got["p"], want["p"])
+    loose = RatioBlockBootstrap(lags=1, **{**spec, "min_exposure_share": 0.0}).test(P, A)
+    assert list(loose["valid"]) == [999, 999]
+
+
+def test_too_few_valid_draws_cannot_be_flagged_and_take_no_extra_draws():
+    P, A = _block_matrices()
+    got = _engine().test(P, A)
+    assert got["valid"][2] < 0.9 * 199 and got["p"][2] == 1.0 and got["draws"][2] == got["valid"][2]
+
+
+def test_a_test_without_exposure_or_variance_is_withheld():
+    P, A = _block_matrices()
+    A[4] = 0.0
+    P[5] = 2.0 * A[5]                                             # every residual is zero
+    got = _engine().test(P, A)
+    assert list(np.where(got["withheld"])[0]) == [4, 5] and np.isnan(got["p"][[4, 5]]).all()
+    assert not np.isnan(got["p"][~got["withheld"]]).any()
+
+
+def test_the_worker_count_changes_no_number():
+    P, A = _block_matrices()
+    one, two = _engine().test(P, A), _engine(workers=2).test(P, A)
+    for key in one:
+        assert np.array_equal(one[key], two[key], equal_nan=True), key
+
+
+def test_the_chunking_of_the_joint_draws_changes_no_number(monkeypatch):
+    import dskit.pipeline.libs.numpy as pack
+    P, A = _block_matrices()
+    whole = _engine().test(P, A)
+    monkeypatch.setattr(pack, "BLOCK_TEST_CHUNK_ROWS", 5)                    # three joint tasks instead of one
+    for workers in (1, 2):
+        split = _engine(workers=workers).test(P, A)
+        for key in whole:
+            assert np.array_equal(whole[key], split[key], equal_nan=True), (workers, key)
+
+
+def test_without_the_sequential_rule_the_p_value_is_add_one_over_the_joint_draws():
+    P, A = _block_matrices()
+    got = _engine(sequential=None).test(P, A)
+    want = _locked_reference(P, A, 3, {**BLOCK_SPEC, "sequential": {"exceedances": 0, "max_draws": 0, "batch": 1, "seed": 0}})
+    live = ~got["withheld"]
+    assert np.array_equal(got["p"][live], want["p"][live]) and np.array_equal(got["draws"], got["valid"])
+    assert not got["stopped"].any()
+
+
+def test_the_joint_indices_are_circular_blocks_cut_to_the_grid():
+    idx = _engine().indices(10)
+    assert idx.shape == (199, 10)
+    for row in idx[:20]:
+        assert all((row[k + 1] - row[k]) % 10 == 1 for k in range(9) if (k + 1) % 4)      # inside a block: the next bucket
+    assert set(np.unique(idx)) == set(range(10))
+
+
+def test_the_numpy_statistic_is_the_stdlib_owner():
+    P, A = _block_matrices()
+    theta, se, total = _engine().statistics(P, A)
+    for i in (0, 1, 3, 11):
+        want = newey_west_ratio(list(P[i]), list(A[i]), lags=3)
+        assert (theta[i], se[i], total[i]) == pytest.approx((want["mean"], want["se"], want["exposure"]), rel=1e-12)
+
+
+@pytest.mark.parametrize("bad", [
+    {"lags": -1}, {"block": 0}, {"replicates": 0}, {"seed": -1}, {"min_exposure_share": 1.5},
+    {"min_valid_share": 0.0}, {"workers": 0}, {"sequential": {"exceedances": 0, "max_draws": 10, "batch": 5, "seed": 1}}])
+def test_the_engine_refuses_a_bad_setting(bad):
+    with pytest.raises(ValueError):
+        _engine(**bad)
+
+
+def test_the_engine_refuses_matrices_it_cannot_test():
+    engine = _engine()
+    with pytest.raises(ValueError, match="one shape"):
+        engine.test(np.zeros((2, 5)), np.zeros((2, 6)))
+    with pytest.raises(ValueError, match="lags"):
+        engine.test(np.zeros((2, 3)), np.zeros((2, 3)))
+
+
+def _block_rows(P, A, names):
+    start = date(2019, 1, 4)
+    return [{"d": (start + timedelta(days=7 * w)).isoformat(), "g": names[i], "sell": float(P[i, w]),
+             "a": float(A[i, w])}
+            for i in range(len(P)) for w in range(P.shape[1]) if A[i, w] > 0]
+
+
+BLOCK_NODE = {"stamp_field": "d", "value_field": "sell", "exposure_field": "a", "by": ["g"], "bucket": "week",
+              "bucket_agg": "sum", "lags": 3, "family": {"alpha": 0.1, "corrections": ["bh"]}, "block_test": BLOCK_SPEC}
+
+
+def test_the_node_tests_every_member_with_the_engine_and_decides_the_family_on_its_p(tmp_path):
+    P, A = _block_matrices()
+    P[A == 0] = 0.0
+    names = [f"n{i:02d}" for i in range(len(P))]
+    ctx = NodeContext(name="t", asof="2019-12-31", run_dir=str(tmp_path))
+    out = StampSeriesBlockTest("cells", BLOCK_NODE).run(ctx, {"records": _block_rows(P, A, names)})
+    want = _engine().test(P, A)
+    tests = out["tests"]
+    assert [(t["value_field"], t["g"]) for t in tests] == [("sell", g) for g in names]
+    for i, row in enumerate(tests):
+        assert row["t"] == pytest.approx(want["t"][i], rel=1e-9)
+        assert (row["valid_draws"], row["draws"], row["exceedances"], row["sequential_stopped"]) == (
+            int(want["valid"][i]), int(want["draws"][i]), int(want["exceedances"][i]), bool(want["stopped"][i]))
+        assert row["p_block"] == want["p"][i] and row["p_family"] == row["p_block"]
+    p = {t["group"]: t["p_block"] for t in tests}
+    decided = benjamini_hochberg(p, 0.1)
+    assert [t["rejected_bh"] for t in tests] == [decided[name] for name in p] and 0 < sum(decided.values()) < len(p)
+    assert out["summary"]["family"]["rejected"] == {"bh": sum(decided.values())} and out["summary"]["n_grid"] == 41
+    assert out["summary"]["block_test"]["sequential_tests"] == int(want["sequential"].sum()) > 0
+    assert out["summary"]["block_test"]["tests"] == 12 and "workers" not in out["summary"]["block_test"]
+
+
+def test_a_band_that_spans_the_grid_withholds_every_member_instead_of_failing_the_run(tmp_path):
+    A = np.ones((3, 3))
+    P = np.array([[0.1, 0.3, -0.2], [0.2, 0.1, 0.4], [-0.1, 0.2, 0.1]])
+    ctx = NodeContext(name="t", asof="2019-12-31", run_dir=str(tmp_path))
+    out = StampSeriesBlockTest("cells", BLOCK_NODE).run(ctx, {"records": _block_rows(P, A, ["x", "y", "z"])})
+    assert all(t["p_family"] is None and t["rejected_bh"] is False and "spans" in t["hac_withheld"] for t in out["tests"])
+    assert out["summary"]["block_test"]["withheld"] == 3 and out["summary"]["family"]["size"] == 3
+
+
+def test_a_member_the_node_withholds_enters_the_family_at_p_one(tmp_path):
+    P, A = _block_matrices()
+    P[A == 0] = 0.0
+    P[5] = 2.0 * A[5]
+    names = [f"n{i:02d}" for i in range(len(P))]
+    ctx = NodeContext(name="t", asof="2019-12-31", run_dir=str(tmp_path))
+    out = StampSeriesBlockTest("cells", BLOCK_NODE).run(ctx, {"records": _block_rows(P, A, names)})
+    row = next(t for t in out["tests"] if t["g"] == "n05" and t["value_field"] == "sell")
+    assert row["p_family"] is None and row["p_block"] is None and row["rejected_bh"] is False
+    assert "g=n05" in out["summary"]["family"]["withheld"]
+
+
+@pytest.mark.parametrize("bad, text", [
+    ({"block_test": {**BLOCK_SPEC, "zzz": 1}}, "unknown key"), ({"block_test": {"block": 4}}, "replicates is required"),
+    ({"block_test": {**BLOCK_SPEC, "min_valid_share": 2}}, "min_valid_share"),
+    ({"block_test": {**BLOCK_SPEC, "sequential": {"exceedances": 5}}}, "sequential.max_draws is required"),
+    ({"block_test": {**BLOCK_SPEC, "workers": 0}}, "workers"), ({"block_test": 3}, "must be a dict")])
+def test_a_bad_block_test_declaration_is_refused_by_name(bad, text):
+    problems = StampSeriesBlockTest.validate_params({**BLOCK_NODE, **bad})
+    assert any(text in p for p in problems), problems
+
+
+def test_the_block_test_needs_its_own_block_the_exposure_and_a_family():
+    assert StampSeriesBlockTest.validate_params(BLOCK_NODE) == []
+    for missing, text in (("block_test", "block_test is required"), ("exposure_field", "needs exposure_field"),
+                          ("family", "needs family")):
+        params = {k: v for k, v in BLOCK_NODE.items() if k != missing}
+        assert any(text in p for p in StampSeriesBlockTest.validate_params(params)), missing

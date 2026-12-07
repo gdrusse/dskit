@@ -15,8 +15,10 @@ from dskit.pipeline.kinds_series import StampSeriesStats
 from dskit.pipeline.node import DEFAULT_NODE_KINDS, ConfigError, NodeContext
 from dskit.pipeline.stats import (
     CalendarBlockBootstrap,
+    benjamini_hochberg,
     dm_lags,
     newey_west_mean,
+    newey_west_ratio,
     sample_quantile,
     sharpe_ratio,
 )
@@ -265,3 +267,162 @@ def test_week_and_month_series_get_a_supported_bootstrap_with_the_edge_padded_bl
     spec = {"block_days": 90, "replicates": 100, "seed": 3, "level": 0.9}
     block = run(ctx, rows, bucket="month", periods_per_year=12, bootstrap=spec, hurdle=-100.0)["summary"]["groups"]["all"]
     assert block["ci"]["supported"] and block["sharpe_ci"]["supported"] and block["hurdle"]["passes"] is True
+
+
+# -- ADR-0265 Amendment 6: the ratio statistic, a list of value fields, the family and the tests output --------
+
+RATIO = {"stamp_field": "d", "value_field": "v", "exposure_field": "a", "bucket": "week", "bucket_agg": "sum", "lags": 2}
+
+
+def ratio_rows(group, weeks, values, exposures, **more):
+    return [{"d": day(7 * w), "g": group, "v": v, "a": a, **more} for w, v, a in zip(weeks, values, exposures)]
+
+
+def test_the_ratio_statistic_is_the_owner_on_the_group_series(ctx):
+    values, exposures = [0.4, -0.1, 0.3, 0.2, -0.2, 0.5, 0.1, 0.3], [2.0, 1.0, 3.0, 1.0, 2.0, 2.0, 1.0, 3.0]
+    out = run(ctx, ratio_rows("x", range(8), values, exposures), **RATIO)
+    block = out["summary"]["groups"]["all"]
+    want = newey_west_ratio(values, exposures, lags=2)
+    assert block["mean"] == pytest.approx(sum(values) / sum(exposures)) and block["exposure"] == pytest.approx(15.0)
+    assert (block["se"], block["t"], block["p_value"]) == pytest.approx((want["se"], want["t"], want["p_value"]))
+    assert block["n_grid"] == 8 and block["n_stamps"] == 8 and block["lags"] == 2 and block["hac_withheld"] == ""
+    assert out["summary"]["n_grid"] == 8 and out["summary"]["grid"] == {"first": day(0), "last": day(49)}
+
+
+def test_rows_of_one_bucket_add_their_values_and_their_exposures(ctx):
+    rows = ratio_rows("x", [0, 0, 1, 2], [1.0, 2.0, 5.0, -1.0], [1.0, 1.0, 2.0, 1.0])
+    out = run(ctx, rows, **{**RATIO, "lags": 0})
+    assert [(r["stamp"], r["n_rows"], r["exposure"], r["v"]) for r in out["records"]] == [
+        (day(0), 2, 2.0, 3.0), (day(7), 1, 2.0, 5.0), (day(14), 1, 1.0, -1.0)]
+    assert out["summary"]["groups"]["all"]["mean"] == pytest.approx(7.0 / 5.0)
+
+
+def test_a_bucket_a_group_has_no_row_in_is_a_zero_step_on_the_common_grid(ctx):
+    late = ratio_rows("late", [3, 5, 6], [0.3, -0.1, 0.4], [1.0, 2.0, 1.0])      # no row in weeks 0-2 and 4
+    full = ratio_rows("full", range(7), [0.1, 0.2, -0.1, 0.3, 0.2, 0.1, -0.2], [1.0] * 7)
+    out = run(ctx, late + full, by=["g"], **RATIO)
+    block = out["summary"]["groups"]["g=late"]
+    want = newey_west_ratio([0.0, 0.0, 0.0, 0.3, 0.0, -0.1, 0.4], [0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 1.0], lags=2)
+    compact = newey_west_ratio([0.3, -0.1, 0.4], [1.0, 2.0, 1.0], lags=2)
+    assert (block["mean"], block["se"], block["t"], block["p_value"]) == pytest.approx((want["mean"], want["se"], want["t"], want["p_value"]))
+    assert block["se"] != pytest.approx(compact["se"])                      # the gap week separates the neighbours
+    assert block["n_grid"] == 7 and block["n_stamps"] == 3 and block["n_rows"] == 3
+    assert [r["stamp"] for r in out["records"] if r["group"] == "g=late"] == [day(21), day(35), day(42)]
+
+
+def test_the_series_rows_carry_the_bucket_sums_under_the_value_fields_name(ctx):
+    rows = [{"d": day(7 * w), "g": "x", "sell": 0.1 * w - 0.2, "a": 1.0 + w % 2} for w in range(6)]
+    out = run(ctx, rows, **{**RATIO, "value_field": "sell", "by": ["g"]})
+    assert set(out["summary"]["groups"]) == {"all", "g=x"}
+    assert out["records"][0] == {"group": "all", "stamp": day(0), "n_rows": 1, "exposure": 1.0, "sell": -0.2}
+
+
+def test_a_row_with_a_non_numeric_value_or_exposure_is_dropped_and_counted(ctx):
+    rows = ratio_rows("x", range(4), [0.1, None, 0.3, 0.2], [1.0, 1.0, "x", 1.0])
+    out = run(ctx, rows, **{**RATIO, "lags": 0})
+    assert out["summary"]["dropped"] == {"value_not_a_number": 1, "exposure_not_a_number": 1}
+    assert out["summary"]["n_grid"] == 2 and out["summary"]["groups"]["all"]["exposure"] == 2.0
+
+
+def test_no_exposure_no_variance_and_a_band_that_spans_the_grid_withhold_the_statistics(ctx):
+    flat = run(ctx, ratio_rows("x", range(4), [2.0, 4.0, 2.0, 6.0], [1.0, 2.0, 1.0, 3.0]), **RATIO)["summary"]["groups"]["all"]
+    assert flat["mean"] == pytest.approx(2.0) and flat["t"] is None and flat["hac_withheld"] == "no_variance"
+    empty = run(ctx, ratio_rows("x", range(4), [1.0, 2.0, 1.0, 3.0], [0.0] * 4), **RATIO)["summary"]["groups"]["all"]
+    assert empty["mean"] is None and empty["hac_withheld"] == "no positive exposure"
+    short = run(ctx, ratio_rows("x", range(2), [1.0, 2.0], [1.0, 1.0]), **RATIO)["summary"]["groups"]["all"]
+    assert short["t"] is None and "spans" in short["hac_withheld"]
+
+
+FAMILY = {"alpha": 0.1, "corrections": ["bh"]}
+
+
+def family_rows():
+    rng = random.Random(11)
+    rows = []
+    for name, drift in (("AA", 0.0), ("A", 0.5), ("B", 0.02), ("C", -0.3)):
+        rows += [{"d": day(7 * w), "g": name, "sell": drift + rng.gauss(0, 0.2), "a": 1.0} for w in range(30)]
+    return rows
+
+
+def test_the_family_is_every_by_group_decided_by_the_owner(ctx):
+    out = run(ctx, family_rows(), **{**RATIO, "value_field": "sell", "by": ["g"], "family": FAMILY})
+    tests, family = out["tests"], out["summary"]["family"]
+    assert [(t["value_field"], t["g"]) for t in tests] == [("sell", g) for g in ("A", "AA", "B", "C")]
+    p = {t["group"]: t["p_value"] for t in tests}
+    want = benjamini_hochberg(p, 0.1)
+    assert {name: family["decisions"]["bh"][name] for name in p} == want
+    assert [t["rejected_bh"] for t in tests] == [want[t["group"]] for t in tests]
+    assert family["size"] == 4 and family["rejected"] == {"bh": sum(want.values())} and 0 < sum(want.values()) < 4
+    assert all(t["p_family"] == t["p_value"] for t in tests) and not any("all" in name for name in family["p"])
+    assert set(tests[0]) == {"g", "group", "value_field", "n_rows", "n_stamps", "n_grid", "exposure", "mean", "se", "t",
+                             "p_value", "lags", "hac_withheld", "p_family", "rejected_bh"}
+
+
+def prefix_rows():
+    """Two by fields whose first values are prefix-related: the tuple order and the name order disagree."""
+    rng = random.Random(5)
+    return [{"d": day(7 * w), "s": s, "c": c, "v": rng.gauss(0.1, 0.2), "a": 1.0}
+            for s in ("GOOGL", "GOOG", "GO") for c in ("put", "call") for w in range(12)]
+
+
+def test_the_family_order_is_the_by_values_tuple_not_the_group_name(ctx):
+    want = sorted((s, c) for s in ("GOOGL", "GOOG", "GO") for c in ("put", "call"))
+    names = [f"s={s}|c={c}" for s, c in want]
+    assert names != sorted(names)                                           # "s=GOOGL|..." sorts before "s=GOOG|..."
+    ratio = run(ctx, prefix_rows(), **{**RATIO, "by": ["s", "c"], "family": FAMILY})
+    assert [(t["s"], t["c"]) for t in ratio["tests"]] == want and [t["group"] for t in ratio["tests"]] == names
+    plain = run(ctx, prefix_rows(), by=["s", "c"], bucket="week", lags=2, family=FAMILY)
+    assert [(t["s"], t["c"]) for t in plain["tests"]] == want
+
+
+def test_by_values_that_print_alike_refuse_instead_of_sharing_a_family_name(ctx):
+    rows = ratio_rows(None, range(6), [0.1] * 6, [1.0] * 6) + ratio_rows("None", range(6), [0.2] * 6, [1.0] * 6)
+    with pytest.raises(ValueError, match="print alike"):
+        run(ctx, rows, by=["g"], **RATIO)
+
+
+def test_a_withheld_member_stays_in_the_family_at_p_one(ctx):
+    rows = family_rows() + ratio_rows("Z", range(30), [0.0] * 30, [0.0] * 30, sell=1.0)
+    out = run(ctx, rows, **{**RATIO, "value_field": "sell", "by": ["g"], "family": FAMILY})
+    family = out["summary"]["family"]
+    assert family["size"] == 5 and family["withheld"] == ["g=Z"]
+    assert family["p"]["g=Z"] == 1.0
+    z = [t for t in out["tests"] if t["g"] == "Z"]
+    assert all(t["p_family"] is None and t["rejected_bh"] is False for t in z)
+
+
+def test_a_family_without_exposure_decides_the_plain_groups_on_their_normal_p(ctx):
+    rows = [{"d": r["d"], "g": r["g"], "v": r["sell"]} for r in family_rows()]
+    out = run(ctx, rows, by=["g"], bucket="week", lags=2, family={"alpha": 0.1})
+    blocks = out["summary"]["groups"]
+    p = {f"g={g}": blocks[f"g={g}"]["p_value"] for g in ("A", "AA", "B", "C")}
+    assert out["summary"]["family"]["decisions"]["bh"] == benjamini_hochberg(p, 0.1)
+    assert [t["g"] for t in out["tests"]] == ["A", "AA", "B", "C"] and "rejected_bonferroni" in out["tests"][0]
+    assert run(ctx, rows, by=["g"], bucket="week", lags=2)["tests"] == []
+
+
+def test_the_p_value_hook_is_what_the_family_reads(ctx):
+    class Fixed(StampSeriesStats):
+        def _test_p_values(self, members):
+            return [{"p_family": 0.001 if m["by"]["g"] == "C" else None, "note": m["name"]} for m in members]
+
+    out = Fixed("series", {**BASE, **RATIO, "by": ["g"], "family": FAMILY, "value_field": "sell"}).run(
+        ctx, {"records": family_rows()})
+    assert {t["g"]: t["rejected_bh"] for t in out["tests"]} == {"A": False, "AA": False, "B": False, "C": True}
+    assert out["tests"][0]["note"] == "g=A"
+
+
+@pytest.mark.parametrize("bad, text", [
+    ({"exposure_field": ""}, "exposure_field"), ({"bucket_agg": "mean"}, "bucket_agg 'sum'"),
+    ({"lags": None}, "lags declared"), ({"periods_per_year": 52}, "periods_per_year is not defined"),
+    ({"contrast": {"field": "g", "plus": "a", "minus": "b"}}, "contrast is not defined"),
+    ({"h_steps": 2}, "h_steps is not defined"), ({"exposure_field": "v"}, "may not be the value field"),
+    ({"value_field": ["v", "w"]}, "value_field must be a non-empty string"),
+    ({"family": {"alpha": 0.1}}, "family needs by"), ({"family": {"alpha": 2}, "by": ["g"]}, "family.alpha"),
+    ({"family": {"alpha": 0.1, "x": 1}, "by": ["g"]}, "unknown key"),
+    ({"family": {"alpha": 0.1, "corrections": ["nope"]}, "by": ["g"]}, "family.corrections"),
+    ({"family": {"alpha": 0.1}, "by": ["t"]}, "field of the tests rows"),
+    ({"family": {"alpha": 0.1}, "by": ["rejected_bh"]}, "field of the tests rows")])
+def test_a_bad_ratio_or_family_declaration_is_refused_by_name(bad, text):
+    problems = StampSeriesStats.validate_params({**RATIO, **bad})
+    assert any(text in p for p in problems), problems

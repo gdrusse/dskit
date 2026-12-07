@@ -1,0 +1,306 @@
+{
+  "name": "index-options-stage1-cell-test-w2021",
+  "notes": "Stage 1 of the option-miscalibration study (Path A0011; definition docs/explanations/option-miscalibration-test.tex) for the scored year 2021: which stock x side x days-to-expiry x distance cells earn money sold at the bid or bought at the ask, judged ONLY on positions with expiry from 2017-01-01 up to the day before 2021-01-01. One document per scored year (stage1-cell-test-w2020 .. w2023); between them only the dates, the two member names, the output folder and block_test.workers change. THE WINDOW is the bound on last_expiry at the two reads; the inputs are one pair of small week-grain tables per window, written by the study's build step already cut at the window's expiry bound (configs/source-store-stage1-cell-test.json). WHAT IT DOES, the locked test (wk_test_par.py, 2026-12-03; ADR-0265 Amendment 6): (1) admission: a cell is tested when it has at least 20 bets over at least 12 distinct expiry months inside the window; (2) per admitted cell the weekly sums of the window's positions, sell = M + es (the week's mark-to-market change plus the entry cost of selling at the bid), buy = eb - M, and the exposure a; (3) per cell and side the ratio statistic sum(profit) / sum(exposure) on the common weekly grid (a week without a position is a zero week), Newey-West standard error with 8 lags; (4) the studentized circular block bootstrap, blocks of 8 weeks, 9,999 joint draws, then sequential extra draws to 50 exceedances or 1,000,000 draws for tests with fewer than 50; (5) Benjamini-Hochberg at 10%, the sell side and the buy side each its own family. OUTPUTS under outputs.run_root: flagged-cells.jsonl (the rejected tests of both sides), cell-tests.jsonl (every test), admitted-cells.jsonl and cell-test-summary-sell.json / -buy.json. block_test.workers changes no number. Run: python -m dskit.pipeline run configs/stage1-cell-test-w2021.json --asof 2020-12-31 (the as-of is the last day of the window). Research only; never decision-eligible.",
+  "outputs": {
+    "run_root": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/w2021",
+    "notes": "On D:, beside the other ml-plan runs. Excluded from the identity hash."
+  },
+  "pipeline": {
+    "bet_counts": {
+      "uses": "dskit.pipeline.libs.parquet:ParquetStreamRows",
+      "params": {
+        "sources": [
+          {
+            "root": "/home/russell/data/index_options/scratch/stage1-window-inputs/v20261207/ob",
+            "source": "stage1-cell-test-window-inputs",
+            "stream": "files",
+            "snapshot": "ceb7fa40115356c737a5433ee243113bdf2c7be67d5e9c104320738534b1999b",
+            "include": [
+              "bet-counts-w2021.parquet"
+            ],
+            "columns": {
+              "symbol": "symbol",
+              "cell": "cell",
+              "n": "n",
+              "G": "G"
+            },
+            "read_bounds": {
+              "last_expiry": {
+                "start": "2017-01-01",
+                "end_before": "2021-01-01"
+              }
+            }
+          }
+        ]
+      },
+      "notes": "Per cell: n bets and G distinct expiry months over the expiries inside the window; last_expiry, the cell's latest expiry, is bounded at the read."
+    },
+    "admitted": {
+      "uses": "filter",
+      "inputs": {
+        "records": "$bet_counts.records"
+      },
+      "params": {
+        "where": [
+          {
+            "field": "n",
+            "op": ">=",
+            "value": 20
+          },
+          {
+            "field": "G",
+            "op": ">=",
+            "value": 12
+          }
+        ]
+      },
+      "notes": "The locked admission rule: at least 20 bets over at least 12 expiry months. These cells are each side's test family."
+    },
+    "weekly": {
+      "uses": "dskit.pipeline.libs.parquet:ParquetStreamRows",
+      "params": {
+        "sources": [
+          {
+            "root": "/home/russell/data/index_options/scratch/stage1-window-inputs/v20261207/ob",
+            "source": "stage1-cell-test-window-inputs",
+            "stream": "files",
+            "snapshot": "ceb7fa40115356c737a5433ee243113bdf2c7be67d5e9c104320738534b1999b",
+            "include": [
+              "weekly-w2021.parquet"
+            ],
+            "columns": {
+              "symbol": "symbol",
+              "cell": "cell",
+              "week_end": "week_end",
+              "M": "M",
+              "es": "es",
+              "eb": "eb",
+              "a": "a",
+              "n": "n",
+              "G": "G"
+            },
+            "read_bounds": {
+              "last_expiry": {
+                "start": "2017-01-01",
+                "end_before": "2021-01-01"
+              }
+            },
+            "where": [
+              {
+                "field": "n",
+                "op": ">=",
+                "value": 20
+              },
+              {
+                "field": "G",
+                "op": ">=",
+                "value": 12
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "One row per stock, cell and week (ending Friday), summed over the window's positions: M the mark-to-market change, es / eb the entry cost of selling at the bid / buying at the ask, a the exposure. Every row carries its cell's n and G, so the same admission rule is applied at the read and rows of cells that are not admitted never reach memory. last_expiry, the latest expiry in the row, is bounded at the read."
+    },
+    "weekly_pnl": {
+      "uses": "dskit.pipeline.kinds_compute:ComputeFields",
+      "inputs": {
+        "records": "$weekly.records"
+      },
+      "params": {
+        "fields": {
+          "sell": {
+            "op": "add",
+            "args": [
+              {
+                "field": "M"
+              },
+              {
+                "field": "es"
+              }
+            ]
+          },
+          "buy": {
+            "op": "sub",
+            "args": [
+              {
+                "field": "eb"
+              },
+              {
+                "field": "M"
+              }
+            ]
+          }
+        },
+        "keep": [
+          "symbol",
+          "cell",
+          "week_end",
+          "a"
+        ]
+      },
+      "notes": "The two weekly profit series: sell at the bid = M + es, buy at the ask = eb - M."
+    },
+    "sell_test": {
+      "uses": "dskit.pipeline.libs.numpy:StampSeriesBlockTest",
+      "inputs": {
+        "records": "$weekly_pnl.records"
+      },
+      "params": {
+        "stamp_field": "week_end",
+        "value_field": "sell",
+        "exposure_field": "a",
+        "by": [
+          "symbol",
+          "cell"
+        ],
+        "bucket": "week",
+        "bucket_agg": "sum",
+        "lags": 8,
+        "block_test": {
+          "block": 8,
+          "replicates": 9999,
+          "seed": 20261203,
+          "min_exposure_share": 0.25,
+          "min_valid_share": 0.9,
+          "sequential": {
+            "exceedances": 50,
+            "max_draws": 1000000,
+            "batch": 20000,
+            "seed": 20261204
+          },
+          "workers": 6
+        },
+        "family": {
+          "alpha": 0.1,
+          "corrections": [
+            "bh"
+          ]
+        }
+      },
+      "notes": "The locked test on the sell side: its own Benjamini-Hochberg family at 10% over the admitted cells (owner, 2026-12-07). Cells in order of symbol, then cell; a cell's place seeds its sequential draws."
+    },
+    "buy_test": {
+      "uses": "dskit.pipeline.libs.numpy:StampSeriesBlockTest",
+      "inputs": {
+        "records": "$weekly_pnl.records"
+      },
+      "params": {
+        "stamp_field": "week_end",
+        "value_field": "buy",
+        "exposure_field": "a",
+        "by": [
+          "symbol",
+          "cell"
+        ],
+        "bucket": "week",
+        "bucket_agg": "sum",
+        "lags": 8,
+        "block_test": {
+          "block": 8,
+          "replicates": 9999,
+          "seed": 20261203,
+          "min_exposure_share": 0.25,
+          "min_valid_share": 0.9,
+          "sequential": {
+            "exceedances": 50,
+            "max_draws": 1000000,
+            "batch": 20000,
+            "seed": 20261204
+          },
+          "workers": 6
+        },
+        "family": {
+          "alpha": 0.1,
+          "corrections": [
+            "bh"
+          ]
+        }
+      },
+      "notes": "The locked test on the buy side: its own Benjamini-Hochberg family at 10% over the admitted cells (owner, 2026-12-07). Cells in order of symbol, then cell; a cell's place seeds its sequential draws."
+    },
+    "tests": {
+      "uses": "concat",
+      "inputs": {
+        "a_sell": "$sell_test.tests",
+        "b_buy": "$buy_test.tests"
+      },
+      "params": {
+        "shape": "records",
+        "provenance_waiver": "every row names its side in value_field"
+      },
+      "notes": "Every test of both sides, the sell tests first (ports are read in name order)."
+    },
+    "flagged": {
+      "uses": "filter",
+      "inputs": {
+        "records": "$tests.merged"
+      },
+      "params": {
+        "where": [
+          {
+            "field": "rejected_bh",
+            "op": "==",
+            "value": true
+          }
+        ]
+      },
+      "notes": "The flagged cells: the tests Benjamini-Hochberg rejects at 10% in their side's family."
+    },
+    "flagged_cells": {
+      "uses": "records-write",
+      "inputs": {
+        "records": "$flagged.records"
+      },
+      "params": {
+        "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/w2021/flagged-cells.jsonl",
+        "overwrite": true,
+        "source": "one row per flagged test: symbol, cell, value_field (sell or buy), n_stamps (weeks with a position), exposure (= bets), mean (profit per bet), se, t, p_value (normal), p_block (bootstrap), draws, exceedances"
+      }
+    },
+    "cell_tests": {
+      "uses": "records-write",
+      "inputs": {
+        "records": "$tests.merged"
+      },
+      "params": {
+        "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/w2021/cell-tests.jsonl",
+        "overwrite": true,
+        "source": "one row per test (admitted cell x side), flagged or not, with rejected_bh"
+      }
+    },
+    "admitted_cells": {
+      "uses": "records-write",
+      "inputs": {
+        "records": "$admitted.records"
+      },
+      "params": {
+        "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/w2021/admitted-cells.jsonl",
+        "overwrite": true,
+        "source": "one row per admitted cell: symbol, cell, n bets, G expiry months inside the window"
+      }
+    },
+    "summary_sell": {
+      "uses": "table-write",
+      "inputs": {
+        "table": "$sell_test.summary"
+      },
+      "params": {
+        "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/w2021/cell-test-summary-sell.json",
+        "overwrite": true,
+        "source": "the sell node's summary: grid, per-test blocks, block-test counts, family decisions"
+      }
+    },
+    "summary_buy": {
+      "uses": "table-write",
+      "inputs": {
+        "table": "$buy_test.summary"
+      },
+      "params": {
+        "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/w2021/cell-test-summary-buy.json",
+        "overwrite": true,
+        "source": "the buy node's summary: grid, per-test blocks, block-test counts, family decisions"
+      }
+    }
+  }
+}
