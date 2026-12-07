@@ -237,7 +237,7 @@ docs/decisioning/           # actions.csv, owner path.csv, generated README.md; 
 docs/RE-ENTRY.md            # the lane note: Now / Next / Blocked; rewritten whole at /wrap
 docs/explanations/README.md # glossary and worked synthetic payoff
                             # robust-condor-selection.md (+ .svg): robust selection by hand
-                            # mio-glossary.md: plain-language MIO run-report terms (ADR-0283); mio-inputs.tex/.pdf: current sets, parameters and sizes (2026-12-07); itm-classifier-training.tex/.pdf and option-miscalibration-test.tex/.pdf: the procedure; archive/mio-chain-20261130/: the retired forecast-to-scenario chain document and its generated fragments
+                            # mio-glossary.md: plain-language MIO run-report terms (ADR-0283); mio-inputs.tex/.pdf: current sets, parameters and sizes (2026-12-07); itm-classifier-training.tex/.pdf and option-miscalibration-test.tex/.pdf: the procedure; joint-scenarios-design.tex/.pdf: proposed joint-scenario (copula) design, nothing built (2026-12-07); archive/mio-chain-20261130/: the retired forecast-to-scenario chain document and its generated fragments
 docs/plans/README.md        # gated research stages; volatility-correction-zoo.md (2026-11-29 design, nothing run: centre-neutral forecast, one metric set, zoo and tuning stages)
 docs/plans/mio-json/       # study.json (future schedule design); executable plan/run/compare templates; docs/plans/mio-parallel/ (ADR-0297, proposed: RUNBOOK.md, mac_worker.sh, queue.example.json)
 docs/memos/README.md        # execution-evidence convention; 2026-09-24 real-data closeout

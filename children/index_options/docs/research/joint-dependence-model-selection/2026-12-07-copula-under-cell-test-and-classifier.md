@@ -73,7 +73,7 @@ Entropy pooling (Meucci 2008) is a fourth route; inference: with many constraint
 
 1. *Order.* Repair the ladder to a non-decreasing curve and report the repair. Sorting a non-monotone estimate of a monotone curve does not increase its error (Chernozhukov, Fernández-Val and Galichon 2010). `binary_coherence.Chain` holds the ladder relation, but the module projects quoted mids through a QP; whether it fits bare probabilities is unchecked, and plain sorting needs no new code.
 2. *Between strikes.* Linear in $z$ (`GridCurve` in `predictive_cdf.py`).
-3. *Beyond distance 3.* Default: the pooled empirical distribution of how far realized standardized moves went beyond 3, by side and bucket, from the training period of $u$, dead names kept. `SemiparametricGPDTailCDF` is the challenger. A tail model, not a filled input, and the least supported part of the design.
+3. *Beyond the outermost point.* Rule 2 holds only between two ladder points. Past the outermost point on a side (at distance 3 at most, nearer when fewer strikes are listed) the default is the pooled empirical distribution of how far realized standardized moves went beyond that distance, by side and bucket, from the training period of $u$, dead names kept. `SemiparametricGPDTailCDF` is the challenger. A tail model, not a filled input, and the least supported part of the design.
 
 A ladder with too few complete rows on a side gives no curve and the stock-expiry is not offered; nothing is filled.
 
@@ -109,7 +109,7 @@ Two rules either way: a history window enters year $u$ only if its last session 
 
 **Observation.** For every expiry through 2023 we have the expiry price, the in-the-money labels and the cell test's bets. Marginals are fixed across candidates, so differences are dependence only. Binding rows: proper scores only and no subset chosen by outcomes (A0002), block-robust intervals (A0005), the five regimes S0 to S4 reported (A0007).
 
-**Proposed response.** Candidates: independence, Gaussian, Student t. One cohort per weekly expiry at a fixed lead, about 208 cohorts. All tools exist.
+**Proposed response.** Candidates: independence, Gaussian, Student t. One cohort per weekly expiry at a fixed lead, about 208 cohorts. The lead is not chosen yet; it is declared in the run's configuration before any outcome is read (proposed: the first session with 22 to 35 days left; an owner decision). All tools exist.
 
 | Check | What is compared | Tool |
 |---|---|---|
@@ -119,7 +119,7 @@ Two rules either way: a history window enters year $u$ only if its last session 
 | V4 Pair tails | Observed against simulated joint-low and joint-high shares, separately (the t copula predicts they are equal) | `exceedance_diagnostics`, `CoExceedanceReport` |
 | V5 Crash windows | Realized V3 position for cohorts entered before each regime; report only | V3 output |
 
-Paired differences use `QuarterAlignedBlocks` and `BlockedComparison`. Power, stated before outcomes: about 10 results beyond a 5% level and 2 beyond 1% in 208 overlapping cohorts. The data can reject independence and probably detect a lower tail heavier than the upper (V4); they cannot rank close candidates. Scores of a sum are proper for the sum but do not identify the joint law; whole-vector scores (energy, variogram; Gneiting et al. 2008, Scheuerer and Hamill 2015) are not in dskit and are not proposed.
+Paired differences use `QuarterAlignedBlocks` and `BlockedComparison`. Power, stated before outcomes: about 10 results beyond a 5% level and 2 beyond 1% in 208 cohorts (arithmetic: 208 x 0.05 and 208 x 0.01). The cohorts overlap, so the number of independent results is smaller. The data can reject independence and probably detect a lower tail heavier than the upper (V4); they cannot rank close candidates. Scores of a sum are proper for the sum but do not identify the joint law; whole-vector scores (energy, variogram; Gneiting et al. 2008, Scheuerer and Hamill 2015) are not in dskit and are not proposed.
 
 ## 6. The retired code and documents
 

@@ -21,7 +21,7 @@
 {\LARGE\textbf{Joint scenarios}}\par
 {\large Design under the cell test and the classifier}\par
 
-Owner: Russell. Version of 7 December 2026. Research by Claude Fable 5.2, reviewed and revised by Claude Opus 5.5, written by Claude Opus 5.5.
+Owner: Russell. Version of 7 December 2026. Research by Claude Fable 5.2, reviewed and revised by Claude Opus 5.5, written by Claude Opus 5.5, final revision by Claude Fable 5.2.
 
 \textbf{Status.} This is a proposed design. Nothing in it is built, fitted or decided. No MIO is defined (A0010), and this document defines no objective, no constraint and no decision variable. Its source is the reviewed research note of 7 December 2026 in \file{docs/research/joint-dependence-model-selection/}; where the note marks a step as inference or as unchecked, so does this document.
 
@@ -97,7 +97,7 @@ On one ladder every feature but \(z\) and the option type is shared, so the curv
 \begin{enumerate}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}\setlength{\topsep}{2pt}
 \item \emph{Order.} Repair the ladder to a non-decreasing curve by sorting, and report the size of the repair. Sorting a non-monotone estimate of a monotone curve does not increase its error (Chernozhukov, Fern\'andez-Val and Galichon 2010). Whether \file{binary_coherence.Chain} fits bare probabilities is unchecked; plain sorting needs no new code.
 \item \emph{Between strikes.} Linear in \(z\) (\file{GridCurve} in \file{predictive_cdf.py}).
-\item \emph{Beyond distance 3.} Default: the pooled empirical distribution of how far realized standardized moves went beyond 3, by side and bucket, from the training period of \(u\), dead names kept. \file{SemiparametricGPDTailCDF} is the challenger. This is a tail model, not a filled input, and the least supported part of the design.
+\item \emph{Beyond the outermost point.} Rule 2 holds only between two ladder points. Past the outermost point on a side, which is at distance 3 at most and can be nearer when fewer strikes are listed, the default is the pooled empirical distribution of how far realized standardized moves went beyond that distance, by side and bucket, from the training period of \(u\), dead names kept. \file{SemiparametricGPDTailCDF} is the challenger. This is a tail model, not a filled input, and the least supported part of the design.
 \end{enumerate}
 A ladder with too few complete rows on a side gives no curve, and that stock and expiry is not offered. Nothing is filled.
 
@@ -117,7 +117,7 @@ curve after repair & 0.02 & 0.05 & 0.06 & 0.20 & 0.75 & 0.90 \\
 
 A draw \(\w{unif}=0.40\) falls between 0.20 (at \(z=-0.5\)) and 0.75 (at \(z=0.5\)). Linear in \(z\): \(z=-0.5+(0.40-0.20)/(0.75-0.20)\approx-0.136\), so \(\tilde p=100\,e^{-0.136\times0.08}\approx98.92\). The put at \(z=-0.5\) has strike \(100\,e^{-0.04}\approx96.08\) and pays nothing in this scenario. A draw below 0.02 would fall under rule 3.
 
-\textbf{The gate.} Before any copula work, check V1 (section 8) on the 2017--2019 folds: calibration off the flagged cells, size of the repair, put/call agreement at the money. If it fails, the marginal, not the copula, is the work.
+\textbf{The gate.} Before any copula work, check V1 (section 8) on the 2017--2019 folds: calibration off the flagged cells, size of the repair, put/call agreement at the money. If it fails, the marginal, not the copula, is the work. V1 reads probabilities on unflagged rows, so owner question 3 must be answered before it can run.
 
 Not proposed: a latent threshold model for the yes/no outcomes (depth needs a separate model and the latent family drives the tail; Frey, McNeil and Nyfeler 2001); probabilities for expected value with scenarios from history (a contract could carry a 5\% probability and never pay in any scenario); entropy pooling (Meucci 2008; by inference, the weights would collapse onto few scenarios).
 
@@ -141,7 +141,7 @@ At one session the book holds expiries a week apart. The first design is a stati
 
 \plain{For every expiry through 2023 the ending prices are known. Since every candidate uses the same curves, any difference in scores is due to the dependence alone.}
 
-Candidates: independence, Gaussian, Student \(t\). One cohort per weekly expiry at a fixed lead, about 208 cohorts. Binding rules: proper scores only and no subset chosen by outcomes (A0002), block-robust intervals (A0005), the five regimes S0 to S4 reported (A0007). All tools exist.
+Candidates: independence, Gaussian, Student \(t\). One cohort per weekly expiry at a fixed lead, about 208 cohorts. The lead is not chosen yet; it is declared in the run's configuration before any outcome is read (owner question 4). Binding rules: proper scores only and no subset chosen by outcomes (A0002), block-robust intervals (A0005), the five regimes S0 to S4 reported (A0007). All tools exist.
 
 {\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.95in} >{\raggedright\arraybackslash}p{3.95in} >{\raggedright\arraybackslash}p{1.95in}@{}}
 \toprule
@@ -155,7 +155,7 @@ V5 Crash windows & Realized V3 position for cohorts entered before each regime; 
 \bottomrule
 \end{tabular}}
 
-Paired differences use \file{QuarterAlignedBlocks} and \file{BlockedComparison}. \textbf{Power, stated before outcomes:} about 10 results beyond a 5\% level and 2 beyond 1\% in 208 overlapping cohorts. The data can reject independence and probably detect a lower tail heavier than the upper (V4); they cannot rank close candidates. Scores of a sum are proper for the sum but do not identify the joint law; whole-vector scores (Gneiting et al.\ 2008; Scheuerer and Hamill 2015) are not in dskit and are not proposed.
+Paired differences use \file{QuarterAlignedBlocks} and \file{BlockedComparison}. \textbf{Power, stated before outcomes:} about 10 results beyond a 5\% level and 2 beyond 1\% in 208 cohorts (arithmetic: \(208\times 0.05\) and \(208\times 0.01\)). The cohorts overlap, so the number of independent results is smaller. The data can reject independence and probably detect a lower tail heavier than the upper (V4); they cannot rank close candidates. Scores of a sum are proper for the sum but do not identify the joint law; whole-vector scores (Gneiting et al.\ 2008; Scheuerer and Hamill 2015) are not in dskit and are not proposed.
 
 \head{9. What is reused, changed, dropped}
 
@@ -180,7 +180,8 @@ New code, if approved: a child adapter from rows \((k,d,\w{prob})\) to repaired 
 \begin{enumerate}\setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
 \item \textbf{Order.} (a) \(t\) copula first, template only on failure [recommended]; (b) the template first (the earlier version of the note).
 \item \textbf{Pre-admission price history as dependence input.} A0009 and the cell test bar sessions before admission from entry and testing. Returns before year \(u\) carry no look-ahead, but their selection may bias them. (a) Admitted sessions only [default]; (b) all pre-\(u\) sessions.
-\item \textbf{Reading \(\w{prob}^{u}_{k,d}\) on unflagged ladder rows}, beyond what \emph{MIO inputs} lists. (a) Yes, after V1 passes [needed for the curve]; (b) no, which leaves flagged points only, too few for a curve.
+\item \textbf{Reading \(\w{prob}^{u}_{k,d}\) on unflagged ladder rows}, beyond what \emph{MIO inputs} lists. (a) Yes: first for the V1 check alone, then for the curve only if V1 passes [needed for the design]; (b) no, which leaves flagged points only, too few for a curve, and stops the design here.
+\item \textbf{Lead of the validation cohorts.} (a) The first session at which the expiry has 22 to 35 days left, the middle of the tested range [proposed]; (b) another lead you name. Either way it is fixed before any outcome is read.
 \end{enumerate}
 Deferred, not proposed now; ask if wanted: a longer market history (touches A0009), declared stress scenarios, scoring below 8 days (would change A0013), refitting inside a scored year, sector labels.
 
