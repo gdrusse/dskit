@@ -1,0 +1,194 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=0.65in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{xurl}
+\usepackage[hidelinks,pdftitle={Joint scenarios: design under the cell test and the classifier}]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\newcommand{\head}[1]{\vspace{5pt}{\large\textbf{#1}}\par}
+\newcommand{\plain}[1]{\textbf{In plain words.} #1}
+\newcommand{\file}[1]{\nolinkurl{#1}}
+\urlstyle{tt}
+\emergencystretch=2em
+\newcommand{\w}[1]{\text{#1}}
+\pagestyle{plain}
+\raggedbottom
+\begin{document}
+{\LARGE\textbf{Joint scenarios}}\par
+{\large Design under the cell test and the classifier}\par
+
+Owner: Russell. Version of 7 December 2026. Research by Claude Fable 5.2, reviewed and revised by Claude Opus 5.5, written by Claude Opus 5.5.
+
+\textbf{Status.} This is a proposed design. Nothing in it is built, fitted or decided. No MIO is defined (A0010), and this document defines no objective, no constraint and no decision variable. Its source is the reviewed research note of 7 December 2026 in \file{docs/research/joint-dependence-model-selection/}; where the note marks a step as inference or as unchecked, so does this document.
+
+\head{1. Summary}
+
+\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}\setlength{\topsep}{2pt}
+\item \textbf{Unit.} Scenarios are drawn over stocks: one simulated expiry price per stock and expiry date. Every contract on that stock and expiry reads its payoff from that one price. Cells decide only which contracts are offered.
+\item \textbf{Marginal.} The classifier's probabilities, read along one stock's strike ladder, are taken as points on the distribution of the expiry price. This holds only under four conditions, none of which has been checked.
+\item \textbf{Dependence, first.} The existing Student \(t\) / Gaussian copula package (\file{julia/DskitCopulas}, built and reviewed), unchanged, with independence as the control.
+\item \textbf{Dependence, challenger.} A factor rank template from resampled history, built only if the \(t\) copula fails the breadth check (V2) or the pair-tail check (V4).
+\item \textbf{Gate.} Before any copula work: a calibration check of the classifier off the flagged cells on the 2017--2019 folds (V1). If it fails, the marginal, not the copula, is the work.
+\item \textbf{Main risk.} Beyond distance 3 the classifier says nothing. That gap, not the choice of copula family, is the largest risk for a book that sells wings.
+\item \textbf{Limit.} The 2020 training period holds only two stress episodes (February 2018, late 2018). The years 2020--2023 can reject independence; they cannot rank close candidates.
+\end{itemize}
+
+\head{2. The question}
+
+\plain{The cell test says which groups of options were mispriced; the classifier gives, for one option on one day, the chance it finishes in the money. Neither says how the stocks move together. A later stage that holds many options at once needs scenarios: joint draws of where every stock might end up, so that one draw can show many options losing together. The question is how to build those draws from what the procedure now produces, without new data and on one desktop.}
+
+\textbf{Notation.} Symbols of \emph{MIO inputs} and \emph{The option miscalibration test} keep their meaning: stock \(n\), session \(d\), contract \(k\) with strike \(s_k\), expiry date \(\tau\), days to expiry \(t_{\tau,d}\), bucket \(g\), scored year \(u\), flagged cells \(\mathcal A_u\), rows \(\mathcal S_u\), stock price \(S_{n,d}\), expiry price \(p_{n\tau}\), distance \(z_{k,d}\), scale \(\kappa^{\text{iv}}_{n\tau,d}\), probability \(\w{prob}^{u}_{k,d}\), payoff \(\w{pay}_k\). New here, as upright words:
+\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}\setlength{\topsep}{2pt}
+\item \(\w{curve}_{n\tau,d}(s)\): the chance, seen from session \(d\), that \(p_{n\tau}\le s\).
+\item \(\omega\): one scenario. (\(\Omega\) belongs to the archived chain and is not used.) \(\w{unif}_{n\tau}(\omega)\in(0,1)\): the copula draw for stock \(n\) and expiry \(\tau\). \(\tilde p_{n\tau}(\omega)\): the simulated expiry price.
+\end{itemize}
+
+\head{3. Conditions of the run}
+
+Measured with small reads only; nothing was fitted and nothing dated 2024 or later was read.
+\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}\setlength{\topsep}{2pt}
+\item \textbf{Stocks.} 614 stocks tested. 343 carry an admission year after 2017 (103 in 2018, 75 in 2019, 64 in 2020, 66 in 2021, 35 in 2022); the other 271 have no admission row.
+\item \textbf{Flagged cells.} The pooled 2017--2019 run flagged 2,177 cells in 334 stocks (median 5 per stock, at most 30; 1,484 put and 693 call; 2,173 sell and 4 buy). Of the 334 stocks, 237 have no admission row, 72 are admitted in 2018 and 25 in 2019. So for the 2020 book every stock has at least 2019, and 309 of 334 have 2018--2019.
+\item \textbf{Thin tails in the cells.} 45\% of the 2,173 flagged sell cells never had a losing expiry in 2017--2019. (The 48\% quoted elsewhere is the 2017--2022 run's 1,959 sell flags.)
+\item \textbf{Volume.} About 3,500 flagged contract rows per session in the development folds (2,181,721 rows over five 182-day validation periods; arithmetic).
+\item \textbf{Coverage of the classifier.} Out-of-the-money contracts with \(0<\lvert z\rvert<3\) and 8 to 60 days. Its 9 features hold no stock identity and no volatility level other than \(z\); no monotone constraint is set. In the late-2018 fold the in-the-money rate was 7.9\% against 3.6\% in training.
+\end{itemize}
+
+\head{4. What the scenarios are defined over}
+
+\plain{Draw one ending price per stock and expiry, then read every option on it from that price. Then a deep put always pays more than a shallow one, and a put and a call on the same stock cannot both finish in the money.}
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.3in} >{\raggedright\arraybackslash}p{2.0in} >{\raggedright\arraybackslash}p{1.35in} >{\raggedright\arraybackslash}p{1.95in}@{}}
+\toprule
+\textbf{Unit} & \textbf{Payoffs} & \textbf{Dimension} & \textbf{Estimable on 3--6 years} \\
+\midrule
+Stock expiry prices (proposed) & Consistent: all contracts on one stock and expiry read one price & Stocks with flagged cells (334 in 2020) & Yes: every session's return of every stock counts, flagged or not \\
+Cell outcomes & Approximate: a cell averages strikes and entry days & About 2,000, a new set each year & Poor: 45\% of flagged sell cells never lost, so no tail in their history \\
+Contract in-the-money indicators & Incomplete: no depth in the money & About 3,500 per session & Poor: rare yes/no outcomes carry little dependence information \\
+\bottomrule
+\end{tabular}}
+
+Established: for discrete outcomes the copula is not unique, and rank-based dependence measures depend on the margins (Genest and Ne\v{s}lehov\'a 2007). Inference (the note's): a threshold model for the indicators of one stock and expiry needs one latent variable with thresholds ordered by strike, which is a monotone transform of the expiry price; so the contract-level model is the stock-level model without depth.
+
+\head{5. The marginal: probabilities as points on a curve}
+
+\plain{For a put, ``in the money'' means the stock ends below the strike; for a call, above it. So the classifier's probabilities along one stock's ladder of strikes, if they are right, trace out the distribution of the ending price. The scenario then turns a uniform draw into a price through that curve.}
+
+For an out-of-the-money put, in the money means \(p_{n\tau}<s_k\); for a call, \(p_{n\tau}>s_k\). If the probabilities are valid, then on the ladder of one stock and expiry at session \(d\)
+\[
+\w{curve}_{n\tau,d}(s_k)=\w{prob}^{u}_{k,d}\ \ (\text{put}),\qquad
+\w{curve}_{n\tau,d}(s_k)=1-\w{prob}^{u}_{k,d}\ \ (\text{call}).
+\]
+On one ladder every feature but \(z\) and the option type is shared, so the curve is the classifier's response in \(z\). The draw becomes a price by \(\tilde p_{n\tau}(\omega)=\w{curve}_{n\tau,d}^{-1}\bigl(\w{unif}_{n\tau}(\omega)\bigr)\), and each contract pays \(\w{pay}_k\) at that price.
+
+\textbf{Four conditions, none checked when the classifier was chosen} (it was chosen and judged on flagged rows only, pooled over stocks):
+\begin{enumerate}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}\setlength{\topsep}{2pt}
+\item \emph{Calibration off the flagged cells.} The curve uses every ladder row of \(\mathcal S_u\), flagged or not. The fit used all complete rows, but calibration was reported only on flagged rows. \emph{MIO inputs} lists \(\w{prob}^{u}_{k,d}\) as readable only in flagged cells; reading the rest widens that (owner question 3).
+\item \emph{Per-stock meaning.} With no stock identity, the curve is the pooled law of the standardized move given the 9 features. Its calibration per stock is unchecked.
+\item \emph{Order and agreement at the money.} No monotone constraint is set, and puts and calls are separate branches: the put curve just below \(z=0\) and the call curve just above must meet.
+\item \emph{Coverage.} Rows exist only for \(0<\lvert z\rvert<3\), 8 to 60 days, at listed strikes.
+\end{enumerate}
+
+\textbf{Three rules, stated in advance.}
+\begin{enumerate}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}\setlength{\topsep}{2pt}
+\item \emph{Order.} Repair the ladder to a non-decreasing curve by sorting, and report the size of the repair. Sorting a non-monotone estimate of a monotone curve does not increase its error (Chernozhukov, Fern\'andez-Val and Galichon 2010). Whether \file{binary_coherence.Chain} fits bare probabilities is unchecked; plain sorting needs no new code.
+\item \emph{Between strikes.} Linear in \(z\) (\file{GridCurve} in \file{predictive_cdf.py}).
+\item \emph{Beyond distance 3.} Default: the pooled empirical distribution of how far realized standardized moves went beyond 3, by side and bucket, from the training period of \(u\), dead names kept. \file{SemiparametricGPDTailCDF} is the challenger. This is a tail model, not a filled input, and the least supported part of the design.
+\end{enumerate}
+A ladder with too few complete rows on a side gives no curve, and that stock and expiry is not offered. Nothing is filled.
+
+\textbf{Example (invented teaching numbers, not data).} One stock, \(S_{n,d}=100\), \(\kappa^{\text{iv}}_{n\tau,d}=0.08\). Four puts and two calls give the points below; the puts at \(z=-1.5\) and \(z=-1.0\) are out of order, and sorting swaps their values.
+
+\begin{center}{\small
+\begin{tabular}{lrrrrrr}
+\toprule
+& put & put & put & put & call & call \\
+\midrule
+\(z\) & \(-2.5\) & \(-1.5\) & \(-1.0\) & \(-0.5\) & \(0.5\) & \(1.0\) \\
+\(\w{prob}\) & 0.02 & 0.06 & 0.05 & 0.20 & 0.25 & 0.10 \\
+curve before repair & 0.02 & 0.06 & 0.05 & 0.20 & 0.75 & 0.90 \\
+curve after repair & 0.02 & 0.05 & 0.06 & 0.20 & 0.75 & 0.90 \\
+\bottomrule
+\end{tabular}}\end{center}
+
+A draw \(\w{unif}=0.40\) falls between 0.20 (at \(z=-0.5\)) and 0.75 (at \(z=0.5\)). Linear in \(z\): \(z=-0.5+(0.40-0.20)/(0.75-0.20)\approx-0.136\), so \(\tilde p=100\,e^{-0.136\times0.08}\approx98.92\). The put at \(z=-0.5\) has strike \(100\,e^{-0.04}\approx96.08\) and pays nothing in this scenario. A draw below 0.02 would fall under rule 3.
+
+\textbf{The gate.} Before any copula work, check V1 (section 8) on the 2017--2019 folds: calibration off the flagged cells, size of the repair, put/call agreement at the money. If it fails, the marginal, not the copula, is the work.
+
+Not proposed: a latent threshold model for the yes/no outcomes (depth needs a separate model and the latent family drives the tail; Frey, McNeil and Nyfeler 2001); probabilities for expected value with scenarios from history (a contract could carry a 5\% probability and never pay in any scenario); entropy pooling (Meucci 2008; by inference, the weights would collapse onto few scenarios).
+
+\head{6. Dependence}
+
+\plain{The copula decides which stocks end low together; each stock's curve decides how low. In a broad sell-off most stocks sit at low ranks together under any family with a common shock. How far each falls is its curve's tail.}
+
+\textbf{First: the existing package.} \file{julia/DskitCopulas} fits a dense Student \(t\) copula with shrinkage (Gaussian and independence as controls) from pair statistics plus an eigenvalue repair; it fitted 1,328 coordinates in 0.54 s on synthetic data (note of 2026-11-28). Coordinates are (stock, bucket \(g\)), named as strings. Its fit is pairwise over overlapping origins, so the ragged panel of admission years needs no new code. Fit input (inference): each stock's own rank of its realized bucket-horizon return among its sessions before \(u\), not classifier PITs, which would be in-sample on the training period of \(u\). The ranks are uniform by construction, and pairs with short overlap fall to the package's zero prior. Scoring in year \(u\) uses classifier PITs, issued out of sample there. A history window enters year \(u\) only if its last session is before year \(u\) (A0003).
+
+Two known weaknesses: the \(t\) copula is \emph{symmetric}, predicting as many joint highs as joint lows; and with 754 to about 1,510 sessions before \(u\), \emph{most of the matrix is shrinkage}. Literature (established): shrunk matrices are well conditioned (Ledoit and Wolf 2004); on 200 series a grouped \(t\) copula was preferred over seven alternatives (Creal and Tsay 2015); lower-tail dependence is stronger in crashes (Longin and Solnik 2001; Ang and Chen 2002; Oh and Patton 2017; Diks et al.\ 2014).
+
+\textbf{Challenger: factor rank template.} One joint path of daily returns, resampled in blocks from history, out to the furthest expiry; tails asymmetric as history was. Reordering ranks taken from history is the Schaake shuffle / ensemble copula coupling of weather forecasting (Clark et al.\ 2004; Schefzik, Thorarinsdottir and Gneiting 2013), which assumes a stable rank pattern. Splitting returns into common factors plus own residuals, so that stocks missing on a drawn day keep the common moves, is the note's own construction, unpublished. It needs new dskit code and a decision record, and is built only if the \(t\) copula fails V2 or V4. Weak point: about 18 non-overlapping 42-session windows in 3 years, and no joint state outside the window.
+
+\textbf{Not recommended:} cell- or indicator-level copulas, vines, fitted skewed \(t\) or regime mixtures, entropy reweighting, whole-vector scores. Factor copulas with few parameters per stock fit returns well (Krupskii and Joe 2013; Opschoor et al.\ 2021), but skew and crash states would rest on two episodes; vine structure is noise at this length (Brechmann, Czado and Aas 2012); resampled history reacts slowly to changing risk (Barone-Adesi et al.\ 1999; Pritsker 2001).
+
+\head{7. Horizons and weekly expiries}
+
+At one session the book holds expiries a week apart. The first design is a static copula over (stock, bucket \(g\)): at most \(334\times4\) coordinates in 2020. What it gives up: two expiries in one bucket share one draw (perfectly linked, slightly overstating risk); buckets are linked only through the matrix; there is no path. The challenger's single path gives every (stock, expiry) its own total return to its date, ranked and mapped through its own curve. Either way, positions under 8 days have no probability (A0013 is not changed here).
+
+\head{8. How it would be checked out of sample, 2020--2023}
+
+\plain{For every expiry through 2023 the ending prices are known. Since every candidate uses the same curves, any difference in scores is due to the dependence alone.}
+
+Candidates: independence, Gaussian, Student \(t\). One cohort per weekly expiry at a fixed lead, about 208 cohorts. Binding rules: proper scores only and no subset chosen by outcomes (A0002), block-robust intervals (A0005), the five regimes S0 to S4 reported (A0007). All tools exist.
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.95in} >{\raggedright\arraybackslash}p{3.95in} >{\raggedright\arraybackslash}p{1.95in}@{}}
+\toprule
+\textbf{Check} & \textbf{What is compared} & \textbf{Tool} \\
+\midrule
+V1 Marginal & Repair size; calibration of the curve off the flagged cells and per stock group; where realized depth fell when in the money & \file{PitCalibration}, \file{Crps} \\
+V2 Breadth & Share of stocks below a declared curve level on an expiry date, against its simulated distribution; independence should fail plainly & \file{BreadthScore} \\
+V3 Reference loss & A fixed evaluation sum chosen before outcomes, blind to the model (every flagged sell contract, one unit, at the bid): realized against simulated by PIT, CRPS, tail-weighted CRPS, Berkowitz test, exceedance counts. An evaluation device, not a position rule & \file{Crps}, \file{ThresholdWeightedCrps}, \file{BerkowitzTest} \\
+V4 Pair tails & Observed against simulated joint-low and joint-high shares, separately (the \(t\) copula predicts they are equal) & \file{exceedance_diagnostics}, \file{CoExceedanceReport} \\
+V5 Crash windows & Realized V3 position for cohorts entered before each regime; report only & V3 output \\
+\bottomrule
+\end{tabular}}
+
+Paired differences use \file{QuarterAlignedBlocks} and \file{BlockedComparison}. \textbf{Power, stated before outcomes:} about 10 results beyond a 5\% level and 2 beyond 1\% in 208 overlapping cohorts. The data can reject independence and probably detect a lower tail heavier than the upper (V4); they cannot rank close candidates. Scores of a sum are proper for the sum but do not identify the joint law; whole-vector scores (Gneiting et al.\ 2008; Scheuerer and Hamill 2015) are not in dskit and are not proposed.
+
+\head{9. What is reused, changed, dropped}
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.7in} >{\raggedright\arraybackslash}p{1.25in} >{\raggedright\arraybackslash}p{2.85in}@{}}
+\toprule
+\textbf{Item} & \textbf{Verdict} & \textbf{Note} \\
+\midrule
+\file{julia/DskitCopulas} & Reuse unchanged & Coordinates (stock, bucket); fit input as in section 6 \\
+\file{blocked_comparison.py}, \file{copula_diagnostics.py}, \file{distribution_scores.py} & Reuse unchanged & V1 to V5 \\
+Stage 11 rule ``all contracts on one coordinate read one price'' & Reuse & Expiry date in place of the rank \\
+\file{PitCentringCheck} & Rerun & Centring now rests on the classifier's median \\
+Child \file{joint_scenarios.py} (\file{EmpiricalCopula}) & Only for the challenger & Dense panel, forecast-grid marginals, wired to the retired Kelly sizer \\
+ADR-0332 configs, Stages 2 to 10, \file{MioChain} steps, ADR-0333 programs & Not used & Retired inputs or windows; no formulation defined \\
+\file{LatentCopula} (crypto child) & Do not reuse & The latent threshold route \\
+\bottomrule
+\end{tabular}}
+
+New code, if approved: a child adapter from rows \((k,d,\w{prob})\) to repaired ladder curves (existing \file{GridCurve} plus a sort) and the V3 sum; one JSON per year in which only dates change. Whether the adapter graduates to dskit is a sweep-then-decide question before code. Data: daily prices already held. Compute (arithmetic, not measured): 10,000 scenarios \(\times\) 3,500 contracts is a 140 MB single-precision payoff matrix per solve; no timing is claimed until a pilot is timed.
+
+\head{10. Open owner decisions}
+
+\begin{enumerate}\setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
+\item \textbf{Order.} (a) \(t\) copula first, template only on failure [recommended]; (b) the template first (the earlier version of the note).
+\item \textbf{Pre-admission price history as dependence input.} A0009 and the cell test bar sessions before admission from entry and testing. Returns before year \(u\) carry no look-ahead, but their selection may bias them. (a) Admitted sessions only [default]; (b) all pre-\(u\) sessions.
+\item \textbf{Reading \(\w{prob}^{u}_{k,d}\) on unflagged ladder rows}, beyond what \emph{MIO inputs} lists. (a) Yes, after V1 passes [needed for the curve]; (b) no, which leaves flagged points only, too few for a curve.
+\end{enumerate}
+Deferred, not proposed now; ask if wanted: a longer market history (touches A0009), declared stress scenarios, scoring below 8 days (would change A0013), refitting inside a scored year, sector labels.
+
+\head{11. Sources}
+
+\textbf{Project.} \emph{MIO inputs}, \emph{The option miscalibration test}, \emph{The in-the-money classifier}, the archived chain document, ADR-0331 and ADR-0332, the code and configs named above, research notes of 2026-11-28 and 2026-12-05, and the small reads listed in the note.
+
+\textbf{Literature}, checked on 2026-12-07 against publisher or repository records, at abstract level unless stated.\par
+{\small Ang and Chen 2002, J.\ Financial Economics 63(3):443--494 (the 11.6\% from the abstract as quoted in secondary listings); Barone-Adesi, Giannopoulos and Vosper 1999, J.\ Futures Markets 19(5):583--602; Pritsker 2001, Federal Reserve working paper; Brechmann, Czado and Aas 2012, Canadian J.\ Statistics 40(1):68--85; Chernozhukov, Fern\'andez-Val and Galichon 2010, Econometrica 78(3):1093--1125, \href{https://doi.org/10.3982/ECTA7880}{doi 10.3982/ECTA7880}; Clark et al.\ 2004, J.\ Hydrometeorology 5(1):243--262; Schefzik, Thorarinsdottir and Gneiting 2013, Statistical Science 28(4):616--640, \href{https://arxiv.org/abs/1302.7149}{arXiv 1302.7149}; Creal and Tsay 2015, J.\ Econometrics 189(2):335--345; Diks, Panchenko, Sokolinskiy and van Dijk 2014, J.\ Economic Dynamics and Control 48:79--94; Frey, McNeil and Nyfeler 2001, Risk 14(10):111--114 (summary only); Genest and Ne\v{s}lehov\'a 2007, ASTIN Bulletin 37(2):475--515; Gneiting et al.\ 2008, TEST 17(2):211--235; Scheuerer and Hamill 2015, Monthly Weather Review 143(4):1321--1334; Krupskii and Joe 2013, J.\ Multivariate Analysis 120:85--101; Ledoit and Wolf 2004, J.\ Multivariate Analysis 88(2):365--411; Longin and Solnik 2001, J.\ Finance 56(2):649--676; Meucci 2008, Risk 21(10), \href{https://arxiv.org/abs/1012.2848}{arXiv 1012.2848}; Oh and Patton 2017, JBES 35(1):139--154, \href{https://doi.org/10.1080/07350015.2015.1062384}{doi 10.1080/07350015.2015.1062384}; Opschoor, Lucas, Barra and van Dijk 2021, JBES 39(4):1066--1079 (online 2020). Not re-fetched in the review: Berkowitz 2001 (JBES).\par}
+
+\end{document}
