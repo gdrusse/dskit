@@ -310,16 +310,11 @@ def test_a_bucket_a_group_has_no_row_in_is_a_zero_step_on_the_common_grid(ctx):
     assert [r["stamp"] for r in out["records"] if r["group"] == "g=late"] == [day(21), day(35), day(42)]
 
 
-def test_several_value_fields_are_tested_on_one_exposure_and_named_by_field(ctx):
-    rows = [{"d": day(7 * w), "g": "x", "sell": 0.1 * w - 0.2, "buy": 0.3 - 0.1 * w, "a": 1.0 + w % 2} for w in range(6)]
-    out = run(ctx, rows, **{**RATIO, "value_field": ["sell", "buy"], "by": ["g"]})
-    exposures = [1.0 + w % 2 for w in range(6)]
-    for field in ("sell", "buy"):
-        block = out["summary"]["groups"][f"value={field}|g=x"]
-        want = newey_west_ratio([r[field] for r in rows], exposures, lags=2)
-        assert (block["mean"], block["se"], block["t"]) == pytest.approx((want["mean"], want["se"], want["t"]))
-    assert set(out["summary"]["groups"]) == {"value=sell|all", "value=buy|all", "value=sell|g=x", "value=buy|g=x"}
-    assert out["records"][0] == {"group": "all", "stamp": day(0), "n_rows": 1, "exposure": 1.0, "sell": -0.2, "buy": 0.3}
+def test_the_series_rows_carry_the_bucket_sums_under_the_value_fields_name(ctx):
+    rows = [{"d": day(7 * w), "g": "x", "sell": 0.1 * w - 0.2, "a": 1.0 + w % 2} for w in range(6)]
+    out = run(ctx, rows, **{**RATIO, "value_field": "sell", "by": ["g"]})
+    assert set(out["summary"]["groups"]) == {"all", "g=x"}
+    assert out["records"][0] == {"group": "all", "stamp": day(0), "n_rows": 1, "exposure": 1.0, "sell": -0.2}
 
 
 def test_a_row_with_a_non_numeric_value_or_exposure_is_dropped_and_counted(ctx):
@@ -345,22 +340,19 @@ def family_rows():
     rng = random.Random(11)
     rows = []
     for name, drift in (("AA", 0.0), ("A", 0.5), ("B", 0.02), ("C", -0.3)):
-        rows += [{"d": day(7 * w), "g": name, "sell": drift + rng.gauss(0, 0.2), "buy": -drift + rng.gauss(0, 0.2),
-                  "a": 1.0} for w in range(30)]
+        rows += [{"d": day(7 * w), "g": name, "sell": drift + rng.gauss(0, 0.2), "a": 1.0} for w in range(30)]
     return rows
 
 
-def test_the_family_is_every_by_group_of_every_field_decided_by_the_owner(ctx):
-    out = run(ctx, family_rows(), **{**RATIO, "value_field": ["sell", "buy"], "by": ["g"], "family": FAMILY})
+def test_the_family_is_every_by_group_decided_by_the_owner(ctx):
+    out = run(ctx, family_rows(), **{**RATIO, "value_field": "sell", "by": ["g"], "family": FAMILY})
     tests, family = out["tests"], out["summary"]["family"]
-    # the fields in declared order, then the groups by their by values
-    assert [(t["value_field"], t["g"]) for t in tests] == [
-        (f, g) for f in ("sell", "buy") for g in ("A", "AA", "B", "C")]
-    p = {f"value={t['value_field']}|{t['group']}": t["p_value"] for t in tests}
+    assert [(t["value_field"], t["g"]) for t in tests] == [("sell", g) for g in ("A", "AA", "B", "C")]
+    p = {t["group"]: t["p_value"] for t in tests}
     want = benjamini_hochberg(p, 0.1)
     assert {name: family["decisions"]["bh"][name] for name in p} == want
-    assert [t["rejected_bh"] for t in tests] == [want[f"value={t['value_field']}|{t['group']}"] for t in tests]
-    assert family["size"] == 8 and family["rejected"] == {"bh": sum(want.values())} and 0 < sum(want.values()) < 8
+    assert [t["rejected_bh"] for t in tests] == [want[t["group"]] for t in tests]
+    assert family["size"] == 4 and family["rejected"] == {"bh": sum(want.values())} and 0 < sum(want.values()) < 4
     assert all(t["p_family"] == t["p_value"] for t in tests) and not any("all" in name for name in family["p"])
     assert set(tests[0]) == {"g", "group", "value_field", "n_rows", "n_stamps", "n_grid", "exposure", "mean", "se", "t",
                              "p_value", "lags", "hac_withheld", "p_family", "rejected_bh"}
@@ -390,13 +382,11 @@ def test_by_values_that_print_alike_refuse_instead_of_sharing_a_family_name(ctx)
 
 
 def test_a_withheld_member_stays_in_the_family_at_p_one(ctx):
-    rows = family_rows() + ratio_rows("Z", range(30), [0.0] * 30, [0.0] * 30, sell=1.0, buy=1.0)
-    for row in rows:
-        row.setdefault("sell", 0.0), row.setdefault("buy", 0.0)
-    out = run(ctx, rows, **{**RATIO, "value_field": ["sell", "buy"], "by": ["g"], "family": FAMILY})
+    rows = family_rows() + ratio_rows("Z", range(30), [0.0] * 30, [0.0] * 30, sell=1.0)
+    out = run(ctx, rows, **{**RATIO, "value_field": "sell", "by": ["g"], "family": FAMILY})
     family = out["summary"]["family"]
-    assert family["size"] == 10 and sorted(family["withheld"]) == ["value=buy|g=Z", "value=sell|g=Z"]
-    assert family["p"]["value=sell|g=Z"] == 1.0
+    assert family["size"] == 5 and family["withheld"] == ["g=Z"]
+    assert family["p"]["g=Z"] == 1.0
     z = [t for t in out["tests"] if t["g"] == "Z"]
     assert all(t["p_family"] is None and t["rejected_bh"] is False for t in z)
 
@@ -426,8 +416,8 @@ def test_the_p_value_hook_is_what_the_family_reads(ctx):
     ({"exposure_field": ""}, "exposure_field"), ({"bucket_agg": "mean"}, "bucket_agg 'sum'"),
     ({"lags": None}, "lags declared"), ({"periods_per_year": 52}, "periods_per_year is not defined"),
     ({"contrast": {"field": "g", "plus": "a", "minus": "b"}}, "contrast is not defined"),
-    ({"h_steps": 2}, "h_steps is not defined"), ({"exposure_field": "v"}, "may not be a value field"),
-    ({"value_field": ["v", "v"]}, "distinct"), ({"value_field": []}, "distinct"),
+    ({"h_steps": 2}, "h_steps is not defined"), ({"exposure_field": "v"}, "may not be the value field"),
+    ({"value_field": ["v", "w"]}, "value_field must be a non-empty string"),
     ({"family": {"alpha": 0.1}}, "family needs by"), ({"family": {"alpha": 2}, "by": ["g"]}, "family.alpha"),
     ({"family": {"alpha": 0.1, "x": 1}, "by": ["g"]}, "unknown key"),
     ({"family": {"alpha": 0.1, "corrections": ["nope"]}, "by": ["g"]}, "family.corrections"),
@@ -436,9 +426,3 @@ def test_the_p_value_hook_is_what_the_family_reads(ctx):
 def test_a_bad_ratio_or_family_declaration_is_refused_by_name(bad, text):
     problems = StampSeriesStats.validate_params({**RATIO, **bad})
     assert any(text in p for p in problems), problems
-
-
-def test_a_list_of_value_fields_needs_the_exposure():
-    problems = StampSeriesStats.validate_params({"stamp_field": "d", "value_field": ["v", "w"]})
-    assert any("needs exposure_field" in p for p in problems), problems
-    assert StampSeriesStats.validate_params({**RATIO, "value_field": ["v", "w"], "by": ["g"], "family": FAMILY}) == []

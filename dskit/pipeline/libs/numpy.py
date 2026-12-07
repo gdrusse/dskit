@@ -2901,7 +2901,7 @@ class StampSeriesBlockTest(StampSeriesStats):
     Weekly profit per unit of exposure, both sides of every cell in one family::
 
         node = StampSeriesBlockTest("cells", {
-            "stamp_field": "week_end", "value_field": ["sell", "buy"], "exposure_field": "a",
+            "stamp_field": "week_end", "value_field": "sell", "exposure_field": "a",
             "by": ["symbol", "cell"], "bucket": "week", "bucket_agg": "sum", "lags": 8,
             "block_test": {"block": 8, "replicates": 9999, "seed": 1, "min_exposure_share": 0.25,
                            "min_valid_share": 0.9},

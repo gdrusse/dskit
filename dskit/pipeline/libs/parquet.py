@@ -1211,86 +1211,13 @@ class ParquetStreamRows(Node):
     cells of those fields into ISO text (a Parquet ``date32`` column arrives as ``datetime.date``, and the
     flow and statistics nodes key on ISO text); a null stays null. An optional per-source ``where`` (clauses
     ``{field, op, value}`` on the OUTPUT field names, the ``filter`` kind's grammar) keeps only the rows that pass
-    every clause, applied one file at a time so the dropped rows never accumulate in memory. An optional per-source
-    ``aggregate`` (ADR-0265 Amendment 6: ``keys``, output field names, and ``aggregates``, ``{out_field: {"op", "field"}}``
-    in the ``groupby`` kind's grammar with the ops of :attr:`AGGREGATE_OPS`) reduces each member in Arrow after the
-    read bounds, so a table stored below the grain a run needs (one row per position and week, bounded on the
-    position's expiry) reaches Python as the grouped rows only. The rows then carry the keys and the aggregates and
-    nothing else, ordered by the keys; ``iso_fields`` and ``where`` name those fields; every projected column is a
-    key or aggregated; a null in a key or under an op refuses; the reduction is per member, so a group split over
-    two members gives two rows.
+    every clause, applied one file at a time so the dropped rows never accumulate in memory.
     """
 
     role = "data"
     outputs = ("records",)
     _PARAMS = ("sources",)
-    _SOURCE_KEYS = ("root", "source", "stream", "snapshot", "columns", "read_bounds", "include", "iso_fields", "where",
-                    "aggregate")
-    _AGGREGATE_KEYS = ("keys", "aggregates")
-    #: The ops ``aggregate`` takes and the Arrow hash aggregation each one is.
-    AGGREGATE_OPS = {"sum": "sum", "count": "count_all", "nunique": "count_distinct"}
-
-    @classmethod
-    def _aggregate_problems(cls, spec, outputs):
-        """Problems with one source's ``aggregate`` against its ``columns`` output names."""
-        if not isinstance(spec, dict):
-            return [f"aggregate must be a mapping with {list(cls._AGGREGATE_KEYS)}, got {spec!r}"]
-        problems = [f"aggregate: unknown key {key!r}" for key in sorted(set(spec) - set(cls._AGGREGATE_KEYS))]
-        keys, aggregates = spec.get("keys"), spec.get("aggregates")
-        if (not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys)
-                or len(set(keys)) != len(keys)):
-            problems.append(f"aggregate.keys must be a non-empty list of distinct output field names, got {keys!r}")
-            keys = []
-        if not isinstance(aggregates, dict) or not aggregates:
-            return problems + [f"aggregate.aggregates must be a non-empty mapping of out_field to {{op, field}}, got {aggregates!r}"]
-        problems += [f"aggregate.keys: {key!r} is not an output field of columns" for key in keys if key not in outputs]
-        used = set(keys)
-        for name, entry in aggregates.items():
-            where = f"aggregate.aggregates[{name!r}]"
-            if not isinstance(name, str) or not name:
-                problems.append(f"{where}: an output field name is a non-empty string")
-            elif name in keys:
-                problems.append(f"{where} restates a key")
-            if not isinstance(entry, dict) or set(entry) - {"op", "field"} or entry.get("op") not in cls.AGGREGATE_OPS:
-                problems.append(f"{where}: op must be one of {sorted(cls.AGGREGATE_OPS)} with an optional field, got {entry!r}")
-                continue
-            field = entry.get("field")
-            if entry["op"] == "count":
-                if "field" in entry:
-                    problems.append(f"{where}: count takes no field")
-            elif not isinstance(field, str) or not field:
-                problems.append(f"{where}: {entry['op']} needs a field")
-            elif field not in outputs:
-                problems.append(f"{where}: {field!r} is not an output field of columns")
-            else:
-                used.add(field)
-        problems += [f"aggregate: column output {name!r} is neither a key nor aggregated"
-                     for name in sorted(outputs - used)]
-        return problems
-
-    @classmethod
-    def _aggregated(cls, table, spec, key):
-        """Reduce one bounded member (columns already under their output names) to its grouped Arrow table."""
-        import pyarrow as pa
-
-        keys, entries = spec["keys"], list(spec["aggregates"].items())
-        for name in dict.fromkeys(keys + [entry["field"] for _, entry in entries if "field" in entry]):
-            if table.column(name).null_count:
-                raise ValueError(f"{key}: aggregate reads {name!r}, which holds a null")
-        for _, entry in entries:
-            kind = table.schema.field(entry["field"]).type if "field" in entry else None
-            if entry["op"] == "sum" and not (pa.types.is_integer(kind) or pa.types.is_floating(kind)):
-                raise ValueError(f"{key}: sum needs a numeric column, {entry['field']!r} is {kind}")
-        # Arrow names its outputs itself and puts the keys before or after the aggregates by version, so the
-        # columns are grouped under private names: the keys are found by name, the aggregates by declared order.
-        private = {name: f"column{i}" for i, name in enumerate(table.column_names)}
-        grouped = table.rename_columns(list(private.values())).group_by(
-            [private[name] for name in keys], use_threads=False).aggregate(
-            [(private[entry["field"]] if "field" in entry else [], cls.AGGREGATE_OPS[entry["op"]]) for _, entry in entries])
-        values = [i for i, name in enumerate(grouped.column_names) if name not in private.values()]
-        reduced = pa.table({**{name: grouped.column(private[name]) for name in keys},
-                            **{name: grouped.column(values[i]) for i, (name, _) in enumerate(entries)}})
-        return reduced.sort_by([(name, "ascending") for name in keys])
+    _SOURCE_KEYS = ("root", "source", "stream", "snapshot", "columns", "read_bounds", "include", "iso_fields", "where")
 
     @classmethod
     def validate_params(cls, params):
@@ -1326,19 +1253,12 @@ class ParquetStreamRows(Node):
             if "include" in source and (not isinstance(include, list) or not include or not all(
                     isinstance(pattern, str) and pattern for pattern in include)):
                 problems.append(f"{prefix}.include must be a non-empty list of glob patterns on the member path")
-            fields = set(columns.values()) if isinstance(columns, dict) else set()
-            aggregate = source.get("aggregate")
-            if "aggregate" in source:
-                found = cls._aggregate_problems(aggregate, fields)
-                problems += [f"{prefix}.{problem}" for problem in found]
-                if not found:
-                    fields = set(aggregate["keys"]) | set(aggregate["aggregates"])
             where = source.get("where")
             if "where" in source:
                 if not isinstance(where, list) or not where:
                     problems.append(f"{prefix}.where must be a non-empty list of {{field, op, value}} clauses")
                 else:
-                    outputs = fields
+                    outputs = set(columns.values()) if isinstance(columns, dict) else set()
                     for n, clause in enumerate(where):
                         problems += [f"{prefix}.where[{n}]: {p}" for p in clause_problems(f"where[{n}]", clause)]
                         if isinstance(clause, dict) and outputs and clause.get("field") not in outputs:
@@ -1346,9 +1266,8 @@ class ParquetStreamRows(Node):
             iso = source.get("iso_fields")
             if "iso_fields" in source and (not isinstance(iso, list) or not iso or not all(
                     isinstance(name, str) and name for name in iso)
-                    or (isinstance(columns, dict) and not set(iso) <= fields)):
-                problems.append(f"{prefix}.iso_fields must be a non-empty list of output field names from columns"
-                                + (" after aggregate" if "aggregate" in source else ""))
+                    or (isinstance(columns, dict) and not set(iso) <= set(columns.values()))):
+                problems.append(f"{prefix}.iso_fields must be a non-empty list of output field names from columns")
         return problems
 
     def _snapshots(self):
@@ -1383,8 +1302,7 @@ class ParquetStreamRows(Node):
                 "source": source["source"], "stream": source["stream"],
                 "snapshot": snapshot_dir.name, "manifest_sha256": source["snapshot"],
                 "columns": source["columns"], "read_bounds": source["read_bounds"],
-                "iso_fields": tuple(source.get("iso_fields", ())), "where": source.get("where", []),
-                "aggregate": source.get("aggregate"), "files": files})
+                "iso_fields": tuple(source.get("iso_fields", ())), "where": source.get("where", []), "files": files})
         return snapshots
 
     @staticmethod
@@ -1419,13 +1337,7 @@ class ParquetStreamRows(Node):
                     raise ValueError(f"{self.key}: {rel!r} no longer matches manifest sha256 {digest}")
                 columns = snapshot["columns"]
                 table = DateBoundedParquet(path, list(columns), snapshot["read_bounds"]).read()
-                if snapshot["aggregate"] is None:
-                    data = {out: table.column(src).to_pylist() for src, out in columns.items()}
-                else:
-                    table = self._aggregated(table.select(list(columns)).rename_columns(list(columns.values())),
-                                             snapshot["aggregate"], self.key)
-                    data = {name: table.column(name).to_pylist() for name in table.column_names}
-                del table
+                data = {out: table.column(src).to_pylist() for src, out in columns.items()}
                 for name in snapshot["iso_fields"]:
                     data[name] = [v.isoformat() if hasattr(v, "isoformat") else v for v in data[name]]
                 for clause in snapshot["where"]:

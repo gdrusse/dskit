@@ -1139,10 +1139,9 @@ they register only into private registries, never the default one.
   out-of-domain operand gives `None`, counted, never a fill, and `keep` projects rows to exactly the columns a keyed attachment demands. `StampSeriesStats` reduces `(stamp, value)` rows to one
   series per group (day, ISO-week or month bucket, mean or sum: the clustering step) and reports the mean with the Newey-West statistics, the Sharpe ratio (analytic and calendar-block
   bootstrap interval, annualised by a declared period count, a `hurdle` on the lower bound) and a paired or unpaired contrast of two groups. With `exposure_field` (ADR-0265
-  Amendment 6) the statistic is the ratio `sum(value) / sum(exposure)` on one grid shared by every group (`newey_west_ratio`), `value_field` may be a list, and `family`
-  (`alpha`, `corrections`) decides every `by` group of every field, written one row per test to the output `tests`. `libs/numpy.py` `StampSeriesBlockTest` subclasses it
-  and decides the family on the studentized circular-block bootstrap p-value of `RatioBlockBootstrap` (`block_test`: joint draws, sequential extra draws). `ParquetStreamRows`
-  takes `aggregate` (`keys`, `aggregates` with `sum` / `count` / `nunique`): each member is reduced in Arrow after the read bounds. `ChainStructureOrders` reads a daily chain and
+  Amendment 6) the statistic is the ratio `sum(value) / sum(exposure)` on one grid shared by every group (`newey_west_ratio`), and `family`
+  (`alpha`, `corrections`) decides every `by` group, written one row per test to the output `tests`. `libs/numpy.py` `StampSeriesBlockTest` subclasses it
+  and decides the family on the studentized circular-block bootstrap p-value of `RatioBlockBootstrap` (`block_test`: joint draws, sequential extra draws). `ChainStructureOrders` reads a daily chain and
   chooses each structure's expiry (a DTE rule or a calendar offset) and strikes (`atm`, `delta`, `max_oi`, `mirror`) with a serial-roll, every-n or days-before-expiry entry, emitting the orders
   `OptionStructureLedger` takes. `CrossSectionIC` takes a declared `sign` per measure and a `family`; `ParquetStreamRows` takes `include`, `iso_fields` and `where`; `DailyBarFeatures` takes `realized_vol`.
 - `libs/chain_parquet.py`, `libs/chain_panel.py`, `libs/chain_reuse.py`, `libs/root_stitch.py` (ADR-0265 Amendment 3, by import path):

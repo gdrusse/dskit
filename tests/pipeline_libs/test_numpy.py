@@ -2187,11 +2187,11 @@ def test_the_engine_refuses_matrices_it_cannot_test():
 def _block_rows(P, A, names):
     start = date(2019, 1, 4)
     return [{"d": (start + timedelta(days=7 * w)).isoformat(), "g": names[i], "sell": float(P[i, w]),
-             "buy": float(-P[i, w]), "a": float(A[i, w])}
+             "a": float(A[i, w])}
             for i in range(len(P)) for w in range(P.shape[1]) if A[i, w] > 0]
 
 
-BLOCK_NODE = {"stamp_field": "d", "value_field": ["sell", "buy"], "exposure_field": "a", "by": ["g"], "bucket": "week",
+BLOCK_NODE = {"stamp_field": "d", "value_field": "sell", "exposure_field": "a", "by": ["g"], "bucket": "week",
               "bucket_agg": "sum", "lags": 3, "family": {"alpha": 0.1, "corrections": ["bh"]}, "block_test": BLOCK_SPEC}
 
 
@@ -2201,20 +2201,20 @@ def test_the_node_tests_every_member_with_the_engine_and_decides_the_family_on_i
     names = [f"n{i:02d}" for i in range(len(P))]
     ctx = NodeContext(name="t", asof="2019-12-31", run_dir=str(tmp_path))
     out = StampSeriesBlockTest("cells", BLOCK_NODE).run(ctx, {"records": _block_rows(P, A, names)})
-    want = _engine().test(np.vstack([P, -P]), np.vstack([A, A]))
+    want = _engine().test(P, A)
     tests = out["tests"]
-    assert [(t["value_field"], t["g"]) for t in tests] == [(f, g) for f in ("sell", "buy") for g in names]
+    assert [(t["value_field"], t["g"]) for t in tests] == [("sell", g) for g in names]
     for i, row in enumerate(tests):
         assert row["t"] == pytest.approx(want["t"][i], rel=1e-9)
         assert (row["valid_draws"], row["draws"], row["exceedances"], row["sequential_stopped"]) == (
             int(want["valid"][i]), int(want["draws"][i]), int(want["exceedances"][i]), bool(want["stopped"][i]))
         assert row["p_block"] == want["p"][i] and row["p_family"] == row["p_block"]
-    p = {f"value={t['value_field']}|{t['group']}": t["p_block"] for t in tests}
+    p = {t["group"]: t["p_block"] for t in tests}
     decided = benjamini_hochberg(p, 0.1)
     assert [t["rejected_bh"] for t in tests] == [decided[name] for name in p] and 0 < sum(decided.values()) < len(p)
     assert out["summary"]["family"]["rejected"] == {"bh": sum(decided.values())} and out["summary"]["n_grid"] == 41
     assert out["summary"]["block_test"]["sequential_tests"] == int(want["sequential"].sum()) > 0
-    assert out["summary"]["block_test"]["tests"] == 24 and "workers" not in out["summary"]["block_test"]
+    assert out["summary"]["block_test"]["tests"] == 12 and "workers" not in out["summary"]["block_test"]
 
 
 def test_a_band_that_spans_the_grid_withholds_every_member_instead_of_failing_the_run(tmp_path):
@@ -2223,7 +2223,7 @@ def test_a_band_that_spans_the_grid_withholds_every_member_instead_of_failing_th
     ctx = NodeContext(name="t", asof="2019-12-31", run_dir=str(tmp_path))
     out = StampSeriesBlockTest("cells", BLOCK_NODE).run(ctx, {"records": _block_rows(P, A, ["x", "y", "z"])})
     assert all(t["p_family"] is None and t["rejected_bh"] is False and "spans" in t["hac_withheld"] for t in out["tests"])
-    assert out["summary"]["block_test"]["withheld"] == 6 and out["summary"]["family"]["size"] == 6
+    assert out["summary"]["block_test"]["withheld"] == 3 and out["summary"]["family"]["size"] == 3
 
 
 def test_a_member_the_node_withholds_enters_the_family_at_p_one(tmp_path):
@@ -2235,7 +2235,7 @@ def test_a_member_the_node_withholds_enters_the_family_at_p_one(tmp_path):
     out = StampSeriesBlockTest("cells", BLOCK_NODE).run(ctx, {"records": _block_rows(P, A, names)})
     row = next(t for t in out["tests"] if t["g"] == "n05" and t["value_field"] == "sell")
     assert row["p_family"] is None and row["p_block"] is None and row["rejected_bh"] is False
-    assert "value=sell|g=n05" in out["summary"]["family"]["withheld"]
+    assert "g=n05" in out["summary"]["family"]["withheld"]
 
 
 @pytest.mark.parametrize("bad, text", [
@@ -2253,6 +2253,4 @@ def test_the_block_test_needs_its_own_block_the_exposure_and_a_family():
     for missing, text in (("block_test", "block_test is required"), ("exposure_field", "needs exposure_field"),
                           ("family", "needs family")):
         params = {k: v for k, v in BLOCK_NODE.items() if k != missing}
-        if missing == "exposure_field":
-            params["value_field"] = "sell"
         assert any(text in p for p in StampSeriesBlockTest.validate_params(params)), missing
