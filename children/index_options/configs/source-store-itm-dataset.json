@@ -1,0 +1,9 @@
+{
+  "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/dataset/itm-v20261205b/data",
+  "as_of": "2026-12-05T00:00:00+00:00",
+  "stream": "files",
+  "include": [
+    "symbol=*/part-0.parquet"
+  ],
+  "notes": "Registration input, not a run input: the joined ITM dataset, PATCHED version itm-v20261205b (one parquet per symbol, 2.9 GB), acquired with the localblobs connector as source itm-dataset, stream files. THE ONLY PLACE THE DATASET FOLDER IS NAMED. For a new version: set `path` and `as_of`, re-register, acquire, and put the new manifest pin in itm-ml-args.json data.dataset.snapshot. The runs read it through TablePanelBuild (ADR-0342), which hash-checks every member and applies the date bounds at the Arrow scan."
+}

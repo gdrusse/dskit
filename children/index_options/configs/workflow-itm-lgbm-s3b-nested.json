@@ -1,0 +1,75 @@
+{
+  "notes": "ITM LightGBM PROCEDURE, STAGE 3b of 6: nested drop arms (see workflow-itm-lgbm-s2-hpo.json for the whole procedure). 4 lanes at `lgbm_tuned`, each the full list minus the 2, 4, 6 or 8 least useful blocks in stage 3a's order; `full` is NOT rerun (stage 3a's lane is the paired reference: same template, seed, folds). GAP `mask` (per-window scored cells): data.mask names a dataset COLUMN (in_train_cells = the cells flagged on 2017-2019, written into the dataset by a script). It is exact for window 2020. For later windows it is the FROZEN 2017-2019 cell set: no leakage (2017-2019 is inside every later training period) but not the cells of that window's own training period. Run from children/index_options/configs after a storage plan, registration and storage_guard admission, ALWAYS through workflow-batch (one work dir and ledger per lane): `python -m dskit.pipeline workflow-batch workflow-itm-lgbm-s3b-nested.json --args itm-ml-args.json --args itm-ml-window-<year>.json --args <window_dir>/choices/choice-hpo.json --args <window_dir>/choices/choice-order.json --root <window_dir>/s3b-nested --parallel 2 --retry 1 --mem-limit-mb LIMIT` (LIMIT above the measured lane peak: on 2026-12-06 the window-2020 trial lanes peaked at 7.0-7.9 GB resident and a 7000 limit killed them; later windows fit more rows). Read: `python -m dskit.pipeline runs --root <window_dir>/s3b-nested/<lane>/<lane>/cv/runs --metric val_logloss.metrics.loss`. Every lane counts in the attempts ledger.",
+  "args": {
+    "notes": "The nested arms' feature lists come from the stage 3a decision file; the lane names are fixed so the manifest validates before that file exists.",
+    "work_dir": "<set per lane by workflow-batch --root WINDOW_DIR/STAGE: never run a lane manifest with plain workflow>",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "seed": 20261206,
+    "lgbm_tuned": "<from WINDOW_DIR/choices/choice-hpo.json, the stage 2 decision: pass it with --args>",
+    "decision": {
+      "notes": "DECLARATION ONLY: read by no step today (gap `pick`). VERDICT = the arm with the fewest features among full, drop_2/4/6/8 and stage 3a's lags_0_10 / minus_ret_lags_far that is NOT WORSE than full: an arm is worse when its paired masked log loss minus full's is above zero at the family-adjusted one-sided level (`correction`) `alpha` over the arms tested. PAIRING AND CLUSTER: the same scored rows in every arm, clustered by expiry week. Existing owner of that statistic: dskit.pipeline.kinds_series:StampSeriesStats `contrast` (paired, bucket week) over the arms' predictions.parquet; it reads record streams, so 1.7M masked rows per arm must first be onboarded and become one dict each (not wired: memory). Until gap `clusters` closes the runnable substitute is the paired per-FOLD difference (dskit.pipeline.stats.across_fold_t; ADR-0261 KeepRule is that rule and is PROPOSED, not built). alpha is PROPOSED. BOUNDARY CHECK: one more lane next to the chosen arm, run with an overlay that sets nested_arms to that one name and adds its list to `nested`. The decision writes <window_dir>/choices/choice-features.json with `features_selected`.",
+      "rule": "smallest_not_worse",
+      "reference": "full (stage 3a lane)",
+      "paired_on": "row",
+      "cluster": "expiry_week",
+      "correction": "bonferroni",
+      "correction_wanted": "holm (not in dskit.pipeline.stats; bonferroni and benjamini_hochberg are)",
+      "alpha": 0.05,
+      "writes": "choices/choice-features.json: {features_selected}"
+    },
+    "nested_arms": [
+      "drop_2",
+      "drop_4",
+      "drop_6",
+      "drop_8"
+    ],
+    "nested": {
+      "drop_2": "<from WINDOW_DIR/choices/choice-order.json, the stage 3a decision: pass it with --args>",
+      "drop_4": "<from WINDOW_DIR/choices/choice-order.json, the stage 3a decision: pass it with --args>",
+      "drop_6": "<from WINDOW_DIR/choices/choice-order.json, the stage 3a decision: pass it with --args>",
+      "drop_8": "<from WINDOW_DIR/choices/choice-order.json, the stage 3a decision: pass it with --args>"
+    }
+  },
+  "lanes": {
+    "notes": "One chain per nested arm: `nested` is narrowed to the lane's own list.",
+    "key": "nested_arms",
+    "keyed": [
+      "nested"
+    ]
+  },
+  "layout": {
+    "cv": {
+      "dir": "{W}/{A}/cv",
+      "runs": "{W}/{A}/cv/runs"
+    }
+  },
+  "registry": {
+    "cv": {
+      "notes": "One walk-forward per lane; walkforward.json lands under the layout's runs dir.",
+      "template": "itm-lightgbm-bayes-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "cv": {
+      "notes": "Only the feature list differs per lane.",
+      "registry": "cv",
+      "in": {
+        "A": "$lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "lgbm": "$args.lgbm_tuned",
+        "seed": "$args.seed",
+        "features": "$args.nested.$lane",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

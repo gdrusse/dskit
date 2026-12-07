@@ -1,0 +1,312 @@
+{
+  "notes": "ITM LightGBM PROCEDURE, STAGE 2 of 6: rough tuning inside one window's training period. The procedure, in the owner's order: (1) the cell test on the training window (stage1-cell-test.json, branch fable/stage1-json-20261206); (2) THIS; (3) feature selection at the tuned setting (workflow-itm-lgbm-s3a-blocks.json, then -s3b-nested.json); (4) the short re-tune (-s4-retune.json); (5) the train vs validation reading and (6) the window's walk-forward score (-s5-s6-final.json). One window = one itm-ml-window-<year>.json; every stage takes the same two args files, so a new window changes dates only. THIS STAGE: the 17 lanes of workflow-itm-lightgbm-bayes.json (library defaults + the 16 seeded Sobol points, copied by value: the points do not depend on the window), each a full walk-forward of itm-lightgbm-bayes-template.json over the window's inner folds; one setting is judged on all folds. For window 2020 this stage is the batch already run under runs/itm-lightgbm-bayes{,-b}: do not run it twice. GAP `mask` (per-window scored cells): data.mask names a dataset COLUMN (in_train_cells = the cells flagged on 2017-2019, written into the dataset by a script). It is exact for window 2020. For later windows it is the FROZEN 2017-2019 cell set: no leakage (2017-2019 is inside every later training period) but not the cells of that window's own training period. Run from children/index_options/configs after a storage plan, registration and storage_guard admission, ALWAYS through workflow-batch (one work dir and ledger per lane): `python -m dskit.pipeline workflow-batch workflow-itm-lgbm-s2-hpo.json --args itm-ml-args.json --args itm-ml-window-<year>.json --root <window_dir>/s2-hpo --parallel 2 --retry 1 --mem-limit-mb LIMIT` (LIMIT above the measured lane peak: on 2026-12-06 the window-2020 trial lanes peaked at 7.0-7.9 GB resident and a 7000 limit killed them; later windows fit more rows). Read: `python -m dskit.pipeline runs --root <window_dir>/s2-hpo/<lane>/<lane>/cv/runs --metric val_logloss.metrics.loss`. Every lane counts in the attempts ledger.",
+  "args": {
+    "notes": "Trial points are passed whole as estimator_params (scikit-learn names). Dates, folds and data come from the shared and window files; nothing here depends on the window.",
+    "work_dir": "<set per lane by workflow-batch --root WINDOW_DIR/STAGE: never run a lane manifest with plain workflow>",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "seed": 20261206,
+    "features": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "search": {
+      "notes": "DECLARATION ONLY: read by no step today. It records the space the 16 points below were drawn from and the rules proposed for phase 1, in the range grammar of dskit.pipeline.libs.optuna ({low, high, log, int}). PROPOSED, awaiting the owner.",
+      "direction": "minimize",
+      "objective": "walkforward.json aggregate.mean of $val_logloss.metrics.loss",
+      "space": {
+        "learning_rate": {
+          "low": 0.02,
+          "high": 0.15,
+          "log": true
+        },
+        "n_estimators": {
+          "low": 100,
+          "high": 800,
+          "log": true,
+          "int": true
+        },
+        "num_leaves": {
+          "low": 4,
+          "high": 128,
+          "log": true,
+          "int": true
+        },
+        "min_child_samples": {
+          "low": 50,
+          "high": 20000,
+          "log": true,
+          "int": true
+        },
+        "colsample_bytree": {
+          "low": 0.3,
+          "high": 1.0
+        },
+        "subsample": {
+          "low": 0.2,
+          "high": 1.0
+        },
+        "reg_lambda": {
+          "low": 0.01,
+          "high": 1000.0,
+          "log": true
+        }
+      },
+      "fixed": {
+        "notes": "Held out of the search. subsample_freq 1 is written into every point (bagging is off in LightGBM when it is 0). The rest stay at library defaults by omission: reg_alpha 0 and min_split_gain 0 (opened only if the winner sits on the reg_lambda or min_child_samples bound), max_bin 255 (one extra lane at 63 on the winner, a speed check), max_depth -1, is_unbalance false and scale_pos_weight 1 (class weighting is weighted training, which the owner locked out, and it biases the probabilities the log loss scores).",
+        "subsample_freq": 1
+      },
+      "initial": {
+        "notes": "scipy.stats.qmc.Sobol(d=7, scramble=True, seed=sobol_seed).random(points), dimensions in the order of `space`, log dimensions mapped on the log scale, integers rounded, floats to 3 significant figures.",
+        "sobol_seed": 20261206,
+        "points": 16
+      },
+      "budget": {
+        "notes": "Trials beyond `defaults`. Phase 1 stops early after `patience` trials in a row that do not lower the best mean by `min_gain`.",
+        "max_trials": 48,
+        "patience": 12,
+        "min_gain": 0.0005
+      },
+      "selection": {
+        "notes": "Winner = the simplest trial (fewest trees x leaves) whose mean is within one expiry-week-clustered standard error of the best, then judged against `defaults` on paired rows and against the many-attempts bar over every lane (`python -m dskit.pipeline bar`). The 2020 final split (itm-ml-args.json `final`) is scored once, for the winner and `defaults` only.",
+        "rule": "one_standard_error",
+        "cluster": "expiry_week",
+        "reference": "defaults"
+      }
+    },
+    "decision": {
+      "notes": "DECLARATION ONLY: read by no step today (gap `pick`). The rule that turns the 17 walk summaries into <window_dir>/choices/choice-hpo.json, an args overlay with `lgbm_tuned` (the chosen point, passed to stages 3a and 3b) and `retune` (r1 = the chosen point, r2..r5 = the next four by mean; passed to stage 4). Until the hook exists a person applies the rule to the `runs` tables and writes the file. PROPOSED, awaiting the owner: the standard-error unit. `expiry_week` needs per-week loss sums the score node does not emit (gap `clusters`); `fold` is what the summaries hold today (dskit.pipeline.stats.across_fold_t on the paired per-fold difference to the best trial: 5 units in window 2020, so a wide band).",
+      "objective": "walkforward.json aggregate.mean of $val_logloss.metrics.loss",
+      "direction": "min",
+      "rule": "one_standard_error",
+      "se_unit": "fold",
+      "se_unit_wanted": "expiry_week",
+      "simplicity": [
+        "n_estimators x num_leaves, ascending (library defaults count as 100 x 31)"
+      ],
+      "reference": "defaults",
+      "retune_points": 5,
+      "writes": "choices/choice-hpo.json: {lgbm_tuned, retune: {r1..r5}}"
+    },
+    "settings": [
+      "defaults",
+      "sobol_01",
+      "sobol_02",
+      "sobol_03",
+      "sobol_04",
+      "sobol_05",
+      "sobol_06",
+      "sobol_07",
+      "sobol_08",
+      "sobol_09",
+      "sobol_10",
+      "sobol_11",
+      "sobol_12",
+      "sobol_13",
+      "sobol_14",
+      "sobol_15",
+      "sobol_16"
+    ],
+    "lgbm": {
+      "defaults": {},
+      "sobol_01": {
+        "learning_rate": 0.0747,
+        "n_estimators": 337,
+        "num_leaves": 10,
+        "min_child_samples": 57,
+        "colsample_bytree": 0.527,
+        "subsample": 0.991,
+        "reg_lambda": 0.128,
+        "subsample_freq": 1
+      },
+      "sobol_02": {
+        "learning_rate": 0.0276,
+        "n_estimators": 101,
+        "num_leaves": 58,
+        "min_child_samples": 7035,
+        "colsample_bytree": 0.891,
+        "subsample": 0.459,
+        "reg_lambda": 867.0,
+        "subsample_freq": 1
+      },
+      "sobol_03": {
+        "learning_rate": 0.0334,
+        "n_estimators": 671,
+        "num_leaves": 7,
+        "min_child_samples": 248,
+        "colsample_bytree": 0.8,
+        "subsample": 0.36,
+        "reg_lambda": 2.72,
+        "subsample_freq": 1
+      },
+      "sobol_04": {
+        "learning_rate": 0.102,
+        "n_estimators": 280,
+        "num_leaves": 41,
+        "min_child_samples": 1556,
+        "colsample_bytree": 0.464,
+        "subsample": 0.69,
+        "reg_lambda": 40.8,
+        "subsample_freq": 1
+      },
+      "sobol_05": {
+        "learning_rate": 0.143,
+        "n_estimators": 511,
+        "num_leaves": 91,
+        "min_child_samples": 2376,
+        "colsample_bytree": 0.357,
+        "subsample": 0.847,
+        "reg_lambda": 0.232,
+        "subsample_freq": 1
+      },
+      "sobol_06": {
+        "learning_rate": 0.0505,
+        "n_estimators": 212,
+        "num_leaves": 15,
+        "min_child_samples": 731,
+        "colsample_bytree": 0.732,
+        "subsample": 0.503,
+        "reg_lambda": 3.39,
+        "subsample_freq": 1
+      },
+      "sobol_07": {
+        "learning_rate": 0.025,
+        "n_estimators": 443,
+        "num_leaves": 27,
+        "min_child_samples": 10700,
+        "colsample_bytree": 0.958,
+        "subsample": 0.203,
+        "reg_lambda": 0.0109,
+        "subsample_freq": 1
+      },
+      "sobol_08": {
+        "learning_rate": 0.064,
+        "n_estimators": 134,
+        "num_leaves": 5,
+        "min_child_samples": 165,
+        "colsample_bytree": 0.634,
+        "subsample": 0.746,
+        "reg_lambda": 72.0,
+        "subsample_freq": 1
+      },
+      "sobol_09": {
+        "learning_rate": 0.0558,
+        "n_estimators": 750,
+        "num_leaves": 31,
+        "min_child_samples": 481,
+        "colsample_bytree": 0.828,
+        "subsample": 0.638,
+        "reg_lambda": 0.428,
+        "subsample_freq": 1
+      },
+      "sobol_10": {
+        "learning_rate": 0.0223,
+        "n_estimators": 242,
+        "num_leaves": 5,
+        "min_child_samples": 3608,
+        "colsample_bytree": 0.508,
+        "subsample": 0.312,
+        "reg_lambda": 9.3,
+        "subsample_freq": 1
+      },
+      "sobol_11": {
+        "learning_rate": 0.044,
+        "n_estimators": 302,
+        "num_leaves": 123,
+        "min_child_samples": 108,
+        "colsample_bytree": 0.401,
+        "subsample": 0.407,
+        "reg_lambda": 0.0288,
+        "subsample_freq": 1
+      },
+      "sobol_12": {
+        "learning_rate": 0.128,
+        "n_estimators": 117,
+        "num_leaves": 21,
+        "min_child_samples": 16368,
+        "colsample_bytree": 0.781,
+        "subsample": 0.943,
+        "reg_lambda": 138.0,
+        "subsample_freq": 1
+      },
+      "sobol_13": {
+        "learning_rate": 0.116,
+        "n_estimators": 383,
+        "num_leaves": 8,
+        "min_child_samples": 4626,
+        "colsample_bytree": 0.67,
+        "subsample": 0.794,
+        "reg_lambda": 0.0822,
+        "subsample_freq": 1
+      },
+      "sobol_14": {
+        "learning_rate": 0.0377,
+        "n_estimators": 150,
+        "num_leaves": 48,
+        "min_child_samples": 86,
+        "colsample_bytree": 0.338,
+        "subsample": 0.256,
+        "reg_lambda": 383.0,
+        "subsample_freq": 1
+      },
+      "sobol_15": {
+        "learning_rate": 0.0314,
+        "n_estimators": 590,
+        "num_leaves": 13,
+        "min_child_samples": 1019,
+        "colsample_bytree": 0.571,
+        "subsample": 0.55,
+        "reg_lambda": 1.22,
+        "subsample_freq": 1
+      },
+      "sobol_16": {
+        "learning_rate": 0.0844,
+        "n_estimators": 189,
+        "num_leaves": 80,
+        "min_child_samples": 380,
+        "colsample_bytree": 0.939,
+        "subsample": 0.899,
+        "reg_lambda": 25.8,
+        "subsample_freq": 1
+      }
+    }
+  },
+  "lanes": {
+    "notes": "One chain per trial: `$lane` binds the trial name and `lgbm` is narrowed to the lane's own point.",
+    "key": "settings",
+    "keyed": [
+      "lgbm"
+    ]
+  },
+  "layout": {
+    "cv": {
+      "dir": "{W}/{A}/cv",
+      "runs": "{W}/{A}/cv/runs"
+    }
+  },
+  "registry": {
+    "cv": {
+      "notes": "One walk-forward per lane; walkforward.json lands under the layout's runs dir.",
+      "template": "itm-lightgbm-bayes-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "cv": {
+      "notes": "Only estimator_params differ per lane; the seed is shared.",
+      "registry": "cv",
+      "in": {
+        "A": "$lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "lgbm": "$args.lgbm.$lane",
+        "seed": "$args.seed",
+        "features": "$args.features",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

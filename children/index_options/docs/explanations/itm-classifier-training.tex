@@ -1,0 +1,187 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=0.65in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage[hidelinks,pdftitle={The in-the-money classifier: features, tuning and scoring}]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\newcommand{\head}[1]{\vspace{5pt}{\large\textbf{#1}}\par}
+\newcommand{\plain}[1]{\textbf{In plain words.} #1}
+\newcommand{\file}[1]{\texttt{\detokenize{#1}}}
+\pagestyle{plain}
+\raggedbottom
+\begin{document}
+{\LARGE\textbf{The in-the-money classifier}}\par
+{\large How the features were selected, how the model was tuned, and how each year is scored}\par
+
+Owner: Russell. Version of 7 December 2026 by Claude Fable 5.2. This document stands alone. The cells it scores come from \emph{The option miscalibration test}; that document defines a cell and the test, and neither is restated here. Every number below is from the development window, 2017 to 2019. Results for 2020 to 2023 are in the run memo, not here.
+
+\head{Summary}
+
+The model estimates, for one option on one day, the probability that it expires in the money. It is a gradient-boosted tree model (LightGBM) fitted on every complete row of the training period and scored only on the rows of cells that the miscalibration test flagged in that same training period. All choices were made inside 2017 to 2019: a first tuning round of 17 settings, a feature selection that cut 49 features to 9, a second tuning round of 65 settings on the 9 features, and a check of training loss against validation loss. The chosen setting is then frozen. For each year from 2020 to 2023 the model is refitted on all earlier data and scored on that year, on the cells flagged using data before that year only. Largest caveat: the 9-feature model beats the 49-feature model clearly, but the best tuning settings are statistically indistinguishable from one another.
+
+\head{1. The question}
+
+\plain{The miscalibration test says which cells were mispriced on average. The classifier asks a narrower question about one option on one day: how likely is it to finish in the money? A good answer lets a later stage compare the model's probability with the price.}
+
+The label is \(\text{itm}\in\{0,1\}\): 1 if the option expired in the money. The model returns \(\hat p\in(0,1)\). The score of one row is its log loss,
+\[
+\ell=-\bigl(\text{itm}\cdot\ln\hat p+(1-\text{itm})\cdot\ln(1-\hat p)\bigr),
+\]
+so a confident wrong answer costs much and a confident right answer costs little. Lower is better. The reported score is the mean of \(\ell\) over the scored rows.
+
+\head{2. Data and rows}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Dataset.} One row per option contract per trading day for 614 stocks, 2017 to 2023, with 8 to 60 calendar days to expiry. Nothing dated 2024 or later is read: every read carries its date bound.
+\item \textbf{Development rows.} Rows whose entry day and expiry both fall in 2017 to 2019: 25.2 million rows.
+\item \textbf{No filled inputs.} A row with any missing feature is dropped, never filled.
+\item \textbf{Fitted rows.} All complete rows of the training period, unweighted, whether or not their cell was flagged.
+\item \textbf{Scored rows.} Only rows whose cell (stock, option type, days-to-expiry bucket, distance bin) was flagged by the miscalibration test on the training period. In the development folds that is 2,181,721 validation rows across 129 expiry weeks.
+\end{itemize}
+
+\head{3. Folds}
+
+\plain{A model is always judged on a period after the one it learned from, with a gap between them so that no option is half in one period and half in the other.}
+
+Five expanding folds, cut on the expiry date at 2017-07-01, 2018-01-01, 2018-07-01, 2019-01-01 and 2019-07-01. For a cutoff \(T\): the fit uses rows with entry day and expiry on or before \(T\); validation uses the rows of the next 182 days; rows within 28 days of the cut are left out (the embargo). One setting is used for all five folds, and nothing is tuned inside a fold.
+
+\textbf{Comparing two models.} Both are scored on the same rows. The per-row difference of log loss is averaged, and its standard error is clustered by expiry week, because options that expire in the same week share one market outcome. The ratio of the mean difference to that standard error is the \(t\) quoted below.
+
+\head{4. Model family}
+
+Regularised linear models were tried first (lasso, ridge, elastic net, on standardised features). Their fold-mean validation log loss stayed near 0.206 for every penalty strength, and their probabilities were too high on the scored cells. LightGBM at library defaults scored 0.1653 (pooled) with validation AUC of 0.80 to 0.87, so the tree model was kept.
+
+\head{5. First tuning round (49 features)}
+
+Seventeen settings: the library defaults and 16 points from a scrambled Sobol sequence over seven knobs (learning rate 0.02 to 0.15, trees 100 to 800, leaves 4 to 128, minimum rows per leaf 50 to 20{,}000, column sample 0.3 to 1, row sample 0.2 to 1, L2 penalty 0.01 to 1000; the wide ranges on a log scale). Each setting is one full five-fold run. The rule is the owner's: take the best overall, not the simplest within one standard error. Best: \texttt{sobol\_03} at 0.16407; defaults 0.16532 (\(t=2.6\) against the best).
+
+\head{6. Feature selection}
+
+\plain{Features are tested in groups, by leaving one group out and seeing whether the validation score gets worse. Groups that do not help are then dropped together, and the smallest set that is not worse than all 49 features is kept.}
+
+\textbf{Groups.} Three core features are never dropped: \texttt{is\_call}, \texttt{z} (distance from the stock price) and \texttt{calendar\_dte}. The other 46 fall in 11 groups.
+
+\textbf{Step 1: leave one group out.} Thirteen runs at the round-one setting: all 49 features, each group removed in turn, and one run keeping only return lags 0 to 10. Change in pooled validation log loss against all 49 features (negative means removing the group helped):
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Group removed & Features & Change \\
+\midrule
+Option liquidity & 3 & \(-0.00058\) \\
+In-the-money history & 1 & \(-0.00044\) \\
+Return lags 6 to 21 & 16 & \(-0.00011\) \\
+Volume & 4 & \(-0.00008\) \\
+Chain implied volatility & 2 & \(-0.00005\) \\
+Realised volatility & 4 & \(+0.00000\) \\
+Up and down volatility & 4 & \(+0.00003\) \\
+Return lags 0 to 5 & 6 & \(+0.00006\) \\
+Dividends & 1 & \(+0.00015\) \\
+Momentum & 2 & \(+0.00040\) \\
+Tenor & 3 & \(+0.00126\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Step 2: nested drops.} The groups are ordered from least to most useful (the table's order) and removed 2, 4, 6 and 8 at a time:
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Arm & Features & Pooled log loss \\
+\midrule
+All features & 49 & 0.16407 \\
+Drop 2 groups & 45 & 0.16266 \\
+Drop 4 groups & 25 & 0.16254 \\
+Drop 6 groups & 19 & 0.16290 \\
+Drop 8 groups & 9 & 0.16251 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Decision.} The 9-feature arm is both the best and the smallest; against all 49 features its paired difference is \(-0.00156\) with \(t=3.3\). The selected features are \texttt{is\_call}, \texttt{z}, \texttt{calendar\_dte}, the three tenor features (\texttt{series\_total\_tenor\_calendar}, \texttt{life\_fraction\_calendar}, \texttt{calendar\_days\_per\_session}), \texttt{momentum\_5}, \texttt{momentum\_22} and \texttt{div\_count\_trailing\_12m}.
+
+\textbf{What this does not show.} The same validation rows ordered the groups and judged the arms, so the gain of the 9-feature arm is somewhat flattered. The years 2020 to 2023 are the clean test.
+
+\head{7. Second tuning round (9 features)}
+
+Sixty-five settings on the 9 features: 64 new Sobol points over the same seven knobs and \texttt{sobol\_03} as the paired reference, each a full five-fold run. Best overall: \texttt{r2\_60} at 0.16225 (\texttt{sobol\_03} on the same features: 0.16251). The next five settings are within \(t<1\) of it, so the choice among the leaders is not statistically meaningful; the rule (best overall) decides.
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Knob & Frozen value \\
+\midrule
+Learning rate & 0.0831 \\
+Trees & 751 \\
+Leaves per tree & 4 \\
+Minimum rows per leaf & 268 \\
+Column sample per tree & 0.4801 \\
+Row sample (every tree) & 0.9941 \\
+L2 penalty & 34.28 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\head{8. Fit check}
+
+\plain{If a model memorised its training data, its loss on that data would be far below its loss on new data. If it learned too little, both would be poor and the ranking of options would be weak.}
+
+The frozen setting, fitted and scored on each fold; both losses are on the flagged cells:
+
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Fold cutoff & Training & Validation & Gap & Validation AUC \\
+\midrule
+2017-07-01 & 0.098 & 0.110 & 0.012 & 0.86 \\
+2018-01-01 & 0.110 & 0.151 & 0.041 & 0.84 \\
+2018-07-01 & 0.128 & 0.227 & 0.099 & 0.82 \\
+2019-01-01 & 0.150 & 0.148 & \(-0.001\) & 0.82 \\
+2019-07-01 & 0.160 & 0.167 & 0.007 & 0.87 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The gap is smaller in every fold than it was for the round-one setting on 49 features (0.020, 0.052, 0.107, 0.009, 0.015). The large gap at 2018-07-01 is a change of regime, not memorising: that validation period holds the sell-off of late 2018, and its in-the-money rate was 7.9 percent against 3.6 percent in training. An AUC of 0.82 to 0.87 says the ranking is strong, so the model is not underfitting.
+
+\head{9. Scoring each year, 2020 to 2023}
+
+For a scored year \(Y\):
+
+\begin{enumerate}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Cells.} The miscalibration test is run on bets that expired from 2017-01-01 to the last day of year \(Y-1\). Its flagged cells, after the false discovery correction, are the cells scored in year \(Y\). No outcome from year \(Y\) or later enters the choice.
+\item \textbf{Fit.} One fit on all complete rows with entry day and expiry on or before the last day of year \(Y-1\), at the frozen setting and the 9 features.
+\item \textbf{Score.} Log loss, Brier score and AUC on the rows entered in year \(Y\) that belong to the cells of step 1.
+\end{enumerate}
+
+The setting and the feature list are not re-chosen per year. Between years only the dates and the name of the scored-cells column change.
+
+\head{10. Where the configuration lives}
+
+All paths are under \file{children/index_options/configs/}.
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Purpose & File \\
+\midrule
+Shared inputs (dataset, folds, features) & \file{itm-ml-args.json} \\
+Per-year dates & \file{itm-ml-window-2020.json} to \file{-2023.json} \\
+Tuning runs (both rounds) & \file{workflow-itm-lightgbm-bayes.json} \\
+One tuning trial & \file{itm-lightgbm-bayes-template.json} \\
+Leave one group out & \file{workflow-itm-lgbm-s3a-blocks.json} \\
+Nested drops & \file{workflow-itm-lgbm-s3b-nested.json} \\
+Fit check and yearly fit & \file{workflow-itm-lgbm-s5-s6-final.json} \\
+Cell test & \file{stage1-cell-test.json} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The decisions (round-two points, group order, selected features, frozen setting) are small JSON files passed to these runs with \texttt{--args}; copies are kept beside the configs under \file{decisions/itm-w2020/}.
+
+\end{document}

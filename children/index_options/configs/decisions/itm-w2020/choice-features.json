@@ -1,0 +1,14 @@
+{
+ "notes": "Stage 3b decision (2026-12-06): drop_8 (9 features: full minus option_liquidity, itm_history, ret_lags_far, volume, chain_iv, realized_vol, semi_vol, ret_lags_near) is best overall and the smallest arm: fold-pooled masked val log loss 0.16251 vs full 0.16407 (paired diff -0.00156, week-clustered t 3.29). drop_4 0.16254, drop_2 0.16266, drop_6 0.16290. Setting sobol_03.",
+ "features_selected": [
+  "is_call",
+  "z",
+  "calendar_dte",
+  "series_total_tenor_calendar",
+  "life_fraction_calendar",
+  "calendar_days_per_session",
+  "momentum_5",
+  "momentum_22",
+  "div_count_trailing_12m"
+ ]
+}

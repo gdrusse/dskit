@@ -1,0 +1,93 @@
+{
+  "name": "index-options-itm-lightgbm-check-${A}",
+  "notes": "Stage 5 template (over/underfit check) of the ITM LightGBM procedure: itm-lightgbm-bayes-template.json (same panel declaration, seed, purge, folds, masked validation score) PLUS the train_logloss node of itm-lightgbm-template.json, so each fold reports the in-sample and the validation log loss of the SAME fitted model. Filled by step `check` of workflow-itm-lgbm-s5-s6-final.json at the final setting and feature list. A reading, not a gate: no threshold is declared (owner decision).",
+  "pipeline": {
+    "data": {
+      "uses": "dskit.pipeline.libs.table_panel:TablePanelBuild",
+      "params": {
+        "sources": [
+          {
+            "root": "${data.dataset.root}",
+            "source": "${data.dataset.source}",
+            "stream": "${data.dataset.stream}",
+            "snapshot": "${data.dataset.snapshot}",
+            "include": "${data.dataset.include}",
+            "columns": "${data.columns}",
+            "read_bounds": "${data.dev_bounds}"
+          }
+        ],
+        "features": "${data.features}",
+        "label": "${data.label}",
+        "time": "${data.time}",
+        "keys": "${data.keys}",
+        "dates": "${data.dates}",
+        "missing": "${data.missing}",
+        "root": "${data.panel_root}"
+      },
+      "notes": "Identical to itm-lightgbm-bayes-template.json, so the window's panel is reused."
+    },
+    "model": {
+      "uses": "dskit.pipeline.libs.table_fit:SklearnTableFit",
+      "mode": "train",
+      "inputs": {
+        "panel": "$data.panel"
+      },
+      "params": {
+        "estimator": "lightgbm.LGBMClassifier",
+        "estimator_params": "${lgbm}",
+        "seed": "${seed}",
+        "features": "${features}",
+        "label": "${data.label}",
+        "predict_method": "predict_proba",
+        "purge": "${data.purge}"
+      },
+      "notes": "Unweighted, all complete rows (owner). estimator_params is the trial's point (scikit-learn names). No class weighting and no early stopping: the fit sees the training rows only and never the validation fold; the number of trees is a searched value."
+    },
+    "val_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "val",
+        "metrics": [
+          "logloss",
+          "brier",
+          "auc"
+        ],
+        "mask": "${data.mask}"
+      },
+      "notes": "The objective: log loss on the in_train_cells rows of the fold's validation entries. predictions.parquet is kept per trial and per fold (each trial has its own run directory), so paired, expiry-week-clustered comparisons and the selection-bias checks need no refit."
+    },
+    "train_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "train",
+        "purge": "${data.purge}",
+        "metrics": [
+          "logloss"
+        ],
+        "mask": "${data.mask}",
+        "predictions": false
+      },
+      "notes": "In-sample log loss on the FITTED rows (same purge as the model; a different purge refuses) restricted to the same subset; read beside val_logloss per fold (train far below val = overfitting). No predictions file (the fitted rows are many)."
+    }
+  },
+  "walkforward": {
+    "folds": "${folds.cutoffs}",
+    "val_days": "${folds.val_days}",
+    "embargo_days": "${folds.embargo_days}",
+    "objective": "$val_logloss.metrics.loss",
+    "select": "min",
+    "notes": "Same folds and objective as the search walks, so the validation column equals the chosen trial's; the train_logloss column is the addition."
+  },
+  "outputs": {
+    "run_root": "${runs}",
+    "notes": "Placement only (not identity): the step's own `runs` output."
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "notes": "Stage 2 decision, window 2020 (dev 2017-2019): best overall fold-mean masked validation log loss over the 17 phase-0 settings = sobol_03 (0.16407; defaults 0.16532). Owner rule 2026-12-06: best overall, not simplest-within-1SE. Stage 4 re-tune not run yet, so lgbm_final = lgbm_tuned.",
+  "lgbm_tuned": {
+    "learning_rate": 0.0334,
+    "n_estimators": 671,
+    "num_leaves": 7,
+    "min_child_samples": 248,
+    "colsample_bytree": 0.8,
+    "subsample": 0.36,
+    "reg_lambda": 2.72,
+    "subsample_freq": 1
+  },
+  "lgbm_final": {
+    "learning_rate": 0.0334,
+    "n_estimators": 671,
+    "num_leaves": 7,
+    "min_child_samples": 248,
+    "colsample_bytree": 0.8,
+    "subsample": 0.36,
+    "reg_lambda": 2.72,
+    "subsample_freq": 1
+  }
+}

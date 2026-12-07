@@ -1,0 +1,354 @@
+{
+  "name": "index-options-itm-lightgbm-2017-2019",
+  "notes": "SUPERSEDED 2026-12-05 by workflow-itm-lightgbm.json + itm-lightgbm-template.json with the shared itm-ml-args.json (one joined dataset, expiry-cut folds with a 28-day embargo, in_train_cells scoring). Not a launch input and not runnable (PLACEHOLDERs for the old three-table design). Kept only as the design record; delete when the owner agrees. Previous notes: DRAFT (owner-approved design, 2026-12-04; not runnable until every PLACEHOLDER is resolved). Same task, reads, joins, missing-row rule, folds and label-known rule as itm-lasso-2017-2019.json; the model is lightgbm.LGBMClassifier with library defaults through sklearn-fit. Run: python -m dskit.pipeline walkforward children/index_options/configs/itm-lightgbm-2017-2019.json --asof <YYYY-MM-DD>. Steps: (1) feature importance/selection (select node, PLACEHOLDER pending research note 06-lightgbm-importance.md, which does not exist yet); (2) training vs validation log loss per fold (train_logloss, val_logloss) plus validation Brier; (3) PLACEHOLDER: hyperparameter adjustment if (2) shows overfitting - the grammar has no conditional step, so it is a later hpo-grid over model.estimator_params.* (grid PLACEHOLDER) added by editing this document after the gap is read; (4) PLACEHOLDER: final refit on 2017-2019 is an edited document (walkforward dropped, time split with train ending 2019-12-31 under the same expiry-known rule), not written here. PLACEHOLDER: the 2020 scoring read (quote_date in 2020, expiry <= 2020-12-31) is a separate later document; nothing dated 2024 or later is ever read. Scale: ParquetStreamRows holds every kept row as a Python dict and sklearn-fit builds a Python list matrix before LightGBM copies it to its own Dataset, so memory is several times the bounded read; the only existing sampling is the target reader's expiry `in` clause (list PLACEHOLDER). No existing kind samples expiries at random.",
+  "pipeline": {
+    "target": {
+      "uses": "dskit.pipeline.libs.parquet:ParquetStreamRows",
+      "params": {
+        "sources": [
+          {
+            "root": "PLACEHOLDER: onboarding root holding the itm target table (/mnt/d/survivorship-20261201/ml-plan-20261204/target/itm-686/data/ is not onboarded yet)",
+            "source": "PLACEHOLDER: registered source name of the itm-686 target table",
+            "stream": "PLACEHOLDER: stream name of the itm-686 target table",
+            "snapshot": "PLACEHOLDER: sha256 manifest pin of the onboarded itm-686 snapshot",
+            "columns": {
+              "symbol": "symbol",
+              "quote_date": "quote_date",
+              "expiry": "expiry",
+              "type": "type",
+              "z": "z",
+              "actual_calendar_dte": "actual_calendar_dte",
+              "itm": "itm",
+              "PLACEHOLDER: quote_date as epoch-ms int (UTC midnight), a column the target build must add": "asof_ms",
+              "PLACEHOLDER: expiry as epoch-ms int (UTC midnight), a column the target build must add": "expiry_ms",
+              "PLACEHOLDER: one unique id per row (symbol|quote_date|expiry|type|strike), a column the target build must add": "contract"
+            },
+            "read_bounds": {
+              "quote_date": {
+                "start": "2017-01-01",
+                "end_before": "2020-01-01"
+              },
+              "expiry": {
+                "end_before": "2020-01-01"
+              }
+            },
+            "where": [
+              {
+                "field": "expiry",
+                "op": "in",
+                "value": [
+                  "PLACEHOLDER: sampled expiry dates (ISO), chosen after a memory measurement; drop this clause if the full read fits"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "Development read: quote_date < 2020-01-01 AND expiry <= 2019-12-31 (end_before 2020-01-01), enforced in Arrow before any row becomes a record. Terminal and outcome columns (ST, seller_loss, the expiry price) are never projected; itm is read as the label only and is never a feature. strike, spot, bid/ask/mid, w, growth are not projected because the approved structural inputs are z, actual_calendar_dte and type. The three epoch-ms/id columns are needed because the split cuts compare asof_ms ints and the validate kind keys outcomes by `contract`; no existing kind converts an ISO date to epoch ms or composes a row id. A rows-dropped-by-sampling count is logged only."
+    },
+    "typed": {
+      "uses": "derive",
+      "inputs": {
+        "records": "$target.records"
+      },
+      "params": {
+        "field": "is_call",
+        "cases": [
+          {
+            "when": [
+              {
+                "field": "type",
+                "op": "==",
+                "value": "call"
+              }
+            ],
+            "value": 1
+          },
+          {
+            "when": [
+              {
+                "field": "type",
+                "op": "==",
+                "value": "put"
+              }
+            ],
+            "value": 0
+          }
+        ]
+      },
+      "notes": "type enters as a 0/1 feature (one model for puts and calls). Chosen over a group_field because sklearn-fit has no group_field (only SklearnExpandingRefit does, and it has no embargo or fold cuts). No catch-all case: a type other than call/put refuses the run."
+    },
+    "panel": {
+      "uses": "dskit.pipeline.libs.parquet:ParquetStreamRows",
+      "params": {
+        "sources": [
+          {
+            "root": "PLACEHOLDER: onboarding root holding panel-686 (/mnt/d/survivorship-20261201/ml-plan-20261204/features/panel-686/data/)",
+            "source": "PLACEHOLDER: registered source name of panel-686",
+            "stream": "PLACEHOLDER: stream name of panel-686",
+            "snapshot": "PLACEHOLDER: sha256 manifest pin of the onboarded panel-686 snapshot",
+            "columns": {
+              "symbol": "symbol",
+              "quote_date": "quote_date",
+              "expiry": "expiry",
+              "PLACEHOLDER: panel agree column (see attach_panel)": "PLACEHOLDER: panel agree field",
+              "PLACEHOLDER: panel feature columns pending the null-rate and correlation review": "PLACEHOLDER: panel feature fields"
+            },
+            "read_bounds": {
+              "quote_date": {
+                "start": "2017-01-01",
+                "end_before": "2020-01-01"
+              },
+              "expiry": {
+                "end_before": "2020-01-01"
+              }
+            }
+          }
+        ]
+      },
+      "notes": "Panel features keyed (symbol, quote_date, expiry), same date bound as the target."
+    },
+    "dividends": {
+      "uses": "dskit.pipeline.libs.parquet:ParquetStreamRows",
+      "params": {
+        "sources": [
+          {
+            "root": "PLACEHOLDER: onboarding root holding dividends-686 (/mnt/d/survivorship-20261201/ml-plan-20261204/features/dividends-686/features/)",
+            "source": "PLACEHOLDER: registered source name of dividends-686",
+            "stream": "PLACEHOLDER: stream name of dividends-686",
+            "snapshot": "PLACEHOLDER: sha256 manifest pin of the onboarded dividends-686 snapshot",
+            "columns": {
+              "symbol": "symbol",
+              "quote_date": "quote_date",
+              "expiry": "expiry",
+              "PLACEHOLDER: dividend agree column (see attach_dividends)": "PLACEHOLDER: dividend agree field",
+              "PLACEHOLDER: dividend feature columns pending the null-rate and correlation review": "PLACEHOLDER: dividend feature fields"
+            },
+            "read_bounds": {
+              "quote_date": {
+                "start": "2017-01-01",
+                "end_before": "2020-01-01"
+              },
+              "expiry": {
+                "end_before": "2020-01-01"
+              }
+            }
+          }
+        ]
+      },
+      "notes": "Dividend features keyed (symbol, quote_date, expiry). The sampled AA member was 4 bytes on 2026-12-04 (table still being built), so its schema is unknown. PLACEHOLDER: earnings features are not built yet; a third reader and attach node follow this pattern when they land."
+    },
+    "attach_panel": {
+      "uses": "attach-by-identity",
+      "inputs": {
+        "records": "$typed.records",
+        "table": "$panel.records"
+      },
+      "params": {
+        "identity": [
+          "symbol",
+          "quote_date",
+          "expiry"
+        ],
+        "agree_fields": [
+          "PLACEHOLDER: panel agree field"
+        ],
+        "max_absent_fraction": 1.0,
+        "column_prefix": "panel_",
+        "families": {
+          "panel": {
+            "fields": [
+              "PLACEHOLDER: panel feature fields"
+            ],
+            "withheld_fields": {},
+            "clock_note": "PLACEHOLDER: confirm every panel field is known at the quote_date close"
+          }
+        }
+      },
+      "notes": "join on the composite key (join takes one key; this kind takes several). agree_fields must name a column both tables hold equal (calendar_dte vs actual_calendar_dte is a candidate, unchecked). max_absent_fraction 1.0 lets absent identities through as explicit nulls, which drop_missing then removes; summary counts them per field. Nothing is imputed."
+    },
+    "attach_dividends": {
+      "uses": "attach-by-identity",
+      "inputs": {
+        "records": "$attach_panel.records",
+        "table": "$dividends.records"
+      },
+      "params": {
+        "identity": [
+          "symbol",
+          "quote_date",
+          "expiry"
+        ],
+        "agree_fields": [
+          "PLACEHOLDER: dividend agree field"
+        ],
+        "max_absent_fraction": 1.0,
+        "column_prefix": "div_",
+        "families": {
+          "dividends": {
+            "fields": [
+              "PLACEHOLDER: dividend feature fields"
+            ],
+            "withheld_fields": {},
+            "clock_note": "PLACEHOLDER: confirm every dividend field is known at the quote_date close (announced, not realised, dividends)"
+          }
+        }
+      },
+      "notes": "Same rule as attach_panel."
+    },
+    "drop_missing": {
+      "uses": "filter",
+      "inputs": {
+        "records": "$attach_dividends.records"
+      },
+      "params": {
+        "where": [
+          {
+            "field": "z",
+            "op": "!=",
+            "value": null
+          },
+          {
+            "field": "actual_calendar_dte",
+            "op": "!=",
+            "value": null
+          },
+          {
+            "field": "is_call",
+            "op": "!=",
+            "value": null
+          },
+          {
+            "field": "PLACEHOLDER: one clause per selected panel_/div_/earnings feature",
+            "op": "!=",
+            "value": null
+          }
+        ]
+      },
+      "notes": "Rows with any missing feature are dropped, never imputed. Counted: the attach nodes' summary gives per-field null counts and filter logs kept/total; PLACEHOLDER (capability): no kind emits a per-feature dropped-row count as an output, and a NaN passes `!= null` (sklearn-fit then refuses the run loudly rather than silently)."
+    },
+    "outcomes": {
+      "uses": "keyby",
+      "inputs": {
+        "records": "$drop_missing.records"
+      },
+      "params": {
+        "key": "contract",
+        "value": "itm"
+      },
+      "notes": "contract -> itm, the outcome map the validate kind reads. contract is a per-row id, so no key repeats."
+    },
+    "train_rows": {
+      "uses": "filter",
+      "inputs": {
+        "records": "$drop_missing.records"
+      },
+      "params": {
+        "where": [
+          {
+            "field": "asof_ms",
+            "op": "<=",
+            "value": "$splits.train_end_ms"
+          },
+          {
+            "field": "expiry_ms",
+            "op": "<",
+            "value": "$splits.val_start_ms"
+          }
+        ]
+      },
+      "notes": "Label known at expiry: a row is trained on only when quoted inside train (cutoff minus the 60-day embargo) AND its expiry is before the fold cutoff (val_start_ms = the cutoff when embargo_days > 0). This filter IS the known-time rule; walkforward has no label-horizon knob."
+    },
+    "select": {
+      "uses": "dskit.pipeline.libs.sklearn:SklearnSelect",
+      "inputs": {
+        "rows": "$train_rows.records"
+      },
+      "params": {
+        "fit_split": "train",
+        "features": [
+          "z",
+          "actual_calendar_dte",
+          "is_call",
+          "PLACEHOLDER: selected panel_/div_/earnings features"
+        ],
+        "selector": "PLACEHOLDER: importance-based selector pending research note /mnt/d/survivorship-20261201/ml-plan-20261204/research/06-lightgbm-importance.md (absent on 2026-12-04); sklearn.feature_selection.SelectFromModel with estimator lightgbm.LGBMClassifier is the existing route if the note asks for split/gain importance",
+        "selector_params": {},
+        "label": "itm"
+      },
+      "notes": "Feature-importance/selection step, fitted on the fold's train rows only (the expiry-known rows), so a selector reading the label never sees an outcome unknown at the cutoff. Its surviving list is an output the model reads. PLACEHOLDER: method, threshold and inner estimator wait for note 06."
+    },
+    "model": {
+      "uses": "dskit.pipeline.libs.sklearn:SklearnFit",
+      "mode": "train",
+      "inputs": {
+        "rows": "$train_rows.records"
+      },
+      "params": {
+        "estimator": "lightgbm.LGBMClassifier",
+        "estimator_params": {},
+        "features": "$select.features",
+        "label": "itm",
+        "predict_method": "predict_proba"
+      },
+      "notes": "Library defaults (lightgbm 4.7.0), stated: boosting_type gbdt, objective binary (inferred), num_leaves 31, max_depth -1, learning_rate 0.1, n_estimators 100, min_child_samples 20, min_child_weight 1e-3, min_split_gain 0, subsample 1.0 (subsample_freq 0), colsample_bytree 1.0, reg_alpha 0, reg_lambda 0, subsample_for_bin 200000, class_weight None, importance_type split, random_state None (deterministic with no bagging), n_jobs None (all cores: cap threads at launch). No standardisation: trees are scale-invariant."
+    },
+    "val_logloss": {
+      "uses": "validate",
+      "inputs": {
+        "records": "$drop_missing.records",
+        "signal": "$model.signal",
+        "outcomes": "$outcomes.table"
+      },
+      "params": {
+        "split": "val",
+        "metric": "logloss"
+      },
+      "notes": "The objective: mean log loss over the fold's 182-day val window."
+    },
+    "val_brier": {
+      "uses": "validate",
+      "inputs": {
+        "records": "$drop_missing.records",
+        "signal": "$model.signal",
+        "outcomes": "$outcomes.table"
+      },
+      "params": {
+        "split": "val",
+        "metric": "brier"
+      },
+      "notes": "Reported beside the objective, not selected on."
+    },
+    "train_logloss": {
+      "uses": "validate",
+      "inputs": {
+        "records": "$train_rows.records",
+        "signal": "$model.signal",
+        "outcomes": "$outcomes.table"
+      },
+      "params": {
+        "split": "train",
+        "metric": "logloss"
+      },
+      "notes": "In-sample log loss on exactly the rows the model fitted, so the train-vs-val gap (the overfitting read) is visible per fold."
+    }
+  },
+  "walkforward": {
+    "folds": [
+      "2017-07-01",
+      "2018-01-01",
+      "2018-07-01",
+      "2019-01-01",
+      "2019-07-01"
+    ],
+    "val_days": 182,
+    "embargo_days": 60,
+    "objective": "$val_logloss.metrics.loss",
+    "select": "min",
+    "notes": "Expanding train windows (train_days unset = all prior), identical to the lasso document so the two are scored on the same cutoffs. The embargo is carved from train's tail; train_rows additionally drops rows whose expiry is on or after the cutoff. The last val window ends 2019-12-30; val rows whose expiry would fall after 2019-12-31 were never read, so late-2019 windows under-represent long-dated options."
+  },
+  "outputs": {
+    "run_root": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/",
+    "notes": "outputs is not identity; the run root is set here directly."
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "notes": "FIRST RUN, lasso. L1 logistic ITM classifier fitted on ALL complete rows (unweighted), C chosen by the MEAN validation log loss over the 5 expanding expiry-cut folds inside 2017-2019, scored on in_train_cells rows only; then one refit on 2017-2019 (expiry <= 2019-12-31) at the chosen C that scores 2020 entries (same subset). One lane per C: step `cv` = itm-lasso-template.json through `walkforward` (lane walkforward.json aggregate.mean = that C's fold-mean val log loss); step `final` = itm-lasso-final-template.json through `run`, for the chosen lane only. Run from children/index_options/configs: (1) `python -m dskit.pipeline workflow workflow-itm-lasso.json --args itm-ml-args.json --only cv`; (2) per lane, train vs val per fold: `python -m dskit.pipeline runs --root <work_dir>/<lane>/cv/runs --metric train_logloss.metrics.loss --metric val_logloss.metrics.loss --metric val_logloss.metrics.brier --metric val_logloss.metrics.auc`, and the fold mean in <lane>/cv/runs/.../walkforward.json aggregate.mean; (3) pick the lowest mean by hand (no dskit selector reads walkforward summaries across lanes) and check train and val are close; (4) `python -m dskit.pipeline workflow workflow-itm-lasso.json --args itm-ml-args.json --only final@<lane>`. Do not use workflow-batch here: it would also run `final` in every lane. Data path: the ADR-0342 table panel (float32 arrays, no dict per row); the first lane to run builds the panel under args.data.panel_root and every other fold and lane reuses it. Launch every real run through storage_guard.py with the panel size as a write peak and (training rows x features x 4 bytes) + 2 GiB as the RAM peak.",
+  "args": {
+    "notes": "Lasso-only inputs here; every shared input (dataset, features, filter, subset, folds, final split) comes from itm-ml-args.json, whose keys overwrite the markers below.",
+    "work_dir": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lasso",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "features": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "final": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "c_lanes": [
+      "c_0p001",
+      "c_0p003",
+      "c_0p01",
+      "c_0p03",
+      "c_0p1",
+      "c_0p3",
+      "c_1"
+    ],
+    "c": {
+      "notes": "Lane -> inverse L1 strength (owner grid).",
+      "c_0p001": 0.001,
+      "c_0p003": 0.003,
+      "c_0p01": 0.01,
+      "c_0p03": 0.03,
+      "c_0p1": 0.1,
+      "c_0p3": 0.3,
+      "c_1": 1.0
+    },
+    "lasso": {
+      "notes": "sklearn 1.9 deprecates penalty='l1'; l1_ratio 1.0 with saga is the L1 spelling. max_iter/tol stay library defaults (read any ConvergenceWarning). seed is passed as the inner estimator's random_state (saga is stochastic). The estimator is wrapped by StandardizedEstimator in the template.",
+      "estimator": "sklearn.linear_model.LogisticRegression",
+      "l1_ratio": 1.0,
+      "solver": "saga",
+      "seed": 0
+    }
+  },
+  "lanes": {
+    "notes": "One chain per C: `$lane` binds the lane name and `c` is narrowed to the lane's own value.",
+    "key": "c_lanes",
+    "keyed": [
+      "c"
+    ]
+  },
+  "layout": {
+    "cv": {
+      "dir": "{W}/{A}/cv",
+      "runs": "{W}/{A}/cv/runs"
+    },
+    "final": {
+      "dir": "{W}/{A}/final",
+      "runs": "{W}/{A}/final/runs"
+    }
+  },
+  "registry": {
+    "cv": {
+      "notes": "One walk-forward per C; walkforward.json lands under the layout's runs dir.",
+      "template": "itm-lasso-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    },
+    "final": {
+      "notes": "One run: refit on 2017-2019 at this lane's C, score 2020 entries (in_train_cells only).",
+      "template": "itm-lasso-final-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline run {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "cv": {
+      "notes": "Every value the template uses enters through `in`; only C differs per lane.",
+      "registry": "cv",
+      "in": {
+        "A": "$lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "C": "$args.c.$lane",
+        "lasso": "$args.lasso",
+        "features": "$args.features",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    },
+    "final": {
+      "notes": "Chosen lane only (`--only final@<lane>`); asof 2019-12-31 names the run, the split carries the dates.",
+      "registry": "final",
+      "in": {
+        "A": "$lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "C": "$args.c.$lane",
+        "lasso": "$args.lasso",
+        "features": "$args.features",
+        "final": "$args.final",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "name": "index-options-itm-lightgbm-bayes-${A}",
+  "notes": "DRAFT, UNRUN. Search-trial template of the LightGBM ITM classifier, filled by workflow-itm-lightgbm-bayes.json (one walk-forward per trial). Same panel declaration, no-imputation rule, folds, expiry cut, unweighted all-row fit and in_train_cells scoring as itm-lightgbm-template.json, so every trial is paired row by row with the first run. Two differences only: (1) `seed` is declared (bagging and column sampling draw from it; a confirm reseed changes this one value); (2) there is no train_logloss node: a search trial is ranked on validation only, and the in-sample pass costs 11-19 s per fold (76 s of the 543 s first walk). Train vs validation is read on the finalists by re-running them through itm-lightgbm-template.json.",
+  "pipeline": {
+    "data": {
+      "uses": "dskit.pipeline.libs.table_panel:TablePanelBuild",
+      "params": {
+        "sources": [
+          {
+            "root": "${data.dataset.root}",
+            "source": "${data.dataset.source}",
+            "stream": "${data.dataset.stream}",
+            "snapshot": "${data.dataset.snapshot}",
+            "include": "${data.dataset.include}",
+            "columns": "${data.columns}",
+            "read_bounds": "${data.dev_bounds}"
+          }
+        ],
+        "features": "${data.features}",
+        "label": "${data.label}",
+        "time": "${data.time}",
+        "keys": "${data.keys}",
+        "dates": "${data.dates}",
+        "missing": "${data.missing}",
+        "root": "${data.panel_root}"
+      },
+      "notes": "Identical to itm-lightgbm-template.json, so the panel identity is the one already built; no trial rebuilds it."
+    },
+    "model": {
+      "uses": "dskit.pipeline.libs.table_fit:SklearnTableFit",
+      "mode": "train",
+      "inputs": {
+        "panel": "$data.panel"
+      },
+      "params": {
+        "estimator": "lightgbm.LGBMClassifier",
+        "estimator_params": "${lgbm}",
+        "seed": "${seed}",
+        "features": "${features}",
+        "label": "${data.label}",
+        "predict_method": "predict_proba",
+        "purge": "${data.purge}"
+      },
+      "notes": "Unweighted, all complete rows (owner). estimator_params is the trial's point (scikit-learn names). No class weighting and no early stopping: the fit sees the training rows only and never the validation fold; the number of trees is a searched value."
+    },
+    "val_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "val",
+        "metrics": [
+          "logloss",
+          "brier",
+          "auc"
+        ],
+        "mask": "${data.mask}"
+      },
+      "notes": "The objective: log loss on the in_train_cells rows of the fold's validation entries. predictions.parquet is kept per trial and per fold (each trial has its own run directory), so paired, expiry-week-clustered comparisons and the selection-bias checks need no refit."
+    }
+  },
+  "walkforward": {
+    "folds": "${folds.cutoffs}",
+    "val_days": "${folds.val_days}",
+    "embargo_days": "${folds.embargo_days}",
+    "objective": "$val_logloss.metrics.loss",
+    "select": "min",
+    "notes": "walkforward.json aggregate.mean = the trial's objective: the mean over the 5 folds of the masked validation log loss. One setting for all folds; nothing is tuned inside a fold."
+  },
+  "outputs": {
+    "run_root": "${L.cv.runs}",
+    "notes": "Placement only (not identity)."
+  }
+}

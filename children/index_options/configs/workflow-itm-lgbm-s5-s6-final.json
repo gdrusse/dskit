@@ -1,0 +1,105 @@
+{
+  "notes": "ITM LightGBM PROCEDURE, STAGES 5 and 6 of 6 (see workflow-itm-lgbm-s2-hpo.json for the whole procedure). Three steps, no lanes, ledger in window_dir. `check` (stage 5): one walk-forward of itm-lightgbm-check-template.json at `lgbm_final` on `features_selected`; per fold it reports train and validation log loss of the same model (train far below validation = overfitting; both high and close = underfitting). `final` (stage 6): one fit on the whole training period and the score of the next year's entries (itm-lightgbm-final-template.json). `ref_final`: the same at library defaults on the full feature list, the paired reference. The inner-fold means of stages 2-4 are optimistic (the setting and the features were chosen on them); `final` is the honest number, because every choice it uses was made on data before the scored year. GAP `mask` (per-window scored cells): data.mask names a dataset COLUMN (in_train_cells = the cells flagged on 2017-2019, written into the dataset by a script). It is exact for window 2020. For later windows it is the FROZEN 2017-2019 cell set: no leakage (2017-2019 is inside every later training period) but not the cells of that window's own training period. Run from children/index_options/configs after storage_guard admission. Stage 5 first: `python -m dskit.pipeline workflow workflow-itm-lgbm-s5-s6-final.json --args itm-ml-args.json --args itm-ml-window-<year>.json --args <window_dir>/choices/choice-features.json --args <window_dir>/choices/choice-final.json --only check`, read `python -m dskit.pipeline runs --root <window_dir>/s5-check/runs --metric train_logloss.metrics.loss --metric val_logloss.metrics.loss`; then stage 6, once per window: the same command with `--from final`. The scored year is touched by these two steps only.",
+  "args": {
+    "notes": "Everything comes from the shared file, the window file and two decision files.",
+    "window_dir": "<from the window file itm-ml-window-YEAR.json: pass it with --args after itm-ml-args.json>",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "features": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "final": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "seed": 20261206,
+    "lgbm_final": "<from WINDOW_DIR/choices/choice-final.json, the stage 4 decision: pass it with --args>",
+    "features_selected": "<from WINDOW_DIR/choices/choice-features.json, the stage 3b decision: pass it with --args>",
+    "lgbm_reference": {},
+    "names": {
+      "check": "check",
+      "final": "final",
+      "reference": "reference"
+    }
+  },
+  "layout": {
+    "check": {
+      "dir": "{W}/s5-check",
+      "runs": "{W}/s5-check/runs"
+    },
+    "final": {
+      "dir": "{W}/s6-final",
+      "runs": "{W}/s6-final/runs"
+    },
+    "ref_final": {
+      "dir": "{W}/s6-reference",
+      "runs": "{W}/s6-reference/runs"
+    }
+  },
+  "registry": {
+    "check": {
+      "notes": "One walk-forward with the in-sample score beside the validation score.",
+      "template": "itm-lightgbm-check-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    },
+    "final": {
+      "notes": "One run: refit on the training period, score the next year's entries (masked rows).",
+      "template": "itm-lightgbm-final-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline run {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "check": {
+      "notes": "Stage 5. Reads the training period only (data.dev_bounds).",
+      "registry": "check",
+      "in": {
+        "A": "$args.names.check",
+        "W": "$args.window_dir",
+        "runs": "$self.out.runs",
+        "asof": "$args.asof",
+        "lgbm": "$args.lgbm_final",
+        "seed": "$args.seed",
+        "features": "$args.features_selected",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    },
+    "final": {
+      "notes": "Stage 6. asof names the run; final.splits carries the dates.",
+      "registry": "final",
+      "in": {
+        "A": "$args.names.final",
+        "W": "$args.window_dir",
+        "runs": "$self.out.runs",
+        "asof": "$args.asof",
+        "lgbm": "$args.lgbm_final",
+        "seed": "$args.seed",
+        "features": "$args.features_selected",
+        "final": "$args.final",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    },
+    "ref_final": {
+      "notes": "The paired reference of stage 6: library defaults, full feature list, same rows.",
+      "registry": "final",
+      "in": {
+        "A": "$args.names.reference",
+        "W": "$args.window_dir",
+        "runs": "$self.out.runs",
+        "asof": "$args.asof",
+        "lgbm": "$args.lgbm_reference",
+        "seed": "$args.seed",
+        "features": "$args.features",
+        "final": "$args.final",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

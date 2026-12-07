@@ -1,0 +1,23 @@
+{
+ "notes": "Round-2 HPO decision, window 2020 (dev 2017-2019), 2026-12-07: best overall fold-mean masked validation log loss over 65 settings (64 Sobol + sobol_03) on the 9 selected features = r2_60 (0.16225). Owner rule: best overall. Earlier choice (sobol_03, 49 features) kept as choice-final-sobol03-49f.json.",
+ "lgbm_tuned": {
+  "learning_rate": 0.0831,
+  "n_estimators": 751,
+  "num_leaves": 4,
+  "min_child_samples": 268,
+  "colsample_bytree": 0.4801,
+  "subsample": 0.9941,
+  "reg_lambda": 34.2807,
+  "subsample_freq": 1
+ },
+ "lgbm_final": {
+  "learning_rate": 0.0831,
+  "n_estimators": 751,
+  "num_leaves": 4,
+  "min_child_samples": 268,
+  "colsample_bytree": 0.4801,
+  "subsample": 0.9941,
+  "reg_lambda": 34.2807,
+  "subsample_freq": 1
+ }
+}

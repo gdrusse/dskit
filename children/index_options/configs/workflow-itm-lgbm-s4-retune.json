@@ -1,0 +1,78 @@
+{
+  "notes": "ITM LightGBM PROCEDURE, STAGE 4 of 6: the short re-tune (see workflow-itm-lgbm-s2-hpo.json for the whole procedure). 5 lanes on `features_selected`, each a walk-forward of itm-lightgbm-bayes-template.json at one of the five best stage 2 points. GAP `mask` (per-window scored cells): data.mask names a dataset COLUMN (in_train_cells = the cells flagged on 2017-2019, written into the dataset by a script). It is exact for window 2020. For later windows it is the FROZEN 2017-2019 cell set: no leakage (2017-2019 is inside every later training period) but not the cells of that window's own training period. Run from children/index_options/configs after a storage plan, registration and storage_guard admission, ALWAYS through workflow-batch (one work dir and ledger per lane): `python -m dskit.pipeline workflow-batch workflow-itm-lgbm-s4-retune.json --args itm-ml-args.json --args itm-ml-window-<year>.json --args <window_dir>/choices/choice-hpo.json --args <window_dir>/choices/choice-features.json --root <window_dir>/s4-retune --parallel 2 --retry 1 --mem-limit-mb LIMIT` (LIMIT above the measured lane peak: on 2026-12-06 the window-2020 trial lanes peaked at 7.0-7.9 GB resident and a 7000 limit killed them; later windows fit more rows). Read: `python -m dskit.pipeline runs --root <window_dir>/s4-retune/<lane>/<lane>/cv/runs --metric val_logloss.metrics.loss`. Every lane counts in the attempts ledger.",
+  "args": {
+    "notes": "The five points come from the stage 2 decision file (r1 = the stage 2 choice, r2..r5 = the next four by mean); the lane names are fixed so the manifest validates before that file exists.",
+    "work_dir": "<set per lane by workflow-batch --root WINDOW_DIR/STAGE: never run a lane manifest with plain workflow>",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "seed": 20261206,
+    "features_selected": "<from WINDOW_DIR/choices/choice-features.json, the stage 3b decision: pass it with --args>",
+    "decision": {
+      "notes": "DECLARATION ONLY: read by no step today (gap `pick`). The stage 2 rule over r1..r5 on the SELECTED features; writes <window_dir>/choices/choice-final.json with `lgbm_final`. No new point is drawn here: a short re-tune re-ranks the five best rough points on the reduced feature list. If r1 stays the choice the tuning was not sensitive to the selection.",
+      "objective": "walkforward.json aggregate.mean of $val_logloss.metrics.loss",
+      "direction": "min",
+      "rule": "one_standard_error",
+      "se_unit": "fold",
+      "se_unit_wanted": "expiry_week",
+      "simplicity": [
+        "n_estimators x num_leaves, ascending (library defaults count as 100 x 31)"
+      ],
+      "writes": "choices/choice-final.json: {lgbm_final}"
+    },
+    "retune_lanes": [
+      "r1",
+      "r2",
+      "r3",
+      "r4",
+      "r5"
+    ],
+    "retune": {
+      "r1": "<from WINDOW_DIR/choices/choice-hpo.json, the stage 2 decision: pass it with --args>",
+      "r2": "<from WINDOW_DIR/choices/choice-hpo.json, the stage 2 decision: pass it with --args>",
+      "r3": "<from WINDOW_DIR/choices/choice-hpo.json, the stage 2 decision: pass it with --args>",
+      "r4": "<from WINDOW_DIR/choices/choice-hpo.json, the stage 2 decision: pass it with --args>",
+      "r5": "<from WINDOW_DIR/choices/choice-hpo.json, the stage 2 decision: pass it with --args>"
+    }
+  },
+  "lanes": {
+    "notes": "One chain per re-tune point: `retune` is narrowed to the lane's own point.",
+    "key": "retune_lanes",
+    "keyed": [
+      "retune"
+    ]
+  },
+  "layout": {
+    "cv": {
+      "dir": "{W}/{A}/cv",
+      "runs": "{W}/{A}/cv/runs"
+    }
+  },
+  "registry": {
+    "cv": {
+      "notes": "One walk-forward per lane; walkforward.json lands under the layout's runs dir.",
+      "template": "itm-lightgbm-bayes-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "cv": {
+      "notes": "Only estimator_params differ per lane.",
+      "registry": "cv",
+      "in": {
+        "A": "$lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "lgbm": "$args.retune.$lane",
+        "seed": "$args.seed",
+        "features": "$args.features_selected",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

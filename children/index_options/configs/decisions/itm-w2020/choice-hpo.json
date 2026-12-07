@@ -1,0 +1,13 @@
+{
+  "notes": "Stage 2 decision, window 2020: best overall phase-0 setting sobol_03 (owner rule: best overall).",
+  "lgbm_tuned": {
+    "learning_rate": 0.0334,
+    "n_estimators": 671,
+    "num_leaves": 7,
+    "min_child_samples": 248,
+    "colsample_bytree": 0.8,
+    "subsample": 0.36,
+    "reg_lambda": 2.72,
+    "subsample_freq": 1
+  }
+}

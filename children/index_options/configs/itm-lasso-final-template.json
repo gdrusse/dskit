@@ -1,0 +1,91 @@
+{
+  "name": "index-options-itm-lasso-final-${A}",
+  "notes": "Final refit + 2020 score, L1 logistic ITM classifier (ADR-0227; step `final` of workflow-itm-lasso.json, run only for the chosen C lane: `--only final@<lane>`), on the ADR-0342 table panel. Fits on every complete 2017-2019 row with expiry <= 2019-12-31 at the chosen C (no weights), then scores 2020 entries (val split) on in_train_cells rows only. Same reader declaration (final bounds), features and estimator as itm-lasso-template.json.",
+  "pipeline": {
+    "data": {
+      "uses": "dskit.pipeline.libs.table_panel:TablePanelBuild",
+      "params": {
+        "sources": [
+          {
+            "root": "${data.dataset.root}",
+            "source": "${data.dataset.source}",
+            "stream": "${data.dataset.stream}",
+            "snapshot": "${data.dataset.snapshot}",
+            "include": "${data.dataset.include}",
+            "columns": "${data.columns}",
+            "read_bounds": "${data.final_bounds}"
+          }
+        ],
+        "features": "${data.features}",
+        "label": "${data.label}",
+        "time": "${data.time}",
+        "keys": "${data.keys}",
+        "dates": "${data.dates}",
+        "missing": "${data.missing}",
+        "root": "${data.panel_root}"
+      },
+      "notes": "The joined ITM dataset as one memory-mapped table panel (ADR-0342; args.data). Bounds are applied at the Arrow scan, before any row is decoded; outcome/reference columns (ST, seller_loss, spot, bid/ask/mid, w, growth) are never projected. No imputation: missing 'drop' removes a row with any null feature or label (the manifest counts them), identically in every lane, so every lane fits and scores the same rows. Built once per declaration and reused by every fold and lane."
+    },
+    "model": {
+      "uses": "dskit.pipeline.libs.table_fit:SklearnTableFit",
+      "mode": "train",
+      "inputs": {
+        "panel": "$data.panel"
+      },
+      "params": {
+        "estimator": "dskit.pipeline.libs.sklearn.StandardizedEstimator",
+        "estimator_params": {
+          "estimator": "${lasso.estimator}",
+          "l1_ratio": "${lasso.l1_ratio}",
+          "solver": "${lasso.solver}",
+          "C": "${C}",
+          "random_state": "${lasso.seed}"
+        },
+        "features": "${features}",
+        "label": "${data.label}",
+        "predict_method": "predict_proba",
+        "purge": "${data.purge}"
+      },
+      "notes": "L1 logistic (l1_ratio 1.0 + saga is sklearn 1.9's L1 spelling), unweighted, C = this lane's grid value. Standardisation is inside the estimator (StandardizedEstimator, ADR-0273): means and scales come from the FITTED rows only (quote_date and expiry on or before train_end), so one C is one penalty on every column and the saved model predicts on raw features. The seed is estimator_params.random_state (saga is stochastic). Nonzero coef_ (inside model.joblib, standardized units) = the selected features. Refit rows: every 2017-2019 entry whose expiry is on or before 2019-12-31 (owner)."
+    },
+    "val_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "val",
+        "metrics": [
+          "logloss",
+          "brier",
+          "auc"
+        ],
+        "mask": "${data.mask}"
+      },
+      "notes": "The 2020 score: log loss on 2020 entries. EVALUATION SUBSET (owner): only rows with in_train_cells == true are scored (mask); the model is fitted on every row. metrics.loss = log loss (the objective); metrics.brier and metrics.auc are reported beside it, never selected on. Per-row predictions (row, quote_date, expiry, symbol, type, expiry_week, in_train_cells, itm, prediction, fold) land in artifacts/val_logloss/predictions.parquet, so intervals by week can be computed later."
+    },
+    "train_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "train",
+        "purge": "${data.purge}",
+        "metrics": [
+          "logloss"
+        ],
+        "mask": "${data.mask}",
+        "predictions": false
+      },
+      "notes": "In-sample log loss on the FITTED rows (same purge as the model; a different purge refuses) restricted to the same subset; read beside val_logloss per fold (train far below val = overfitting). No predictions file (the fitted rows are many)."
+    }
+  },
+  "splits": "${final.splits}",
+  "outputs": {
+    "run_root": "${L.final.runs}",
+    "notes": "Placement only (not identity)."
+  }
+}

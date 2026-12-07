@@ -1,0 +1,150 @@
+{
+  "notes": "SECOND PASS, penalised logistic ITM classifier, CV ONLY (no final step here: the refit + 2020 score stays in workflow-itm-lasso.json's design and is the owner's call). Why: the first run's grid C 0.001..1 was no penalty at all (C multiplies the summed loss over 4M-19M rows; 41-49 of 49 coefficients stayed nonzero), so the fold-mean val log loss was flat. Lanes: L1 at C 1e-6..1e-4, L2 (lbfgs) at 1e-7..1e-5 plus 0.01 as the converged no-penalty reference, elastic net at l1_ratio 0.5 and 0.2. All 49 features. Run from children/index_options/configs, ONE lane at a time under storage_guard: `python -m dskit.pipeline workflow workflow-itm-linear-v2.json --args itm-ml-args.json --only cv@<lane>`. Read with `python -m dskit.pipeline runs --root <work_dir>/<lane>/cv/runs --metric val_logloss.metrics.loss --metric val_logloss.metrics.auc --metric val_logloss.metrics.brier --metric val_logloss.metrics.base_rate`.",
+  "args": {
+    "notes": "Lane inputs only; every shared input (dataset, features, subset, folds) comes from itm-ml-args.json, whose keys overwrite the markers below.",
+    "work_dir": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-linear-v2",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "features": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "linear_lanes": [
+      "l1_c_1em6",
+      "l1_c_1em5",
+      "l1_c_1em4",
+      "l2_c_1em7",
+      "l2_c_1em6",
+      "l2_c_1em5",
+      "l2_c_0p01",
+      "en50_c_1em5",
+      "en50_c_1em4",
+      "en20_c_1em5"
+    ],
+    "c": {
+      "notes": "Lane -> inverse penalty strength (multiplies the SUMMED loss).",
+      "l1_c_1em6": 1e-06,
+      "l1_c_1em5": 1e-05,
+      "l1_c_1em4": 0.0001,
+      "l2_c_1em7": 1e-07,
+      "l2_c_1em6": 1e-06,
+      "l2_c_1em5": 1e-05,
+      "l2_c_0p01": 0.01,
+      "en50_c_1em5": 1e-05,
+      "en50_c_1em4": 0.0001,
+      "en20_c_1em5": 1e-05
+    },
+    "est": {
+      "notes": "Lane -> estimator knobs. l1_ratio 1 = L1, 0 = L2 (sklearn 1.9 spelling). saga serves L1 and elastic net at the library max_iter 100, as in the first run; lbfgs serves L2. seed is the inner random_state (saga is stochastic).",
+      "l1_c_1em6": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 1.0,
+        "solver": "saga",
+        "max_iter": 100,
+        "seed": 0
+      },
+      "l1_c_1em5": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 1.0,
+        "solver": "saga",
+        "max_iter": 100,
+        "seed": 0
+      },
+      "l1_c_1em4": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 1.0,
+        "solver": "saga",
+        "max_iter": 100,
+        "seed": 0
+      },
+      "l2_c_1em7": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 0.0,
+        "solver": "lbfgs",
+        "max_iter": 200,
+        "seed": 0
+      },
+      "l2_c_1em6": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 0.0,
+        "solver": "lbfgs",
+        "max_iter": 200,
+        "seed": 0
+      },
+      "l2_c_1em5": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 0.0,
+        "solver": "lbfgs",
+        "max_iter": 200,
+        "seed": 0
+      },
+      "l2_c_0p01": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 0.0,
+        "solver": "lbfgs",
+        "max_iter": 200,
+        "seed": 0
+      },
+      "en50_c_1em5": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 0.5,
+        "solver": "saga",
+        "max_iter": 100,
+        "seed": 0
+      },
+      "en50_c_1em4": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 0.5,
+        "solver": "saga",
+        "max_iter": 100,
+        "seed": 0
+      },
+      "en20_c_1em5": {
+        "estimator": "sklearn.linear_model.LogisticRegression",
+        "l1_ratio": 0.2,
+        "solver": "saga",
+        "max_iter": 100,
+        "seed": 0
+      }
+    }
+  },
+  "lanes": {
+    "notes": "One chain per lane: `$lane` binds the lane name; c and est are narrowed to the lane's own entry.",
+    "key": "linear_lanes",
+    "keyed": [
+      "c",
+      "est"
+    ]
+  },
+  "layout": {
+    "cv": {
+      "dir": "{W}/{A}/cv",
+      "runs": "{W}/{A}/cv/runs"
+    }
+  },
+  "registry": {
+    "cv": {
+      "notes": "One walk-forward per lane; walkforward.json lands under the layout's runs dir.",
+      "template": "itm-linear-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "cv": {
+      "notes": "Every value the template uses enters through `in`.",
+      "registry": "cv",
+      "in": {
+        "A": "$lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "C": "$args.c.$lane",
+        "est": "$args.est.$lane",
+        "features": "$args.features",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

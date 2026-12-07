@@ -1,0 +1,56 @@
+{
+  "notes": "WINDOW ARGS, scored year 2022: the ONLY file that changes between windows, and it holds dates plus the window's own output folder. Pass it AFTER the shared file: `--args itm-ml-args.json --args itm-ml-window-2022.json` (overlays deep-merge in order, so these keys replace the shared file's development dates and nothing else). Training period 2017-01-01 .. 2021-12-31 (entries AND expiries); every stage 1-5 choice (cells, tuning, features, re-tune, the train/validation reading) is made inside it; stage 6 fits on it once and scores 2022 entries. A new window = copy this file, move every date by the same number of years, add the two half-year cutoffs, rename window_dir. Nothing dated 2024-01-01 or later is read by any window: every bound below ends on or before it.",
+  "window_dir": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2022",
+  "asof": "2021-12-31",
+  "cells": {
+    "notes": "Stage 1 (the cell test) window: start inclusive, end_before exclusive; the same two dates go to bets.read_bounds.expiry and weekly.read_bounds.week_end of stage1-cell-test.json. READ BY NO STEP HERE YET: the scored cells still come from the dataset column named by data.mask (see workflow-itm-lgbm-s2-hpo.json notes, gap `mask`).",
+    "window": {
+      "start": "2017-01-01",
+      "end_before": "2022-01-01"
+    }
+  },
+  "data": {
+    "dev_bounds": {
+      "quote_date": {
+        "start": "2017-01-01",
+        "end_before": "2022-01-01"
+      },
+      "expiry": {
+        "end_before": "2022-01-01"
+      }
+    },
+    "final_bounds": {
+      "quote_date": {
+        "start": "2017-01-01",
+        "end_before": "2023-01-01"
+      },
+      "expiry": {
+        "end_before": "2024-01-01"
+      }
+    },
+    "bounds_notes": "dev: entries and expiries inside the training period (stages 2-5 read nothing later). final: entries to the end of 2022 for the stage-6 refit and score; expiry < 2024-01-01 keeps every read off the sealed data."
+  },
+  "folds": {
+    "notes": "Inner folds: one cutoff every half year from the first July, cut on EXPIRY with the shared val_days and embargo_days (same rule as the 5 development folds; PROPOSED for later windows, where the alternative is the last 5 cutoffs only).",
+    "cutoffs": [
+      "2017-07-01",
+      "2018-01-01",
+      "2018-07-01",
+      "2019-01-01",
+      "2019-07-01",
+      "2020-01-01",
+      "2020-07-01",
+      "2021-01-01",
+      "2021-07-01"
+    ]
+  },
+  "final": {
+    "notes": "Stage 6 split: train_end_ms = 2021-12-31T00:00Z (the fit keeps quote_date and expiry <= it); val = 2022 entries (val_end_ms = 2022-12-31T00:00Z); test is the 1 ms tail the split grammar requires (no row). The same dates as above in epoch ms.",
+    "splits": {
+      "kind": "time",
+      "train_end_ms": 1640908800000,
+      "val_end_ms": 1672444800000,
+      "test_end_ms": 1672444800001
+    }
+  }
+}

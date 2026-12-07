@@ -1,0 +1,45 @@
+{
+  "notes": "FIRST RUN, LightGBM. LGBMClassifier at library defaults (estimator_params {}), fitted on ALL complete rows (unweighted), the same 5 expiry-cut folds as the lasso, scored on in_train_cells rows only. One lane, one walk-forward of itm-lightgbm-template.json. Run from children/index_options/configs: `python -m dskit.pipeline workflow workflow-itm-lightgbm.json --args itm-ml-args.json`; then train vs val per fold (the overfitting check): `python -m dskit.pipeline runs --root <work_dir>/defaults/cv/runs --metric train_logloss.metrics.loss --metric val_logloss.metrics.loss --metric val_logloss.metrics.brier --metric val_logloss.metrics.auc`. Tuning comes later, one knob at a time, in workflow-itm-lightgbm-hpo.json. Data path: the ADR-0342 table panel; it is the same panel the lasso lanes build (same declaration), so whichever workflow runs first builds it.",
+  "args": {
+    "notes": "LightGBM-only inputs here; shared inputs come from itm-ml-args.json.",
+    "work_dir": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lightgbm",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "features": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "lane": "defaults",
+    "lgbm": {}
+  },
+  "layout": {
+    "cv": {
+      "dir": "{W}/{A}/cv",
+      "runs": "{W}/{A}/cv/runs"
+    }
+  },
+  "registry": {
+    "cv": {
+      "notes": "One walk-forward; walkforward.json lands under the layout's runs dir.",
+      "template": "itm-lightgbm-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "cv": {
+      "notes": "lgbm {} = out-of-the-box parameters (owner).",
+      "registry": "cv",
+      "in": {
+        "A": "$args.lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "lgbm": "$args.lgbm",
+        "features": "$args.features",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

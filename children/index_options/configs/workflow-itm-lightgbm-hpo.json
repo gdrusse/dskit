@@ -1,0 +1,86 @@
+{
+  "notes": "NOT FOR THE FIRST RUN. Later tuning, one LightGBM knob at a time, run only after workflow-itm-lightgbm.json shows train and validation log loss diverging. Same template, folds, rows, features and in_train_cells scoring in every lane; the `defaults` lane is the paired reference (same config as the first run). Choose by walkforward.json aggregate.mean; read train vs val per fold with `python -m dskit.pipeline runs --root <lane>/cv/runs --metric train_logloss.metrics.loss --metric val_logloss.metrics.loss`. Run from children/index_options/configs: `python -m dskit.pipeline workflow workflow-itm-lightgbm-hpo.json --args itm-ml-args.json`. Every setting tried counts in the attempts ledger. Grid values are PROPOSED and await the owner.",
+  "args": {
+    "notes": "lgbm entries are passed whole as estimator_params (scikit-learn names: min_child_samples = min_data_in_leaf). Grid PROPOSED from note 06, awaiting the owner. Shared inputs come from itm-ml-args.json.",
+    "work_dir": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lightgbm-hpo",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "features": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "settings": [
+      "defaults",
+      "min_leaf_200",
+      "min_leaf_1000",
+      "min_leaf_5000",
+      "leaves_15",
+      "leaves_7",
+      "lr_0p05_n200",
+      "lr_0p025_n400"
+    ],
+    "lgbm": {
+      "defaults": {},
+      "min_leaf_200": {
+        "min_child_samples": 200
+      },
+      "min_leaf_1000": {
+        "min_child_samples": 1000
+      },
+      "min_leaf_5000": {
+        "min_child_samples": 5000
+      },
+      "leaves_15": {
+        "num_leaves": 15
+      },
+      "leaves_7": {
+        "num_leaves": 7
+      },
+      "lr_0p05_n200": {
+        "learning_rate": 0.05,
+        "n_estimators": 200
+      },
+      "lr_0p025_n400": {
+        "learning_rate": 0.025,
+        "n_estimators": 400
+      }
+    }
+  },
+  "lanes": {
+    "notes": "One chain per setting: `$lane` binds the setting name and `lgbm` is narrowed to the lane's own entry.",
+    "key": "settings",
+    "keyed": [
+      "lgbm"
+    ]
+  },
+  "layout": {
+    "cv": {
+      "dir": "{W}/{A}/cv",
+      "runs": "{W}/{A}/cv/runs"
+    }
+  },
+  "registry": {
+    "cv": {
+      "notes": "One walk-forward per setting; walkforward.json lands under the layout's runs dir.",
+      "template": "itm-lightgbm-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "cv": {
+      "notes": "Only estimator_params differ per lane.",
+      "registry": "cv",
+      "in": {
+        "A": "$lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "lgbm": "$args.lgbm.$lane",
+        "features": "$args.features",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

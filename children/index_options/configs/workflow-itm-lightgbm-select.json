@@ -1,0 +1,104 @@
+{
+  "notes": "NOT FOR THE FIRST RUN (superseded for now: the owner's first runs use the full correlation-pruned feature list in itm-ml-args.json). Kept as the family forward-selection draft: one lane per candidate feature set, each a walk-forward of itm-lightgbm-template.json at library defaults, scored like the first run. Not runnable until every `<...>` family list is filled. Stop rule, applied by hand: the round's best lane must beat `core` by more than `margin`. Run: `python -m dskit.pipeline workflow workflow-itm-lightgbm-select.json --args itm-ml-args.json`.",
+  "args": {
+    "notes": "Shared inputs come from itm-ml-args.json; `features` there is NOT used by this manifest (each lane passes its own arm list).",
+    "work_dir": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lightgbm-select/round-0",
+    "asof": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "data": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "folds": "<from itm-ml-args.json: pass --args itm-ml-args.json>",
+    "margin": 0.0,
+    "lgbm": {},
+    "arms": [
+      "core",
+      "core_plus_returns",
+      "core_plus_rv",
+      "core_plus_iv",
+      "core_plus_liquidity",
+      "core_plus_dividends",
+      "core_plus_earnings"
+    ],
+    "arm": {
+      "core": [
+        "z",
+        "calendar_dte",
+        "is_call"
+      ],
+      "core_plus_returns": [
+        "z",
+        "calendar_dte",
+        "is_call",
+        "<return-lag columns (panel_)>"
+      ],
+      "core_plus_rv": [
+        "z",
+        "calendar_dte",
+        "is_call",
+        "<realized-volatility columns (panel_)>"
+      ],
+      "core_plus_iv": [
+        "z",
+        "calendar_dte",
+        "is_call",
+        "<implied-volatility columns (panel_)>"
+      ],
+      "core_plus_liquidity": [
+        "z",
+        "calendar_dte",
+        "is_call",
+        "<liquidity columns (panel_)>"
+      ],
+      "core_plus_dividends": [
+        "z",
+        "calendar_dte",
+        "is_call",
+        "<dividend columns (div_)>"
+      ],
+      "core_plus_earnings": [
+        "z",
+        "calendar_dte",
+        "is_call",
+        "<earnings columns: table not built>"
+      ],
+      "notes": "Round 0 feature lists, one per lane (families are note 06's tags). Family members still `<...>`."
+    }
+  },
+  "lanes": {
+    "notes": "One chain per candidate set: `$lane` binds the arm name and `arm` is narrowed to the lane's own entry.",
+    "key": "arms",
+    "keyed": [
+      "arm"
+    ]
+  },
+  "layout": {
+    "cv": {
+      "dir": "{W}/{A}/cv",
+      "runs": "{W}/{A}/cv/runs"
+    }
+  },
+  "registry": {
+    "cv": {
+      "notes": "One walk-forward per candidate set; walkforward.json lands under the layout's runs dir.",
+      "template": "itm-lightgbm-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline walkforward {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "cv": {
+      "notes": "Only the arm differs per lane; `margin` is read by the person applying the stop rule, not by the runner.",
+      "registry": "cv",
+      "in": {
+        "A": "$lane",
+        "W": "$args.work_dir",
+        "asof": "$args.asof",
+        "features": "$args.arm.$lane",
+        "lgbm": "$args.lgbm",
+        "folds": "$args.folds",
+        "data": "$args.data"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

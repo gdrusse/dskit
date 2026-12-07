@@ -1,0 +1,86 @@
+{
+  "name": "index-options-itm-lightgbm-final-${A}",
+  "notes": "Stage 6 template (the walk-forward score of one window) of the ITM LightGBM procedure: ONE fit on every complete row of the training period (quote_date and expiry <= final.splits.train_end_ms) and the score of the next year's entries on the masked rows. Same reader declaration as the other ITM templates but with data.final_bounds; the split is explicit (final.splits), as in itm-lasso-final-template.json. Filled twice by workflow-itm-lgbm-s5-s6-final.json: `final` (final setting, selected features) and `ref_final` (library defaults, full feature list), so the two are paired row by row.",
+  "pipeline": {
+    "data": {
+      "uses": "dskit.pipeline.libs.table_panel:TablePanelBuild",
+      "params": {
+        "sources": [
+          {
+            "root": "${data.dataset.root}",
+            "source": "${data.dataset.source}",
+            "stream": "${data.dataset.stream}",
+            "snapshot": "${data.dataset.snapshot}",
+            "include": "${data.dataset.include}",
+            "columns": "${data.columns}",
+            "read_bounds": "${data.final_bounds}"
+          }
+        ],
+        "features": "${data.features}",
+        "label": "${data.label}",
+        "time": "${data.time}",
+        "keys": "${data.keys}",
+        "dates": "${data.dates}",
+        "missing": "${data.missing}",
+        "root": "${data.panel_root}"
+      },
+      "notes": "The final-bounds panel of the window (a second panel identity beside the development one). Bounds are applied at the Arrow scan; expiry end_before never passes the seal."
+    },
+    "model": {
+      "uses": "dskit.pipeline.libs.table_fit:SklearnTableFit",
+      "mode": "train",
+      "inputs": {
+        "panel": "$data.panel"
+      },
+      "params": {
+        "estimator": "lightgbm.LGBMClassifier",
+        "estimator_params": "${lgbm}",
+        "seed": "${seed}",
+        "features": "${features}",
+        "label": "${data.label}",
+        "predict_method": "predict_proba",
+        "purge": "${data.purge}"
+      },
+      "notes": "Unweighted, all complete rows (owner). estimator_params is the trial's point (scikit-learn names). No class weighting and no early stopping: the fit sees the training rows only and never the validation fold; the number of trees is a searched value."
+    },
+    "val_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "val",
+        "metrics": [
+          "logloss",
+          "brier",
+          "auc"
+        ],
+        "mask": "${data.mask}"
+      },
+      "notes": "The window's out-of-sample score: log loss on the scored year's entries, masked rows only; brier and auc beside it. predictions.parquet keeps every scored row for paired, expiry-week-clustered comparisons."
+    },
+    "train_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "train",
+        "purge": "${data.purge}",
+        "metrics": [
+          "logloss"
+        ],
+        "mask": "${data.mask}",
+        "predictions": false
+      },
+      "notes": "In-sample log loss on the FITTED rows (same purge as the model; a different purge refuses) restricted to the same subset; read beside val_logloss per fold (train far below val = overfitting). No predictions file (the fitted rows are many)."
+    }
+  },
+  "splits": "${final.splits}",
+  "outputs": {
+    "run_root": "${runs}",
+    "notes": "Placement only (not identity): the step's own `runs` output."
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "name": "index-options-itm-lightgbm-${A}",
+  "notes": "Walk-forward template, LightGBM ITM classifier (ADR-0227; filled by workflow-itm-lightgbm.json for the first run at library defaults, later by workflow-itm-lightgbm-hpo.json one knob at a time, and by workflow-itm-lightgbm-select.json), on the ADR-0342 table panel. Same panel declaration, no-imputation rule, folds, expiry cut and evaluation subset as itm-lasso-template.json, so the two models read the same panel and are paired fold by fold. Fits on ALL complete rows, scores in_train_cells rows only; read train vs val log loss per fold for overfitting.",
+  "pipeline": {
+    "data": {
+      "uses": "dskit.pipeline.libs.table_panel:TablePanelBuild",
+      "params": {
+        "sources": [
+          {
+            "root": "${data.dataset.root}",
+            "source": "${data.dataset.source}",
+            "stream": "${data.dataset.stream}",
+            "snapshot": "${data.dataset.snapshot}",
+            "include": "${data.dataset.include}",
+            "columns": "${data.columns}",
+            "read_bounds": "${data.dev_bounds}"
+          }
+        ],
+        "features": "${data.features}",
+        "label": "${data.label}",
+        "time": "${data.time}",
+        "keys": "${data.keys}",
+        "dates": "${data.dates}",
+        "missing": "${data.missing}",
+        "root": "${data.panel_root}"
+      },
+      "notes": "The joined ITM dataset as one memory-mapped table panel (ADR-0342; args.data). Bounds are applied at the Arrow scan, before any row is decoded; outcome/reference columns (ST, seller_loss, spot, bid/ask/mid, w, growth) are never projected. No imputation: missing 'drop' removes a row with any null feature or label (the manifest counts them), identically in every lane, so every lane fits and scores the same rows. Built once per declaration and reused by every fold and lane."
+    },
+    "model": {
+      "uses": "dskit.pipeline.libs.table_fit:SklearnTableFit",
+      "mode": "train",
+      "inputs": {
+        "panel": "$data.panel"
+      },
+      "params": {
+        "estimator": "lightgbm.LGBMClassifier",
+        "estimator_params": "${lgbm}",
+        "features": "${features}",
+        "label": "${data.label}",
+        "predict_method": "predict_proba",
+        "purge": "${data.purge}"
+      },
+      "notes": "LGBMClassifier, unweighted, on the float32 training rows; estimator_params is the lane's setting ({} = library defaults, the owner's first run). No scaling (trees). Cut on EXPIRY: a row trains only when its quote_date and its expiry are on or before train_end_ms = cutoff - embargo - 1 ms."
+    },
+    "val_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "val",
+        "metrics": [
+          "logloss",
+          "brier",
+          "auc"
+        ],
+        "mask": "${data.mask}"
+      },
+      "notes": "The objective: log loss on the fold's validation entries. EVALUATION SUBSET (owner): only rows with in_train_cells == true are scored (mask); the model is fitted on every row. metrics.loss = log loss (the objective); metrics.brier and metrics.auc are reported beside it, never selected on. Per-row predictions (row, quote_date, expiry, symbol, type, expiry_week, in_train_cells, itm, prediction, fold) land in artifacts/val_logloss/predictions.parquet, so intervals by week can be computed later."
+    },
+    "train_logloss": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "train",
+        "purge": "${data.purge}",
+        "metrics": [
+          "logloss"
+        ],
+        "mask": "${data.mask}",
+        "predictions": false
+      },
+      "notes": "In-sample log loss on the FITTED rows (same purge as the model; a different purge refuses) restricted to the same subset; read beside val_logloss per fold (train far below val = overfitting). No predictions file (the fitted rows are many)."
+    }
+  },
+  "walkforward": {
+    "folds": "${folds.cutoffs}",
+    "val_days": "${folds.val_days}",
+    "embargo_days": "${folds.embargo_days}",
+    "objective": "$val_logloss.metrics.loss",
+    "select": "min",
+    "notes": "Expanding folds (train_days unset = all prior). The objective is log loss on the in_train_cells subset of the fold's validation entries, so walkforward.json aggregate.mean is the subset's mean across the 5 folds. Late-2019 validation entries whose expiry falls in 2020 are outside the dev read, so the last window under-represents its final ~2 months."
+  },
+  "outputs": {
+    "run_root": "${L.cv.runs}",
+    "notes": "Placement only (not identity)."
+  }
+}
