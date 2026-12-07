@@ -5,8 +5,9 @@ CSV is the store (`actions.csv`, `path.csv`). This README is **generated**
 
 ## Process
 
-Many things get tried. The Actions table is the full tape. Path to
-Production is the owner-selected linear chain (a subset of those IDs).
+Many things get tried. `actions.csv` is the full tape; the generated Actions
+table shows its latest 10 entries. Path to Production is the owner-selected
+linear chain (a subset of those IDs).
 
 ```
 acquire  →  research  →  execute  →  production
@@ -43,7 +44,6 @@ Display only: `actions.csv` remains the complete, append-only journal.
 
 | ID | Category | Step | Execution Date | Relevant Inputs | Relevant Outputs | Database Location | Notes |
 |---|---|---|---|---|---|---|---|
-| A1793 | execute | index-options-itm-lightgbm-bayes-r2_57 walk-forward | 2026-12-07T05:23:16+00:00 | index-options-itm-lightgbm-bayes-r2_57 | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_57/r2_57/cv/runs/index-options-itm-lightgbm-bayes-r2_57-walkforward-2019-12-31-cf7587ca | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_57/r2_57/cv/runs/index-options-itm-lightgbm-bayes-r2_57-walkforward-2019-12-31-cf7587ca | state=ran folds=5 hash=cf7587ca asof=2019-12-31 |
 | A1794 | execute | index-options-itm-lightgbm-bayes-r2_56 walk-forward | 2026-12-07T05:24:01+00:00 | index-options-itm-lightgbm-bayes-r2_56 | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_56/r2_56/cv/runs/index-options-itm-lightgbm-bayes-r2_56-walkforward-2019-12-31-b2a6be3f | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_56/r2_56/cv/runs/index-options-itm-lightgbm-bayes-r2_56-walkforward-2019-12-31-b2a6be3f | state=ran folds=5 hash=b2a6be3f asof=2019-12-31 |
 | A1795 | execute | index-options-itm-lightgbm-bayes-r2_58 walk-forward | 2026-12-07T05:28:54+00:00 | index-options-itm-lightgbm-bayes-r2_58 | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_58/r2_58/cv/runs/index-options-itm-lightgbm-bayes-r2_58-walkforward-2019-12-31-767fb57f | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_58/r2_58/cv/runs/index-options-itm-lightgbm-bayes-r2_58-walkforward-2019-12-31-767fb57f | state=ran folds=5 hash=767fb57f asof=2019-12-31 |
 | A1796 | execute | index-options-itm-lightgbm-bayes-r2_59 walk-forward | 2026-12-07T05:29:19+00:00 | index-options-itm-lightgbm-bayes-r2_59 | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_59/r2_59/cv/runs/index-options-itm-lightgbm-bayes-r2_59-walkforward-2019-12-31-0fc2bdcc | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_59/r2_59/cv/runs/index-options-itm-lightgbm-bayes-r2_59-walkforward-2019-12-31-0fc2bdcc | state=ran folds=5 hash=0fc2bdcc asof=2019-12-31 |
@@ -53,6 +53,7 @@ Display only: `actions.csv` remains the complete, append-only journal.
 | A1800 | execute | index-options-itm-lightgbm-bayes-r2_63 walk-forward | 2026-12-07T05:41:43+00:00 | index-options-itm-lightgbm-bayes-r2_63 | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_63/r2_63/cv/runs/index-options-itm-lightgbm-bayes-r2_63-walkforward-2019-12-31-dbab3843 | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_63/r2_63/cv/runs/index-options-itm-lightgbm-bayes-r2_63-walkforward-2019-12-31-dbab3843 | state=ran folds=5 hash=dbab3843 asof=2019-12-31 |
 | A1801 | execute | index-options-itm-lightgbm-bayes-r2_64 walk-forward | 2026-12-07T05:48:28+00:00 | index-options-itm-lightgbm-bayes-r2_64 | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_64/r2_64/cv/runs/index-options-itm-lightgbm-bayes-r2_64-walkforward-2019-12-31-88e34fbf | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s2b-hpo/r2_64/r2_64/cv/runs/index-options-itm-lightgbm-bayes-r2_64-walkforward-2019-12-31-88e34fbf | state=ran folds=5 hash=88e34fbf asof=2019-12-31 |
 | A1802 | execute | index-options-itm-lightgbm-check-check walk-forward | 2026-12-07T14:09:57+00:00 | index-options-itm-lightgbm-check-check | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s5-check/runs/index-options-itm-lightgbm-check-check-walkforward-2019-12-31-ea31bc91 | /mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2020/s5-check/runs/index-options-itm-lightgbm-check-check-walkforward-2019-12-31-ea31bc91 | state=ran folds=5 hash=ea31bc91 asof=2019-12-31 |
+| A1803 | research | joint-dependence-model-selection/2026-12-07-copula-under-cell-test-and-classifie | 2026-12-07T15:46:26+00:00 | Joint scenarios after the procedure change: copula over stocks | docs/research/joint-dependence-model-selection/2026-12-07-copula-under-cell-test-and-classifier.md | docs/research/joint-dependence-model-selection/2026-12-07-copula-under-cell-test-and-classifier.md |  |
 
 ## Path to Production
 
