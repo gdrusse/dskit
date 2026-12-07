@@ -20,7 +20,7 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 - **Feature selection:** `workflow-itm-lgbm-s3a-blocks.json`, `workflow-itm-lgbm-s3b-nested.json`; order `decisions/itm-w2020/choice-order.json`.
 - **Fit check and yearly fit:** `workflow-itm-lgbm-s5-s6-final.json` (steps `check`, `final`) + `itm-lightgbm-check-template.json`, `itm-lightgbm-final-template.json`.
 - **Decisions:** `decisions/itm-w2020/choice-features.json` (9 features), `choice-final.json` (frozen setting), `choice-hpo.json`.
-- **Yearly command:** `python -m dskit.pipeline workflow workflow-itm-lgbm-s5-s6-final.json --args itm-ml-args.json --args itm-ml-window-<YEAR>.json --args itm-ml-walkforward-args.json --args decisions/itm-w2020/choice-features.json --args decisions/itm-w2020/choice-final.json --only final`, with `PYTHONPATH` on a checkout of `fable/array-fit-20261205`.
+- **Yearly command:** `python -m dskit.pipeline workflow workflow-itm-lgbm-s5-s6-final.json --args itm-ml-args.json --args itm-ml-window-<YEAR>.json --args itm-ml-walkforward-args.json --args decisions/itm-w2020/choice-features.json --args decisions/itm-w2020/choice-final.json --only final`; the table-panel code it needs (ADR-0342) is on main since 2026-12-07.
 
 ## Where the data is
 
@@ -33,8 +33,8 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 
 1. Owner: answer the copula design's open questions (2: pre-admission history; 3: classifier probabilities on unflagged strikes, which unblocks the calibration gate; 4: validation lead). Question 1 is answered: Student t copula first, existing `julia/DskitCopulas`.
 2. Owner: decide what follows the put shortfall of 2021-2022 (nothing is authorized).
-3. Review `fable/array-fit-20261205` (table panel, workflow-batch; ADR-0342) before any merge: every ITM config needs it and it is not on main.
-4. Owner: Path A0012 names `stage1-cell-test.json`; the file is now one per year (`-w<YEAR>.json`). A Path edit is the owner's.
+3. ADR-0342 review backlog (Sonnet lens 2026-12-07, 0 Critical/Major, merged): refuse a `mask` on a text or date key; optional `mask` on the fit or state the asymmetry; check the time column's unit and that `read_bounds` cover it; optional `verify` on panel reuse and the train cut in the model sidecar; docstring for the once-per-process payload hash in `ParquetStreamRows`.
+4. Copula design continues in its own session (worktree `/home/russell/wt/fable-copula-design-20261207`, branch `fable/copula-design-20261207`).
 5. Deferred, unanswered: implied-volatility features proposal; vendor implied volatility recompute check; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
 
 ## Blocked / owner decisions
