@@ -1,0 +1,49 @@
+{
+  "notes": "WALK-FORWARD ARGS (owner 2026-12-06/07; Path A0012, A0013): the shared overlay of the yearly frozen fits 2020-2023. Pass it LAST: `--args itm-ml-args.json --args itm-ml-window-<YEAR>.json --args itm-ml-walkforward-args.json --args decisions/itm-w2020/choice-features.json --args decisions/itm-w2020/choice-final.json`. It changes four things and nothing else: (1) the dataset version (ml-dataset-itm v20261207 = v20261205b plus the per-year scored-cells columns in_cells_2020..in_cells_2023); (2) the panel holds only the 9 selected features and keeps the cell keys (type, db, zb) and the four scored-cells columns, so every scored row can be reported by cell; (3) ONE panel for all four windows: final_bounds is the same for every window (entries 2017-2023, expiry before 2024-01-01), and the window's split dates (itm-ml-window-<YEAR>.json `final.splits`) decide which rows are fitted and which are scored. No leakage: the fit keeps rows with quote_date and expiry on or before train_end_ms, the score reads the window's year only, later rows sit in the unused tail. One panel instead of four because of disk (C: and D: are near their reserves); (4) the panel is on D: (C: is near its reserve). The panel also carries zb (the distance bin) as a tenth stored column so results can be reported by cell; the MODEL reads only the 9 selected features (features_selected in choice-features.json), never zb. The scored cells of a window are named by `data.mask` in its window file.",
+  "data": {
+    "dataset": {
+      "root": "/home/russell/data/index_options/derived/ml-dataset-itm/v20261207/ob",
+      "snapshot": "df73b4504752e3d58d3b38c92213e2369c1353409984cb2a0b674b994bda50ea"
+    },
+    "features": [
+      "is_call",
+      "z",
+      "calendar_dte",
+      "series_total_tenor_calendar",
+      "life_fraction_calendar",
+      "calendar_days_per_session",
+      "momentum_5",
+      "momentum_22",
+      "div_count_trailing_12m",
+      "zb"
+    ],
+    "keys": [
+      "expiry",
+      "symbol",
+      "type",
+      "db",
+      "expiry_week",
+      "in_cells_2020",
+      "in_cells_2021",
+      "in_cells_2022",
+      "in_cells_2023"
+    ],
+    "final_bounds": {
+      "quote_date": {
+        "start": "2017-01-01",
+        "end_before": "2024-01-01"
+      },
+      "expiry": {
+        "end_before": "2024-01-01"
+      }
+    },
+    "panel_root": "/mnt/d/survivorship-20261201/ml-plan-20261204/panels-v20261207",
+    "columns": {
+      "db": "db",
+      "in_cells_2020": "in_cells_2020",
+      "in_cells_2021": "in_cells_2021",
+      "in_cells_2022": "in_cells_2022",
+      "in_cells_2023": "in_cells_2023"
+    }
+  }
+}

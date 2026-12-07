@@ -1,43 +1,60 @@
 # RE-ENTRY - index_options
 
-Updated 2026-12-05 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-03 note). Two workstreams share this lane: (A) option-mispricing research, now with stage 1 (the statistical test) run on every validated stock, and (B) the options-edge build, MIO chain and their efficiency corrections (other session).
+Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-05 note). Two workstreams share this lane: (A) option-mispricing research, now with the cell test run per scored year and the ITM classifier scored 2020-2023, and (B) the options-edge build, MIO chain and efficiency corrections (other session).
 
 ## Now
 
-- **Direction (Path A0011, owner 2026-12-02):** find, confirm and size option mispricing that survives costs. Owner's three stages: (1) statistical tests flag miscalibrated cells, (2) an ML model, mainly for risk, (3) the MIO sizes. Stage 3 is not defined: do not anchor on it.
-- **(A) Stage 1 is defined and run.** Definition, standalone: `docs/explanations/option-miscalibration-test.pdf` (section 0 = raw data to rows; section 14 = stocks and result). Cell = stock x days to expiry (8-14, 15-21, 22-35, 36-60) x distance bin (0.5 wide, 0 to 3, out of the money) x put/call: 48 per stock, each tested sell at the bid and buy at the ask, 2017-2022, weekly mark-to-market standard error, block bootstrap, one Benjamini-Hochberg 10% family over all stocks.
-- **(A) Result (research note A1668):** 614 securities, 24,996 cells, 49,992 tests; 1,960 flagged (1,959 sell, 1 buy) in 428 securities; 1,748 at 5%; 80% of flags with 2023 bets keep their sign. 48% of flagged sell cells never had a losing expiry: a flag is not a trade.
-- **(A) Stocks:** 750 securities passed validation; 727 have rows from their admission year (Path A0009); 614 have a testable cell. Out by the owner's decision: 56 incomplete coverage, 33 unsettled identity. Lists and results: `/mnt/d/survivorship-20261201/test-results-20261204/` (`*-admitted.csv`; files without that suffix are superseded).
-- **(A) Standard procedure for new stocks:** `/mnt/d/survivorship-20261201/onboard/` (`README.md`; `onboard.sh PULL select|pull|validate|list|test-inputs`, then `test.sh`). It is the third pull's scripts with one config per pull. Automatic: batch alarms, identity, prices, coverage on trading sessions, audit, admission years, and a distribution check (nulls, interpolated rows, stale or free-money quotes refuse a stock; volatility outside 3-500% is reported, owner 2026-12-05). When stocks are added, everything is re-run together (owner).
-- **(A) ML stage:** planned in another session (brief `/mnt/d/survivorship-20261201/ml-plan-20261204/BRIEF.md`); it has the tested-stock list.
-- **(B) Efficiency corrections (ADR-0341), reviewed candidate 22d7884 (GPT-6):** two fresh Terra lenses with zero findings; stable sparse Berkowitz updates, captured cache operations, full-batch prediction restores the original arithmetic. Julia suites reported green on 1.13.4 (3,174 assertions); not rerun here.
-- **(B) Limits:** opt-in POSIX cache; custom preprocessing uncached; Python 3.11/MPS and power-loss untested; tiny cache hits slower. Options-edge build (ADR-0336..0340) and MIO chain unchanged; everything synthetic.
+- **Direction (Path A0011):** find, confirm and size option mispricing that survives costs: (1) statistical tests flag cells, (2) an ML model, (3) the MIO sizes. Stage 3 is not defined: do not anchor on it.
+- **(A) Procedure locked by the owner (Path A0012, A0013):** for a scored year Y the cell test runs on bets expiring 2017-01-01 to 31 Dec of Y-1 (sell and buy separate 10% families); the frozen classifier is refitted on all rows up to that date and scored on year Y's rows of those cells.
+- **(A) Cells per year (all sell side):** 2020: 2,477; 2021: 1,053; 2022: 1,680; 2023: 2,259. Recomputed independently from the per-test rows, 0 differences.
+- **(A) Classifier:** LightGBM, setting `r2_60`, 9 features, both chosen on 2017-2019 only (17 + 65 tuning settings, feature selection 49 -> 9, fit check). Document: `docs/explanations/itm-classifier-training.pdf`.
+- **(A) Yearly result (memo `docs/memos/2026-12-07-itm-classifier-yearly-2020-2023.md`):** log loss / AUC: 2020 0.287 / 0.71; 2021 0.319 / 0.81; 2022 0.330 / 0.84; 2023 0.174 / 0.82. Beats the constant guess every year. Puts under-predicted in 2021 and 2022 (2022: 11.3% said, 20.2% realized). Per-cell table: `docs/memos/data/2026-12-07-itm-walkforward/cells-2020-2023.csv`.
+- **(A) Documents:** `option-miscalibration-test.pdf` (section 15 = the yearly procedure), `itm-classifier-training.pdf`, `mio-inputs.pdf` (sets and inputs only), `joint-scenarios-design.pdf` (proposed copula design, nothing built), all in `docs/explanations/`.
+- **(B) Efficiency corrections (ADR-0341), reviewed candidate 22d7884 (GPT-6):** closed; limits unchanged (opt-in POSIX cache; custom preprocessing uncached). Options-edge build (ADR-0336..0340) and MIO chain unchanged; everything synthetic.
+
+## JSONs used (all under `children/index_options/configs/`)
+
+- **Cell test per year:** `stage1-cell-test-w2020.json` .. `-w2023.json`; registration `source-store-stage1-cell-test.json`. Run: `python -m dskit.pipeline run configs/stage1-cell-test-w<YEAR>.json --asof <YEAR-1>-12-31`.
+- **Shared classifier inputs:** `itm-ml-args.json`; per year `itm-ml-window-2020.json` .. `-2023.json`; yearly overlay `itm-ml-walkforward-args.json`; dataset registrations `source-store-itm-dataset.json`, `source-store-itm-dataset-v20261207.json`.
+- **Tuning (both rounds):** `workflow-itm-lightgbm-bayes.json` + `itm-lightgbm-bayes-template.json`; round-two points `decisions/itm-w2020/hpo2-points.json`.
+- **Feature selection:** `workflow-itm-lgbm-s3a-blocks.json`, `workflow-itm-lgbm-s3b-nested.json`; order `decisions/itm-w2020/choice-order.json`.
+- **Fit check and yearly fit:** `workflow-itm-lgbm-s5-s6-final.json` (steps `check`, `final`) + `itm-lightgbm-check-template.json`, `itm-lightgbm-final-template.json`.
+- **Decisions:** `decisions/itm-w2020/choice-features.json` (9 features), `choice-final.json` (frozen setting), `choice-hpo.json`.
+- **Yearly command:** `python -m dskit.pipeline workflow workflow-itm-lgbm-s5-s6-final.json --args itm-ml-args.json --args itm-ml-window-<YEAR>.json --args itm-ml-walkforward-args.json --args decisions/itm-w2020/choice-features.json --args decisions/itm-w2020/choice-final.json --only final`, with `PYTHONPATH` on a checkout of `fable/array-fit-20261205`.
+
+## Where the data is
+
+- Dataset `ml-dataset-itm v20261207`: `/home/russell/data/index_options/derived/ml-dataset-itm/v20261207/` (pin `df73b450...`); parent `v20261205b` on `/mnt/d/survivorship-20261201/ml-plan-20261204/dataset/itm-v20261205b`.
+- Yearly runs (models, predictions): `/home/russell/data/index_options/runs/itm-lgbm-walkforward/v20261207/w<YEAR>/`.
+- Cell tests: `/mnt/d/survivorship-20261201/ml-plan-20261204/runs/stage1-json/w<YEAR>/`.
+- Removed in this wrap: listed in `/mnt/d/survivorship-20261201/ml-plan-20261204/purge-log-20261207.txt`.
 
 ## Next (in order)
 
-1. Run `onboard/test.sh` once end to end (measured: about 1h20 for the test step) when C: is back above its reserve. It should give the 1,960 result except for SHEL, which enters from 2018 by the company rule.
-2. ML stage (owner, other session): target, feature selection, then architecture.
-3. Owner: restore `host_reserve_gib` to 10 (now 5, owner 2026-12-04) once C: has room; the WSL disk file needs compaction to give space back.
-4. Deferred: Amendment 6 rewrite around the design; vendor implied volatility recompute check; whole-life coverage on the 200 securities examined first; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
-5. (B) Efficiency correction closed. Measure further benefit only on a separately approved workload.
+1. Owner: answer the copula design's open questions (2: pre-admission history; 3: classifier probabilities on unflagged strikes, which unblocks the calibration gate; 4: validation lead). Question 1 is answered: Student t copula first, existing `julia/DskitCopulas`.
+2. Owner: decide what follows the put shortfall of 2021-2022 (nothing is authorized).
+3. Review `fable/array-fit-20261205` (table panel, workflow-batch; ADR-0342) before any merge: every ITM config needs it and it is not on main.
+4. Owner: Path A0012 names `stage1-cell-test.json`; the file is now one per year (`-w<YEAR>.json`). A Path edit is the owner's.
+5. Deferred, unanswered: implied-volatility features proposal; vendor implied volatility recompute check; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
 
 ## Blocked / owner decisions
 
-- C: 3.5 GiB free against a 5 GiB reserve on 2026-12-05: the storage guard refuses every guarded job until space is freed. Holdout 2024-25 (A0003) stays sealed.
-- The larger intake-framework proposal (branch `opus/stock-onboarding-20261204`, ADR-0342 PROPOSED, never merged) was deleted on 2026-12-05 at the owner's word; the standardized scripts in `onboard/` replace it. Per-expiry bets and weekly sums of the run: `test-results-20261204/{bets,weekly}-admitted.parquet`.
-- Alarmed batches stay excluded (never cleared). The one exception, by the owner: a batch whose only alarm is date coverage and that passes on trading sessions.
-- Recorders `pmquant-poly-updown-wss` and `crypto-polymarket-recorder` are stopped but still enabled; owner's call.
+- Disk: C: about 11 GiB free against a 5 GiB reserve; D: about 3 GiB above its 150 GiB reserve before the purge. Holdout 2024-25 (A0003) stays sealed.
+- `host_reserve_gib` is 5 (owner, 2026-12-04); restore to 10 when C: has room.
+- Alarmed batches stay excluded (never cleared), except a batch whose only alarm is date coverage and that passes on trading sessions (owner).
+- `/home/russell/storage-investigation/storage_guard.py.bak-20261206-freephysical` is a leftover backup of an edit that was reverted; owner's call to delete.
 
 ## Read first
 
-- `docs/decisioning/path.csv`; the test document; research note `docs/research/volatility-zoo/2026-12-05-pooled-cell-test.md`
-- `/mnt/d/survivorship-20261201/onboard/README.md`
-- (B) ADR-0341 (reviewed candidate 22d7884); [Options edge study](research/strategy-economics/2026-12-01-options-edge.md); ADR-0336..0340
+- `docs/decisioning/path.csv` (A0009, A0011, A0012, A0013); the memo above; the four documents in `docs/explanations/`
+- `/mnt/d/survivorship-20261201/onboard/README.md` (new stocks)
+- (B) ADR-0341; [Options edge study](research/strategy-economics/2026-12-01-options-edge.md); ADR-0336..0340
 
 ## Do not
 
-- Request, read or decode anything dated 2024 or later; every parquet read takes a date bound at the read call (row groups straddle 2024).
+- Request, read or decode anything dated 2024 or later; every parquet read takes a date bound at the read call.
+- Re-tune the setting or the features per year, or choose a year's cells from that year's outcomes.
 - Use a rank-selected stock's sessions from before its admission year (Path A0009).
-- Impute, fill, interpolate a volatility, or clear an alarmed snapshot; overwrite a hashed file.
-- Bypass storage_guard or change reserves; put data, TMPDIR or scratch on the WSL disk.
-- Edit Path rows or Current Work; treat a flag as a trade.
+- Impute, fill or interpolate a model input; clear an alarmed snapshot; overwrite a hashed file.
+- Bypass storage_guard or change reserves.
+- Edit Path rows or Current Work; treat a flag as a trade; build new modules where a JSON on the existing nodes will do.

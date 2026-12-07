@@ -1,6 +1,6 @@
 {
   "notes": "WINDOW ARGS, scored year 2023: the ONLY file that changes between windows, and it holds dates plus the window's own output folder. Pass it AFTER the shared file: `--args itm-ml-args.json --args itm-ml-window-2023.json` (overlays deep-merge in order, so these keys replace the shared file's development dates and nothing else). Training period 2017-01-01 .. 2022-12-31 (entries AND expiries); every stage 1-5 choice (cells, tuning, features, re-tune, the train/validation reading) is made inside it; stage 6 fits on it once and scores 2023 entries. A new window = copy this file, move every date by the same number of years, add the two half-year cutoffs, rename window_dir. Nothing dated 2024-01-01 or later is read by any window: every bound below ends on or before it.",
-  "window_dir": "/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2023",
+  "window_dir": "/home/russell/data/index_options/runs/itm-lgbm-walkforward/v20261207/w2023",
   "asof": "2022-12-31",
   "cells": {
     "notes": "Stage 1 (the cell test) window: start inclusive, end_before exclusive; the same two dates go to bets.read_bounds.expiry and weekly.read_bounds.week_end of stage1-cell-test.json. READ BY NO STEP HERE YET: the scored cells still come from the dataset column named by data.mask (see workflow-itm-lgbm-s2-hpo.json notes, gap `mask`).",
@@ -28,7 +28,9 @@
         "end_before": "2024-01-01"
       }
     },
-    "bounds_notes": "dev: entries and expiries inside the training period (stages 2-5 read nothing later). final: entries to the end of 2023 for the stage-6 refit and score; expiry < 2024-01-01 keeps every read off the sealed data, so 2023 entries that expire in 2024 are not scored (the last weeks of the year are under-represented)."
+    "bounds_notes": "dev: entries and expiries inside the training period (stages 2-5 read nothing later). final: entries to the end of 2023 for the stage-6 refit and score; expiry < 2024-01-01 keeps every read off the sealed data, so 2023 entries that expire in 2024 are not scored (the last weeks of the year are under-represented).",
+    "mask": "in_cells_2023",
+    "mask_notes": "The scored cells of 2023: flagged by the stage-1 cell test on bets expiring 2017-01-01 .. 2022-12-31 (stage1-cell-test-w2023.json; Path A0012). A column of ml-dataset-itm v20261207."
   },
   "folds": {
     "notes": "Inner folds: one cutoff every half year from the first July, cut on EXPIRY with the shared val_days and embargo_days (same rule as the 5 development folds; PROPOSED for later windows, where the alternative is the last 5 cutoffs only).",

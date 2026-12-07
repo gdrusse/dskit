@@ -1,0 +1,9 @@
+{
+  "path": "/home/russell/data/index_options/derived/ml-dataset-itm/v20261207/data",
+  "as_of": "2026-12-07T00:00:00+00:00",
+  "stream": "files",
+  "include": [
+    "symbol=*/part-0.parquet"
+  ],
+  "notes": "Registration input, not a run input: the joined ITM dataset, version ml-dataset-itm v20261207 = v20261205b plus one scored-cells column per scored year (in_cells_2020 .. in_cells_2023, from the stage-1 cell test windows w2020..w2023; Path A0012), rows bounded to dates before 2024 (one parquet per symbol, 2.5 GB). Acquired with the localblobs connector as source itm-dataset, stream files, into the onboarding root /home/russell/data/index_options/derived/ml-dataset-itm/v20261207/ob. The pin goes in itm-ml-walkforward-args.json data.dataset.snapshot."
+}

@@ -17,7 +17,7 @@
 {\LARGE\textbf{The option miscalibration test}}\par
 {\large From the vendor's raw data to a test statistic for each cell, and from the statistics to flags}\par
 
-Owner: Russell. Version of 4 December 2026 by Claude Fable 5.2. The version of 3 December was reviewed by Claude Opus 5.5; this version adds section 0 (from raw data to rows), the single family over all stocks, and section 14 (the stocks and the result). This document stands alone: every symbol is defined here. Where a symbol already exists in \emph{MIO: from forecasts to joint scenarios} it keeps its meaning and is marked (existing); the others are marked (new). New quantities are named by short upright words so that no letter of the MIO is given a second meaning.
+Owner: Russell. Version of 7 December 2026 by Claude Fable 5.2 (the version of 4 December plus section 15: the test is now run once per scored year, with sellers and buyers as separate families; where section 15 differs from sections 8, 9 and 14, section 15 is the procedure in force). The version of 3 December was reviewed by Claude Opus 5.5; this version adds section 0 (from raw data to rows), the single family over all stocks, and section 14 (the stocks and the result). This document stands alone: every symbol is defined here. Where a symbol already exists in \emph{MIO: from forecasts to joint scenarios} it keeps its meaning and is marked (existing); the others are marked (new). New quantities are named by short upright words so that no letter of the MIO is given a second meaning.
 
 \head{Summary}
 
@@ -248,7 +248,7 @@ It is the share of reshuffled histories in which chance alone produced a statist
 
 \plain{With thousands of tests, some will look significant by luck. We do not demand that no flag at all is false, which in practice flags nothing. We accept that, on average, no more than one flag in ten is expected to be false.}
 
-\textbf{The family.} \(\w{Fam}\) is the set of all pairs \((c,i)\) of one run that meet the minimum data rule: every stock of the run, every cell, both sides. By the owner's decision of 4 December 2026 a run covers every stock that has passed section 0, old and new together, so there is one family and one correction. When stocks are added, the whole set is tested again as one family; flags of earlier runs can therefore change, and the latest run is the one that counts.
+\textbf{The family.} \(\w{Fam}\) is the set of all pairs \((c,i)\) of one run that meet the minimum data rule: every stock of the run, every cell, both sides. By the owner's decision of 4 December 2026 a run covers every stock that has passed section 0, old and new together, so there is one family and one correction. When stocks are added, the whole set is tested again as one family; flags of earlier runs can therefore change, and the latest run is the one that counts. \emph{Changed on 7 December 2026: the two sides are now separate families, and a run is one window of time; see section 15.}
 
 \textbf{The rule (Benjamini--Hochberg, level 0.10).} Sort the \(\lvert\w{Fam}\rvert\) values of pval from smallest to largest and write \(\w{pval}_{(1)}\le\dots\le\w{pval}_{(\lvert\w{Fam}\rvert)}\); ties may be ordered either way. Let
 \[
@@ -433,4 +433,32 @@ By pull, 551 flags are in the stocks examined first, 1,043 in the next two pulls
 \textbf{The distribution check (step 10 of section 0).} Run on all 750 securities, over 4.13 million rows and 248 million tradable quotes: no missing or non-finite value; no used row without a positive vendor volatility in the band, so no interpolated volatility is used anywhere; no growth factor or days to expiry out of range; at most 4.6 percent of a stock's rows repeat the previous session's volatility; and 54 quotes in all offer free money, at most 0.003 percent of any stock's quotes. Eight securities exceed the limit on volatilities outside 3 to 500 percent a year: AMC and GME, whose volatility went above 500 percent in the short squeeze of January 2021, and AIMT, ATHN, IPOF, LOGM, PSTH and TIF, takeover targets and blank-cheque companies whose price was pinned and whose volatility fell below 3 percent. The owner reviewed these on 5 December 2026: they are real market events, not faults in the data, so the eight are kept, and a volatility outside the range is from then on reported for review instead of refusing the stock. Five of the eight have testable cells (AMC, ATHN, GME, PSTH and TIF); they carry 19 of the 1,960 flags.
 
 \textbf{Where the results are.} In the folder\\ \texttt{/mnt/d/survivorship-20261201/test-results-20261204/}:\\ \texttt{results-admitted.csv} (every test),\\ \texttt{flagged-cells-admitted.csv} (the 1,960),\\ \texttt{stocks-tested-admitted.csv} (the 614),\\ \texttt{admission-years.csv} and \texttt{profile/} (the distribution check of every stock).
+
+\head{15. The procedure in force from 7 December 2026: one run per scored year, two families}
+
+\plain{Earlier sections chose the cells once, from 2017 to 2022. Now the cells used in a year are chosen again for that year, from outcomes before it only, so a model scored on 2021 never benefits from knowing how 2021 turned out. Sellers and buyers are corrected separately.}
+
+\textbf{Windows.} For a scored year \(Y\in\{2020,2021,2022,2023\}\) the test of sections 1 to 7 is run unchanged on the bets that expired from 2017-01-01 to 31 December of year \(Y-1\). Nothing dated in year \(Y\) or later is read. The minimum data rule (20 bets, 12 expiry months) is applied inside the window. The cells flagged by the window of year \(Y\) are the cells scored in year \(Y\) by the classifier (\emph{The in-the-money classifier}, section 9).
+
+\textbf{Families (owner, 6 December 2026).} Within a window, \(\w{Fam}^{s}\) holds every admitted cell on the sell side and \(\w{Fam}^{b}\) every admitted cell on the buy side. The rule of section 8 is applied to each at level 0.10. Against the single family of section 8 this is looser for sellers and stricter for buyers: on the 2017 to 2019 window the single family flagged 2,173 sell and 4 buy pairs; the separate families flag 2,477 sell and none on the buy side. The 304 added sell flags have \(p\)-values between 0.0071 and 0.016.
+
+\textbf{What replaces section 9.} The 2023 sign check is no longer needed: each year is scored out of sample on its own window's cells.
+
+\textbf{Result of the runs of 7 December 2026.} Recomputed from the per-test rows by a second, independent pass.
+\begin{center}
+\begin{tabular}{lrrrrr}
+\toprule
+Scored year & Window (expiries) & Admitted cells & Flagged sell & Flagged buy & Stocks with a flag \\
+\midrule
+2020 & 2017 to 2019 & 15,480 & 2,477 & 0 & 345 \\
+2021 & 2017 to 2020 & 18,774 & 1,053 & 0 & 270 \\
+2022 & 2017 to 2021 & 22,274 & 1,680 & 0 & 365 \\
+2023 & 2017 to 2022 & 24,996 & 2,259 & 0 & 457 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The count falls for 2021, the first window that holds the crash of early 2020; that the crash is the cause is likely but was not tested. The 2023 window covers the same bets as section 14 (24,996 cells); it flags 2,259 where the single family flagged 1,960.
+
+\textbf{Configuration.} \texttt{children/index\_options/configs/stage1-cell-test-w2020.json} to \texttt{-w2023.json}; between them only the dates, the input names and the output folder change.
+
 \end{document}

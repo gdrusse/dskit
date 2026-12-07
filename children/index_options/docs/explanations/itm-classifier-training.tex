@@ -171,13 +171,14 @@ All paths are under \file{children/index_options/configs/}.
 Purpose & File \\
 \midrule
 Shared inputs (dataset, folds, features) & \file{itm-ml-args.json} \\
-Per-year dates & \file{itm-ml-window-2020.json} to \file{-2023.json} \\
+Per-year dates and scored-cells column & \file{itm-ml-window-2020.json} to \file{-2023.json} \\
 Tuning runs (both rounds) & \file{workflow-itm-lightgbm-bayes.json} \\
 One tuning trial & \file{itm-lightgbm-bayes-template.json} \\
 Leave one group out & \file{workflow-itm-lgbm-s3a-blocks.json} \\
 Nested drops & \file{workflow-itm-lgbm-s3b-nested.json} \\
 Fit check and yearly fit & \file{workflow-itm-lgbm-s5-s6-final.json} \\
-Cell test & \file{stage1-cell-test.json} \\
+Yearly overlay (dataset version, one panel, 9 features) & \file{itm-ml-walkforward-args.json} \\
+Cell test, one per scored year & \file{stage1-cell-test-w2020.json} to \file{-w2023.json} \\
 \bottomrule
 \end{tabular}
 \end{center}
