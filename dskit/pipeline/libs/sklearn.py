@@ -2239,6 +2239,71 @@ class StandardizedEstimator:
             raise ValueError("StandardizedEstimator: predict before fit")
         return self.estimator_.predict(self._standardize(matrix))
 
+    def predict_proba(self, matrix):
+        """Class probabilities from the inner estimator on the standardized matrix."""
+        if self.estimator_ is None:
+            raise ValueError("StandardizedEstimator: predict_proba before fit")
+        return self.estimator_.predict_proba(self._standardize(matrix))
+
+    def fit_inplace(self, matrix, labels, chunk_rows=262144):
+        """Fit on a float32 matrix standardized IN PLACE, chunk by chunk (ADR-0342).
+
+        The same statistics and the same fitted object as :meth:`fit`, for a
+        matrix too large to copy: the column mean and population standard
+        deviation are accumulated in float64 over row chunks, then each chunk
+        is overwritten with ``(x - mean) / scale`` rounded to float32. The
+        caller gives the matrix up; it holds standardized values afterwards.
+
+        Parameters
+        ----------
+        matrix : numpy.ndarray
+            A writeable 2-D float32 array, at least one row.
+        labels : array-like
+            One target per row.
+        chunk_rows : int, optional
+            Rows converted to float64 at a time.
+
+        Returns
+        -------
+        StandardizedEstimator
+            ``self``, fitted.
+
+        Raises
+        ------
+        ValueError
+            A matrix that is not a writeable 2-D float32 array with rows.
+
+        Examples
+        --------
+        Fit an L1 logistic model without a second copy of the matrix::
+
+            est = StandardizedEstimator(estimator="sklearn.linear_model.LogisticRegression", C=0.1)
+            est.fit_inplace(matrix32, labels)
+        """
+        import numpy
+
+        if (not isinstance(matrix, numpy.ndarray) or matrix.ndim != 2 or matrix.dtype != numpy.float32
+                or not matrix.flags.writeable or not len(matrix)):
+            raise ValueError("StandardizedEstimator: fit_inplace needs a writeable 2-D float32 array with rows")
+        spans = [slice(lo, lo + chunk_rows) for lo in range(0, len(matrix), chunk_rows)]
+        total = numpy.zeros(matrix.shape[1])
+        for span in spans:
+            total += matrix[span].sum(axis=0, dtype=float)
+        self.mean_ = total / len(matrix)
+        squares = numpy.zeros(matrix.shape[1])
+        for span in spans:
+            squares += ((matrix[span].astype(float) - self.mean_) ** 2).sum(axis=0)
+        scale = numpy.sqrt(squares / len(matrix))
+        scale[scale == 0.0] = 1.0
+        self.scale_ = scale
+        for span in spans:
+            matrix[span] = (matrix[span].astype(float) - self.mean_) / self.scale_
+        cls_ = _import_object(self.estimator, "StandardizedEstimator")
+        self.estimator_ = _construct(cls_, dict(self.estimator_params), self.estimator,
+                                     "StandardizedEstimator", "estimator_params")
+        self.estimator_.fit(matrix, labels)
+        return self
+
     def __getattr__(self, name):
         """Forward ``coef_`` / ``intercept_`` from the fitted inner estimator."""
         if name in ("coef_", "intercept_"):
@@ -2458,7 +2523,7 @@ class SklearnFit(TrainableNode):
 
     def run_load(self, ctx, inputs):
         estimator, sidecar = _load_artifact(self.artifact, self.key)
-        mismatches = _identity_mismatches(sidecar, self.params)
+        mismatches = self._load_mismatches(sidecar)
         if mismatches:
             raise ValueError(
                 f"{self.key}: mode='load' artifact {self.artifact!r} does not "
@@ -2513,8 +2578,7 @@ class SklearnFit(TrainableNode):
         if len(labels) > 1:
             from sklearn.multioutput import MultiOutputRegressor
             estimator = MultiOutputRegressor(estimator)
-        matrix, targets = _fit_matrix(inputs["rows"], features, label, self.key)
-        estimator.fit(matrix, targets)
+        n_rows = self._fit(ctx, inputs, estimator)
 
         import joblib
 
@@ -2528,8 +2592,9 @@ class SklearnFit(TrainableNode):
             "label": label,
             "predict_method": predict_method,
             "seed": params.get("seed"),
-            "n_rows": len(matrix),
+            "n_rows": n_rows,
             "library_version": _library_version(path),
+            **self._sidecar_extras(),
         }
         # Hashed LAST, over the material above: the digest covers the model
         # bytes and every schema-bearing sidecar field (S2-A).
@@ -2538,7 +2603,7 @@ class SklearnFit(TrainableNode):
         self.log.info(
             "fitted %s on %d row(s) x %d feature(s) -> %s",
             path,
-            len(matrix),
+            n_rows,
             len(features),
             model_path,
         )
@@ -2551,9 +2616,43 @@ class SklearnFit(TrainableNode):
             "metrics": {
                 "loaded": 0.0,
                 "n_features": float(len(features)),
-                "n_rows": float(len(matrix)),
+                "n_rows": float(n_rows),
             },
         }
+
+    def _fit(self, ctx, inputs, estimator):
+        """Fit ``estimator`` in place on this node's training data; return the row count.
+
+        The hook a subclass with another training source overrides
+        (ADR-0342); the default reads the wired ``rows``.
+
+        Parameters
+        ----------
+        ctx : NodeContext
+            The run frame.
+        inputs : dict
+            The wired inputs.
+        estimator : object
+            The constructed, seeded, unfitted estimator.
+
+        Returns
+        -------
+        int
+            How many rows the estimator was fitted on.
+        """
+        matrix, targets = _fit_matrix(
+            inputs["rows"], list(self.params["features"]), self.params["label"], self.key
+        )
+        estimator.fit(matrix, targets)
+        return len(matrix)
+
+    def _sidecar_extras(self):
+        """Extra identity fields a subclass records in the sidecar (hashed with it); none here."""
+        return {}
+
+    def _load_mismatches(self, sidecar):
+        """Fields where a pinned artifact contradicts this node's params (see :func:`_identity_mismatches`)."""
+        return _identity_mismatches(sidecar, self.params)
 
     def _apply_seed(self, estimator, path):
         """Thread ``seed`` into ``random_state`` (see :func:`_apply_seed`)."""

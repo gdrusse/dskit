@@ -40123,3 +40123,94 @@ dependencies before the already authorized integration and push.
 Closure verification: tests/docs/test_budgets.py passed 4/4; the 13 reviewed
 blobs and reviewed ADR prefix remain unchanged. Upstream main was still
 bda86815. Only the four existing evidence/handoff/archive files changed.
+
+## ADR-0342 — Fit and score sklearn-style classifiers from a memory-mapped table panel (owner approved 2026-12-05)
+
+**Authority.** Owner, 2026-12-05: "I don't want to leave our framework -- I
+like the json file but you can launch a fable agent to develop an adaptor to
+expedite". This approves a generic adaptor and synthetic tests. It does not
+approve a real fit, HPO, a holdout read or a merge.
+
+**Problem.** `SklearnFit` reads one Python dict per row. A 26M-row, 60-column
+table costs about 76 GiB that way and about 6 GiB as float32. `ArrayPanel`
+(ADR-0260) is memory-mapped but is a bar panel: unique `(group, time)` rows,
+a positive reference, `step_ms` and horizon labels. An event table (many rows
+per group and instant, one label, extra key columns) does not fit that
+contract, and widening it would move the format the panel zoo trains on.
+
+**Decision.** A sibling panel for flat tables, and two thin nodes on the
+existing sklearn doorway. Runs stay JSON documents driven by the unchanged
+`run`, `walkforward` and workflow runners; the fold cuts stay
+`ctx.splits` (`TimeSplitConfig` from `WalkForwardSpec`).
+
+1. `TablePanelBuild` (role `data`, subclass of `ParquetStreamRows`: same
+   pinned-snapshot `sources`, manifest-verified members and `read_bounds`
+   applied by `DateBoundedParquet` at the Arrow scan). It streams record
+   batches into `features.npy` (float32, C order), `label.npy`, `time.npy`
+   and one int64 file per key column; no row becomes a Python object. `dates`
+   columns (date or ISO-day text) become epoch ms at UTC midnight; text keys
+   are dictionary-coded with the vocabulary in the manifest. `missing` is
+   `refuse` (default) or `drop` for a null or NaN feature or label; a null
+   key or time always refuses; inf refuses. The panel lands at
+   `<root>/<identity>` (source identity plus every knob), built beside its
+   destination under a file lock and renamed, so folds and lanes reuse one
+   build. Per-source `where` and `iso_fields` are refused (record grammar).
+2. `TablePanel` opens the directory read-only and memory-mapped. `TableRows`
+   is the one place rows are cut: the split of each row is the
+   `TimeSplitConfig` rule on the time column (record policy, time kind only;
+   agreement with `split_of` pinned by test), train rows additionally need
+   `purge <= train_end_ms` when a purge column (the time or a `dates` key) is named (strictly before
+   cutoff minus the embargo, by `_fold_splits`), and an optional mask column
+   narrows scored rows.
+3. `SklearnTableFit(SklearnFit)` (role `train`): input `panel`; gathers the
+   train rows of the declared features as one float32 matrix in chunks and
+   fits the declared estimator (sklearn or LightGBM by dotted path).
+   Standardisation is the existing ADR-0273 doorway: the document names
+   `StandardizedEstimator` as the estimator, and the node calls its new
+   `fit_inplace` (the same statistics as `fit`, learned on the train matrix
+   only, the float32 matrix overwritten chunk by chunk, no float64 copy), so
+   the artifact stays an ordinary `SklearnFit` artifact. An estimator
+   without `fit_inplace` gets `fit`. `SklearnFit.run_train` gains hooks
+   (`_fit`, sidecar extras, load mismatches); `StandardizedEstimator` gains
+   `fit_inplace` and `predict_proba`. Existing documents behave as before.
+4. `TableBinaryScore` (role `score`): inputs `panel`, `signal`; params
+   `split`, `metrics` (`logloss`, `brier`, `auc`; the first is
+   `metrics.loss`), `mask`, `purge` (train split only; refused when it
+   differs from the fit sidecar), `min_rows`, `predictions`. Log loss uses
+   `metrics.CLIP`. Predictions go to `predictions.parquet` in the node's
+   artifact dir with every key, the time, the label, the row index and the
+   fold index, written from arrays.
+
+**Not in scope.** `SklearnExpandingRefit`, multi-label fits, weights,
+non-time splits, event split policies, imputation.
+
+**Files.** New `dskit/pipeline/libs/table_panel.py` (build, reader, rows) and
+`dskit/pipeline/libs/table_fit.py` (fit, score); new tests
+`tests/pipeline_libs/test_table_panel.py` and `test_table_fit.py`; edits to
+`dskit/pipeline/libs/sklearn.py` (hooks, `fit_inplace`, `predict_proba`) and
+`dskit/pipeline/README.md` (What ships, layout, test list). No kind is
+registered: wiring is by import path.
+
+**Acceptance.** Synthetic tests: bounds exclude rows at the read call; no
+`to_pylist` on the build path; drop/refuse of nulls; reuse of a built panel;
+vectorized splits equal `split_of`; purge and embargo; scaler statistics from
+train rows only; losses equal the per-row owners; a `walkforward` run whose
+`aggregate.mean` is the fold mean; a final refit scored on a later window.
+Peak memory measured on a synthetic 5M-row panel and recorded here.
+
+**Measured (2026-12-05, synthetic, WSL2, 4 threads).** 5,000,000 rows x 60
+float features in 50 Parquet members; panel features file 1.12 GiB. Peak
+resident memory per process (`ru_maxrss`): build 0.45 GiB in 5.3 s (plain
+appends, no mapping); L1 logistic (saga, 20 iterations, standardised in
+place) on 3,715,997 purged train rows 1.28 GiB, of which the float32 train
+matrix is 0.83 GiB; LightGBM defaults on the same rows 1.81 GiB. Scoring
+582,171 masked validation rows took 1.3 s and 4.5 s. So the peak is the
+train matrix plus the estimator's own working memory, below the panel size
+plus model. The benchmark bypassed the store (no member hashing). These are
+fixture numbers, not a measurement of any real dataset.
+
+**Implementation notes.** The builder appends with plain writes and
+finalises each `.npy` header when the row count is known, and `gather` reads
+windows with plain reads, so neither needs a writable mapping (a panel root
+on a 9p or exFAT volume works) and mapped pages do not count against the
+fit. Standardisation statistics come from the fitted (purged) rows.

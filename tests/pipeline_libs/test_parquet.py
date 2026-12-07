@@ -1284,3 +1284,32 @@ def test_sqlite_index_copy_publish_never_unlinks_shared_blob(tmp_path, monkeypat
     with pytest.raises(ValueError, match="collision"):
         pack.SQLiteParquetIndex._publish_cache(root, key, source, descriptor)
     assert blob.read_bytes() == b"bytes" and not list(root.rglob("*.copy-*"))
+
+
+# The whole-snapshot re-hash runs once per process and pinned snapshot: a walk-forward builds
+# fresh nodes per fold, each calling fingerprint() and run(), and every call re-hashed every
+# member (about 25 s for a 2.9 GB snapshot on a USB disk). Per-file bytes are still checked
+# before each scan.
+def test_snapshot_is_verified_once_per_process_and_pin(blob_store, tmp_path, monkeypatch):
+    from dskit.onboarding import observations
+    archive = tmp_path / "once"
+    archive.mkdir()
+    pq.write_table(pa.table({"date": ["2025-12-31"]}), archive / "a.parquet")
+    blob_store.add("once", archive)
+    real, calls = observations.verified_payload_dir, []
+    def counting(*args):
+        calls.append(args)
+        return real(*args)
+    monkeypatch.setattr(observations, "verified_payload_dir", counting)
+    declaration = {"root": blob_store.path, "source": "once", "stream": "files",
+                   "snapshot": payload_files(blob_store.path, "once", "files")["manifest_sha256"],
+                   "columns": {"date": "date"}, "read_bounds": {"date": {"end_before": "2026-01-01"}}}
+    for _fold in range(3):
+        node = ParquetStreamRows("p", {"sources": [declaration]})
+        node.fingerprint()
+        assert node.run(_ctx(tmp_path), {})["records"] == [{"date": "2025-12-31"}]
+    assert len(calls) == 1
+    path = next(Path(blob_store.path).rglob("a.parquet"))
+    path.write_bytes(path.read_bytes() + b"changed")
+    with pytest.raises(ValueError, match="sha256"):
+        ParquetStreamRows("p", {"sources": [declaration]}).run(_ctx(tmp_path), {})
