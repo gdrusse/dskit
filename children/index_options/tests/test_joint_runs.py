@@ -502,6 +502,40 @@ def _option_rows(book, ranges):
     return rows
 
 
+#: The predictions columns that change type between the plain and the real file (read from the real
+#: w2020 and w2023 footers, no row decoded): dates are date32, labels dictionary-encoded, the flag int64.
+LABELS = ("symbol", "type", "db")
+DATES = ("quote_date", "expiry")
+
+
+def _predictions_table(rows, flag, types="real"):
+    """Return ``rows`` as a predictions table: ``plain`` (string dates, int8 flag), ``real`` or ``bool`` (a bool flag)."""
+    columns = {}
+    for name in rows[0]:
+        values = [r[name] for r in rows]
+        if types != "plain" and name in DATES:
+            columns[name] = pa.array([datetime.date.fromisoformat(v) for v in values], pa.date32())
+        elif types != "plain" and name in LABELS:
+            columns[name] = pa.array(values, pa.string()).dictionary_encode()
+        elif name == flag:
+            kind = {"plain": pa.int8(), "real": pa.int64(), "bool": pa.bool_()}[types]
+            columns[name] = pa.array([bool(v) for v in values] if types == "bool" else values, kind)
+        else:
+            columns[name] = pa.array(values)
+    return pa.table(columns)
+
+
+def _predictions_store(tmp_path, table, year, n, panel, runs=("r1",)):
+    """Acquire a predictions store holding ``table`` under each run folder; return (root, manifest sha256)."""
+    for name in runs:
+        run = tmp_path / "predictions" / f"w{year}" / "s6-final" / "runs" / name
+        (run / "artifacts" / "val_logloss").mkdir(parents=True)
+        pq.write_table(table, run / "artifacts" / "val_logloss" / "predictions.parquet")
+        (run / "carry.json").write_text(json.dumps({"val_logloss": {"metrics": {"n": float(n)}},
+                                                    "data": {"panel": str(panel)}}))
+    return _acquire(tmp_path, "itm-predictions", tmp_path / "predictions")
+
+
 DATASET_TYPES = {"symbol": pa.string(), "quote_date": pa.string(), "expiry": pa.string(), "type": pa.string(),
                  "strike": pa.float64(), "spot": pa.float64(), "z": pa.float64(), "ST": pa.float64(),
                  "itm": pa.int8(), "bid": pa.float64(), "growth": pa.float64(), "seller_loss": pa.int8(),
@@ -547,12 +581,8 @@ def _synthetic_year(tmp_path):
         predictions.append({"row": i, "quote_date": key[1], "expiry": key[2], "symbol": key[0], "type": key[3],
                             "db": row["db"], "expiry_week": 1, "in_cells_2018": row["in_cells_2018"],
                             "itm": row["itm"], "prediction": 0.25})
-    run = tmp_path / "predictions" / "w2018" / "s6-final" / "runs" / "r1"
-    (run / "artifacts" / "val_logloss").mkdir(parents=True)
-    pq.write_table(pa.Table.from_pylist(predictions), run / "artifacts" / "val_logloss" / "predictions.parquet")
-    (run / "carry.json").write_text(json.dumps({"val_logloss": {"metrics": {"n": float(len(predictions))}},
-                                                "data": {"panel": str(panel_dir)}}))
-    pred_root, pred_pin = _acquire(tmp_path, "itm-predictions", tmp_path / "predictions")
+    pred_root, pred_pin = _predictions_store(tmp_path, _predictions_table(predictions, "in_cells_2018"), 2018,
+                                             len(predictions), panel_dir)
     doc.update(name="joint-scenarios-w2018", year={"start": "2018-01-01", "before": "2019-01-01"})
     doc["folds"]["first"] = "2017-07-01"
     doc["ranks"].update(start="2016-01-01", min_history=100)
@@ -577,16 +607,32 @@ def synthetic_year(tmp_path_factory):
     return _synthetic_year(tmp_path_factory.mktemp("year"))
 
 
+def test_the_command_line_pilot_needs_a_fold(tmp_path):
+    with pytest.raises(SystemExit) as stop:
+        joint_runs._main(["pilot", str(CONFIGS / "joint-scenarios-w2020.json"), "--outputs", str(tmp_path / "o")])
+    assert stop.value.code == 2 and not (tmp_path / "o").exists()
+
+
 @pytest.mark.skipif(_julia() is None, reason="julia is not installed")
 def test_the_pilot_times_one_fold_and_stops(synthetic_year, tmp_path):
     doc, _ = synthetic_year
-    out = JointYear(JointRunPlan(doc), tmp_path / "pilot", executable=_julia()).pilot("2017Q4")
+    config = tmp_path / "w2018.json"
+    config.write_text(json.dumps(doc))
+    root = tmp_path / "pilot"
+    assert joint_runs._main(["pilot", str(config), "--outputs", str(root), "--fold", "2017Q4",
+                             "--julia", _julia()]) == 0
+    out = json.loads((root / "pilot.json").read_text())
     assert out["fold"]["fold"] == "2017Q4" and out["folds_in_year"] == 2 and out["cells"] == 3
     assert set(out["fold"]["values"]) == {c["id"] for c in JointRunPlan(doc).candidates()}
     assert {"predictions", "closes", "record", "copula_terms", "total"} <= set(out["seconds"])
-    assert (tmp_path / "pilot" / "pilot.json").exists() and not (tmp_path / "pilot" / "final").exists()
+    assert not (root / "final").exists()
     with pytest.raises(ValueError, match="no fold"):
         JointYear(JointRunPlan(doc), tmp_path / "other").pilot("2018Q1")
+    # a run or a second pilot on a used root refuses before any fold, not after the first ones
+    for verb in (["run"], ["pilot", "--fold", "2017Q3"]):
+        with pytest.raises(ValueError, match="not empty"):
+            joint_runs._main([verb[0], str(config), "--outputs", str(root), "--julia", _julia(), *verb[1:]])
+    assert sorted(p.name for p in (root / "folds").iterdir()) == ["2017Q4"] and not (root / "final").exists()
 
 
 @pytest.mark.skipif(_julia() is None, reason="julia is not installed")
@@ -603,6 +649,20 @@ def test_a_whole_synthetic_year_runs_from_its_json(synthetic_year, tmp_path):
     assert report["summary"]["all"]["all"]["snapshots"] == report["snapshots"]
     assert len(report["horizon_table"]["rows"]) == 15 and report["horizon_table"]["last"] < "2018-01-01"
     assert json.loads((tmp_path / "year" / "report.json").read_text())["identity"] == JointRunPlan(doc).identity()
+    # each arm scores its own draws: the three arms' summaries differ
+    means = report["summary"]["all"]["all"]["mean"]
+    assert len({json.dumps(means[arm], sort_keys=True) for arm in report["arms"]}) == 3
+    # every arm's pairs are grouped by the t arm's fitted dispersion, read back from its own file
+    from dskit.pipeline.libs.copula import CopulaDrawsFile
+    edges = {}
+    for arm, candidate in report["arms"].items():
+        root = tmp_path / "year" / "final" / arm
+        fitted = CopulaDrawsFile(root / "copula_dispersion.arrow", root / "copula_dispersion.json",
+                                 read_bound="2018-01-01", candidate=candidate,
+                                 record_sha256=report["final"]["record"]["sha256"])
+        edges[arm] = PairCoItm({"groups": doc["pairs"]["groups"]}, fitted.coordinates, fitted.matrix).edges
+    assert edges["t"] != edges["independence"]
+    assert all(report["pairs"][arm]["edges"] == list(edges["t"]) for arm in report["arms"])
     with pytest.raises(ValueError, match="exists"):
         JointYear(JointRunPlan(doc), tmp_path / "year", executable=_julia()).run()
 
@@ -644,7 +704,134 @@ def test_a_prediction_flag_that_is_not_0_or_1_refuses_rather_than_vanishing(tmp_
     doc = _doc(2020)
     column = doc["layout"]["columns"]["flagged"]
     year = JointYear(JointRunPlan(doc), tmp_path)
-    assert [r["x"] for r in year._flagged_rows(pa.table({column: [0, 1, 1], "x": [1, 2, 3]}))] == [2, 3]
+    for kind in (pa.int8(), pa.int64(), pa.bool_()):
+        flags = pa.array([False, True, True] if kind == pa.bool_() else [0, 1, 1], kind)
+        assert [r["x"] for r in year._flagged_rows(pa.table({column: flags, "x": [1, 2, 3]}))] == [2, 3]
+    with pytest.raises(ValueError, match="must be 0 or 1"):
+        year._flagged_rows(pa.table({column: pa.array([0.5, 1.0, 1.0]), "x": [1, 2, 3]}))
     for bad in ([0, 1, None], [0, 2, 1]):
         with pytest.raises(ValueError, match="must be 0 or 1"):
             year._flagged_rows(pa.table({column: bad, "x": [1, 2, 3]}))
+
+
+# JointYear.score on a hand-built snapshot: each arm's draws, the realized slots, the fitted rho -----------
+
+def _scored_option(stock, terminal, kind="put", strike=97.0):
+    """A flagged 2020 option of the one snapshot (2020-01-03, expiry 2020-01-17, range 8-14)."""
+    pay = max(strike - terminal, 0.0) if kind == "put" else max(terminal - strike, 0.0)
+    return {"symbol": stock, "quote_date": "2020-01-03", "expiry": "2020-01-17", "type": kind, "db": "8-14",
+            "actual_calendar_dte": 14, "zb": 0.75, "z": -0.6 if kind == "put" else 0.6, "spot": 100.0,
+            "strike": strike, "ST": terminal, "itm": int(pay > 0), "prediction": 0.25, "bid": 0.3, "growth": 1.0,
+            "seller_loss": int(pay - 0.3 > 0), "in_cells_2020": 1}
+
+
+def test_score_gives_each_arm_its_own_draws_and_the_realized_values_their_slots(tmp_path):
+    """t draws always cross, independence never, the Gaussian only for A; A alone finished in the money.
+
+    Every history put sits at the scored put's overshoot, so a crossed put lands at 95 and pays 2:
+    t: count 3, loss 3 (2 - 0.3); Gaussian: count 1, loss 1.1; independence: count 0, loss -0.9;
+    realized: count 1, loss 1.1. One snapshot, so each mean CRPS is |simulated - realized|.
+    """
+    doc = copy.deepcopy(_doc(2020))
+    doc["depth"]["min_depth_rows"] = 2
+    plan = JointRunPlan(doc)
+    built = plan.consumers()
+    history = [{**_scored_option("A", 95.0), "quote_date": d, "expiry": "2019-12-20"}
+               for d in ("2019-12-06", "2019-12-09")]
+    built["depth"].build(history)
+    joined = [_scored_option("A", 95.0), _scored_option("B", 99.0), _scored_option("C", 99.0),
+              _scored_option("Z", 95.0),                                    # not in the roster
+              _scored_option("C", 99.0, kind="call", strike=103.0)]        # a call cell with no history
+    n, tiny = 8, 1e-9
+    low, high = [tiny] * n, [1 - tiny] * n
+    draws = {"t": {s: low for s in "ABC"}, "gaussian": {"A": low, "B": high, "C": high},
+             "independence": {s: high for s in "ABC"}}
+    rho = [[1.0, 0.9, 0.1], [0.9, 1.0, 0.5], [0.1, 0.5, 1.0]]
+    final = {"roster": ["A", "B", "C"], "draws": draws, "rho": (["A", "B", "C"], rho)}
+    calendar = _weekdays("2019-11-01", "2020-01-17")
+    out = JointYear(plan, tmp_path / "o").score(built, joined, calendar, final)
+    assert out["snapshots"] == 1 and out["empty"] == 0
+    assert out["excluded_options"] == {"thin_cell": 1, "roster_absent": 1, "zero_scale": 0}
+    row = built["scores"].rows[0]
+    assert row["realized"] == {"count": 1.0, "loss": pytest.approx(1.1)}
+    expected = {"t": (3, 3 * 1.7), "gaussian": (1, 1.7 - 0.6), "independence": (0, -0.9)}
+    for arm, (count, loss) in expected.items():
+        assert row["scores"][arm]["count"]["crps"] == pytest.approx(abs(count - 1))
+        assert row["scores"][arm]["loss"]["crps"] == pytest.approx(abs(loss - 1.1))
+        assert out["summary"]["all"]["all"]["mean"][arm]["count"]["crps"] == pytest.approx(abs(count - 1))
+    assert all(out["landing"][arm] == {"disagree": 0, "both_sides": 0} for arm in expected)
+    edges = PairCoItm({"groups": doc["pairs"]["groups"]}, ["A", "B", "C"], rho).edges
+    assert all(out["pairs"][arm]["edges"] == list(edges) for arm in expected)
+    simulated = {arm: sum(g["simulated"] for g in out["pairs"][arm]["groups"].values()) for arm in expected}
+    assert simulated == {"t": 3.0, "gaussian": 0.0, "independence": 0.0}
+    assert all(sum(g["realized"] for g in out["pairs"][arm]["groups"].values()) == 0 for arm in expected)
+
+
+# the predictions gates: the manifest count, the pin, one matching run; the real column types -------------
+
+def _prediction_rows():
+    """Four 2020 predictions, three flagged, and one quoted in 2019 that the year's bounds leave unread."""
+    rows = [{"row": i, "quote_date": d, "expiry": "2020-03-20", "symbol": s, "type": "put", "db": "36-60",
+             "in_cells_2020": f, "prediction": 0.25}
+            for i, (d, s, f) in enumerate([("2020-02-03", "A", 1), ("2020-02-03", "B", 0),
+                                           ("2020-02-04", "A", 1), ("2020-02-05", "C", 1)])]
+    return rows + [{**rows[0], "row": 9, "quote_date": "2019-12-30"}]
+
+
+def _predictions_year(tmp_path, types="real", n=4, runs=("r1",), pinned=True):
+    doc = copy.deepcopy(_doc(2020))
+    root, pin = _predictions_store(tmp_path, _predictions_table(_prediction_rows(), "in_cells_2020", types), 2020,
+                                   n, "panel-dir", runs)
+    doc["predictions"].update(root=root, snapshot=pin if pinned else None)
+    return JointYear(JointRunPlan(doc), tmp_path / "out")
+
+
+@pytest.mark.parametrize("types", ["plain", "real", "bool"])
+def test_predictions_read_the_real_column_types(tmp_path, types):
+    flagged, count, panel, sessions = _predictions_year(tmp_path, types).predictions()
+    assert count == 4 and panel == "panel-dir" and sessions == ["2020-02-03", "2020-02-04", "2020-02-05"]
+    assert [r["row"] for r in flagged] == [0, 2, 3]
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"n": 5}, "holds 4 rows, but the run declares 5"),
+    ({"pinned": False}, "acquire first"),
+    ({"runs": ("r1", "r2")}, "must match exactly one"),
+])
+def test_a_predictions_input_the_run_cannot_trust_refuses(tmp_path, change, message):
+    with pytest.raises(ValueError, match=message):
+        _predictions_year(tmp_path, **change).predictions()
+
+
+# the closes store, the history nulls and a flagged excluded series --------------------------------------
+
+def test_a_closes_store_holding_an_excluded_series_refuses(tmp_path):
+    book = _closes(["A", "APRN"], _weekdays("2017-01-02", "2017-01-31"))
+    root, pin = _acquire(tmp_path, "daily-closes", _closes_files(tmp_path / "c", book)["A"].parent)
+    with pytest.raises(ValueError, match=r"holds excluded series \['APRN'\]"):
+        _daily(tmp_path, root=root, snapshot=pin).members()
+    clean = tmp_path / "clean"
+    root, pin = _acquire(clean, "daily-closes", _closes_files(clean / "c", {"A": book["A"]})["A"].parent)
+    assert set(_daily(tmp_path, root=root, snapshot=pin).members()) == {"A"}
+
+
+def test_history_rows_with_a_null_are_left_out_and_counted(tmp_path):
+    plan = JointRunPlan(_doc(2020))
+    built = plan.consumers()
+    fridays = [d for d in _weekdays("2019-10-01", "2019-12-31") if datetime.date.fromisoformat(d).weekday() == 4]
+    rows = _dense_rows(plan.doc["snapshots"]["ranges"], _weekdays("2019-10-01", "2019-12-31"), fridays)
+    rows = [r for r in rows if r["expiry"] < "2020-01-01"]
+    for r in rows[:3]:
+        r["z"] = None
+    path = tmp_path / "part-0.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    _, dropped = JointYear(plan, tmp_path / "out").history(built["depth"], {"A": path})
+    assert dropped == 3 and built["depth"].rows_read == len(rows) - 3
+
+
+def test_a_flagged_excluded_series_leaves_the_cells_and_is_named(tmp_path):
+    doc = copy.deepcopy(_doc(2020))
+    doc["closes"]["excluded_series"] = _excluded_list(tmp_path)
+    year = JointYear(JointRunPlan(doc), tmp_path / "out")
+    cells, excluded = year.cells([{"symbol": s} for s in ("B", "APRN", "A", "B")])
+    assert cells == ["A", "B"] and excluded == ["APRN"]

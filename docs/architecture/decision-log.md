@@ -38560,7 +38560,8 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 - The snapshot calendar is every prediction session of the year plus every depth-history session.
 - A depth-history row with a null in a column the table reads is left out and counted (`history_rows_with_nulls`), never filled.
 - `HorizonTable` ranks windows by `RankRecord.training_ranks` (made public) and states the sign estimator's one line, sin(pi/2 c/N); Python cannot call DskitCopulas `_dispersion`, so a test pins the line to `fit_copula`'s dispersion through Julia.
-- Run and pilot write once: an existing `report.json`, `pilot.json` or record refuses, so each uses its own output root.
+- Run and pilot each take their own output root: a root that already holds anything refuses before any input is read (a run after a pilot on one root refuses at once, not after its first folds).
+- The flag rule has one owner, `_Layout.flagged`: `JointYear` keeps the prediction rows whose distinct flag values it calls flagged, whatever the column type (int8, int64, bool); `_checked` is imported from `joint_checks`.
 
 **Refusal matrix.** Each refusal is a `ValueError` (Python) or, in Julia, `bad_config` for a setting (cells, count, seed, cutoff, an unknown or missing key), `bad_data` for the record's contents, `bound` and `record_not_listed` for the record's bound and listing, and `copula` for a fit the data cannot support; each names the input. None writes anything.
 
@@ -38589,6 +38590,11 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 | | a history chunk that refuses mid-build | refuse; the table is unchanged |
 | | an unflagged row at `SnapshotPicker.rows` | left out of the snapshot |
 | | a depth cell under `min_depth_rows`; a roster-absent stock | excluded on both sides, counted |
+| `JointRunPlan()` | a missing or non-object section; a non-integer seed; a year other than one calendar year; `snapshots.outcome_bound` before `year.before`; `folds.first` not a quarter start or not before the year; `scores.arms` other than t, gaussian, independence; `horizons.trading_days` other than the snapshot ranges; a repeated candidate; a grid without exactly one family without a df | refuse |
+| `JointYear` | an output root that holds anything (run or pilot); a pilot fold not in the year | refuse, before any input is read |
+| `JointYear.predictions` | an unpinned predictions snapshot; a relpath or carry pattern matching no file or several; a carried count that is not a whole number; a file whose row count under the year bounds differs from the carried count; a flag value other than 0, 1 or a bool (null too) | refuse |
+| `JointYear.history` | a depth-history row with a null in a column the table reads | left out, counted in `history_rows_with_nulls` |
+| `JointYear.cells` | a flagged stock that is an excluded series | out of the cells, named in `excluded_series_flagged`; its options count as `roster_absent` |
 
 **Reuse, owner by owner.** `SessionCalendar`: reused. `write_arrow_file`: reused. `ArrowBoundaryFile`: refusal rules adopted, the class itself not reused (1). `DateBoundedParquet`: reused. `quantile_edges`: reused (rho terciles). `sample_quantile`: its rule reused for depth, vectorized and pinned by a test. `ordering._ranks` becomes public `average_ranks`. `expanding_percentile` and `SampleDistribution.pit`: not reused for ranks (1). `records_from`, `cutoff_rng`, `candidates_from`, `copula_call`, `sample_copula`: reused. Review fixes added three dskit owners: `SampleDistribution.randomized_pit` (scores), `DateBoundedParquet.unbounded_dates` (join bounds) and `records.distinct_names` (the distinct-names rule, moved out of `cdf_metrics._names`, which now imports it). `BoundaryWindow.quarter_name`: reused (the quarter unit). A later review fix added `boundary_writer.sealed_day` (`iso_day` refused past the seal), the one seal-bounded day check that `copula._bound` and `joint_checks` both call. A slice-5 review fix added `records.json_pointer`, the one JSON-pointer walk that `SnapshotScores.load_periods`, `JointYear.predictions` and the zoo's `_pointer` import.
 
@@ -38619,7 +38625,7 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 
 **Non-goals.** No guardrails or monitoring. No pass rule. No real-data fit, record or run in the build; the timing pilot on one fold and the runs come after it. No `copula_model` (stock × horizon) matrix: each snapshot holds one expiry. The horizon table is reported, never applied (7).
 
-**Sweep, slice 5 (2026-12-08).** Names HorizonTable, horizon_table, run_year, training_ranks, relpaths, sign_correlation: no near match but tests and the private localblobs `_relpaths`; the mentions pass crashed (TimeoutExpired), so `git grep` over origin/main and every local branch ran instead and found none.
+**Sweep, slice 5 (2026-12-08).** Names HorizonTable, horizon_table, JointYear, CopulaDrawsFile, DailyCloses, run_year, training_ranks, relpaths, sign_correlation: no near match but tests and the private localblobs `_relpaths`; the mentions pass crashed (TimeoutExpired), so `git grep` over origin/main and every local branch ran instead and found none.
 
 **Sweep (2026-12-08).** `tools/sweep/sweep` names pass over 55 refs and 103 worktrees, with part of the worktrees skipped by budget.
 - First pass, names: RankRecord, rank_record, midrank, CopulaScenarios, copula_scenarios, CopulaDrawsFile, copula_draws, copula_dispersion, average_ranks, JointRunPlan, PredictionJoin, SnapshotPicker, OvershootTable, LandingRule, landing_price, SnapshotScores, PairCoItm, overshoot, crossing, daily_closes, source-store-daily-closes.

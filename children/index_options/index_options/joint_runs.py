@@ -34,7 +34,7 @@ from dskit.pipeline.records import json_pointer, number_ok
 from dskit.pipeline.stages import is_sha256hex
 from index_options.datafiles import DataFiles
 from index_options.joint_checks import (LandingRule, OvershootTable, PairCoItm, PredictionJoin, SnapshotPicker,
-                                        SnapshotScores)
+                                        SnapshotScores, _checked)
 
 __all__ = ["DailyCloses", "HorizonTable", "JointRunPlan", "JointYear"]
 
@@ -55,16 +55,6 @@ _SCENARIOS = "copula_scenarios"
 def _plain(section):
     """Return a deep copy of ``section`` without its ``notes``."""
     return {k: copy.deepcopy(v) for k, v in section.items() if k != _NOTES}
-
-
-def _checked(owner, params, names):
-    """Return a deep copy of ``params`` holding exactly ``names``."""
-    if not isinstance(params, dict):
-        raise ValueError(f"{owner}: params must be an object")
-    unknown, missing = sorted(set(params) - set(names)), [n for n in names if n not in params]
-    if unknown or missing:
-        raise ValueError(f"{owner}: unknown params {unknown}, missing params {missing}")
-    return copy.deepcopy(params)
 
 
 def _bounded(path, columns, bounds):
@@ -545,7 +535,7 @@ class JointYear:
     ----------
     plan : JointRunPlan
     outputs : str or path
-        The year's output root; created, and a ``report.json`` already there refuses.
+        The year's output root; created, and one that already holds anything refuses (:meth:`_fresh`).
     executable : str
         The Julia executable ``JuliaRun`` starts.
     """
@@ -553,6 +543,16 @@ class JointYear:
     def __init__(self, plan, outputs, executable=JULIA_EXECUTABLE):
         self.plan, self.outputs, self.executable = plan, pathlib.Path(outputs), executable
         self.timings = {}
+
+    def _fresh(self):
+        """Refuse an output root that already holds anything: each run and each pilot takes its own root.
+
+        Checked before any input is read, so a run after a pilot (or a second run) on one root
+        refuses at once rather than after its first folds.
+        """
+        if self.outputs.exists() and (not self.outputs.is_dir() or any(self.outputs.iterdir())):
+            raise ValueError(f"{self.outputs} exists and is not empty: each run and each pilot takes its own "
+                             "output root")
 
     def _timed(self, name, call, *args):
         began = time.monotonic()
@@ -593,17 +593,19 @@ class JointYear:
         return self._flagged_rows(table), int(count), panel, sessions
 
     def _flagged_rows(self, table):
-        """Return the rows of ``table`` whose ``flagged`` role is 1; any value but 0 or 1 (null too) refuses.
+        """Return the rows of ``table`` the layout's flag rule keeps; a value it refuses (null too) refuses.
 
-        Each distinct flag value passes the layout's own flag rule (``SnapshotPicker.layout.flagged``)
-        first, so no row leaves the year unseen.
+        The rule (``SnapshotPicker.layout.flagged``) is the one owner: each distinct flag value goes
+        through it, and the rows kept are those whose value it calls flagged, whatever the column's
+        type (int8, int64 or bool), so no row leaves the year unseen.
         """
+        import pyarrow as pa
         import pyarrow.compute as pc
         layout = self.plan.consumers()["picker"].layout
         column = layout.columns["flagged"]
-        for value in pc.unique(table[column]).to_pylist():
-            layout.flagged({column: value})
-        return table.filter(pc.equal(table[column], 1)).to_pylist()
+        values = pc.unique(table[column])
+        kept = [v for v in values.to_pylist() if layout.flagged({column: v})]
+        return table.filter(pc.is_in(table[column], value_set=pa.array(kept, values.type))).to_pylist()
 
     @staticmethod
     def _one(tree, pattern):
@@ -667,8 +669,7 @@ class JointYear:
         windows = {w.name: (k, w) for k, w in enumerate(self.plan.folds(), 1)}
         if fold_name not in windows:
             raise ValueError(f"no fold {fold_name!r}; the year's folds are {list(windows)}")
-        if (self.outputs / "pilot.json").exists():
-            raise ValueError(f"{self.outputs / 'pilot.json'} exists: a run writes its outputs once")
+        self._fresh()
         flagged, count, _, _ = self._timed("predictions", self.predictions)
         cells, excluded = self.cells(flagged)
         closes = self.plan.closes()
@@ -775,9 +776,8 @@ class JointYear:
     def run(self):
         """Run the year and write ``report.json``; return the report."""
         began = time.monotonic()
+        self._fresh()
         report_path = self.outputs / "report.json"
-        if report_path.exists():
-            raise ValueError(f"{report_path} exists: a run writes its outputs once")
         plan = self.plan
         flagged, count, panel_path, year_sessions = self._timed("predictions", self.predictions)
         cells, excluded = self.cells(flagged)
@@ -815,7 +815,8 @@ def _main(argv=None):
                                      description="Run one scored year of the A0014 joint-scenario test.")
     parser.add_argument("verb", choices=("run", "pilot"))
     parser.add_argument("config", help="configs/joint-scenarios-w<u>.json")
-    parser.add_argument("--outputs", required=True, help="the year's output root (outside the repository)")
+    parser.add_argument("--outputs", required=True, help="the year's output root (outside the repository); empty or absent: "
+                        "each run and each pilot takes its own")
     parser.add_argument("--fold", help="pilot only: the fold to time, e.g. 2018Q1")
     parser.add_argument("--julia", default=JULIA_EXECUTABLE, help="the Julia executable")
     args = parser.parse_args(argv)
