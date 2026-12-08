@@ -819,7 +819,7 @@ configs/grid/              # ADR-0187, generated: 21 cell documents <symbol>-<bu
                            # -long-put-spread.json (ADR-0197 debit structures)
 fixtures/                  # contracts.jsonl, quotes.jsonl, settlements.jsonl
 docs/decisioning/           # actions.csv, owner path.csv, generated README.md; technical-design.json + .html (TDD)
-docs/explanations/README.md # glossary and worked synthetic payoff
+docs/explanations/README.md # index of the explanations; the synthetic condor payoff example
 docs/explanations/generated/ # the chain's LaTeX fragments from configs/mio-chain.json (never hand-edit)
                             # robust-condor-selection.md (+ .svg): robust selection by hand
                             # mio-glossary.md: plain-language MIO run-report terms (ADR-0283)
