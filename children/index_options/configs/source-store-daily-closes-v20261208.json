@@ -1,0 +1,26 @@
+{
+  "path": "/home/russell/data/index_options/derived/daily-closes/v20261208/files",
+  "as_of": "2026-12-08T00:00:00+00:00",
+  "stream": "files",
+  "include": [
+    "*.parquet"
+  ],
+  "exclude": [
+    "APRN.parquet",
+    "ARNC.parquet",
+    "AYX.parquet",
+    "CHK.1.parquet",
+    "COG.parquet",
+    "CS.parquet",
+    "CTL.parquet",
+    "CZR.parquet",
+    "DD.parquet",
+    "NRZ.parquet",
+    "REGI.parquet",
+    "SLCA.parquet",
+    "TELL.parquet",
+    "TIF.parquet",
+    "WUBA.parquet"
+  ],
+  "notes": "Registration input, not a run input: the daily closes of the 686 panel stocks (one file <SYMBOL>.parquet per stock, columns symbol, date, close and, for the Theta route tables, open/high/low/volume/dividend_amount; closes split-adjusted, not dividend-adjusted; every file dated 2016-01-04 .. 2023-12-29 by its row-group statistics, nothing in 2024 or later). Acquired with the localblobs connector as source daily-closes, stream files, into the onboarding root /home/russell/data/index_options/derived/daily-closes/v20261208/ob (Path A0014; ADR-0331 amendment 2). THE ONLY PLACE THE INPUT FOLDER IS NAMED. The folder is ASSEMBLED, NOT YET BUILT: localblobs takes one directory, and the closes sit under 12 roots. The build step writes one symbolic link per stock into the folder (localblobs follows a link to a file and copies the bytes behind it; no data is copied before acquire): for a symbol whose source in /mnt/d/survivorship-20261201/ml-plan-20261204/features/panel-686/price-fill-v20261205/report/panel-manifest.csv is 'rebuilt' (123 dead names), price-fill-v20261205/series/prices/<SYMBOL>.parquet; otherwise <tables_root>/prices/index_daily/<folder>.parquet from panel-686/keys/routes.csv (11 Theta exact-expiry routes; folder CHK for CHK.1 and CHK.2, WLL for WLL.1). exclude: the 15 rebuilt series with a close more than 0.5% from the cross-check close (price-fill-v20261205/report/close-diff-over-0p5pct.csv, sha256 pinned in configs/joint-scenarios-w<u>.json closes.excluded_series; owner rule: no dubious data). Readers bound every read at the Arrow scan (DateBoundedParquet, date < the record's score_before <= 2024-01-01). For a new version: rebuild the links, set as_of, re-register, acquire, and put the new manifest pin in closes.snapshot of each per-year document."
+}
