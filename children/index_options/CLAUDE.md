@@ -166,8 +166,8 @@ index_options/             # __init__.py, contracts.py, observations.py, nodes.p
                            # and templates/report-spec-pooled-zoo-417.json (owner, 2026-10-04), the
                            # ADR-0236 zoo over both stock universes read via ADR-0237; and, through
                            # its ZooVariant PerTickerZoo, run-perticker-zoo-417.json, workflow- and
-                           # report-spec-perticker-zoo-417.json, the same zoo per ticker (ADR-0236
-                           # amendment 3, 2026-10-05); never hand-edit)
+                           # report-spec-perticker-zoo-417.json, the same zoo per ticker (ADR-0236 amendment 3, 2026-10-05); never hand-edit)
+                           # joint_checks.py (ADR-0331 amendment 2, Path A0014: PredictionJoin, SnapshotPicker, OvershootTable, LandingRule, SnapshotScores, PairCoItm; the copula joint-scenario checks, report only)
                            # theta_exact_expiry.py (ADR-0276: ThetaExactExpiryTables, frozen Theta chains -> the
                            # exact-expiry surface, lifecycle, chain archive and own_iv series; no model)
                            # strike_region_scores.py (ADR-0276: StrikeRegionScores, saved CDFExperiment fits scored around the

@@ -71,6 +71,7 @@ __all__ = [
     "cluster_of",
     "cluster_ok",
     "distinct_names",
+    "int_at_least",
     "lead_frac_ok",
     "number_ok",
     "price_ok",
@@ -348,6 +349,17 @@ def distinct_names(value, label, allow_empty=False):
             or not all(isinstance(v, str) and v for v in value) or len(set(value)) != len(value)):
         raise ValueError(f"{label} must be a {'' if allow_empty else 'non-empty '}list of distinct names")
     return list(value)
+
+
+def int_at_least(owner, name, value, low):
+    """Return ``value`` when it is an int (not a bool) of at least ``low``, else raise naming ``owner`` and ``name``.
+
+    The one owner of the "whole-number parameter with a floor" rule that parameter checks ask of
+    counts, gaps and replicate numbers.
+    """
+    if type(value) is not int or value < low:
+        raise ValueError(f"{owner}: {name} must be an integer >= {low}, got {value!r}")
+    return value
 
 
 def _require_str(name, value):

@@ -313,3 +313,11 @@ def test_distinct_names_returns_a_list_of_distinct_non_empty_strings_or_refuses_
     for bad in ([], ["a", "a"], ["a", ""], ["a", 1], "ab", None):
         with pytest.raises(ValueError, match="fields"):
             records.distinct_names(bad, "fields")
+
+
+def test_int_at_least_returns_an_int_at_or_above_its_floor_or_refuses_naming_owner_and_name():
+    assert records.int_at_least("Owner", "n_boot", 1, 1) == 1
+    assert records.int_at_least("Owner", "gap", 0, 0) == 0
+    for bad in (0, -1, True, 1.0, "2", None):
+        with pytest.raises(ValueError, match="Owner: n_boot must be an integer >= 1"):
+            records.int_at_least("Owner", "n_boot", bad, 1)

@@ -35,7 +35,7 @@ LAYOUT = {"columns": {"stock": "symbol", "session": "quote_date", "expiry": "exp
 #: Declared as a per-year JSON declares them (label -> [lo, hi], lo < dte <= hi); the labels are the dataset's
 #: db labels. Nothing pins them to the dataset's bucket edges: ``SnapshotPicker.rows`` checks each row's own
 #: db label and days against them and refuses a disagreement.
-RANGES = {"8-14": [0, 14], "15-21": [14, 21], "22-35": [21, 35], "36-60": [35, 60]}
+RANGES = {"8-14": [7, 14], "15-21": [14, 21], "22-35": [21, 35], "36-60": [35, 60]}
 
 
 def _days(a, b):
@@ -149,6 +149,23 @@ def test_a_history_row_whose_itm_flag_disagrees_with_its_payoff_refuses():
     rows[3]["itm"] = 1 - rows[3]["itm"]
     with pytest.raises(ValueError, match="itm"):
         _table(rows)
+
+
+def test_the_history_window_holds_its_first_day_and_counts_rows_at_the_money():
+    rows = _history(n=40)
+    for row in rows:
+        row["quote_date"] = "2019-01-02"
+    atm = _option("H", "put", 100.0, 0.5, terminal=90.0, session="2019-01-02", expiry="2019-02-01")
+    table = _table(rows + [atm], history_start="2019-01-02")
+    report = table.report()
+    assert report["zero_scale"] == 1 and report["rows_read"] == 41
+    assert report["cells"] == {"put|22-35|0.75": sum(r["itm"] for r in rows)}
+
+
+@pytest.mark.parametrize("levels", [[-0.01], [1.01], [0.5, float("nan")]])
+def test_quantile_levels_outside_zero_one_refuse(levels):
+    with pytest.raises(ValueError, match="levels"):
+        _table().quantiles(("put", "22-35", 0.75), np.array(levels))
 
 
 def test_the_history_window_may_not_pass_the_development_seal():
@@ -332,6 +349,75 @@ def test_an_option_dated_inside_the_depth_history_refuses(call):
             rule.realized([option])
 
 
+def test_an_option_quoted_on_the_first_day_after_the_history_is_accepted():
+    rule = LandingRule({"layout": LAYOUT}, _table(history_before="2021-03-01"))
+    option = _option("A", "put", 95.0, 0.3)           # session 2021-03-01 == history_before
+    kept, _ = rule.included([option], {"A"})
+    assert kept == [option]
+    assert rule.realized(kept)["count"] == 0
+
+
+@pytest.mark.parametrize("first, second", [(0.0, 5.0), (5.0, 0.0)])
+def test_a_stock_is_realized_in_the_money_when_any_of_its_options_finished_in_the_money(first, second):
+    """Two puts of one stock in either order: one finishing in the money makes the stock in the money."""
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    strikes = {0.0: 85.0, 5.0: 95.0}                  # terminal 90: the 85 put pays 0, the 95 put pays 5
+    book = [_option("A", "put", strikes[first], 0.2, terminal=90.0),
+            _option("A", "put", strikes[second], 0.3, terminal=90.0),
+            _option("B", "put", 85.0, 0.2, terminal=90.0), _option("B", "put", 80.0, 0.1, terminal=90.0)]
+    real = rule.realized(book)
+    assert real["stock_itm"] == {"A": True, "B": False}
+    assert real["count"] == 1
+
+
+def _bad_rule_input(case):
+    """Return (kept, uniforms) for one refused simulate input."""
+    put = _option("A", "put", 95.0, 0.3)
+    if case == "unequal uniforms":
+        return [put, _option("B", "put", 95.0, 0.3)], {"A": np.array([0.1, 0.2]), "B": np.array([0.1])}
+    if case == "uniform at zero":
+        return [put], {"A": np.array([0.0, 0.5])}
+    if case == "uniform at one":
+        return [put], {"A": np.array([0.5, 1.0])}
+    if case == "negative bid":
+        return [dict(put, bid=-0.1)], {"A": np.array([0.1])}
+    if case == "prob above one":
+        return [dict(put, prediction=1.2)], {"A": np.array([0.1])}
+    return [dict(put, prediction=-0.1)], {"A": np.array([0.1])}
+
+
+@pytest.mark.parametrize("case, message", [("unequal uniforms", "one length"), ("uniform at zero", "inside"),
+                                           ("uniform at one", "inside"), ("negative bid", "bid"),
+                                           ("prob above one", "prob"), ("prob below zero", "prob")])
+def test_bad_simulation_inputs_refuse(case, message):
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    kept, uniforms = _bad_rule_input(case)
+    with pytest.raises(ValueError, match=message):
+        rule.simulate(kept, uniforms)
+
+
+def test_a_negative_bid_refuses_on_the_realized_side_too():
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    with pytest.raises(ValueError, match="bid"):
+        rule.realized([_option("A", "put", 95.0, 0.3, bid=-0.1)])
+
+
+@pytest.mark.parametrize("kind, strike", [("put", 95.0), ("call", 105.0)])
+def test_a_z_of_the_wrong_sign_refuses(kind, strike):
+    """kappa = ln(K/S)/z must be positive: a z whose sign disagrees with the moneyness refuses."""
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    option = _option("A", kind, strike, 0.3)
+    with pytest.raises(ValueError, match="wrong sign"):
+        rule.included([dict(option, z=-option["z"])], {"A"})
+
+
+def test_a_table_built_under_another_layout_refuses():
+    other = copy.deepcopy(LAYOUT)
+    other["columns"]["flagged"] = "in_cells_other"
+    with pytest.raises(ValueError, match="another layout"):
+        LandingRule({"layout": other}, _table())
+
+
 def test_an_option_at_the_money_has_no_scale_and_is_excluded_and_counted():
     rule = LandingRule({"layout": LAYOUT}, _table())
     atm = _option("A", "call", 100.0, 0.5)
@@ -438,12 +524,43 @@ def test_a_range_holds_its_upper_edge_and_not_its_lower_edge():
         picker.rows({"session": "2021-03-05", "expiry": "2021-03-19", "range": "15-21"}, [at_lo])
 
 
+def test_an_expiry_whose_range_window_starts_after_the_calendar_ends_is_not_picked():
+    """A range whose first day lies past the calendar's last session has no snapshot yet; the others do."""
+    picks = _picker().pick(_weekdays("2020-10-01", "2021-03-01"), ["2021-03-19"])
+    assert {p["range"]: p["session"] for p in picks} == {"36-60": "2021-01-18", "22-35": "2021-02-12",
+                                                         "15-21": "2021-02-26"}
+
+
+@pytest.mark.parametrize("calendar", [["2020-10-01", "2020-10-01"], ["2020-10-02", "2020-10-01"], []])
+def test_a_calendar_that_is_not_strictly_increasing_refuses(calendar):
+    with pytest.raises(ValueError, match="strictly increasing"):
+        _picker().pick(calendar, ["2021-03-19"])
+
+
+@pytest.mark.parametrize("over", [{"session_start": "2022-01-01"}, {"session_start": "2022-02-01"},
+                                  {"outcome_bound": "2021-12-01"}])
+def test_the_session_window_must_lie_before_the_outcome_bound(over):
+    with pytest.raises(ValueError, match="session_start < session_before <= outcome_bound"):
+        _picker(**over)
+
+
+@pytest.mark.parametrize("dte", [18.5, "18", None])
+def test_a_snapshot_row_with_days_that_are_not_whole_refuses(dte):
+    snap = {"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21", "dte": 18}
+    row = _option("A", "put", 95.0, 0.3, rng="15-21", session="2021-03-01", expiry="2021-03-19")
+    with pytest.raises(ValueError, match="declared range"):
+        _picker().rows(snap, [dict(row, actual_calendar_dte=dte)])
+
+
 def test_the_truncated_tail_of_the_year_is_reported_per_range():
     """Expiries at or past outcome_bound are never picked: from outcome_bound - hi on, a range's snapshots are short."""
     assert _picker().truncation() == {"8-14": "2021-12-18", "15-21": "2021-12-11", "22-35": "2021-11-27",
                                       "36-60": "2021-11-02"}
     late = _picker(outcome_bound="2023-06-01")         # no range reaches back into the year: nothing truncated
     assert late.truncation() == {label: None for label in RANGES}
+    clipped = _picker(session_start="2021-12-15")       # a window that starts later clips to its first day
+    assert clipped.truncation() == {"8-14": "2021-12-18", "15-21": "2021-12-15", "22-35": "2021-12-15",
+                                    "36-60": "2021-12-15"}
 
 
 def test_snapshot_rows_are_its_session_and_expiry_and_must_carry_its_range():
@@ -643,6 +760,25 @@ def test_a_carried_column_that_disagrees_with_the_prediction_refuses(joined_worl
         _join().join(preds, panel, members, expected=len(preds))
 
 
+def test_a_member_the_join_was_not_given_refuses(joined_world):
+    rows, kept, panel, members = joined_world
+    preds = _predictions(kept, [0, len(kept) - 1])          # one row of A, one of B
+    with pytest.raises(ValueError, match="no dataset member"):
+        _join().join(preds, panel, {"A": members["A"]}, expected=len(preds))
+
+
+def test_a_dataset_row_with_a_null_match_value_is_skipped(joined_world, tmp_path):
+    """A member row whose match value is null (a row the panel dropped) is never taken, even on the target's fields."""
+    rows, kept, panel, members = joined_world
+    target = kept[10]
+    part = [r for r in rows if r["symbol"] == target["symbol"]] + [dict(target, z=None, strike=-1.0)]
+    schema = pq.read_schema(members[target["symbol"]])
+    path = tmp_path / "null-match.parquet"
+    pq.write_table(pa.table({n: [r[n] for r in part] for n in schema.names}, schema=schema), path)
+    (out,) = _join().join(_predictions(kept, [10]), panel, {**members, target["symbol"]: str(path)}, expected=1)
+    assert out["strike"] == target["strike"]
+
+
 def test_the_join_reads_nothing_past_its_bounds(joined_world):
     rows, kept, panel, members = joined_world
     with pytest.raises(ValueError, match="2024-01-01"):
@@ -763,6 +899,51 @@ def test_too_few_units_report_no_test_rather_than_a_number():
     summary = _fill(_scores(), months=5).summary()
     comparison = summary["all"]["all"]["comparisons"]["loss"]["t-gaussian"]
     assert comparison["p_value"] is None and "units" in comparison["reason"]
+    assert comparison["mean"] is None and comparison["bound"] is None and comparison["rejects"] is None
+    assert comparison["level"] == _scores().blocked.level and comparison["n_units"] == 5
+
+
+def test_a_comparison_has_one_shape_whether_or_not_it_could_be_tested():
+    tested = _fill(_scores()).summary()["all"]["all"]["comparisons"]["loss"]["t-gaussian"]
+    untested = _fill(_scores(), months=5).summary()["all"]["all"]["comparisons"]["loss"]["t-gaussian"]
+    assert tested["p_value"] is not None and tested["reason"] is None
+    assert set(tested) == set(untested)
+
+
+#: Three snapshots scored by hand. Draws are {0, 2} for t and {0, 4} for gaussian, in both measures; with
+#: CRPS = E|X - y| - E|X - X'| / 2 and twCRPS = the integral over [1, 10] of (F(z) - 1{y <= z})^2:
+#: snapshot -> (range, session, realized count, realized loss, {arm: (count crps, loss crps, loss twcrps)}).
+HAND = {"s1": ("15-21", "2021-03-01", 1.0, 3.0, {"t": (0.5, 1.5, 1.25), "gaussian": (1.0, 1.0, 0.75)}),
+        "s2": ("15-21", "2021-04-01", 5.0, 4.0, {"t": (3.5, 2.5, 2.25), "gaussian": (2.0, 1.0, 0.75)}),
+        "s3": ("22-35", "2021-04-02", 0.0, -1.0, {"t": (0.5, 1.5, 0.25), "gaussian": (1.0, 2.0, 0.75)})}
+HAND_DRAWS = {"t": np.array([0.0, 2.0]), "gaussian": np.array([0.0, 4.0])}
+HAND_PERIODS = {"S0": ("2021-01-01", "2021-03-31"), "S1": ("2021-04-01", "2021-12-31")}
+
+
+def test_the_summary_means_are_the_hand_scores_averaged_per_range_and_period():
+    scores = _scores(arms=["t", "gaussian"], comparisons=[["t", "gaussian"]], loss_intervals=[[1.0, 10.0]])
+    for rng, session, count, loss, _ in HAND.values():
+        scores.add({"session": session, "expiry": "2021-05-21", "range": rng},
+                   {arm: {"count": d, "loss": d} for arm, d in HAND_DRAWS.items()}, {"count": count, "loss": loss})
+    for row, (_, _, _, _, hand) in zip(scores.rows, HAND.values()):   # the hand values are the module's scores
+        for arm, (count_crps, loss_crps, loss_tw) in hand.items():
+            got = row["scores"][arm]
+            assert (got["count"]["crps"], got["loss"]["crps"], got["loss"]["twcrps"]) == pytest.approx(
+                (count_crps, loss_crps, loss_tw), abs=1e-12)
+    summary = scores.summary(HAND_PERIODS)
+    for label in ("all", "15-21", "22-35"):
+        for period in ("all", "S0", "S1"):
+            members = [h for h in HAND.values() if label in ("all", h[0])
+                       and (period == "all" or HAND_PERIODS[period][0] <= h[1] <= HAND_PERIODS[period][1])]
+            mean = summary[label][period]["mean"]
+            assert summary[label][period]["snapshots"] == len(members)
+            for arm in HAND_DRAWS:
+                expected = [sum(h[4][arm][k] for h in members) / len(members) if members else None for k in range(3)]
+                got = [mean[arm]["count"]["crps"], mean[arm]["loss"]["crps"], mean[arm]["loss"]["twcrps"]]
+                assert got == (pytest.approx(expected, abs=1e-12) if members else expected), (label, period, arm)
+                assert set(mean[arm]["count"]) == {"crps"}
+    assert summary["22-35"]["S0"]["snapshots"] == 0          # an empty block keeps every key, valued None
+    assert summary["all"]["all"]["mean"]["t"]["loss"]["twcrps"] == pytest.approx((1.25 + 2.25 + 0.25) / 3)
 
 
 def test_regime_periods_split_the_summary_with_inclusive_ends(tmp_path):
@@ -778,6 +959,24 @@ def test_regime_periods_split_the_summary_with_inclusive_ends(tmp_path):
         SnapshotScores.load_periods(str(path), "0" * 64, "/a/periods")
     with pytest.raises(ValueError, match="all"):
         _fill(_scores()).summary({"all": ("2021-01-01", "2021-12-31")})
+
+
+def test_a_period_holds_a_snapshot_on_its_first_day_and_on_its_last_day(tmp_path):
+    """The _fill sessions are the 5th and 6th of each month: S0 ends on one, S1 starts on the other."""
+    doc = {"periods": {"S0": ["2021-01-01", "2021-03-05"], "S1": ["2021-03-06", "2021-03-06"]}}
+    path = tmp_path / "selection.json"
+    path.write_text(json.dumps(doc))
+    periods = SnapshotScores.load_periods(str(path), hashlib.sha256(path.read_bytes()).hexdigest(), "/periods")
+    summary = _fill(_scores()).summary(periods)
+    assert summary["all"]["S0"]["snapshots"] == 5 and summary["all"]["S1"]["snapshots"] == 1
+    path.write_text(json.dumps({"periods": {"S0": ["2021-03-06", "2021-03-05"]}}))
+    with pytest.raises(ValueError, match="ends before it starts"):
+        SnapshotScores.load_periods(str(path), hashlib.sha256(path.read_bytes()).hexdigest(), "/periods")
+
+
+def test_comparisons_that_repeat_a_key_refuse():
+    with pytest.raises(ValueError, match="repeat"):
+        _scores(comparisons=[["t", "gaussian"], ["t", "gaussian"]])
 
 
 def test_a_repeated_snapshot_refuses_and_leaves_the_pit_stream_where_it_was():
@@ -822,23 +1021,72 @@ def test_an_arm_that_is_not_declared_refuses():
 # -- pairs by rho group ----------------------------------------------------------------------------------------
 
 
-def test_pairs_are_grouped_by_terciles_of_fitted_rho_and_compared_with_their_simulated_frequency():
-    coords = ["A", "B", "C", "D"]
-    rho = np.array([[1.0, 0.1, 0.2, 0.3], [0.1, 1.0, 0.4, 0.5], [0.2, 0.4, 1.0, 0.6], [0.3, 0.5, 0.6, 1.0]])
-    pairs = PairCoItm({"groups": 3}, coords, rho)
-    upper = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
-    assert pairs.edges == pytest.approx(stats.quantile_edges(upper, 3))
-    sim = {"A": np.array([True, True, False, False]), "B": np.array([True, False, False, True]),
-           "C": np.array([False, False, False, False])}
-    pairs.add({"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"}, sim,
-              {"A": True, "B": True, "C": False})
+PAIR_COORDS = ["A", "B", "C", "D"]
+#: Upper-triangle rho 0.1 .. 0.6; its tercile edges (statistics.quantiles, exclusive) are 0.2333 and 0.4667,
+#: so AB and AC are group 0, AD and BC group 1, BD and CD group 2.
+PAIR_RHO = [[1.0, 0.1, 0.2, 0.3], [0.1, 1.0, 0.4, 0.5], [0.2, 0.4, 1.0, 0.6], [0.3, 0.5, 0.6, 1.0]]
+#: Three snapshots: simulated in the money per scenario (four scenarios), and realized in the money.
+PAIR_SNAPSHOTS = [
+    ({"A": [1, 1, 0, 0], "B": [1, 0, 0, 1], "C": [0, 0, 1, 1]}, {"A": True, "B": True, "C": False}),
+    ({"A": [1, 1, 1, 0], "B": [1, 1, 0, 0], "D": [0, 1, 1, 1]}, {"A": False, "B": True, "D": True}),
+    ({"C": [1, 1, 0, 0], "D": [1, 0, 1, 0]}, {"C": True, "D": False})]
+
+
+def _pair_snapshot(i):
+    return {"session": f"2021-03-0{i + 1}", "expiry": "2021-03-19", "range": "15-21"}
+
+
+def _filled_pairs():
+    pairs = PairCoItm({"groups": 3}, PAIR_COORDS, np.array(PAIR_RHO))
+    for i, (sim, real) in enumerate(PAIR_SNAPSHOTS):
+        pairs.add(_pair_snapshot(i), {k: np.array(v, dtype=bool) for k, v in sim.items()}, real)
+    return pairs
+
+
+def test_every_pair_counts_its_snapshots_and_its_simulated_and_realized_co_itm():
+    pairs = _filled_pairs()
+    assert pairs.edges == pytest.approx([0.7 / 3, 1.4 / 3])
+    # (snapshots, simulated, realized), read off PAIR_SNAPSHOTS by hand: AB is in two snapshots, realized once
+    expected = {("A", "B"): (2, 0.25 + 0.5, 1), ("A", "C"): (1, 0.0, 0), ("A", "D"): (1, 0.5, 0),
+                ("B", "C"): (1, 0.25, 0), ("B", "D"): (1, 0.25, 1), ("C", "D"): (1, 0.25, 0)}
+    groups = {("A", "B"): 0, ("A", "C"): 0, ("A", "D"): 1, ("B", "C"): 1, ("B", "D"): 2, ("C", "D"): 2}
     rows = {(r["a"], r["b"]): r for r in pairs.pairs()}
-    assert set(rows) == {("A", "B"), ("A", "C"), ("B", "C")}
-    assert rows[("A", "B")]["simulated"] == pytest.approx(0.25) and rows[("A", "B")]["realized"] == 1
-    assert rows[("A", "B")]["group"] == stats.quantile_bin(0.1, pairs.edges)
+    assert set(rows) == set(expected)
+    for key, (snapshots, simulated, realized) in expected.items():
+        row = rows[key]
+        assert (row["snapshots"], row["realized"], row["group"]) == (snapshots, realized, groups[key])
+        assert row["simulated"] == pytest.approx(simulated, abs=1e-12)
+        assert row["rho"] == PAIR_RHO[PAIR_COORDS.index(key[0])][PAIR_COORDS.index(key[1])]
+
+
+def test_the_rho_group_table_sums_its_pairs():
+    summary = _filled_pairs().summary()
+    assert summary["groups_collapsed"] is False and summary["edges"] == pytest.approx([0.7 / 3, 1.4 / 3])
+    got = {g: (v["pairs"], v["pair_snapshots"], v["realized"]) for g, v in summary["groups"].items()}
+    assert got == {"0": (2, 3, 1), "1": (2, 2, 0), "2": (2, 2, 1)}
+    assert [summary["groups"][g]["simulated"] for g in ("0", "1", "2")] == pytest.approx([0.75, 0.75, 0.5])
+
+
+def test_tied_rho_edges_are_reported_and_every_group_is_listed():
+    """Zero links below the overlap rule tie at 0: the terciles collapse, which the summary says."""
+    pairs = PairCoItm({"groups": 3}, ["A", "B", "C"], np.eye(3))
+    pairs.add(_pair_snapshot(0), {"A": np.array([True]), "B": np.array([True]), "C": np.array([False])},
+              {"A": True, "B": False, "C": False})
     summary = pairs.summary()
-    group = summary[str(rows[("A", "B")]["group"])]
-    assert group["pair_snapshots"] >= 1
+    assert summary["groups_collapsed"] is True
+    assert {g: v["pairs"] for g, v in summary["groups"].items()} == {"0": 0, "1": 0, "2": 3}
+    assert PairCoItm({"groups": 3}, ["A", "B"], np.eye(2)).summary()["groups_collapsed"] is True   # one pair
+
+
+def test_a_repeated_pair_snapshot_refuses_and_counts_nothing():
+    pairs = _filled_pairs()
+    before = pairs.pairs()
+    sim, real = PAIR_SNAPSHOTS[0]
+    with pytest.raises(ValueError, match="already"):
+        pairs.add(dict(_pair_snapshot(0)), {k: np.array(v, dtype=bool) for k, v in sim.items()}, real)
+    assert pairs.pairs() == before
+    with pytest.raises(ValueError, match="already"):   # a one-stock snapshot is remembered too
+        pairs.add(_pair_snapshot(2), {"C": np.array([True])}, {"C": True})
 
 
 def test_a_stock_outside_the_fitted_coordinates_refuses():
@@ -846,6 +1094,21 @@ def test_a_stock_outside_the_fitted_coordinates_refuses():
     with pytest.raises(ValueError, match="coordinates"):
         pairs.add({"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"},
                   {"Z": np.array([True])}, {"Z": True})
+
+
+def test_simulated_and_realized_must_name_the_same_stocks():
+    pairs = PairCoItm({"groups": 3}, ["A", "B", "C"], np.eye(3))
+    with pytest.raises(ValueError, match="same stocks"):
+        pairs.add(_pair_snapshot(0), {"A": np.array([True]), "B": np.array([True])}, {"A": True, "C": True})
+
+
+@pytest.mark.parametrize("rho", [[[1.0, 0.2, 0.0], [0.3, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                                 [[1.0, float("nan"), 0.0], [float("nan"), 1.0, 0.0], [0.0, 0.0, 1.0]],
+                                 [[1.0, float("inf"), 0.0], [float("inf"), 1.0, 0.0], [0.0, 0.0, 1.0]],
+                                 [[1.0, 0.0], [0.0, 1.0]]])
+def test_a_fitted_rho_that_is_not_finite_symmetric_and_square_refuses(rho):
+    with pytest.raises(ValueError, match="finite symmetric"):
+        PairCoItm({"groups": 3}, ["A", "B", "C"], np.array(rho))
 
 
 def test_unknown_params_and_layout_roles_refuse():
@@ -859,3 +1122,112 @@ def test_unknown_params_and_layout_roles_refuse():
     del gone["columns"]["prob"]
     with pytest.raises(ValueError, match="prob"):
         LandingRule({"layout": gone}, _table())
+
+
+# -- clauses pinned after mutation review ----------------------------------------------------------------------
+
+
+def test_a_session_on_session_start_is_kept_and_one_on_session_before_is_not():
+    """The year is [session_start, session_before): both edges fall on a picked session here."""
+    calendar = _weekdays("2020-10-01", "2021-12-31", skip={"2021-02-26"})
+    on_start = {p["range"]: p["session"] for p in _picker(session_start="2021-03-01").pick(calendar, ["2021-03-19"])}
+    assert on_start == {"15-21": "2021-03-01", "8-14": "2021-03-05"}
+    on_before = {p["range"]: p["session"] for p in _picker(session_before="2021-03-01").pick(calendar, ["2021-03-19"])}
+    assert on_before == {"36-60": "2021-01-18", "22-35": "2021-02-12"}
+
+
+@pytest.mark.parametrize("over", [{"outcome_bound": "2024-01-02"},
+                                  {"session_before": "2024-01-02", "outcome_bound": "2024-01-02"}])
+def test_a_picker_bound_past_the_development_seal_refuses(over):
+    with pytest.raises(ValueError, match="2024-01-01"):
+        _picker(**over)
+
+
+def test_the_count_is_each_option_s_own_crossing_even_where_a_deeper_landing_pays_an_uncrossed_option():
+    """A deep put's landing can pay a shallower-probability put that did not cross: count stays the crossings."""
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    book = [_option("A", "put", 95.0, 0.4), _option("A", "put", 90.0, 0.01)]
+    out = rule.simulate(book, {"A": _grid(2_000)})
+    assert out["disagree"] > 0
+    assert out["count"].tolist() == out["crossed"].sum(axis=0).tolist()
+    assert out["count"].tolist() != (out["payoff"] > 0).sum(axis=0).tolist()
+
+
+def test_simulating_an_option_at_the_money_refuses_rather_than_failing_on_its_missing_scale():
+    """included() drops it as zero_scale; a caller that skips included() is refused with a ValueError."""
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    with pytest.raises(ValueError, match="at the money"):
+        rule.simulate([_option("A", "put", 100.0, 0.5)], {"A": _grid(10)})
+
+
+def test_predictions_listed_out_of_row_order_join_their_own_rows(joined_world):
+    rows, kept, panel, members = joined_world
+    picks = [30, 0, len(kept) - 1, 6, 4]
+    out = _join().join(_predictions(kept, picks), panel, members, expected=len(picks))
+    assert [o["row"] for o in out] == picks
+    for o, i in zip(out, picks):
+        assert (o["strike"], o["spot"], o["ST"]) == (kept[i]["strike"], kept[i]["spot"], kept[i]["ST"])
+
+
+def test_a_prediction_dated_before_a_read_bounds_start_refuses_and_one_on_it_joins(joined_world):
+    rows, kept, panel, members = joined_world
+    join = _join(read_bounds={"quote_date": {"start": "2021-03-02", "end_before": "2022-01-01"},
+                              "expiry": {"end_before": "2022-01-01"}})
+    first = [i for i, r in enumerate(kept) if r["quote_date"] == "2021-03-01"][0]
+    on_start = [i for i, r in enumerate(kept) if r["quote_date"] == "2021-03-02"][0]
+    with pytest.raises(ValueError, match="outside read_bounds"):
+        join.join(_predictions(kept, [first]), panel, members, expected=1)
+    (out,) = join.join(_predictions(kept, [on_start]), panel, members, expected=1)
+    assert out["strike"] == kept[on_start]["strike"]
+
+
+def test_a_prediction_holding_date_objects_joins_like_one_holding_iso_strings(joined_world):
+    rows, kept, panel, members = joined_world
+    preds = _predictions(kept, [3, 7])
+    as_dates = [dict(p, quote_date=date.fromisoformat(p["quote_date"]), expiry=date.fromisoformat(p["expiry"]))
+                for p in preds]
+    plain = _join().join(preds, panel, members, expected=2)
+    dated = _join().join(as_dates, panel, members, expected=2)
+    assert [o["strike"] for o in dated] == [o["strike"] for o in plain] == [kept[3]["strike"], kept[7]["strike"]]
+
+
+@pytest.mark.parametrize("measure", ["count", "loss"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), None, True])
+def test_a_realized_value_that_is_not_a_finite_number_refuses(measure, value):
+    sim = {arm: {"count": np.array([0.0, 1.0]), "loss": np.array([0.0, 2.0])} for arm in ("t", "gaussian", "independence")}
+    realized = dict({"count": 1.0, "loss": 1.5}, **{measure: value})
+    scores = _scores()
+    with pytest.raises(ValueError, match=f"realized {measure}"):
+        scores.add({"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"}, sim, realized)
+    assert scores.rows == []
+
+
+class _EdgeStream:
+    """A stand-in for the PIT stream that answers one end of the requested integer range."""
+
+    def __init__(self, top):
+        self.top = top
+
+    def integers(self, low, high):
+        return high - 1 if self.top else low
+
+
+@pytest.mark.parametrize("top", [True, False])
+def test_the_pit_uniform_is_strictly_inside_zero_one_at_both_ends_of_its_draw(top):
+    sim = {arm: {"count": np.array([0.0, 1.0]), "loss": np.array([0.0, 2.0])} for arm in ("t", "gaussian", "independence")}
+    scores = _scores()
+    scores._stream = _EdgeStream(top)
+    scores.add({"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"}, sim, {"count": 1.0, "loss": 1.5})
+    for v in scores.rows[0]["v"].values():
+        assert 0.0 < v < 1.0
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda layout: layout["columns"].__setitem__("bid", layout["columns"]["strike"]), "distinct"),
+    (lambda layout: layout.__setitem__("call", layout["put"]), "distinct"),
+    (lambda layout: layout.__setitem__("call", ""), "distinct")])
+def test_a_layout_with_a_repeated_column_or_equal_type_labels_refuses(change, message):
+    bad = copy.deepcopy(LAYOUT)
+    change(bad)
+    with pytest.raises(ValueError, match=message):
+        LandingRule({"layout": bad}, _table())

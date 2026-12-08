@@ -34,7 +34,7 @@ from statistics import NormalDist
 
 from dskit.pipeline import stats
 from dskit.pipeline.mean_interval import MIN_INDEPENDENT_UNITS
-from dskit.pipeline.records import number_ok
+from dskit.pipeline.records import int_at_least, number_ok
 
 __all__ = [
     "BlockedCertification",
@@ -52,13 +52,6 @@ def _checked_params(owner, params, allowed):
     if unknown or missing:
         raise ValueError(f"{owner}: unknown params {unknown}; missing params {missing}")
     return params
-
-
-def _int_at_least(owner, name, value, low):
-    """Refuse ``value`` unless it is an int (not a bool) of at least ``low``."""
-    if type(value) is not int or value < low:
-        raise ValueError(f"{owner}: {name} must be an integer >= {low}, got {value!r}")
-    return value
 
 
 def _probability(owner, name, value):
@@ -106,9 +99,9 @@ class QuarterAlignedBlocks:
     def __init__(self, **params):
         owner = type(self).__name__
         _checked_params(owner, params, self._PARAMS)
-        self.block = _int_at_least(owner, "block_sessions", params["block_sessions"], 1)
-        self.gap = _int_at_least(owner, "gap_sessions", params["gap_sessions"], 0)
-        self.per_period = _int_at_least(owner, "blocks_per_period", params["blocks_per_period"], 1)
+        self.block = int_at_least(owner, "block_sessions", params["block_sessions"], 1)
+        self.gap = int_at_least(owner, "gap_sessions", params["gap_sessions"], 0)
+        self.per_period = int_at_least(owner, "blocks_per_period", params["blocks_per_period"], 1)
         if not isinstance(params["term"], str) or not params["term"]:
             raise ValueError(f"{owner}: term must be a nonempty column name")
         self.term = params["term"]
@@ -209,7 +202,7 @@ class DependenceBounds:
         dict
             ``estimate``, ``values`` (how many were kept) and ``upper``.
         """
-        _int_at_least(type(self).__name__, "gap", gap, 1)
+        int_at_least(type(self).__name__, "gap", gap, 1)
         m = len(series) // gap
         if m < 4:
             raise ValueError(f"lag_gap_upper needs at least 4 thinned values, got {m}")
@@ -275,7 +268,7 @@ class BlockedComparison:
     def __init__(self, **params):
         owner = type(self).__name__
         _checked_params(owner, params, self._PARAMS)
-        self.n_boot = _int_at_least(owner, "n_boot", params["n_boot"], 1)
+        self.n_boot = int_at_least(owner, "n_boot", params["n_boot"], 1)
         if type(params["seed"]) is not int:
             raise ValueError(f"{owner}: seed must be an integer")
         self.seed = params["seed"]
@@ -285,7 +278,7 @@ class BlockedComparison:
                 or any(not isinstance(k, str) or not k for k in keys)):
             raise ValueError(f"{owner}: keys must be a nonempty list of unique strings")
         self.keys = tuple(keys)
-        self.resolution_factor = _int_at_least(owner, "resolution_factor",
+        self.resolution_factor = int_at_least(owner, "resolution_factor",
                                                params["resolution_factor"], 1)
         self.level = self.alpha_family / len(self.keys)
         problems = self.resolution_problems()
@@ -363,14 +356,14 @@ class BlockedCertification:
     def __init__(self, **params):
         owner = type(self).__name__
         _checked_params(owner, params, self._PARAMS)
-        self.replicates = _int_at_least(owner, "replicates", params["replicates"], 1)
-        self.n_boot = _int_at_least(owner, "n_boot", params["n_boot"], 1)
+        self.replicates = int_at_least(owner, "replicates", params["replicates"], 1)
+        self.n_boot = int_at_least(owner, "n_boot", params["n_boot"], 1)
         if type(params["seed"]) is not int:
             raise ValueError(f"{owner}: seed must be an integer")
         self.seed = params["seed"]
         self.level = _probability(owner, "level", params["level"])
         self.conf = _probability(owner, "conf", params["conf"])
-        self.per_period = _int_at_least(owner, "blocks_per_period", params["blocks_per_period"], 1)
+        self.per_period = int_at_least(owner, "blocks_per_period", params["blocks_per_period"], 1)
 
     @staticmethod
     def rejection_limit(replicates, level, conf):

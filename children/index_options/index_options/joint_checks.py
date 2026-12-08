@@ -39,7 +39,7 @@ from dskit.pipeline.libs.boundary_writer import BoundaryWindow, iso_day, sealed_
 from dskit.pipeline.libs.parquet import DateBoundedParquet
 from dskit.pipeline.mean_interval import MIN_INDEPENDENT_UNITS
 from dskit.pipeline.node import reject_unknown_params
-from dskit.pipeline.records import distinct_names, number_ok
+from dskit.pipeline.records import distinct_names, int_at_least, number_ok
 
 __all__ = ["LandingRule", "OvershootTable", "PairCoItm", "PredictionJoin", "SnapshotPicker", "SnapshotScores"]
 
@@ -74,13 +74,6 @@ def _checked(owner, params, names):
     return copy.deepcopy(params)
 
 
-def _whole(owner, name, value, least):
-    """Return ``value`` when it is an int (not a bool) of at least ``least``."""
-    if type(value) is not int or value < least:
-        raise ValueError(f"{owner}: {name} must be a whole number >= {least}, got {value!r}")
-    return value
-
-
 def _same(a, b):
     """Return whether two cell values agree: numerically when both are numbers, else by equality."""
     if number_ok(a) and number_ok(b):
@@ -97,6 +90,15 @@ def _key_cell(value):
     if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
         return value.isoformat()
     return value
+
+
+def _new_snapshot_key(snapshot, seen):
+    """Return the snapshot's (session, expiry, range) after refusing one already in ``seen``."""
+    key = (iso_day(snapshot["session"], "snapshot session"), iso_day(snapshot["expiry"], "snapshot expiry"),
+           snapshot["range"])
+    if key in seen:
+        raise ValueError(f"snapshot {key} is already scored or counted")
+    return key
 
 
 class _Layout:
@@ -513,7 +515,7 @@ class OvershootTable:
         self.before = sealed_day(p["history_before"], f"{owner}: history_before")
         if not self.start < self.before:
             raise ValueError(f"{owner}: needs history_start < history_before")
-        self.min_depth_rows = _whole(owner, "min_depth_rows", p["min_depth_rows"], 1)
+        self.min_depth_rows = int_at_least(owner, "min_depth_rows", p["min_depth_rows"], 1)
         self._values, self.zero_scale, self.rows_read = {}, 0, 0
 
     def build(self, rows):
@@ -708,11 +710,15 @@ class LandingRule:
                 prob = self.layout.number(row, "prob")
                 if not 0 <= prob <= 1:
                     raise ValueError(f"prob must lie in [0, 1], got {prob!r}")
+                kappa = self.layout.scale(row)
+                if kappa is None:
+                    raise ValueError(f"an option at the money ({stock!r}, strike {self.layout.value(row, 'strike')!r}) "
+                                     "has no landing scale: included() leaves it out as zero_scale")
                 hit = v < prob
                 crossed[i] = hit
                 if hit.any():
                     depth = self.table.quantiles(self.layout.cell(row), 1.0 - v[hit] / prob)
-                    implied = self.layout.number(row, "strike", True) * np.exp(-sign * depth * self.layout.scale(row))
+                    implied = self.layout.number(row, "strike", True) * np.exp(-sign * depth * kappa)
                     best[hit] = np.minimum(best[hit], sign * implied)
             found = np.isfinite(best)
             price = np.where(found, sign * np.where(found, best, 0.0), np.nan)
@@ -757,11 +763,15 @@ class SnapshotScores:
     ``loss_intervals`` is declared. The count is an integer and the loss has an atom where nothing
     crosses, so the tie-block PIT (``SampleDistribution.pit``) is not uniform even for an exact
     model; the randomized PIT is. Its uniform ``v`` is one draw per snapshot and measure, shared by
-    the arms, from a stream seeded by ``seed``, and is kept in the row. :meth:`summary` gives, per
+    the arms, from a stream seeded by ``seed``, and is kept in the row. The stream is read in
+    :meth:`add` call order, so the caller adds snapshots in (session, expiry, range) order, one
+    instance per run: another order, or a split across instances, gives other PITs under one seed. :meth:`summary` gives, per
     range and per regime period, the mean scores, the ``PitCalibration`` and ``BerkowitzTest`` of
     the PITs in (session, expiry) order, and for each declared comparison [a, b] a
     ``BlockedComparison`` on per-``unit`` sums of ``score(b) - score(a)`` (positive: arm a scores
-    lower). Fewer than ``MIN_INDEPENDENT_UNITS`` units report no test. A snapshot with no kept
+    lower). Fewer than ``MIN_INDEPENDENT_UNITS`` units report no test: the same keys as
+    ``BlockedComparison.test`` with ``mean``, ``p_value``, ``bound`` and ``rejects`` None and a
+    ``reason`` (None when tested). An empty block reports every mean key as None. A snapshot with no kept
     options is counted by :meth:`add_empty` (``snapshots_empty`` in each block), never scored. A
     (session, expiry, range) scored or counted twice refuses.
 
@@ -773,8 +783,8 @@ class SnapshotScores:
 
     _PARAMS = ("arms", "comparisons", "pit_bins", "n_boot", "seed", "alpha_family", "resolution_factor",
                "loss_intervals", "unit")
-    #: The PIT uniform is ``(k + 0.5) / _V_STEPS`` for a whole k drawn below it: strictly inside (0, 1)
-    #: at the resolution of a double's 53-bit mantissa.
+    #: The PIT uniform is ``k / _V_STEPS`` for a whole k drawn in [1, _V_STEPS): every such k and the
+    #: quotient are exact doubles, so the uniform is strictly inside (0, 1) at a double's 53-bit resolution.
     _V_STEPS = 2 ** 53
 
     def __init__(self, params):
@@ -816,11 +826,10 @@ class SnapshotScores:
         scores = {arm: {} for arm in self.arms}
         for (arm, measure), dist in dists.items():
             y = realized[measure]
-            scores[arm][measure] = {"crps": Crps().score(dist, y)}
-            if measure == "loss" and self.weighted is not None:
-                scores[arm][measure]["twcrps"] = self.weighted.score(dist, y)
+            scores[arm][measure] = {key: (Crps() if key == "crps" else self.weighted).score(dist, y)
+                                    for key in self._score_keys(measure)}
         # drawn after every input check and every CRPS, so a refused snapshot does not move the stream
-        v = {m: (int(self._stream.integers(0, self._V_STEPS)) + 0.5) / self._V_STEPS for m in _MEASURES}
+        v = {m: int(self._stream.integers(1, self._V_STEPS)) / self._V_STEPS for m in _MEASURES}
         for (arm, measure), dist in dists.items():
             scores[arm][measure]["pit"] = dist.randomized_pit(realized[measure], v[measure])
         self._seen.add(key)
@@ -837,11 +846,7 @@ class SnapshotScores:
         """Return the snapshot's (session, expiry, range) after refusing the pooled name or a repeat."""
         if snapshot["range"] == _POOLED:
             raise ValueError(f"a range may not be named {_POOLED!r}: it names the pooled block")
-        key = (iso_day(snapshot["session"], "snapshot session"), iso_day(snapshot["expiry"], "snapshot expiry"),
-               snapshot["range"])
-        if key in self._seen:
-            raise ValueError(f"snapshot {key} is already scored or counted")
-        return key
+        return _new_snapshot_key(snapshot, self._seen)
 
     @staticmethod
     def load_periods(path, sha256, pointer):
@@ -888,7 +893,7 @@ class SnapshotScores:
                 entries = [r["scores"][arm][measure] for r in rows]
                 block["mean"][arm][measure] = {
                     key: (math.fsum(e[key] for e in entries) / len(entries) if entries else None)
-                    for key in ("crps", "twcrps") if key == "crps" or (entries and key in entries[0])}
+                    for key in self._score_keys(measure)}
                 pits = [e["pit"] for e in entries]
                 block["calibration"][arm][measure] = {"pit_ks": self.calibration.evaluate(pits),
                                                       "berkowitz": BerkowitzTest().evaluate(pits)}
@@ -902,11 +907,16 @@ class SnapshotScores:
                                                         - r["scores"][a][measure]["crps"])
                 if len(sums) < MIN_INDEPENDENT_UNITS:
                     block["comparisons"][measure][key] = {
-                        "key": key, "n_units": len(sums), "p_value": None,
+                        "key": key, "level": self.blocked.level, "n_units": len(sums), "mean": None,
+                        "p_value": None, "bound": None, "rejects": None,
                         "reason": f"{len(sums)} {self.unit} units, fewer than {MIN_INDEPENDENT_UNITS}"}
                 else:
-                    block["comparisons"][measure][key] = self.blocked.test(sums, key)
+                    block["comparisons"][measure][key] = {**self.blocked.test(sums, key), "reason": None}
         return block
+
+    def _score_keys(self, measure):
+        """Return the scores a measure carries: ``crps``, plus ``twcrps`` for the loss when intervals are declared."""
+        return ("crps", "twcrps") if measure == "loss" and self.weighted is not None else ("crps",)
 
 
 class PairCoItm:
@@ -915,9 +925,12 @@ class PairCoItm:
     A stock is in the money in a snapshot when any of its kept options finished in the money
     (realized) or crossed (a scenario). Pairs are grouped by ``stats.quantile_edges`` of the fitted
     correlations over every pair of the year's coordinates (``groups`` equal-count groups), fixed at
-    construction, before any outcome; a pair's group is ``stats.quantile_bin`` of its rho.
+    construction, before any outcome; a pair's group is ``stats.quantile_bin`` of its rho. Tied
+    correlations (zero links below the overlap rule tie at 0) or too few pairs leave fewer than
+    ``groups`` distinct groups: :meth:`summary` reports that as ``groups_collapsed`` and lists every
+    group, empty ones included. A (session, expiry, range) counted twice refuses.
 
-    Params (:attr:`_PARAMS`): ``groups`` (whole number >= 2).
+    Params (:attr:`_PARAMS`): ``groups`` (an integer >= 2).
     """
 
     _PARAMS = ("groups",)
@@ -927,7 +940,7 @@ class PairCoItm:
 
         owner = type(self).__name__
         p = _checked(owner, params, self._PARAMS)
-        _whole(owner, "groups", p["groups"], 2)
+        self.groups = int_at_least(owner, "groups", p["groups"], 2)
         self.coordinates = distinct_names(list(coordinates), f"{owner}: coordinates")
         rho = np.asarray(rho, dtype=float)
         n = len(self.coordinates)
@@ -935,20 +948,24 @@ class PairCoItm:
                 or not np.allclose(rho, rho.T, rtol=0, atol=_SYMMETRY_ATOL)):
             raise ValueError(f"{owner}: rho must be a finite symmetric {n} x {n} matrix")
         self.rho = rho
-        self.edges = stats.quantile_edges(rho[np.triu_indices(n, 1)].tolist(), p["groups"])
+        self.edges = stats.quantile_edges(rho[np.triu_indices(n, 1)].tolist(), self.groups)
+        self.collapsed = (len(self.edges) != self.groups - 1
+                          or any(a >= b for a, b in zip(self.edges, self.edges[1:])))
         self._index = {c: i for i, c in enumerate(self.coordinates)}
-        self._pairs = {}
+        self._pairs, self._seen = {}, set()
 
     def add(self, snapshot, simulated, realized):
         """Count one snapshot. ``simulated``: stock -> in the money per scenario; ``realized``: stock -> bool."""
         import numpy as np
 
+        key = _new_snapshot_key(snapshot, self._seen)
         if set(simulated) != set(realized):
             raise ValueError("simulated and realized must name the same stocks")
         stray = sorted(set(simulated) - set(self._index))
         if stray:
             raise ValueError(f"stocks {stray} are not among the fitted coordinates")
         stocks = sorted(simulated, key=self._index.get)
+        self._seen.add(key)
         if len(stocks) < 2:
             return
         draws = np.vstack([np.asarray(simulated[s], dtype=bool) for s in stocks]).astype(float)
@@ -970,13 +987,16 @@ class PairCoItm:
         return rows
 
     def summary(self):
-        """Return {group: pairs, pair_snapshots, simulated, realized} over the pairs seen."""
-        out = {}
+        """Return the edges, ``groups_collapsed`` and {group: pairs, pair_snapshots, simulated, realized}.
+
+        Every group 0 .. groups - 1 is listed, an empty one with zeros.
+        """
+        out = {str(g): {"pairs": 0, "pair_snapshots": 0, "simulated": 0.0, "realized": 0}
+               for g in range(self.groups)}
         for row in self.pairs():
-            group = out.setdefault(str(row["group"]), {"pairs": 0, "pair_snapshots": 0, "simulated": 0.0,
-                                                       "realized": 0})
+            group = out[str(row["group"])]
             group["pairs"] += 1
             group["pair_snapshots"] += row["snapshots"]
             group["simulated"] += row["simulated"]
             group["realized"] += row["realized"]
-        return out
+        return {"edges": list(self.edges), "groups_collapsed": self.collapsed, "groups": out}
