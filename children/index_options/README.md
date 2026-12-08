@@ -659,7 +659,8 @@ python -m dskit.pipeline staged configs/run-real-zoo.json --asof 2026-09-23
   absolute P&L is indicative and the model/always/implied comparison on
   identical prices is the signal. Recorded chains later calibrate the proxy.
 
-[Explanation](docs/explanations/README.md) defines the instrument and example.
+[Explanations](docs/explanations/README.md) indexes the current documents and
+keeps the synthetic instrument example.
 [Plan](docs/plans/README.md) describes the separately gated data/ML/MIO work.
 
 

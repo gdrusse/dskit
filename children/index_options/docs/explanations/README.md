@@ -5,9 +5,10 @@
 Worked explanations for this child. The current work is option mispricing
 (Path A0011): a statistical test flags cells of single options, a classifier
 gives each flagged option a probability of finishing in the money, and a
-copula joins them into scenarios (A0012, A0013, A0014). The iron condor is no
-longer the only structure: it remains below as the synthetic S0 payoff
-example. Nothing here proves profit or that quotes could fill.
+copula, decided but not built, joins them into scenarios (A0012, A0013,
+A0014). The iron condor is no longer the only structure: it remains below as
+the synthetic S0 payoff example. Nothing here proves profit or that quotes
+could fill.
 
 ## Current documents
 
@@ -32,7 +33,7 @@ other three still write some quantities as upright words, mapped there.
 ## Synthetic condor example (S0)
 
 This example checks the arithmetic of a limited-loss four-option position.
-
+It does not predict prices, prove profit, or establish that quotes could fill.
 
 An option gives its buyer a contractual payoff. A put pays max(strike minus
 settlement value, 0); a call pays max(settlement value minus strike, 0).

@@ -49,6 +49,7 @@ Sources: \emph{The option miscalibration test} (cells, sides, the test, the corr
 \item \(\mathcal A_u^{i}\) (new): the cells of \(\mathcal F_u^{i}\) flagged at the false discovery level 0.10. \(\mathcal A_u:=\mathcal A_u^{s}\cup\mathcal A_u^{b}\) is the set of cells scored in year \(u\). Sizes come from the yearly runs and are reported in the run memo; the single pooled run on 2017 to 2019 tested 30,960 pairs and flagged 2,177.
 \item \(v\), \(\mathcal V\) (new): one feature and the selected features, \(\lvert\mathcal V\rvert=9\): option type, distance \(z\), calendar days to expiry, three tenor features, momentum over 5 and 22 sessions, and the count of dividends in the trailing 12 months.
 \item \(\mathcal S_u\) (new): the rows of year \(u\): pairs \((k,d)\) with \(d\) in year \(u\), \(8\le t_{\tau,d}\le 60\) and every feature present. \(\mathcal S_u^{-}\) is the same for the training period of \(u\), with the expiry also inside it. \(\mathcal S_u^{\mathcal A}:=\lbrace (k,d)\in\mathcal S_u:\ c(k,d)\in\mathcal A_u\rbrace\).
+\item \(N_u\), \(K_d\), \(E_d\), \(\Omega_d\) (new): the sets of a scenario (offered stocks, flagged contracts, coordinates, scenarios), defined under \emph{Copula inputs} and \emph{Definition of a scenario}.
 \end{itemize}
 
 \head{Parameters and inputs}
@@ -81,31 +82,35 @@ At session \(d\) of year \(u\). For each listed contract \(k\) with \(c(k,d)\in\
 \hline
 \textbf{Symbol} & \textbf{Meaning} & \textbf{One for every} & \textbf{Size} \\
 \hline
+\(N_u\subseteq N\) (copula) & the stocks offered in year \(u\): those with at least 125 trading days before year \(u\) starts & year & 1 set \\
 \(r_{n,d}:=\ln(S_{n,d}/S_{n,d^-})\) (copula) & the daily log return; \(d^-\) is the session before \(d\) & stock and session, 2017-01-01 to the end of \(u-1\) & 1 number \\
 \(\hat q_{n,d}\in(0,1)\) (copula) & the rank of \(r_{n,d}\) within the stock's own returns of that period & stock and session & 1 number \\
 \(\sigma_{n,d}\in\lbrace -1,+1\rbrace\) (copula) & \(+1\) if \(\hat q_{n,d}>0.5\), otherwise \(-1\) & stock and session & 1 sign \\
 \(D_{nm}\), \(a_{nm}\) (copula) & the sessions both stocks traded, and \(a_{nm}:=\sum_{d\in D_{nm}}\sigma_{n,d}\,\sigma_{m,d}\): days the signs agree minus days they differ & pair of stocks and year & 1 set, 1 integer \\
 \(\delta\in[0,1]\) (copula) & the shrinkage, chosen by forward quarterly holdout & year & 1 number \\
-\(\rho_{nm}^{u}\) (copula) & the stock correlation: \(\rho_{nm}^{u}:=(1-\delta)\sin\bigl(\tfrac{\pi}{2}\,a_{nm}/\lvert D_{nm}\rvert\bigr)\) for \(n\neq m\), and \(\rho_{nn}^{u}:=1\) & pair of stocks and year & 1 number \\
+\(M\), \(\theta\), \(\eta\) (copula) & settings of the package, not yet declared: the fewest shared days a pair needs (\(M\ge 2\)), the overlap pseudocount (\(\theta\ge 0\)) and the eigenvalue floor (\(0<\eta<1\)) & year & 3 numbers \\
+\(\rho_{nm}^{\circ}\) (copula) & the raw correlation: \(\rho_{nm}^{\circ}:=\sin\bigl(\tfrac{\pi}{2}\,a_{nm}/\lvert D_{nm}\rvert\bigr)\cdot\lvert D_{nm}\rvert/(\lvert D_{nm}\rvert+\theta)\) when \(\lvert D_{nm}\rvert\ge M\), otherwise 0 & pair of stocks and year & 1 number \\
+\(\delta^{*}\) (copula) & the shrinkage applied. With \(\mu\) the smallest eigenvalue of the raw matrix (\(\rho^{\circ}\) off the diagonal, 1 on it): \(\delta^{*}:=\delta\) when \(\mu\ge\eta\), otherwise the larger of \(\delta\) and \((\eta-\mu)/(1-\mu)\), which lifts the smallest eigenvalue to \(\eta\) & year & 1 number \\
+\(\rho_{nm}^{u}\) (copula) & the stock correlation: \(\rho_{nm}^{u}:=(1-\delta^{*})\,\rho_{nm}^{\circ}\) for \(n\neq m\), and \(\rho_{nn}^{u}:=1\) & pair of stocks of \(N_u\), and year & 1 number \\
 \(\nu\) (copula) & the degrees of freedom, one for all stocks, from \(\lbrace 3,4,5,6,8,10,15,20,30,\infty\rbrace\); \(\infty\) is the Gaussian & year & 1 number \\
 \(h_{\tau,d}\) (copula) & trading days from session \(d\) to expiry \(\tau\) & expiry and session & 1 integer \\
-\(G^{u}_{j,g,x}\) (copula) & the distribution function of past overshoots (step 8), pooled over stocks, from the training period of \(u\) & type, bucket, bin and year & 1 function \\
+\(G^{u}_{j,g,x}\) (copula) & the distribution function of past overshoots (step 8), pooled over stocks, from the training period of \(u\); \(\bigl(G^{u}_{j,g,x}\bigr)^{-1}\) is its quantile function & type, bucket, bin and year & 1 function \\
 \hline
 \end{tabular}}
 
-A stock with fewer than 125 trading days before year \(u\) is not offered in year \(u\) and has no \(\rho\).
+The correlation rule is the package's (\texttt{julia/DskitCopulas}, read from its source). With \(\theta=0\), every pair at or above \(M\) and \(\mu\ge\eta\), it is the design's \((1-\delta)\sin\bigl(\tfrac{\pi}{2}\,a_{nm}/\lvert D_{nm}\rvert\bigr)\). A stock outside \(N_u\) is not offered in year \(u\) and has no \(\rho\).
 
 \head{Definition of a scenario}
 
 Fix a scored year \(u\) and a prediction session \(d\) in it.
 
-\textbf{What is random.} The only unknown is the vector of expiry prices \(p_{n\tau}\), one for each stock \(n\) and expiry \(\tau\) still ahead of \(d\). Write \(K_d:=\lbrace k:\ (k,d)\in\mathcal S_u^{\mathcal A}\rbrace\) for the flagged contracts listed at \(d\), and \(E_d:=\lbrace (n,\tau):\ \text{some } k\in K_d \text{ is on stock } n \text{ and expires at } \tau\rbrace\) for their coordinates.
+\textbf{What is random.} The only unknown is the vector of expiry prices \(p_{n\tau}\), one for each stock \(n\) and expiry \(\tau\) still ahead of \(d\). Write \(K_d:=\lbrace k:\ (k,d)\in\mathcal S_u^{\mathcal A} \text{ and the stock of } k \text{ is in } N_u\rbrace\) for the flagged contracts listed at \(d\) on offered stocks, and \(E_d:=\lbrace (n,\tau):\ \text{some } k\in K_d \text{ is on stock } n \text{ and expires at } \tau\rbrace\) for their coordinates.
 
 \textbf{What the classifier defines: one contract at a time.} For \(k\in K_d\) on \((n,\tau)\), \(\pi_{k,d}^{u}\) is the estimated probability of the event \(y_k=1\). That is one point of the distribution function of \(p_{n\tau}\) as seen from session \(d\):
 \[
 \Pr\bigl(p_{n\tau}<s_k\bigr)=\pi_{k,d}^{u}\ \ \text{(put)},\qquad \Pr\bigl(p_{n\tau}>s_k\bigr)=\pi_{k,d}^{u}\ \ \text{(call)}.
 \]
-A \emph{classifier scenario} of contract \(k\) is therefore one of two outcomes, in the money with probability \(\pi_{k,d}^{u}\) or out of the money with probability \(1-\pi_{k,d}^{u}\). The classifier says nothing about two contracts at once, and nothing about how far past the strike the price lands.
+A \emph{classifier scenario} of contract \(k\) is therefore a value of \(y_k\in\lbrace 0,1\rbrace\): 1 (in the money) with probability \(\pi_{k,d}^{u}\), and 0 with probability \(1-\pi_{k,d}^{u}\). It is defined for one contract only: the classifier says nothing about two contracts at once, and nothing about how far past the strike the price lands.
 
 \textbf{What the copula defines: all coordinates at once.} A \emph{copula scenario} \(\omega\) is one draw of a vector of ranks
 \[
@@ -145,7 +150,7 @@ p_k(\omega):=s_k\,e^{-o_k(\omega)\,\kappa^{\text{iv}}_{n\tau,d}}\ \ \text{(put)}
 \(v_k(\omega)\) is what the seller owes the buyer at expiry; it is 0 when \(\chi_k(\omega)=0\), and then no landing price is defined.
 \end{enumerate}
 
-\textbf{The overshoot history.} For a past row \((k',d')\) of type \(j\), bucket \(g\) and bin \(x\) whose contract expired in the money inside the training period of \(u\), the overshoot is \(\lvert\ln(p_{n\tau}/s_{k'})\rvert/\kappa^{\text{iv}}_{n\tau,d'}\); \(G^{u}_{j,g,x}\) is the distribution function of these numbers, delisted stocks kept. The design fixes the units (\(z\)) and the pooling; that the overshoot is taken per row, as written here, is this document's reading and is to be confirmed before a build.
+\textbf{The overshoot history.} For a past row \((k',d')\) of type \(j\), bucket \(g\) and bin \(x\) whose contract expired in the money inside the training period of \(u\), the overshoot is \(\lvert\ln(p_{n\tau}/s_{k'})\rvert/\kappa^{\text{iv}}_{n\tau,d'}\); \(G^{u}_{j,g,x}\) is the distribution function of these numbers, delisted stocks kept. The design fixes the units (\(z\)) and the pooling; that the overshoot is taken per row, as written here, is this document's reading and is to be confirmed before a build. The design states the depth rule for a put; the call rule of step 8 is its mirror image.
 
 \textbf{Check against the design's example} (invented numbers). A put with \(S_{n,d}=100\), \(\kappa^{\text{iv}}=0.08\), \(z_{k,d}=-2.0\), so \(s_k=85.21\), and \(\pi=0.04\). Rank \(q=0.30\): \(\chi=0\), \(v=0\). Rank \(q=0.01\): \(\chi=1\), \(\ell=0.25\), \(o=G^{-1}(0.75)=0.6\), \(p_k=85.21\,e^{-0.048}=81.22\), \(v=3.99\). Rank \(q=0.02\): \(\ell=0.5\), \(o=G^{-1}(0.5)=0.3\).
 
@@ -162,7 +167,7 @@ How deep a crossing goes, \(o_k(\omega)\) & the overshoot history \(G^{u}_{j,g,x
 \hline
 \end{tabular}}
 
-\textbf{Not defined yet.} \(W\); the grid for \(\delta\); and one landing price per coordinate: \(p_k(\omega)\) is defined per contract, and several flagged strikes on one stock and expiry must be made to read one consistent price \(p_{n\tau}(\omega)\), so that a deeper put never pays less than a shallower one in the same scenario (open in \emph{Joint scenarios}, section 8). No scenario has been drawn.
+\textbf{Not defined yet.} \(W\); the grid for \(\delta\); the package settings \(M\), \(\theta\) and \(\eta\); and one price per coordinate. Crossing and landing are defined per contract. Take two puts on one stock and expiry with \(s_k<s_{k'}\). One expiry price requires \(\chi_k(\omega)\le\chi_{k'}(\omega)\) (a price below the lower strike is below the higher one), and that holds in every scenario only if \(\pi_{k,d}^{u}\le\pi_{k',d}^{u}\). The classifier has no monotone constraint, so this is not guaranteed; calls mirror it. The landing prices \(p_k(\omega)\) and \(p_{k'}(\omega)\) can differ as well. Making several flagged strikes read one consistent price \(p_{n\tau}(\omega)\), so that a deeper put never pays less than a shallower one in the same scenario, is open in \emph{Joint scenarios}, section 8. No scenario has been drawn.
 
 \head{Symbols and the words used in the other documents}
 
