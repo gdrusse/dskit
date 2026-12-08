@@ -93,6 +93,13 @@ def test_overshoot_is_the_realized_depth_past_the_strike_in_z_units():
     assert expected > 0
 
 
+def test_the_overshoot_table_names_the_columns_it_reads_and_takes_rows_of_exactly_those():
+    table = _table([])
+    assert table.columns() == ["quote_date", "expiry", "type", "db", "zb", "z", "spot", "strike", "ST", "itm"]
+    row = _option("H", "put", 90.0, 0.5, terminal=80.0, session="2019-01-02", expiry="2019-02-01")
+    assert table.build([{c: row[c] for c in table.columns()}]).rows_read == 1
+
+
 def test_only_crossed_rows_enter_and_quantiles_follow_sample_quantile():
     rows = _history(n=300)
     table = _table(rows)
@@ -991,6 +998,12 @@ def test_regime_periods_split_the_summary_with_inclusive_ends(tmp_path):
     assert summary["22-35"]["all"]["snapshots"] == 20
     with pytest.raises(ValueError, match="sha256"):
         SnapshotScores.load_periods(str(path), "0" * 64, "/a/periods")
+    with pytest.raises(ValueError, match="no key 'missing'"):
+        SnapshotScores.load_periods(str(path), digest, "/a/missing")
+    with pytest.raises(ValueError, match="pointer"):
+        SnapshotScores.load_periods(str(path), digest, "a/periods")
+    with pytest.raises(ValueError, match="object"):
+        SnapshotScores.load_periods(str(path), digest, "/a/periods/S0")
     with pytest.raises(ValueError, match="all"):
         _fill(_scores()).summary({"all": ("2021-01-01", "2021-12-31")})
 

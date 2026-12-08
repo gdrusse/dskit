@@ -72,6 +72,7 @@ __all__ = [
     "cluster_ok",
     "distinct_names",
     "int_at_least",
+    "json_pointer",
     "lead_frac_ok",
     "number_ok",
     "price_ok",
@@ -360,6 +361,28 @@ def int_at_least(owner, name, value, low):
     if type(value) is not int or value < low:
         raise ValueError(f"{owner}: {name} must be an integer >= {low}, got {value!r}")
     return value
+
+
+def json_pointer(document, pointer, label):
+    """Return the node of ``document`` at ``pointer``, or raise naming ``label``.
+
+    The one owner of the walk down a parsed JSON document. ``pointer`` is an RFC 6901 string
+    (``""`` is the whole document; otherwise ``/`` before every key, ``~1`` for ``/`` and ``~0``
+    for ``~`` inside a key) or a list of keys. Only object keys are followed: an array index or a
+    missing key refuses.
+    """
+    if isinstance(pointer, str) and (pointer == "" or pointer.startswith("/")):
+        keys = [part.replace("~1", "/").replace("~0", "~") for part in pointer.split("/")[1:]]
+    elif isinstance(pointer, (list, tuple)) and all(isinstance(k, str) for k in pointer):
+        keys = list(pointer)
+    else:
+        raise ValueError(f"{label}: the pointer must be '' or start with '/', or be a list of keys, got {pointer!r}")
+    node = document
+    for key in keys:
+        if not isinstance(node, dict) or key not in node:
+            raise ValueError(f"{label}: no key {key!r} along {pointer!r}")
+        node = node[key]
+    return node
 
 
 def _require_str(name, value):

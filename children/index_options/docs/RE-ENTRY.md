@@ -38,6 +38,7 @@ Updated 2026-12-07 by Claude Opus 5.5 (copula design session, begun on Claude Fa
 2. Owner: decide what follows the put shortfall of 2021-2022 (nothing is authorized).
 3. ADR-0342 review backlog (Sonnet lens 2026-12-07, 0 Critical/Major, merged): refuse a `mask` on a text or date key; optional `mask` on the fit or state the asymmetry; check the time column's unit and that `read_bounds` cover it; optional `verify` on panel reuse and the train cut in the model sidecar; docstring for the once-per-process payload hash in `ParquetStreamRows`.
 4. Deferred, unanswered: implied-volatility features proposal; vendor implied volatility recompute check; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
+5. Graduation candidates (review nit, 2026-12-08): `HorizonTable` and `DailyCloses` in `index_options/joint_runs.py` use no index_options concept; move them into dskit when a second project needs them.
 
 ## Blocked / owner decisions
 

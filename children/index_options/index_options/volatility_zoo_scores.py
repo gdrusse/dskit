@@ -924,12 +924,13 @@ class ZooStageScores:
 
     @staticmethod
     def _pointer(obj, pointer, label):
-        """Return ``obj`` followed down ``pointer`` keys, or refuse naming ``label``."""
-        for key in pointer:
-            if not isinstance(obj, dict) or key not in obj:
-                raise ZooScoreRefusal(f"{label}: no key {key!r} along {pointer}")
-            obj = obj[key]
-        return obj
+        """Return ``obj`` followed down ``pointer`` keys (``records.json_pointer``), or refuse naming ``label``."""
+        from dskit.pipeline.records import json_pointer
+
+        try:
+            return json_pointer(obj, pointer, label)
+        except ValueError as exc:
+            raise ZooScoreRefusal(str(exc)) from None
 
     def _verify_pins(self):
         """Refuse unless the grid, the regime table and the panel's recorded hash agree with the document."""

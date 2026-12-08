@@ -39,7 +39,7 @@ from dskit.pipeline.libs.boundary_writer import BoundaryWindow, iso_day, sealed_
 from dskit.pipeline.libs.parquet import DateBoundedParquet
 from dskit.pipeline.mean_interval import MIN_INDEPENDENT_UNITS
 from dskit.pipeline.node import reject_unknown_params
-from dskit.pipeline.records import distinct_names, int_at_least, number_ok
+from dskit.pipeline.records import distinct_names, int_at_least, json_pointer, number_ok
 
 __all__ = ["LandingRule", "OvershootTable", "PairCoItm", "PredictionJoin", "SnapshotPicker", "SnapshotScores"]
 
@@ -552,6 +552,10 @@ class OvershootTable:
         self.zero_scale += zero_scale
         return self
 
+    def columns(self):
+        """Return the dataset columns :meth:`build` reads, in role order."""
+        return [self.layout.columns[role] for role in self._ROLES]
+
     def rows_in(self, cell):
         """Return the number of crossed rows in a cell."""
         return len(self._values.get(cell, ()))
@@ -858,9 +862,9 @@ class SnapshotScores:
             raw = handle.read()
         if hashlib.sha256(raw).hexdigest() != sha256:
             raise ValueError(f"{path} does not match its pinned sha256")
-        node = json.loads(raw)
-        for part in [p for p in pointer.split("/") if p]:
-            node = node[part]
+        node = json_pointer(json.loads(raw), pointer, str(path))
+        if not isinstance(node, dict):
+            raise ValueError(f"{path}: the periods at {pointer!r} must be an object {{name: [first, last]}}")
         periods = {}
         for name, span in node.items():
             first, last = (iso_day(v, f"period {name}") for v in span)

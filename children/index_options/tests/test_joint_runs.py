@@ -171,10 +171,19 @@ def _closes_files(directory, book):
     return members
 
 
-def _excluded_list(tmp_path):
+def _registered_exclusions():
+    """Return the stock names the closes registration excludes (its ``exclude`` file names less ``.parquet``)."""
+    registration = json.loads((CONFIGS.parent / _doc(2020)["closes"]["registration"]).read_text())
+    return sorted(name[: -len(".parquet")] for name in registration["exclude"])
+
+
+def _excluded_list(tmp_path, names=None):
+    """Write a synthetic pinned list (a date column first, as the real one has) naming ``names``."""
     path = tmp_path / "excluded.csv"
-    path.write_text("symbol\nAPRN\n")
-    return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "rule": "test"}
+    names = _registered_exclusions() if names is None else names
+    path.write_text("date,close,symbol\n" + "".join(f"2019-08-12,1.0,{n}\n" for n in names))
+    return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "name_column": "symbol",
+            "rule": "test"}
 
 
 def _daily(tmp_path, **over):
@@ -234,6 +243,24 @@ def test_the_excluded_series_are_the_registration_s_after_the_list_pin(tmp_path)
     bad = _daily(tmp_path, excluded_series={**_excluded_list(tmp_path), "sha256": "0" * 64})
     with pytest.raises(ValueError, match="pinned sha256"):
         bad.excluded()
+
+
+@pytest.mark.parametrize("change", ["drop", "add"])
+def test_excluded_series_whose_pinned_list_and_registration_disagree_refuse(tmp_path, change):
+    names = _registered_exclusions()
+    names = names[1:] if change == "drop" else names + ["ZZZZ"]
+    (tmp_path / "other").mkdir()
+    closes = _daily(tmp_path, excluded_series=_excluded_list(tmp_path / "other", names))
+    with pytest.raises(ValueError, match="excluded_series.*registration"):
+        closes.excluded()
+
+
+def test_excluded_series_needs_a_name_column_the_list_holds(tmp_path):
+    listed = _excluded_list(tmp_path)
+    with pytest.raises(ValueError, match="name_column"):
+        _daily(tmp_path, excluded_series={k: v for k, v in listed.items() if k != "name_column"})
+    with pytest.raises(Exception, match="ticker"):
+        _daily(tmp_path, excluded_series={**listed, "name_column": "ticker"}).excluded()
 
 
 def test_a_closes_snapshot_that_is_not_pinned_refuses_before_any_read(tmp_path):
@@ -578,3 +605,46 @@ def test_a_whole_synthetic_year_runs_from_its_json(synthetic_year, tmp_path):
     assert json.loads((tmp_path / "year" / "report.json").read_text())["identity"] == JointRunPlan(doc).identity()
     with pytest.raises(ValueError, match="exists"):
         JointYear(JointRunPlan(doc), tmp_path / "year", executable=_julia()).run()
+
+
+def _dense_rows(ranges, sessions, expiries):
+    """One crossed put per (session, Friday expiry) whose days to expiry fall in a range: every session quoted."""
+    rows = []
+    for session in sessions:
+        for expiry in expiries:
+            dte = (datetime.date.fromisoformat(expiry) - datetime.date.fromisoformat(session)).days
+            label = next((k for k, (lo, hi) in ranges.items() if lo < dte <= hi), None)
+            if label is not None:
+                rows.append({"symbol": "A", "quote_date": session, "expiry": expiry, "type": "put", "db": label,
+                             "actual_calendar_dte": dte, "zb": 0.75, "z": -0.6, "spot": 100.0, "strike": 97.0,
+                             "ST": 95.0, "itm": 1})
+    return rows
+
+
+def test_the_snapshot_calendar_holds_the_last_sessions_before_the_year(tmp_path):
+    """Dense dataset rows over a year boundary: no in-year session stands in for a first session in December."""
+    plan = JointRunPlan(_doc(2020))
+    built = plan.consumers()
+    ranges = plan.doc["snapshots"]["ranges"]
+    history = _weekdays("2019-10-01", "2019-12-31")
+    fridays = [d for d in _weekdays("2019-10-01", "2020-04-30") if datetime.date.fromisoformat(d).weekday() == 4]
+    rows = _dense_rows(ranges, history + _weekdays("2020-01-01", "2020-01-31"), fridays)  # year rows: never read
+    path = tmp_path / "part-0.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    sessions, dropped = JointYear(plan, tmp_path / "out").history(built["depth"], {"A": path})
+    assert sessions == history and dropped == 0
+    assert built["depth"].rows_read == sum(r["expiry"] < "2020-01-01" for r in rows) > 0
+    year = _weekdays("2020-01-01", "2020-03-31")
+    expiries = ["2020-01-10", "2020-01-17", "2020-03-06"]
+    assert built["picker"].pick(sessions + year, expiries) == built["picker"].pick(history + year, expiries)
+    assert not any(p["session"] == "2020-01-01" for p in built["picker"].pick(sessions + year, expiries))
+
+
+def test_a_prediction_flag_that_is_not_0_or_1_refuses_rather_than_vanishing(tmp_path):
+    doc = _doc(2020)
+    column = doc["layout"]["columns"]["flagged"]
+    year = JointYear(JointRunPlan(doc), tmp_path)
+    assert [r["x"] for r in year._flagged_rows(pa.table({column: [0, 1, 1], "x": [1, 2, 3]}))] == [2, 3]
+    for bad in ([0, 1, None], [0, 2, 1]):
+        with pytest.raises(ValueError, match="must be 0 or 1"):
+            year._flagged_rows(pa.table({column: bad, "x": [1, 2, 3]}))

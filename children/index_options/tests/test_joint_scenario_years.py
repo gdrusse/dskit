@@ -241,7 +241,7 @@ def test_the_excluded_series_are_kept_out_of_the_store_by_name():
     raw = listed.read_bytes()
     assert hashlib.sha256(raw).hexdigest() == closes["excluded_series"]["sha256"]
     header, *rows = raw.decode().splitlines()
-    symbol = header.split(",").index("symbol")
+    symbol = header.split(",").index(closes["excluded_series"]["name_column"])
     assert excluded == sorted({row.split(",")[symbol] for row in rows if row})
 
 

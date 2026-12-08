@@ -30,7 +30,7 @@ from dskit.pipeline.libs.boundary_writer import BoundaryWindow, iso_day, sealed_
 from dskit.pipeline.libs.copula import CopulaDrawsFile, CopulaTermsFile, RankRecord, terms_config
 from dskit.pipeline.libs.jump import JULIA_EXECUTABLE, JuliaRun
 from dskit.pipeline.libs.parquet import DateBoundedParquet
-from dskit.pipeline.records import number_ok
+from dskit.pipeline.records import json_pointer, number_ok
 from dskit.pipeline.stages import is_sha256hex
 from index_options.datafiles import DataFiles
 from index_options.joint_checks import (LandingRule, OvershootTable, PairCoItm, PredictionJoin, SnapshotPicker,
@@ -48,6 +48,8 @@ _REPO = _CHILD.parents[1]
 _ARMS = ("t", "gaussian", "independence")
 #: The table and manifest names ``copula_terms`` and ``copula_scenarios`` write (DskitChain's tables).
 _TERMS, _DRAWS, _DISPERSION = "copula_terms", "copula_draws", "copula_dispersion"
+#: The Julia task the final fit of each arm runs (DskitChain's ``copula_scenarios``).
+_SCENARIOS = "copula_scenarios"
 
 
 def _plain(section):
@@ -63,6 +65,19 @@ def _checked(owner, params, names):
     if unknown or missing:
         raise ValueError(f"{owner}: unknown params {unknown}, missing params {missing}")
     return copy.deepcopy(params)
+
+
+def _bounded(path, columns, bounds):
+    """Return ``columns`` of the Parquet file at ``path`` read under ``bounds``; a date column the scan cannot bound refuses.
+
+    ``DateBoundedParquet`` pushes ``bounds`` into the Arrow scan; a projected date column it
+    cannot bound refuses before a row is decoded.
+    """
+    reader = DateBoundedParquet(str(path), columns, bounds)
+    open_dates = reader.unbounded_dates()
+    if open_dates:
+        raise ValueError(f"{path}: the scan cannot bound the date column(s) {open_dates}")
+    return reader.read()
 
 
 def _store_members(section, owner):
@@ -100,7 +115,7 @@ class DailyCloses:
     Params (:attr:`_PARAMS`, all required): the per-year JSON's ``closes`` section (``registration``,
     ``root``, ``source``, ``stream``, ``snapshot``, ``date_column``, ``close_column``, ``basis``,
     ``split_check``, ``cleared_moves`` [{stock, date, note}], ``excluded_series`` {path, sha256,
-    rule}) plus ``start`` (``ranks.start``).
+    name_column, rule}) plus ``start`` (``ranks.start``).
     """
 
     _PARAMS = ("registration", "root", "source", "stream", "snapshot", "date_column", "close_column", "basis",
@@ -123,24 +138,41 @@ class DailyCloses:
             raise ValueError(f"{owner}: cleared_moves must list {{stock, date, note}} objects with the owner's note")
         self.cleared = {(c["stock"], iso_day(c["date"], f"{owner}: cleared_moves date")) for c in cleared}
         series = p["excluded_series"]
-        if not isinstance(series, dict) or not {"path", "sha256"} <= set(series) or not is_sha256hex(series["sha256"]):
-            raise ValueError(f"{owner}: excluded_series must be a pinned file {{path, sha256, ...}}")
+        if (not isinstance(series, dict) or not {"path", "sha256", "name_column"} <= set(series)
+                or not is_sha256hex(series["sha256"]) or not isinstance(series["name_column"], str)
+                or not series["name_column"]):
+            raise ValueError(f"{owner}: excluded_series must be a pinned file {{path, sha256, name_column, ...}}")
         self.start = iso_day(p["start"], f"{owner}: start")
         self.params = p
 
     def excluded(self):
-        """Return the excluded series, sorted: the registration's ``exclude`` names, after the list's pin passes.
+        """Return the excluded series, sorted: the registration's ``exclude`` names, equal to the pinned list's.
 
-        The pinned list is hashed, never decoded (it holds dated rows); the registration keeps
-        exactly those files out of the store, by name.
+        The list's sha256 must pass; then only its ``name_column`` is converted (its dated columns
+        are never decoded) and its distinct names must be exactly the registration's ``exclude``
+        names, which keep those files out of the store. Any difference refuses, naming both sides.
         """
+        import pyarrow as pa
+        import pyarrow.csv as pacsv
+
         series = self.params["excluded_series"]
-        if hashlib.sha256(pathlib.Path(series["path"]).read_bytes()).hexdigest() != series["sha256"]:
+        raw = pathlib.Path(series["path"]).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != series["sha256"]:
             raise ValueError(f"{series['path']} does not match its pinned sha256 {series['sha256']}")
+        column = series["name_column"]
+        listed = pacsv.read_csv(pa.BufferReader(raw), convert_options=pacsv.ConvertOptions(
+            include_columns=[column], column_types={column: pa.string()})).column(column).to_pylist()
+        if not all(isinstance(name, str) and name for name in listed):
+            raise ValueError(f"{series['path']}: excluded_series.name_column {column!r} holds an empty name")
         registration = json.loads((_CHILD / self.params["registration"]).read_text(encoding="utf-8"))
         include = registration.get("include") or [""]
         head, _, tail = include[0].partition("*")
-        return sorted(name[len(head):len(name) - len(tail)] for name in registration.get("exclude", []))
+        registered = {name[len(head):len(name) - len(tail)] for name in registration.get("exclude", [])}
+        if registered != set(listed):
+            raise ValueError(f"excluded_series {series['path']} and the registration's exclude disagree: only "
+                             f"listed {sorted(set(listed) - registered)}, only in the registration "
+                             f"{sorted(registered - set(listed))}")
+        return sorted(registered)
 
     def members(self):
         """Return ``{stock: path}`` of the pinned snapshot; an excluded series held by the store refuses."""
@@ -162,12 +194,8 @@ class DailyCloses:
             if stock not in members:
                 missing.append(stock)
                 continue
-            reader = DateBoundedParquet(str(members[stock]), [date, close],
-                                        {date: {"start": self.start, "end_before": end_before}})
-            open_dates = reader.unbounded_dates()
-            if open_dates:
-                raise ValueError(f"{members[stock]}: the scan cannot bound the date column(s) {open_dates}")
-            table = reader.read().to_pydict()
+            table = _bounded(members[stock], [date, close],
+                             {date: {"start": self.start, "end_before": end_before}}).to_pydict()
             values[stock] = self._series(stock, table[date], table[close])
         return values, sorted(missing)
 
@@ -458,7 +486,7 @@ class JointRunPlan:
         settings = {"record": None, "cutoff": max(e["session"] for e in index["sessions"]) + 1,
                     "cells": list(cells), "candidate": self.with_pairs(candidate, score_pairs, cells),
                     "scenarios": {**_plain(self.doc["scenarios"]), "seed": self.doc["seed"]}}
-        return terms_config(self._base("copula_scenarios", root, settings), record, self.year[0])
+        return terms_config(self._base(_SCENARIOS, root, settings), record, self.year[0])
 
     @staticmethod
     def fold_values(rows):
@@ -551,23 +579,31 @@ class JointYear:
         file = self._one(tree, section["relpath"])
         carry = self._one(tree, section["carry"]["relpath"])
         carried = json.loads(pathlib.Path(carry).read_text(encoding="utf-8"))
-        count, panel = (self._pointer(carried, section["carry"][key]) for key in ("count", "panel"))
+        count, panel = (json_pointer(carried, section["carry"][key], f"carry {key}") for key in ("count", "panel"))
         if not number_ok(count) or count != int(count) or count < 0:
             raise ValueError(f"carry {section['carry']['count']} must be a whole row count, got {count!r}")
         import pyarrow.parquet as pq
         bounds = self.plan.consumer_params()["join"]["read_bounds"]
-        reader = DateBoundedParquet(str(file), pq.read_schema(str(file)).names, bounds)
-        open_dates = reader.unbounded_dates()
-        if open_dates:
-            raise ValueError(f"{file}: the join's bounds do not cover the date column(s) {open_dates}")
-        table = reader.read()
+        table = _bounded(file, pq.read_schema(str(file)).names, bounds)
         if table.num_rows != int(count):
             raise ValueError(f"{file} holds {table.num_rows} rows, but the run declares {int(count)}")
         import pyarrow.compute as pc
         columns = self.plan.doc["layout"]["columns"]
         sessions = sorted({iso_day(d, "prediction session") for d in pc.unique(table[columns["session"]]).to_pylist()})
-        rows = table.filter(pc.equal(table[columns["flagged"]], 1)).to_pylist()
-        return rows, int(count), panel, sessions
+        return self._flagged_rows(table), int(count), panel, sessions
+
+    def _flagged_rows(self, table):
+        """Return the rows of ``table`` whose ``flagged`` role is 1; any value but 0 or 1 (null too) refuses.
+
+        Each distinct flag value passes the layout's own flag rule (``SnapshotPicker.layout.flagged``)
+        first, so no row leaves the year unseen.
+        """
+        import pyarrow.compute as pc
+        layout = self.plan.consumers()["picker"].layout
+        column = layout.columns["flagged"]
+        for value in pc.unique(table[column]).to_pylist():
+            layout.flagged({column: value})
+        return table.filter(pc.equal(table[column], 1)).to_pylist()
 
     @staticmethod
     def _one(tree, pattern):
@@ -576,12 +612,6 @@ class JointYear:
         if len(found) != 1:
             raise ValueError(f"{pattern!r} must match exactly one file of the snapshot, matched {found}")
         return tree.path(found[0])
-
-    @staticmethod
-    def _pointer(doc, pointer):
-        for part in [p for p in pointer.split("/") if p]:
-            doc = doc[part]
-        return doc
 
     # -- folds, nomination, draws ---------------------------------------------------------------------------
 
@@ -682,20 +712,23 @@ class JointYear:
     # -- the checks -----------------------------------------------------------------------------------------
 
     def history(self, depth, members):
-        """Build the depth table from every dataset member; return the sessions read (the calendar's past)."""
-        layout = self.plan.doc["layout"]["columns"]
-        roles = OvershootTable._ROLES
-        columns = [layout[r] for r in roles]
-        bounds = {layout["session"]: {"start": depth.start, "end_before": depth.before},
-                  layout["expiry"]: {"end_before": depth.before}}
+        """Build the depth table from every dataset member; return (the calendar's past, rows with nulls).
+
+        Two bounded reads per member. The depth rows (``depth.columns()``) need session and expiry
+        in [history_start, year start). The calendar is every session quoted in
+        [history_start, year start) whatever its expiry: the session column alone is read, so the
+        last sessions before the year (whose options all expire in it) are in the calendar and no
+        in-year session stands in for a first session in the prior year.
+        """
+        session, expiry = (self.plan.doc["layout"]["columns"][role] for role in ("session", "expiry"))
+        columns = depth.columns()
+        window = {"start": depth.start, "end_before": depth.before}
         sessions, dropped = set(), 0
         for member in sorted(members):
-            reader = DateBoundedParquet(str(members[member]), columns, bounds)
-            open_dates = reader.unbounded_dates()
-            if open_dates:
-                raise ValueError(f"{members[member]}: the depth bounds do not cover {open_dates}")
-            rows = reader.read().to_pylist()
-            sessions.update(iso_day(r[layout["session"]], "history session") for r in rows)
+            path = members[member]
+            calendar = _bounded(path, [session], {session: window}).column(session)
+            sessions.update(iso_day(d, "history session") for d in calendar.unique().to_pylist())
+            rows = _bounded(path, columns, {session: window, expiry: {"end_before": depth.before}}).to_pylist()
             complete = [r for r in rows if all(r[c] is not None for c in columns)]
             dropped += len(rows) - len(complete)
             depth.build(complete)

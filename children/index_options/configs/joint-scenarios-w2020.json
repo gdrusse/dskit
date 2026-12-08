@@ -36,7 +36,8 @@
     "excluded_series": {
       "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/features/panel-686/price-fill-v20261205/report/close-diff-over-0p5pct.csv",
       "sha256": "458db83fd46b92ab1e676c6fbfc72fbfe712a40027ad0a699bb269c6902a366c",
-      "rule": "A rebuilt close series with any close more than 0.5% from the cross-check close is excluded (owner rule: no dubious data). The registration's exclude names keep the 15 series out of the store; a flagged stock excluded this way is absent from the roster and counted in the report."
+      "name_column": "symbol",
+      "rule": "A rebuilt close series with any close more than 0.5% from the cross-check close is excluded (owner rule: no dubious data). The registration's exclude names keep the 15 series out of the store and must equal the names in the list's name_column (DailyCloses.excluded refuses otherwise; only that column is converted); a flagged stock excluded this way is absent from the roster and counted in the report."
     },
     "notes": "The daily closes every rank record is built from (one file per stock, columns date and close; the basis is declared here because the localblobs registration takes connector knobs only). DailyCloses reads each file through DateBoundedParquet with {date: {start: ranks.start, end_before: the record's score_before}}. A one-day |ln return| above split_check (ln 2) refuses the build naming the stock and date, unless cleared_moves lists that {stock, date, note} with the owner's note; the agent never clears one. snapshot is the manifest sha256 printed by acquire, null until the owner's acquire run."
   },

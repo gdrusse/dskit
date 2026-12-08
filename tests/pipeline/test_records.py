@@ -321,3 +321,19 @@ def test_int_at_least_returns_an_int_at_or_above_its_floor_or_refuses_naming_own
     for bad in (0, -1, True, 1.0, "2", None):
         with pytest.raises(ValueError, match="Owner: n_boot must be an integer >= 1"):
             records.int_at_least("Owner", "n_boot", bad, 1)
+
+
+def test_json_pointer_follows_a_slash_pointer_or_a_key_list_and_refuses_naming_the_label():
+    doc = {"a": {"b": {"c": [1, 2]}}, "x/y": 3, "t~": 4}
+    assert records.json_pointer(doc, "/a/b/c", "pin") == [1, 2]
+    assert records.json_pointer(doc, ["a", "b"], "pin") == {"c": [1, 2]}
+    assert records.json_pointer(doc, "", "pin") is doc
+    assert records.json_pointer(doc, "/x~1y", "pin") == 3 and records.json_pointer(doc, "/t~0", "pin") == 4
+    for bad in ("/a/z", ["a", "z"], "/a/b/c/0", ["a", "b", "c", "d"]):
+        with pytest.raises(ValueError, match="pin: no key"):
+            records.json_pointer(doc, bad, "pin")
+    with pytest.raises(ValueError, match="pin: the pointer"):
+        records.json_pointer(doc, 7, "pin")
+    with pytest.raises(ValueError, match="pin: the pointer"):
+        records.json_pointer(doc, "a/b", "pin")
+    assert "json_pointer" in records.__all__
