@@ -31,7 +31,7 @@ import math
 import os
 import pathlib
 import shutil
-import tempfile
+import uuid
 from abc import abstractmethod
 
 from dskit.pipeline.attempts import AttemptRegistry
@@ -238,8 +238,8 @@ class RankRecord:
       ``start < train_before <= score_before <= DEVELOPMENT_SEAL``; the record's read_bound is
       ``score_before``.
     * ``min_history``: the fewest training returns of a roster cell, and of a score pair.
-    * ``session_quorum``: a date is a session when at least this share of the cells with any
-      value have one on it.
+    * ``session_quorum``: a date is a session when at least this share of the cells live on it
+      (between their first and last value; training values only on a training date) have one on it.
     * ``config_hash``, ``declaration_hash``: the build's identity, written into the index.
 
     A row (a, g, u, w, appended_at) is the return of roster cell ``g`` at session ``a``, known
@@ -350,16 +350,39 @@ class RankRecord:
         return out
 
     def _calendar(self, series):
-        """Return the sessions: dates on which at least ``session_quorum`` of the cells with values have one."""
+        """Return the sessions: dates on which at least ``session_quorum`` of the cells live on that date have a value.
+
+        A cell is live on a date between its first and last value. On a training date (before
+        ``train_before``) only training values count, so no held-out value moves a training session.
+        """
+        train, quorum = self.params["train_before"], self.params["session_quorum"]
         counts = {}
         for points in series.values():
             for day, _ in points:
                 counts[day] = counts.get(day, 0) + 1
-        need = self.params["session_quorum"] * sum(1 for points in series.values() if points)
-        dates = sorted(day for day, count in counts.items() if count >= need)
+        spans = {True: self._spans(series, train), False: self._spans(series, None)}
+        dates = sorted(day for day, count in counts.items()
+                       if count >= quorum * self._live(spans[day < train], day))
         if not dates:
             raise ValueError("the values date no session")
         return SessionCalendar(dates, self.params["score_before"])
+
+    @staticmethod
+    def _spans(series, before):
+        """Return the sorted first and last dates of each cell's values (those before ``before``, if given)."""
+        firsts, lasts = [], []
+        for points in series.values():
+            days = [day for day, _ in points if before is None or day < before]
+            if days:
+                firsts.append(days[0])
+                lasts.append(days[-1])
+        return sorted(firsts), sorted(lasts)
+
+    @staticmethod
+    def _live(spans, day):
+        """Return how many cells of ``spans`` are live on ``day``: first <= day <= last."""
+        firsts, lasts = spans
+        return bisect.bisect_right(firsts, day) - bisect.bisect_left(lasts, day)
 
     @staticmethod
     def _returns(points, calendar):
@@ -423,7 +446,8 @@ class RankRecord:
         schema = pa.schema([("a", pa.int64()), ("g", pa.int64()), ("u", pa.float64()), ("w", pa.float64()),
                             ("appended_at", pa.int64())])
         target.parent.mkdir(parents=True, exist_ok=True)
-        staging = pathlib.Path(tempfile.mkdtemp(prefix=f".{target.name}-", suffix=".partial", dir=target.parent))
+        staging = target.parent / f".{target.name}-{uuid.uuid4().hex}.partial"
+        staging.mkdir()  # not mkdtemp: its 0700 would survive the rename; this follows the umask
         try:
             segments = []
             for session in sorted(rows):

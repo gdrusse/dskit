@@ -596,6 +596,37 @@ def test_the_record_file_names_are_dskitchains():
     assert '"' + copula.RECORD_SEGMENT.format(session="$(tick.next)") + '"' in source
 
 
+def _julia_body(source, opener):
+    """The text of the Julia function that starts at ``opener``, up to its closing ``end`` line."""
+    start = source.index(opener)
+    return source[start:source.index("\nend\n", start)]
+
+
+def test_the_index_keys_and_columns_are_dskitchains(tmp_path):
+    import re
+    record = (CHAIN_PACKAGE / "src" / "record.jl").read_text()
+    result = _rank_record().write(tmp_path / "record", _book())
+    index, _ = _segment_rows(result)
+    keys = set(re.findall(r'"(\w+)" =>', _julia_body(record, "function index_doc(")))
+    assert set(index) == keys - {"min", "max", "session", "date"}
+    assert set(index["date_range"]) == {"min", "max"} and set(index["sessions"][0]) == {"session", "date"}
+    segment_keys = re.search(r"segment_doc\(s::Segment\) = Dict\{String,Any\}\((.*)\)\n", record).group(1)
+    assert set(index["segments"][0]) == set(re.findall(r'"(\w+)" =>', segment_keys))
+    update = (CHAIN_PACKAGE / "src" / "steps_update.jl").read_text()
+    appended = re.search(r"append!\(writable\(view, names\.record\), \((.*)\)\)\n", update).group(1)
+    added = _julia_body(record, "function record_columns(")
+    columns = re.findall(r"(\w+)=", appended) + re.findall(r"\((\w+)=fill\(", added)
+    first = pathlib.Path(result["record"]["path"]).parent / index["segments"][0]["file"]
+    assert pa.ipc.open_file(pa.memory_map(str(first))).schema.names == columns
+
+
+def test_the_record_directory_mode_follows_the_umask(tmp_path):
+    result = _rank_record().write(tmp_path / "record", _book())
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert pathlib.Path(result["record"]["path"]).parent.stat().st_mode == plain.stat().st_mode
+
+
 def test_training_ranks_are_mid_ranks_and_the_odd_median_is_one_half(tmp_path):
     days = _weekdays("2019-01-02", "2019-01-14")  # 9 days: 6 training (5 returns), 3 held out
     steps = [0.01, -0.02, 0.03, 0.005, -0.01, 0.02, -0.03, 0.0]
@@ -673,6 +704,39 @@ def test_a_changed_held_out_value_leaves_training_ranks_roster_and_pairs(tmp_pat
         assert first[key] == second[key]
 
 
+def _near_quorum_book():
+    """A, B and C every weekday, except that C misses 2019-01-15 (2 of 3 live cells there)."""
+    book = _book()
+    return {**book, "C": [p for p in book["C"] if p[0] != "2019-01-15"]}
+
+
+def _training_part(result):
+    """The sessions dated before train_before and the rows at those sessions."""
+    index, rows = _segment_rows(result)
+    dated = [e for e in index["sessions"] if e["date"] < RANK_PARAMS["train_before"]]
+    sessions = {e["session"] for e in dated}
+    return dated, [r for r in rows if r["a"] in sessions]
+
+
+def test_a_held_out_only_entity_leaves_training_sessions_rows_and_roster(tmp_path):
+    base = _near_quorum_book()
+    late = {**base, "D": [p for p in _book(names=("D",))["D"] if p[0] >= RANK_PARAMS["train_before"]]}
+    plain = _rank_record(session_quorum=0.6).write(tmp_path / "plain", base)
+    added = _rank_record(cells=["A", "B", "C", "D"], session_quorum=0.6).write(tmp_path / "added", late)
+    assert "2019-01-15" in [e["date"] for e in _training_part(plain)[0]]
+    assert _training_part(added) == _training_part(plain)
+    assert added["roster"] == plain["roster"] and added["score_pairs"] == plain["score_pairs"]
+
+
+def test_a_cell_whose_values_stopped_does_not_count_toward_later_quorums(tmp_path):
+    base = _near_quorum_book()
+    stale = {**base, "E": _book(names=("E",))["E"][:3]}
+    plain = _rank_record(session_quorum=0.6).write(tmp_path / "plain", base)
+    result = _rank_record(cells=["A", "B", "C", "E"], session_quorum=0.6).write(tmp_path / "stale", stale)
+    assert "2019-01-15" in [e["date"] for e in _segment_rows(result)[0]["sessions"]]
+    assert result["roster"] == plain["roster"]
+
+
 def test_absent_cells_are_listed_with_their_reason(tmp_path):
     book = {**_book(), "E": _book(names=("E",))["E"][:4]}
     result = _rank_record(cells=["A", "B", "C", "D", "E"]).write(tmp_path / "record", book)
@@ -716,13 +780,17 @@ def test_score_pairs_need_min_history_shared_training_returns(tmp_path):
 
 def test_the_session_quorum_dates_sessions_and_a_session_without_rows_has_no_segment(tmp_path):
     book = _book()
-    # Only A has values on the first two days: 1 of 3 is below quorum 0.5, so they are not sessions.
-    early = {**book, "B": book["B"][2:], "C": book["C"][2:]}
-    result = _rank_record().write(tmp_path / "record", early)
-    assert result["off_calendar"] == {"A": DAYS[:2]}
+    # Only A has values on DAYS[2:4], with B and C live: 1 of 3 is below quorum 0.5, so they are not sessions.
+    gap = {**book, "B": book["B"][:2] + book["B"][4:], "C": book["C"][:2] + book["C"][4:]}
+    result = _rank_record().write(tmp_path / "record", gap)
+    assert result["off_calendar"] == {"A": DAYS[2:4]}
     index, _ = _segment_rows(result)
-    assert index["sessions"][0] == {"session": 1, "date": DAYS[2]}
+    assert [e["date"] for e in index["sessions"]] == DAYS[:2] + DAYS[4:]
     assert 1 not in [s["session"] for s in index["segments"]]
+    # B and C not yet live on the first two days: A alone is all the live cells, so those are sessions.
+    late = {**book, "B": book["B"][2:], "C": book["C"][2:]}
+    early = _rank_record().write(tmp_path / "late", late)
+    assert early["off_calendar"] == {} and _segment_rows(early)[0]["sessions"][0] == {"session": 1, "date": DAYS[0]}
 
 
 @pytest.mark.skipif(_julia() is None, reason="julia is not installed")
