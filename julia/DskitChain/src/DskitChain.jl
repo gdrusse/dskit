@@ -18,6 +18,7 @@ using DskitJuMP: Refusal, refuse
 using SHA
 using SpecialFunctions: erfc, erfcinv
 using Distributions: Binomial, cdf
+import Distributions
 import DskitCopulas
 import Random
 
@@ -50,7 +51,7 @@ export ConformanceTrace, trace_start!, trace_steps!, callbacks, check_references
 export RunConfig, setting, owned_section, check_launch, RunTask, register_task!, run_task, write_receipt
 export Manifest, read_manifest, read_boundary, BoundaryTable, check_chain, Ticks
 export save_state, load_state, RecordIndex, write_index, read_index, write_segments!, check_record, read_record
-export ChainRun, CopulaTerms, CopulaStudy, family_from
+export ChainRun, CopulaTerms, CopulaStudy, CopulaScenarios, family_from
 export ScenarioBook, ScenarioValues, profit_matrix, register_book!, register_data_builder!, register_outcome!
 export centre!, refit_copula!, scenarios!, solve!, centring_sample, sign_test_p, solve_settings
 
@@ -58,6 +59,7 @@ function __init__()
     register_task!("describe", Describe())
     register_task!("copula_terms", CopulaTerms())
     register_task!("copula_study", CopulaStudy())
+    register_task!("copula_scenarios", CopulaScenarios())
     register_data_builder!("log_envelope", envelope_data)
     register_outcome!("scenario_wealth", scenario_wealth)
 end

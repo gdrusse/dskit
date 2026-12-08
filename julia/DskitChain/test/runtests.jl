@@ -908,6 +908,160 @@ end
     @test r.kind == "copula" && occursin("fold 1", r.message) && occursin("candidate t", r.message)
 end
 
+# --- the rank record fixture and copula_scenarios (ADR-0331 amendment 2) -----------------------
+
+"""The table `table` and its manifest under `out`."""
+table_of(out, table) = (DskitJuMP.arrow_table(table, read(joinpath(out, "$(table).arrow"))),
+                        DskitJuMP.parse_json(read(joinpath(out, "$(table).json"), String)))
+
+"""The fixture's rows as copula records and its index."""
+function rank_fixture()
+    sha = DskitChain.file_sha256(RANK_FIXTURE)
+    rows = read_record(dirname(RANK_FIXTURE); sha256=sha, read_bound=RANK_BOUND, through=typemax(Int))
+    return rows, read_index(dirname(RANK_FIXTURE); sha256=sha)
+end
+
+"""`doc` as the run config reads it (JSON lists as `Vector{Any}`)."""
+as_read(doc) = DskitJuMP.parse_json(DskitJuMP.JSON.json(doc))
+
+"""The fit `copula_scenarios` makes from `candidate` at `cutoff` on the fixture, made directly."""
+function direct_fit(candidate, cutoff)
+    rows, index = rank_fixture()
+    c = DskitChain.candidate_from(as_read(candidate), RANK_CELLS, "direct")
+    return DskitCopulas.fit_copula(DskitChain.records_from(rows, index.cells), cutoff, RANK_CELLS;
+                                   family=c.family, c.options...)
+end
+
+@testset "rank record fixture: index_doc and read_record round-trip a RankRecord record" begin
+    rows, index = rank_fixture()
+    @test DskitChain.index_doc(index) == DskitJuMP.parse_json(read(RANK_FIXTURE, String))
+    @test index.cells == RANK_CELLS && isempty(index.map_segments)
+    @test length(rows) == sum(s.rows for s in index.segments)
+    @test all(r.a == r.appended_at && r.u == r.w && 0 < r.w < 1 for r in rows)
+    @test Set(keys(Dict(index.sessions))) == Set(1:33) && first(index.sessions) == (1 => Date("2019-01-02"))
+    # copula_terms runs end to end on it: fit at the first held-out session, score the held-out days
+    folds = [Dict{String,Any}("id" => 1, "fit_cutoff" => 23, "score_cutoff" => 34)]
+    candidates = [copula_candidate(min_overlap=5, score_pairs=[["A", "B"], ["A", "C"], ["B", "C"]])]
+    path, out = copula_terms_config(mktempdir(), RANK_FIXTURE; read_bound=RANK_BOUND, known_through=34, folds,
+                                    candidates, cells=RANK_CELLS, origin_before=34)
+    run_named_task("copula_terms", path)
+    terms, manifest = terms_of(out)
+    @test terms.origin == collect(23:33) && manifest["seal"] == SEAL && manifest["read_bound"] == RANK_BOUND
+end
+
+@testset "copula_scenarios: the fit and its draws" begin
+    candidate = copula_candidate(id="t5", min_overlap=5, family=Dict{String,Any}("id" => "fixed", "df" => 5),
+                                 score_pairs=[["A", "B"], ["A", "C"], ["B", "C"]])
+    path, out = copula_scenarios_config(mktempdir(); candidate, count=300, seed=7)
+    result = run_named_task("copula_scenarios", path)
+    draws, manifest = table_of(out, "copula_draws")
+    dispersion, dmanifest = table_of(out, "copula_dispersion")
+    fitted = direct_fit(candidate, 23)
+    # the dispersion is fit_copula's, row by row in cells order
+    @test dispersion.coordinate == RANK_CELLS
+    @test reduce(vcat, permutedims.(collect.(dispersion.values))) == fitted.model.dispersion
+    # the draws are sample_copula's on the stream of (seed, cutoff), one row per cell
+    expected = DskitCopulas.sample_copula(DskitChain.cutoff_rng(7, 23), fitted.model, 300)
+    @test draws.coordinate == RANK_CELLS && all(length(u) == 300 for u in draws.uniforms)
+    @test reduce(vcat, permutedims.(collect.(draws.uniforms))) == expected
+    @test all(0 < x < 1 && isfinite(x) for u in draws.uniforms for x in u)
+    # both manifests carry the record, the bound, the draw settings, the fit fields and the versions
+    sha = DskitChain.file_sha256(RANK_FIXTURE)
+    for (m, table) in ((manifest, "copula_draws"), (dmanifest, "copula_dispersion"))
+        @test m["table"] == table && m["rows"] == 3
+        @test m["sha256"] == DskitChain.file_sha256(joinpath(out, "$(table).arrow"))
+        @test m["record_index_sha256"] == sha && m["read_bound"] == RANK_BOUND && m["seal"] == SEAL
+        @test m["cells"] == RANK_CELLS && m["cutoff"] == 23 && m["seed"] == 7 && m["count"] == 300
+        @test m["candidate"] == "t5" && m["family"] == Dict("id" => "fixed", "df" => 5) && m["df"] == 5
+        @test m["effective_shrinkage"] == fitted.diagnostics.effective_shrinkage
+        @test m["raw_eigenmin"] == fitted.diagnostics.raw_eigenmin
+        @test m["versions"]["julia"] == string(VERSION)
+        @test m["versions"]["packages"]["DskitCopulas"] == string(pkgversion(DskitCopulas))
+        @test haskey(m["versions"]["packages"], "Distributions")
+    end
+    @test result["draws_sha256"] == manifest["sha256"] && result["dispersion_sha256"] == dmanifest["sha256"]
+    @test result["record_index_sha256"] == sha
+    # the same seed repeats byte for byte; another seed or cutoff draws otherwise
+    bytes = read(joinpath(out, "copula_draws.arrow"))
+    again, out2 = copula_scenarios_config(mktempdir(); candidate, count=300, seed=7)
+    run_named_task("copula_scenarios", again)
+    @test read(joinpath(out2, "copula_draws.arrow")) == bytes
+    for (seed, cutoff) in ((8, 23), (7, 24))
+        p, o = copula_scenarios_config(mktempdir(); candidate, count=300, seed, cutoff)
+        run_named_task("copula_scenarios", p)
+        @test read(joinpath(o, "copula_draws.arrow")) != bytes
+    end
+    # the fit fields are fit_doc's: one helper serves both tasks
+    parsed = DskitChain.candidate_from(as_read(candidate), RANK_CELLS, "c")
+    fields = DskitChain.fit_fields(parsed, fitted)
+    doc = DskitChain.fit_doc(1, parsed, fitted, [])
+    @test all(doc[k] == v for (k, v) in fields) && all(manifest[k] == v for (k, v) in fields)
+end
+
+@testset "copula_scenarios: independence, Gaussian and a cutoff past the last session" begin
+    pairs = [["A", "B"], ["A", "C"], ["B", "C"]]
+    path, out = copula_scenarios_config(mktempdir();
+                                        candidate=copula_candidate(id="ind", min_overlap=5, score_pairs=pairs,
+                                                                   family=Dict{String,Any}("id" => "independence")))
+    run_named_task("copula_scenarios", path)
+    dispersion, manifest = table_of(out, "copula_dispersion")
+    @test reduce(vcat, permutedims.(collect.(dispersion.values))) == [1.0 0 0; 0 1.0 0; 0 0 1.0]
+    @test manifest["df"] === nothing && manifest["effective_shrinkage"] == 1.0
+    # the Gaussian control: df null, its dispersion fit_copula's
+    gauss = copula_candidate(id="g", min_overlap=5, score_pairs=pairs, family=Dict{String,Any}("id" => "gaussian"))
+    path, out = copula_scenarios_config(mktempdir(); candidate=gauss, cutoff=34)
+    run_named_task("copula_scenarios", path)
+    dispersion, manifest = table_of(out, "copula_dispersion")
+    @test manifest["df"] === nothing && manifest["cutoff"] == 34
+    @test reduce(vcat, permutedims.(collect.(dispersion.values))) == direct_fit(gauss, 34).model.dispersion
+end
+
+@testset "copula_scenarios: the refusal matrix writes nothing" begin
+    outputs(out) = filter(f -> f != DskitChain.LAUNCH_RECEIPT, readdir(out))
+    function refuses(kind; at=nothing, edit=identity, kw...)
+        path, out = copula_scenarios_config(mktempdir(); kw...)
+        doc = DskitJuMP.parse_json(read(path, String))
+        edit(doc)
+        write(path, DskitJuMP.JSON.json(doc))
+        r = refusal_of(() -> run_named_task("copula_scenarios", path))
+        @test r !== nothing && r.kind == kind
+        at === nothing || @test r !== nothing && occursin(at, r.message)
+        @test isempty(outputs(out))
+    end
+    # a cell not in the record's roster
+    refuses("bad_config"; at="roster", cells=["A", "Z"],
+            candidate=copula_candidate(min_overlap=5, score_pairs=[["A", "Z"]]))
+    # count not an integer of at least 1, a bool, a float
+    for count in (0, -1, true, 2.0, "10")
+        refuses("bad_config"; at="settings.scenarios.count", count)
+    end
+    # seed not an integer cutoff_rng takes
+    for seed in (-1, true, 1.5, nothing)
+        refuses("bad_config"; at="settings.scenarios.seed", seed)
+    end
+    # cutoff below 2, past the last dated session + 1, or not an integer
+    for cutoff in (1, 0, 35, true, 23.0)
+        refuses("bad_config"; at="settings.cutoff", cutoff)
+    end
+    # unknown and missing keys
+    refuses("bad_config"; edit=doc -> doc["settings"]["extra"] = 1)
+    refuses("bad_config"; edit=doc -> delete!(doc["settings"], "scenarios"))
+    refuses("bad_config"; edit=doc -> doc["settings"]["scenarios"]["batch"] = 1)
+    refuses("bad_config"; at="settings.candidate", edit=doc -> delete!(doc["settings"]["candidate"], "epsilon"))
+    # a record under a later bound than the reader's, a wrong sha256, an unlisted record
+    refuses("bound"; read_bound="2019-02-15", launch_bound="2019-02-15")
+    refuses("record_not_listed"; listed=false)
+    refuses("record_not_listed"; edit=doc -> doc["settings"]["record"]["sha256"] = "0"^64)
+    edited = mktempdir()
+    cp(dirname(RANK_FIXTURE), joinpath(edited, "record"))
+    write(joinpath(edited, "record", "record-5.arrow"), UInt8[0, 1, 2])
+    path, out = copula_scenarios_config(mktempdir(), joinpath(edited, "record", DskitChain.RECORD_INDEX))
+    @test refusal_of(() -> run_named_task("copula_scenarios", path)).kind == "bad_data"
+    @test isempty(outputs(out))
+    # a fit the data cannot support is a refusal naming the cutoff and candidate
+    refuses("copula"; at="cutoff 4, candidate t", cutoff=4)
+end
+
 """A copula_study config under `dir` (6 cells, 3 periods) and its launch receipt."""
 function copula_study_config(dir; seed=5, horizon=2)
     out = joinpath(dir, "out")
