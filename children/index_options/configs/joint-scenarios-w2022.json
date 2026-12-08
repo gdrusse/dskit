@@ -27,7 +27,7 @@
     "root": "/home/russell/data/index_options/derived/daily-closes/v20261208/ob",
     "source": "daily-closes",
     "stream": "files",
-    "snapshot": null,
+    "snapshot": "84f705a107743f14acda615e3d40c313de3335687ea45f8e659361d100dd0df3",
     "date_column": "date",
     "close_column": "close",
     "basis": "split-adjusted, not dividend-adjusted",
@@ -208,7 +208,7 @@
     "root": "/home/russell/data/index_options/runs/itm-lgbm-walkforward/v20261207/ob",
     "source": "itm-predictions",
     "stream": "files",
-    "snapshot": null,
+    "snapshot": "331c99c924213e708bb0cfb14795333d95d4acdf163cea3756d055d65f4a3104",
     "relpath": "w2022/s6-final/runs/*/artifacts/val_logloss/predictions.parquet",
     "carry": {
       "relpath": "w2022/s6-final/runs/*/carry.json",
