@@ -38479,6 +38479,89 @@ Both are declared in program.jl beside `update!`. The existing programs (assignm
 - Origin 1 can never be scored (nothing precedes it), so acceptance 9's date check runs on origins 5 and 6 (2020-01-02, 2020-01-03) and on the index's date of session 1.
 - `copula_study`: block b is refit at its first origin and scored through its last origin (cutoff last origin + max(horizon, 1), so a horizon of 0 still scores every origin; review fix); the first block's fit is also held and scored over every block. The refit share is Var(D) / (Var(D) + Var(S)) over block sums of `full`, S frozen and D = refit - frozen. Its terms table has no dates and its manifest no date range (it reads no record).
 
+## ADR-0331 amendment 2 — Rank records from dated values, a fit-and-draw task, and the index_options joint-scenarios test (2026-12-08; owner approved 2026-12-08: build approved, every line through skeptic review)
+
+**Problem.** Path A0014 and `children/index_options/docs/explanations/joint-scenarios-design.tex` test a Student t copula (Gaussian and independence as controls) on ranks of daily stock returns, choose shrinkage and df by forward quarterly holdout, and check scenarios against 2020-2023 outcomes. Two pieces are missing. `copula_terms` reads only a chain's joint record, and nothing writes one from ranks. The MIO chain fits and draws inside its solve (`steps_solve.jl` `refit_copula!`, `scenarios!`), but on chain forecasts only, and no task exports a fitted dispersion or its draws. DskitCopulas is unchanged.
+
+**Decision.**
+1. **Rank record writer (dskit).** `RankRecord` in `dskit/pipeline/libs/copula.py`, beside `ChainRecordFile`. `_PARAMS`: `cells`, `train_before`, `score_before`, `read_bound`, `min_history`, `config_hash`, `declaration_hash`.
+   - Input: dated values per entity (closes here). It refuses a date at or past `read_bound`; the caller bounds the read at the read call.
+   - Sessions are the sorted union of input dates, numbered from 1. A return at d is ln(S[d]/S[d⁻]), d⁻ the previous session. It exists only when both closes exist: nothing filled, no return across a gap.
+   - Training days (date < `train_before`): midrank (r - 0.5)/n among the entity's training returns. Ties use `ordering._ranks`, promoted to the public `average_ranks` (one owner). Held-out days (`train_before` <= date < `score_before`): `SampleDistribution(training).pit`, ranked against the frozen training sample only.
+   - Roster: the `cells` with at least `min_history` training returns, in the given order. Score pairs: roster pairs with at least `min_history` shared training returns. Both are returned with the index reference.
+   - Layout: exactly what `record.jl` `read_record`/`check_record` and `ChainRecordFile` read. One segment `record-<s>.arrow` per session with rows (a, g, u, w, appended_at), with a = appended_at = the session, g the roster position and u = w = the rank (identity map). `map_segments` is empty.
+   - The index carries every key of `index_doc`. `seal` is `DEVELOPMENT_SEAL` and `read_bound` is `score_before`, both checked by `_bound`.
+   - Owner of the layout: `record.jl` `index_doc`. Python keeps `RECORD_TABLE` and `RECORD_SESSION_FIELDS` and adds no constant. A pinned fixture written by `RankRecord` (`julia/DskitChain/test/fixtures/rank_record/`) must satisfy `index_doc(RecordIndex(doc)) == doc` and `read_record` in Julia. It must also regenerate byte-identically in Python.
+   - Hashes of a record that no chain wrote:
+     - `config_hash` is `dskit.pipeline.base.config_hash` of the build's declared settings document.
+     - `declaration_hash` is the sha256 of the certified source snapshot the values came from.
+     - Both name the build. No copula task checks them. A chain resume never accepts a rank record, because its config hash differs.
+2. **Fit-and-draw task (dskit).** `copula_scenarios` (`CopulaScenarios <: RunTask`) in `julia/DskitChain/src/copula_tasks.jl`, registered in `DskitChain.jl`.
+   - Settings (default deny): `record` {path, sha256}, `cutoff`, `cells`, `candidate` (one object of `CANDIDATE_KEYS`) and `scenarios` {count, seed}.
+   - In order: `listed_record`, `read_record` under `boundary.read_bound` through `cutoff`, `records_from`, then `candidates_from([candidate], cells)`. Then `fit_copula` at `cutoff` and `sample_copula(cutoff_rng(seed, cutoff), model, count)`, each inside `copula_call`.
+   - Writes through `write_table` `copula_dispersion` (rows: coordinate, values) and `copula_draws` (rows: coordinate, uniforms of length count). Each manifest holds the record index sha256, read_bound, seal, cells, cutoff, seed, count and the Julia, DskitCopulas and Distributions versions. The fit diagnostics come from the fields of `fit_doc`, moved into one helper that both tasks call.
+   - No logic is restated. The Python config is built with `terms_config` unchanged.
+   - `CopulaDrawsFile` in `libs/copula.py` reads both tables. It checks sha256 and read_bound through a private check shared with `CopulaTermsFile`.
+3. **Child (index_options).**
+   - `index_options/joint_runs.py` (`JointRunPlan`): from one per-year JSON it builds per fold one `RankRecord` and one single-fold `copula_terms` config. It builds the final `RankRecord` and three `copula_scenarios` configs (chosen t, Gaussian at the chosen shrinkage, independence) and calls `NominatingScreen.nominate` (units = folds, value = sum `pair` / sum `pair_terms` from `CopulaTermsFile`). A fold's `fit_cutoff` is its first held-out session. Its `score_cutoff` and `known_through` are one past its last held-out session, which is undated and holds no segment.
+   - `index_options/joint_checks.py`:
+     - `PredictionJoin`: the exact prediction-to-dataset join. It refuses a duplicate key or a row count that differs from the manifest.
+     - `SnapshotPicker`: per (expiry, range), the first session in range.
+     - `OvershootTable`: crossed rows with expiry < u-01-01, by type, db and zb.
+     - `LandingRule`: crossing and depth.
+     - `SnapshotScores`: count and loss against realized. `Crps`, `SampleDistribution.pit` into `BerkowitzTest` and `PitCalibration`, and `BlockedComparison` on paired unit sums.
+     - `PairCoItm`: pairs by rho group, with the per-pair file. Regimes S0-S4 by reference to `configs/mio-selection.json` (path + sha256, not copied).
+   - Configs: `configs/joint-scenarios-w2020.json` .. `-w2023.json`, registered. Only dates change between them. `configs/source-store-daily-closes-v<date>.json` (localblobs, bounded before 2024; the 0.5%-disagreement rebuilt series left out). `configs/source-store-itm-predictions-v<date>.json` only if the predictions have no registration. Flags come from the registered ITM dataset's `in_cells_<u>`.
+4. **Owner decisions (7-8 Dec 2026), besides A0014.**
+   - One landing price per (stock, expiry). Each option crosses by its own probability against the one shared uniform. Among crossed puts, the lowest implied landing sets L for every put of that stock and expiry, which pays max(s_k - L, 0). Calls mirror this (the highest landing; max(L - s_k, 0)).
+   - Count (a) counts each option's own crossing. The loss uses L. Options whose payoff disagrees with their own crossing (probability not monotone in strike) are counted and reported.
+   - No pass rule: results are reported and the owner decides. Guardrails and monitoring are deferred.
+5. **Defaults taken by the orchestrator** (in the per-year JSON, not code):
+   - A held-out day is ranked against the fold's frozen training sample.
+   - The 125-day rule (`min_history` 125, counted in returns, also `min_overlap`) applies at each fold's cutoff: a stock below it is absent from that fold.
+   - Holdout coordinates are the year-u flagged stocks.
+   - Rho groups are terciles of fitted rho, fixed from the final fit before outcomes.
+   - A snapshot belongs to the year of its session.
+   - The pair check is per stock: in the money when any of its flagged options finished in the money.
+   - Rebuilt price series with >0.5% close disagreement are excluded.
+   - Shrinkage grid [0, 0.05, 0.1, 0.2, 0.3]. Nu: `fixed` {df} for 3,4,5,6,8,10,15,20,30 plus `gaussian`. `eigen_floor` 0.01, `epsilon` 1e-6, `overlap_pseudocount` 0.
+   - 10,000 scenarios per year and candidate, with a declared fixed seed.
+6. **Defaults taken by this amendment** (JSON, owner may change):
+   - Selection value: per fold, sum `pair` / sum `pair_terms`, with equal weight across folds. Ties go to the simpler candidate in the declared simplicity order.
+   - `copula_terms` exceedance (required, report only): levels [0.05], draws 1000, seed declared.
+   - Interval units are quote-month clusters, A0005's option where cross-sectional dependence dominates; quarter blocks are not used. `BlockedComparison` n_boot 1999, alpha 0.05.
+
+**Spec defects of the build plan and how each is settled.**
+- Cell counts (2,177/334 against 2,477/345): the tex now states both. The build counts from the year's flags.
+- Pre-admission sessions against A0009: settled by A0014. RE-ENTRY "Do not" already names the exception.
+- "No new copula code": DskitCopulas stays unchanged. The new plumbing is decisions 1 and 2.
+- Held-out rank undefined: the frozen training sample (5).
+- Averaging undefined: per-fold `pair` mean, equal across folds (6). `full` (ADR-0332) stays the MIO study's term.
+- 125-day rule in folds: per fold cutoff (5).
+- Crossing consistency without monotone probability: the landing rule (4) plus the reported disagreement count.
+- Snapshot year: the session's year (5).
+- A0005 against a quarter-block bootstrap: quote-month clusters (6).
+- `BreadthScore` needs thresholds: `Crps` on count and loss. `ThresholdWeightedCrps` runs only if the owner declares a threshold.
+
+**Files.**
+
+| File | Change | Tests |
+|---|---|---|
+| `dskit/pipeline/libs/copula.py` | `RankRecord`, `CopulaDrawsFile`, the shared manifest check | `tests/pipeline_libs/test_copula.py`: odd-n median midrank 0.5; held-out ranked only against training; a date at or past the bound refuses; a short cell is left out; a gap gives no return; `ChainRecordFile` and `JuliaRun.problems()` accept the record; fixture regenerates byte-identically; `CopulaDrawsFile` refuses a later bound or a wrong sha256 |
+| `dskit/pipeline/ordering.py` | `_ranks` becomes public `average_ranks` | `tests/pipeline/test_ordering.py`: ties share the mean rank |
+| `julia/DskitChain/src/copula_tasks.jl`, `DskitChain.jl` | `copula_scenarios`; the diagnostics helper | `julia/DskitChain/test/runtests.jl`: the fixture round-trips `index_doc` and `read_record`; draws repeat for a seed; the dispersion equals `fit_copula`'s; independence gives identity; uniforms lie in (0,1); a later-bound record refuses; `copula_terms` output unchanged |
+| `julia/DskitChain/test/fixtures/rank_record/` | pinned fixture | as above |
+| `children/index_options/index_options/joint_runs.py` | `JointRunPlan` | `children/index_options/tests/test_joint_runs.py`: configs pass `JuliaRun.problems()`; no fold cutoff passes the year bound; regeneration is byte-identical |
+| `children/index_options/index_options/joint_checks.py` | the six classes above | `children/index_options/tests/test_joint_checks.py` (synthetic book): crossing frequency equals prob; a deeper put never pays less; the join refuses duplicates; the snapshot is the first in-range session; no read past the bound |
+| `children/index_options/configs/joint-scenarios-w2020..w2023.json`, `source-store-daily-closes-v<date>.json` (and the predictions registration if needed) | JSON | loaded by the child tests |
+
+**Non-goals.** No guardrails or monitoring. No pass rule. No real-data fit, record or run in the build; the timing pilot on one fold and the runs come after it. No `copula_model` (stock × horizon) matrix: each snapshot holds one expiry. The measured horizon table that A0014 reports is not in this build and is left open.
+
+**Sweep (2026-12-08).** `tools/sweep/sweep` names pass over 55 refs and 103 worktrees, with part of the worktrees skipped by budget. Names: RankRecord, rank_record, midrank, CopulaScenarios, copula_scenarios, CopulaDrawsFile, copula_draws, copula_dispersion, average_ranks, JointRunPlan, PredictionJoin, SnapshotPicker, OvershootTable, LandingRule, landing_price, SnapshotScores, PairCoItm, overshoot, crossing, daily_closes, source-store-daily-closes.
+- No near match except unrelated ones: `_joint_run` and `run_plan` test helpers, `_LearningRule` (cdf_grid_methods), `_DayCloses` (intraday_equities) and `write_rows` test helpers.
+- `joint-scenarios` hits the retired empirical-bootstrap `joint_scenarios.py`. The new configs belong to A0014, not that arm.
+- The mentions pass timed out, so `git grep` on origin/main ran for the same names. It found only "midrank" in that retired module (scipy `rankdata` inline). The tie-ranking owner is `dskit.pipeline.ordering._ranks`.
+
 ## ADR-0332 — Choose copula settings on 2019; confirm once on 2020Q1-2021Q2 only if a pre-read check shows the test can decide (2026-11-29; owner answers "A for all" and delegation of the same day; amends ADR-0331 and ADR-0223)
 
 **Problem.** ADR-0331 leaves cnt_min, shrinkage, the eigenvalue floor, the degrees-of-freedom set, the scoring pairs and epsilon open, picks the degrees of freedom in sample, and gives its scores no error bar. The correction strength zeta is also open.
