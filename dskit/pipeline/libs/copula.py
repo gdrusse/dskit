@@ -22,28 +22,40 @@ nothing else: :class:`CopulaScreen` (kind ``copula-screen``) nominates, :class:`
 
 from __future__ import annotations
 
+import bisect
 import copy
 import datetime
 import hashlib
 import json
+import math
+import os
 import pathlib
+import shutil
+import tempfile
 from abc import abstractmethod
 
 from dskit.pipeline.attempts import AttemptRegistry
 from dskit.pipeline.blocked_comparison import BlockedComparison, QuarterAlignedBlocks
 from dskit.pipeline.copula_selection import ConfirmationLadder, NominatingScreen
-from dskit.pipeline.libs.boundary_writer import BoundaryWindow, iso_day
+from dskit.pipeline.libs.boundary_writer import BoundaryWindow, SessionCalendar, iso_day
+from dskit.pipeline.libs.parquet import write_arrow_file
 from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
 from dskit.pipeline.node import Node, reject_unknown_params
-from dskit.pipeline.records import number_ok
+from dskit.pipeline.ordering import average_ranks
+from dskit.pipeline.records import number_ok, price_ok
+from dskit.pipeline.stages import is_sha256hex
 
-__all__ = ["ChainRecordFile", "CopulaConfirm", "CopulaScreen", "CopulaTermsFile", "NODE_KINDS", "band_family",
-           "chain_config", "terms_config"]
+__all__ = ["ChainRecordFile", "CopulaConfirm", "CopulaScreen", "CopulaTermsFile", "NODE_KINDS", "RankRecord",
+           "band_family", "chain_config", "terms_config"]
 
-#: The table a record index names (DskitChain's RECORD_TABLE).
+#: The table a record index names (DskitChain's RECORD_TABLE; pinned by a test against record.jl).
 RECORD_TABLE = "joint_record"
 #: The columns of a record row that name a session: the origin and the appending cutoff.
 RECORD_SESSION_FIELDS = ("a", "appended_at")
+#: The index file of a record directory (DskitChain's RECORD_INDEX; pinned by a test against record.jl).
+RECORD_INDEX = "index.json"
+#: The joint-record segment written at a session (DskitChain's ``write_segments!``; pinned by a test).
+RECORD_SEGMENT = "record-{session}.arrow"
 
 
 def _bound(read_bound):
@@ -212,6 +224,222 @@ class CopulaTermsFile:
     def rows(self):
         """Return copies of the terms rows, ``origin_date`` as ``YYYY-MM-DD``."""
         return [dict(r) for r in self._rows]
+
+
+class RankRecord:
+    """A joint record of mid-ranked daily log returns, in DskitChain's record layout (ADR-0331 amendment 2).
+
+    Writes what ``record.jl`` ``read_record``/``check_record`` and :class:`ChainRecordFile` read,
+    so ``copula_terms`` fits it unchanged. Params (:attr:`_PARAMS`, every one required):
+
+    * ``cells``: the entities, in roster order.
+    * ``start``, ``train_before``, ``score_before``: values are dated in [start, score_before);
+      returns dated before ``train_before`` are training returns, the rest held out.
+      ``start < train_before <= score_before <= DEVELOPMENT_SEAL``; the record's read_bound is
+      ``score_before``.
+    * ``min_history``: the fewest training returns of a roster cell, and of a score pair.
+    * ``session_quorum``: a date is a session when at least this share of the cells with any
+      value have one on it.
+    * ``config_hash``, ``declaration_hash``: the build's identity, written into the index.
+
+    A row (a, g, u, w, appended_at) is the return of roster cell ``g`` at session ``a``, known
+    at ``appended_at = a``; ``u = w`` is its mid-rank: within the cell's training returns on a
+    training day, within the frozen training returns plus that one day on a held-out day.
+    Nothing is filled: a return needs a value at its session and the previous one.
+    """
+
+    _PARAMS = ("cells", "start", "train_before", "score_before", "min_history", "session_quorum",
+               "config_hash", "declaration_hash")
+
+    def __init__(self, params):
+        problems = []
+        if not isinstance(params, dict):
+            raise ValueError("RankRecord params must be an object")
+        reject_unknown_params(problems, params, self._PARAMS)
+        missing = [name for name in self._PARAMS if name not in params]
+        if missing:
+            problems.append(f"missing required params {missing}")
+        if problems:
+            raise ValueError("RankRecord: " + "; ".join(problems))
+        cells = params["cells"]
+        if (not isinstance(cells, list) or not cells or not all(isinstance(c, str) and c for c in cells)
+                or len(set(cells)) != len(cells)):
+            raise ValueError("RankRecord: cells must be a non-empty list of distinct names")
+        start = iso_day(params["start"], "start")
+        train_before = iso_day(params["train_before"], "train_before")
+        score_before = _bound(params["score_before"])
+        if not start < train_before <= score_before:
+            raise ValueError(f"RankRecord needs start < train_before <= score_before, got {start}, "
+                             f"{train_before}, {score_before}")
+        history, quorum = params["min_history"], params["session_quorum"]
+        if type(history) is not int or history < 2:
+            raise ValueError(f"RankRecord: min_history must be a whole number >= 2, got {history!r}")
+        if not number_ok(quorum) or not 0 < quorum <= 1:
+            raise ValueError(f"RankRecord: session_quorum must be a number in (0, 1], got {quorum!r}")
+        for name in ("config_hash", "declaration_hash"):
+            if not is_sha256hex(params[name]):
+                raise ValueError(f"RankRecord: {name} must be a lowercase sha256 hex string")
+        self.params = {**copy.deepcopy(params), "start": start, "train_before": train_before,
+                       "score_before": score_before}
+
+    def write(self, target, values):
+        """Write the record directory ``target`` from ``values``; return what it holds and what it left out.
+
+        ``values`` maps each entity to its (ISO date, value) pairs in increasing date order.
+        Returns ``{record: {path, sha256}, roster, score_pairs, absent: {entity: reason},
+        off_calendar: {entity: [dates]}, lost_returns: {entity: count}}`` (the last two list only
+        entities with something dropped or lost). Every refusal comes before anything is
+        written; ``target`` appears whole or not at all.
+        """
+        target = pathlib.Path(target)
+        if os.path.lexists(target):
+            raise ValueError(f"the record target {target} exists: a record is written once")
+        series = self._checked(values)
+        calendar = self._calendar(series)
+        returns, off_calendar, lost = {}, {}, {}
+        for cell, points in series.items():
+            returns[cell], dropped, lost_count = self._returns(points, calendar)
+            if dropped:
+                off_calendar[cell] = dropped
+            if lost_count:
+                lost[cell] = lost_count
+        train = self.params["train_before"]
+        training = {cell: {s: r for s, r in by_session.items() if calendar.date_of(s) < train}
+                    for cell, by_session in returns.items()}
+        roster, absent = [], {}
+        for cell in self.params["cells"]:
+            count = len(training.get(cell, {}))
+            if not series.get(cell):
+                absent[cell] = "no values"
+            elif count < self.params["min_history"]:
+                absent[cell] = f"{count} training returns, below min_history {self.params['min_history']}"
+            else:
+                roster.append(cell)
+        if len(roster) < 2:
+            raise ValueError(f"the roster holds {len(roster)} cells, fewer than 2: absent {absent}")
+        rows = self._rows(roster, returns, training)
+        record = self._commit(target, calendar, roster, rows)
+        return {"record": record, "roster": roster, "score_pairs": self._score_pairs(roster, training),
+                "absent": absent, "off_calendar": off_calendar, "lost_returns": lost}
+
+    def _checked(self, values):
+        """Return ``{cell: [(date, value)]}`` after the input refusals of the matrix."""
+        if not isinstance(values, dict):
+            raise ValueError("values must map each entity to its (date, value) pairs")
+        start, end = self.params["start"], self.params["score_before"]
+        out = {}
+        for entity, points in values.items():
+            if entity not in self.params["cells"]:
+                raise ValueError(f"values name entity {entity!r}, which is not in cells")
+            checked = []
+            for point in points:
+                if not isinstance(point, (list, tuple)) or len(point) != 2:
+                    raise ValueError(f"{entity}: each value is a (date, value) pair, got {point!r}")
+                day = iso_day(point[0], f"{entity}'s date")
+                if not start <= day < end:
+                    raise ValueError(f"{entity}: date {day} is outside [{start}, {end})")
+                if not price_ok(point[1]):
+                    raise ValueError(f"{entity} on {day}: the value must be a finite, positive number, "
+                                     f"got {point[1]!r}")
+                if checked and day == checked[-1][0]:
+                    raise ValueError(f"{entity} has date {day} twice")
+                if checked and day < checked[-1][0]:
+                    raise ValueError(f"{entity}: dates must be increasing, {day} follows {checked[-1][0]}")
+                checked.append((day, point[1]))
+            out[entity] = checked
+        return out
+
+    def _calendar(self, series):
+        """Return the sessions: dates on which at least ``session_quorum`` of the cells with values have one."""
+        counts = {}
+        for points in series.values():
+            for day, _ in points:
+                counts[day] = counts.get(day, 0) + 1
+        need = self.params["session_quorum"] * sum(1 for points in series.values() if points)
+        dates = sorted(day for day, count in counts.items() if count >= need)
+        if not dates:
+            raise ValueError("the values date no session")
+        return SessionCalendar(dates, self.params["score_before"])
+
+    @staticmethod
+    def _returns(points, calendar):
+        """Return ``({session: log return}, off-calendar dates, returns lost to gaps)`` of one cell."""
+        held, dropped = {}, []
+        for day, value in points:
+            try:
+                held[calendar.session_of(day)] = value
+            except ValueError:
+                dropped.append(day)
+        out, lost = {}, 0
+        if held:
+            for session in range(min(held) + 1, max(held) + 1):
+                if session in held and session - 1 in held:
+                    out[session] = math.log(held[session] / held[session - 1])
+                else:
+                    lost += 1
+        return out, dropped, lost
+
+    @staticmethod
+    def _held_out_rank(training_sorted, y):
+        """Return the mid-rank of ``y`` in the frozen training sample plus ``y``: (below + equal/2 + 1/2) / (n + 1)."""
+        below = bisect.bisect_left(training_sorted, y)
+        equal = bisect.bisect_right(training_sorted, y) - below
+        return (below + 0.5 * equal + 0.5) / (len(training_sorted) + 1)
+
+    @classmethod
+    def _rows(cls, roster, returns, training):
+        """Return the rows ``{session: [(g, rank)]}``: training mid-ranks, held-out ranks on the frozen sample."""
+        rows = {}
+        for g, cell in enumerate(roster, 1):
+            sessions = list(training[cell])
+            sample = [training[cell][s] for s in sessions]
+            ranks = {s: (r - 0.5) / len(sample) for s, r in zip(sessions, average_ranks(sample))}
+            frozen = sorted(sample)
+            for session, value in returns[cell].items():
+                rank = ranks[session] if session in ranks else cls._held_out_rank(frozen, value)
+                rows.setdefault(session, []).append((g, rank))
+        return rows
+
+    def _score_pairs(self, roster, training):
+        """Return the roster pairs with at least ``min_history`` shared training returns, in roster order."""
+        masks = [sum(1 << s for s in training[cell]) for cell in roster]
+        need = self.params["min_history"]
+        return [[roster[i], roster[j]] for i in range(len(roster)) for j in range(i + 1, len(roster))
+                if (masks[i] & masks[j]).bit_count() >= need]
+
+    def _index(self, calendar, roster, segments):
+        """Return the record index document: every key of DskitChain's ``index_doc``."""
+        dates = calendar.dates
+        return {"table": RECORD_TABLE, "config_hash": self.params["config_hash"],
+                "declaration_hash": self.params["declaration_hash"], "read_bound": self.params["score_before"],
+                "seal": DEVELOPMENT_SEAL, "cells": list(roster), "date_range": {"min": dates[0], "max": dates[-1]},
+                "sessions": [{"session": s, "date": d} for s, d in enumerate(dates, 1)],
+                "segments": segments, "map_segments": []}
+
+    def _commit(self, target, calendar, roster, rows):
+        """Write segments then the index into a temporary sibling, rename it to ``target``; return {path, sha256}."""
+        import pyarrow as pa
+
+        schema = pa.schema([("a", pa.int64()), ("g", pa.int64()), ("u", pa.float64()), ("w", pa.float64()),
+                            ("appended_at", pa.int64())])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = pathlib.Path(tempfile.mkdtemp(prefix=f".{target.name}-", suffix=".partial", dir=target.parent))
+        try:
+            segments = []
+            for session in sorted(rows):
+                new = sorted(rows[session])
+                columns = {"a": [session] * len(new), "g": [g for g, _ in new], "u": [r for _, r in new],
+                           "w": [r for _, r in new], "appended_at": [session] * len(new)}
+                file = RECORD_SEGMENT.format(session=session)
+                sha = write_arrow_file(str(staging / file), pa.table(columns, schema=schema))
+                segments.append({"session": session, "file": file, "sha256": sha, "rows": len(new)})
+            raw = json.dumps(self._index(calendar, roster, segments), sort_keys=True).encode("utf-8")
+            (staging / RECORD_INDEX).write_bytes(raw)
+            os.rename(staging, target)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        return {"path": str(target / RECORD_INDEX), "sha256": _sha256(raw)}
 
 
 def chain_config(base, zeta, read_bound):
