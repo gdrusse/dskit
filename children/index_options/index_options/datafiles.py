@@ -197,6 +197,18 @@ class DataTree:
             return self.path(relpath).exists()
         return relpath in self._snapshot["files"]
 
+    def relpaths(self):
+        """Return, sorted, every relpath a store tree holds (a legacy directory is not listed).
+
+        Raises
+        ------
+        DataSourceError
+            For a legacy directory: only a store snapshot has a manifest to list.
+        """
+        if self._snapshot is None:
+            raise DataSourceError(f"{self._directory} is a legacy directory: only a store tree lists its files")
+        return sorted(self._snapshot["files"])
+
     def path(self, relpath):
         """Return the file's :class:`~pathlib.Path`.
 

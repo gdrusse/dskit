@@ -847,3 +847,97 @@ def test_the_julia_rank_record_fixture_is_rank_records_output(tmp_path):
         return {**index, "segments": [{k: v for k, v in s.items() if k != "sha256"} for s in index["segments"]]}
 
     assert unhashed(written) == unhashed(pinned)
+
+
+# RankRecord.training_ranks and CopulaDrawsFile (ADR-0331 amendment 2, slice 5) ---------------------
+
+def test_training_ranks_is_the_record_s_rank_rule_on_one_sample():
+    sample = [0.01, -0.02, 0.0, 0.0, 0.03]
+    assert copula.RankRecord.training_ranks(sample) == pytest.approx(
+        [(r - 0.5) / len(sample) for r in average_ranks(sample)])
+    assert copula.RankRecord.training_ranks([0.0, 1.0, -1.0]) == pytest.approx([0.5, 5 / 6, 1 / 6])
+    with pytest.raises(ValueError, match="empty"):
+        copula.RankRecord.training_ranks([])
+
+
+DRAWS_CELLS = ["A", "B", "C"]
+
+
+def write_scenarios(directory, table="copula_draws", read_bound="2020-01-01", count=4, rows=None, **manifest):
+    """Write a scenario table and manifest as DskitChain's copula_scenarios does; return (file, manifest)."""
+    directory = pathlib.Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    field = "uniforms" if table == "copula_draws" else "values"
+    width = count if table == "copula_draws" else len(DRAWS_CELLS)
+    if rows is None:
+        rows = [[(i + 1) / (width + 1) for i in range(width)] for _ in DRAWS_CELLS]
+        if table == "copula_dispersion":
+            rows = [[1.0 if i == j else 0.25 for j in range(width)] for i in range(width)]
+    schema = pa.schema([("coordinate", pa.string()), (field, pa.list_(pa.float64()))])
+    file = directory / f"{table}.arrow"
+    sha = _arrow(file, {"coordinate": manifest.pop("coordinates", DRAWS_CELLS), field: rows}, schema)
+    doc = {"table": table, "file": file.name, "sha256": sha, "rows": len(rows), "record_index_sha256": "a" * 64,
+           "read_bound": read_bound, "seal": DEVELOPMENT_SEAL, "cells": DRAWS_CELLS, "cutoff": 9, "seed": 1,
+           "count": count, "candidate": "t5-s0.1", "df": 5, "family": {"id": "fixed", "df": 5},
+           "effective_shrinkage": 0.1, "raw_eigenmin": 0.5, **manifest}
+    (directory / f"{table}.json").write_text(json.dumps(doc))
+    return file, directory / f"{table}.json"
+
+
+def _draws(file, manifest, **over):
+    args = {"read_bound": "2020-01-01", "candidate": "t5-s0.1", "record_sha256": "a" * 64, **over}
+    return copula.CopulaDrawsFile(file, manifest, **args)
+
+
+@pytest.mark.parametrize("table", ["copula_draws", "copula_dispersion"])
+def test_the_draws_file_reads_both_tables_in_cells_order(tmp_path, table):
+    file, manifest = write_scenarios(tmp_path, table)
+    got = _draws(file, manifest)
+    assert got.table == table and got.coordinates == DRAWS_CELLS
+    assert got.matrix.shape == ((3, 4) if table == "copula_draws" else (3, 3))
+    assert got.by_coordinate()["B"].tolist() == got.matrix[1].tolist()
+    assert got.manifest["candidate"] == "t5-s0.1"
+
+
+def test_the_draws_file_shares_the_terms_file_check(tmp_path):
+    file, manifest = write_scenarios(tmp_path / "later", read_bound="2020-04-01")
+    with pytest.raises(ValueError, match="2020-04-01"):
+        _draws(file, manifest)
+    file, manifest = write_scenarios(tmp_path / "sha")
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "sha256": "0" * 64}))
+    with pytest.raises(ValueError, match="sha256"):
+        _draws(file, manifest)
+    with pytest.raises(ValueError, match="read_bound"):
+        _draws(*write_scenarios(tmp_path / "none"), read_bound=None)
+
+
+@pytest.mark.parametrize("edit, match", [
+    (dict(table="copula_terms"), "table"),
+    (dict(rows=[[0.2, 0.4, 0.6, 0.8]] * 2 + [[0.2, 0.4, 0.6]]), "length"),
+    (dict(rows=[[0.2, 0.4, 0.6, 1.0]] + [[0.2, 0.4, 0.6, 0.8]] * 2), r"\(0, 1\)"),
+    (dict(rows=[[0.2, 0.4, 0.6, 0.0]] + [[0.2, 0.4, 0.6, 0.8]] * 2), r"\(0, 1\)"),
+    (dict(rows=[[0.2, 0.4, 0.6, float("nan")]] + [[0.2, 0.4, 0.6, 0.8]] * 2), r"\(0, 1\)"),
+    (dict(rows=[[0.2, 0.4, 0.6, None]] + [[0.2, 0.4, 0.6, 0.8]] * 2), "null"),
+    (dict(coordinates=["B", "A", "C"]), "cells"),
+    (dict(candidate="gaussian-s0.1"), "candidate"),
+    (dict(record_index_sha256="b" * 64), "record"),
+])
+def test_the_draws_file_refuses_every_matrix_row(tmp_path, edit, match):
+    table = edit.pop("table", "copula_draws")
+    if table == "copula_terms":
+        file, manifest = write_scenarios(tmp_path)
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "table": table}))
+    else:
+        file, manifest = write_scenarios(tmp_path, table, **edit)
+    with pytest.raises(ValueError, match=match):
+        _draws(file, manifest)
+
+
+def test_a_dispersion_that_is_not_square_or_finite_refuses(tmp_path):
+    file, manifest = write_scenarios(tmp_path / "a", "copula_dispersion", rows=[[1.0, 0.2]] * 3)
+    with pytest.raises(ValueError, match="length"):
+        _draws(file, manifest)
+    rows = [[1.0, 0.2, float("inf")], [0.2, 1.0, 0.1], [0.1, 0.1, 1.0]]
+    file, manifest = write_scenarios(tmp_path / "b", "copula_dispersion", rows=rows)
+    with pytest.raises(ValueError, match="finite"):
+        _draws(file, manifest)

@@ -9,6 +9,7 @@ import itertools
 import json
 import math
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -36,6 +37,7 @@ LAYOUT = {"columns": {"stock": "symbol", "session": "quote_date", "expiry": "exp
 #: db labels. Nothing pins them to the dataset's bucket edges: ``SnapshotPicker.rows`` checks each row's own
 #: db label and days against them and refuses a disagreement.
 RANGES = {"8-14": [7, 14], "15-21": [14, 21], "22-35": [21, 35], "36-60": [35, 60]}
+CHILD_CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 
 
 def _days(a, b):
@@ -606,11 +608,13 @@ def _dataset_rows():
     return rows
 
 
-def _store(tmp_path, rows):
+STORE_SCHEMA = pa.schema([("symbol", pa.string()), ("quote_date", pa.string()), ("expiry", pa.string()),
+                          ("type", pa.string()), ("strike", pa.float64()), ("spot", pa.float64()),
+                          ("z", pa.float64()), ("f", pa.float64()), ("itm", pa.int8()), ("ST", pa.float64())])
+
+
+def _store(tmp_path, rows, schema=STORE_SCHEMA):
     archive = tmp_path / "archive"
-    schema = pa.schema([("symbol", pa.string()), ("quote_date", pa.string()), ("expiry", pa.string()),
-                        ("type", pa.string()), ("strike", pa.float64()), ("spot", pa.float64()),
-                        ("z", pa.float64()), ("f", pa.float64()), ("itm", pa.int8()), ("ST", pa.float64())])
     members = {}
     for sym in ("A", "B"):
         folder = archive / f"symbol={sym}"
@@ -683,6 +687,36 @@ def _predictions(kept, rows):
     return [{"row": i, "symbol": kept[i]["symbol"], "quote_date": kept[i]["quote_date"],
              "expiry": kept[i]["expiry"], "type": kept[i]["type"], "prediction": 0.1 + 0.01 * i}
             for i in rows]
+
+
+#: The predictions file's columns (configs/source-store-itm-predictions-v20261207.json).
+PREDICTION_COLUMNS = ("row", "quote_date", "expiry", "symbol", "type", "db", "expiry_week", "in_cells_2020",
+                      "in_cells_2021", "in_cells_2022", "in_cells_2023", "itm", "prediction")
+#: The ITM dataset columns the year's layout and join name, beside the panel's keys and features.
+DATASET_SCHEMA = pa.schema([*STORE_SCHEMA, ("bid", pa.float64()), ("growth", pa.float64()),
+                            ("seller_loss", pa.int8()), ("zb", pa.float64()), ("actual_calendar_dte", pa.int64()),
+                            ("db", pa.string()), ("in_cells_2021", pa.int8())])
+
+
+def test_the_year_s_join_carries_every_layout_column_onto_a_joined_row(tmp_path):
+    """The per-year JSON's join and layout over the real predictions schema: LandingRule finds every role."""
+    from index_options.joint_runs import JointRunPlan
+    plan_doc = json.loads((CHILD_CONFIGS / "joint-scenarios-w2021.json").read_text())
+    plan = JointRunPlan(plan_doc)
+    rows = [dict(r, bid=0.4, growth=1.001, seller_loss=0, zb=0.75, db="36-60", in_cells_2021=1,
+                 actual_calendar_dte=_days(r["quote_date"], r["expiry"])) for r in _dataset_rows()]
+    panel, members = _store(tmp_path, rows, DATASET_SCHEMA)
+    kept = [r for r in rows if r["f"] is not None]
+    predictions = [{**{name: kept[i].get(name) for name in PREDICTION_COLUMNS if name in kept[i]}, "row": i,
+                    "expiry_week": 1, "in_cells_2020": 0, "in_cells_2022": 0, "in_cells_2023": 0,
+                    "prediction": 0.2} for i in (0, 7, len(kept) - 1)]
+    assert all(set(p) == set(PREDICTION_COLUMNS) for p in predictions)
+    out = PredictionJoin(plan.consumer_params()["join"]).join(predictions, panel, members, expected=3)
+    layout = plan.consumer_params()["landing"]["layout"]["columns"]
+    for joined, i in zip(out, (0, 7, len(kept) - 1)):
+        assert set(layout.values()) <= set(joined), sorted(set(layout.values()) - set(joined))
+        assert joined["z"] == kept[i]["z"] and type(joined["z"]) is float
+    LandingRule(plan.consumer_params()["landing"], plan.consumers()["depth"]).layout.scale(out[0])
 
 
 def test_the_panel_row_joins_the_exact_dataset_row_past_a_dropped_row(joined_world):

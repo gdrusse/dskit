@@ -1,6 +1,6 @@
 {
   "name": "joint-scenarios-w2022",
-  "notes": "JOINT SCENARIOS, scored year 2022 (Path A0014; ADR-0331 amendment 2; design docs/explanations/joint-scenarios-design.tex). One document per scored year 2020..2023; ONLY DATES CHANGE between them: the year's two dates and the year as a label (the name, the in_cells flag, the year's prediction folder). tests/test_joint_scenario_years.py pins that. Every section is the params tuple of the class it feeds, less what the year fills in: index_options.joint_runs.JointRunPlan (ADR decision 3; its composition is built, its fold records, generated configs and nomination are not yet) composes session_start/session_before = year, history_before = year.start, the PredictionJoin read_bounds from year and snapshots.outcome_bound, and every seed from the one top-level seed. Nothing here is read until the owner's timing pilot on one fold; no pass rule (owner, 8 Dec 2026): results are reported and the owner decides. Defaults taken by the orchestrator, not owner decisions (ADR decision 5): held-out days ranked against the fold's frozen training sample; the 125-day rule at each fold's cutoff; holdout coordinates = the year's flagged stocks; rho groups = terciles of fitted rho from the final fit, fixed before outcomes; a snapshot belongs to the year of its session; pair check per stock; rebuilt close series with >0.5% disagreement excluded; the shrinkage and nu grids, eigen_floor, epsilon, overlap_pseudocount and scenario count below. Defaults of the ADR itself (decision 6): exceedance levels and draws, quote-month comparison units, BlockedComparison n_boot and alpha, session_quorum, min_depth_rows, split_check.",
+  "notes": "JOINT SCENARIOS, scored year 2022 (Path A0014; ADR-0331 amendment 2; design docs/explanations/joint-scenarios-design.tex). One document per scored year 2020..2023; ONLY DATES CHANGE between them: the year's two dates and the year as a label (the name, the in_cells flag, the year's prediction folder). tests/test_joint_scenario_years.py pins that. Every section is the params tuple of the class it feeds, less what the year fills in: index_options.joint_runs.JointRunPlan (ADR decision 3; JointYear runs the year: python -m index_options.joint_runs pilot|run) composes session_start/session_before = year, history_before = year.start, the PredictionJoin read_bounds from year and snapshots.outcome_bound, and every seed from the one top-level seed. Nothing here is read until the owner's timing pilot on one fold; no pass rule (owner, 8 Dec 2026): results are reported and the owner decides. Defaults taken by the orchestrator, not owner decisions (ADR decision 5): held-out days ranked against the fold's frozen training sample; the 125-day rule at each fold's cutoff; holdout coordinates = the year's flagged stocks; rho groups = terciles of fitted rho from the final fit, fixed before outcomes; a snapshot belongs to the year of its session; pair check per stock; rebuilt close series with >0.5% disagreement excluded; the shrinkage and nu grids, eigen_floor, epsilon, overlap_pseudocount and scenario count below. Defaults of the ADR itself (decision 6): exceedance levels and draws, quote-month comparison units, BlockedComparison n_boot and alpha, session_quorum, min_depth_rows, split_check.",
   "authority": {
     "path_row": "A0014",
     "adr": "ADR-0331 amendment 2",
@@ -38,7 +38,7 @@
       "sha256": "458db83fd46b92ab1e676c6fbfc72fbfe712a40027ad0a699bb269c6902a366c",
       "rule": "A rebuilt close series with any close more than 0.5% from the cross-check close is excluded (owner rule: no dubious data). The registration's exclude names keep the 15 series out of the store; a flagged stock excluded this way is absent from the roster and counted in the report."
     },
-    "notes": "The daily closes every rank record is built from (one file per stock, columns date and close; the basis is declared here because the localblobs registration takes connector knobs only). DailyCloses (not built yet; required before the timing pilot) reads each file through DateBoundedParquet with {date: {start: ranks.start, end_before: the record's score_before}}. A one-day |ln return| above split_check (ln 2) refuses the build naming the stock and date, unless cleared_moves lists that [stock, date] with the owner's note; the agent never clears one. snapshot is the manifest sha256 printed by acquire, null until the owner's acquire run."
+    "notes": "The daily closes every rank record is built from (one file per stock, columns date and close; the basis is declared here because the localblobs registration takes connector knobs only). DailyCloses reads each file through DateBoundedParquet with {date: {start: ranks.start, end_before: the record's score_before}}. A one-day |ln return| above split_check (ln 2) refuses the build naming the stock and date, unless cleared_moves lists that {stock, date, note} with the owner's note; the agent never clears one. snapshot is the manifest sha256 printed by acquire, null until the owner's acquire run."
   },
   "ranks": {
     "start": "2017-01-01",
@@ -304,6 +304,15 @@
   "pairs": {
     "groups": 3,
     "notes": "PairCoItm: terciles of fitted rho over every pair of the year's holdout coordinates, fixed from the final fit before outcomes."
+  },
+  "horizons": {
+    "trading_days": {
+      "8-14": 10,
+      "15-21": 15,
+      "22-35": 25,
+      "36-60": 42
+    },
+    "notes": "HorizonTable params: the measured horizon table Path A0014 requires REPORTED, never applied (the scenarios keep the square-root rule). One horizon per snapshot range, in trading days: default taken by this build (not an owner decision), each range's upper edge in calendar days times 5/7 (60 calendar days = 42 trading days, as the tex counts). Measured on the final record's training sessions only (before year.start), pooled over every stock pair, from overlapping windows that start on the same session, beside the 1-day baseline and the rule sqrt(shorter/longer)."
   },
   "regimes": {
     "path": "configs/mio-selection.json",

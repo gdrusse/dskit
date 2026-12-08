@@ -11,6 +11,8 @@ bound than its own:
   appending session, is a session the index dates. They mirror DskitChain's ``check_record``.
 * :class:`CopulaTermsFile` reads the per-origin terms file after its sha256, its manifest's
   read_bound and every ``origin_date`` pass under the reader's bound.
+* :class:`CopulaDrawsFile` reads a ``copula_scenarios`` table (the draws or the dispersion) after
+  the same check, and after its candidate and record match what the caller expects.
 
 The stage nodes build every unit sum through
 :class:`~dskit.pipeline.blocked_comparison.QuarterAlignedBlocks` with the declared ``term`` and
@@ -45,8 +47,8 @@ from dskit.pipeline.ordering import average_ranks
 from dskit.pipeline.records import number_ok, price_ok
 from dskit.pipeline.stages import is_sha256hex
 
-__all__ = ["ChainRecordFile", "CopulaConfirm", "CopulaScreen", "CopulaTermsFile", "NODE_KINDS", "RankRecord",
-           "band_family", "chain_config", "terms_config"]
+__all__ = ["ChainRecordFile", "CopulaConfirm", "CopulaDrawsFile", "CopulaScreen", "CopulaTermsFile", "NODE_KINDS",
+           "RankRecord", "band_family", "chain_config", "terms_config"]
 
 #: The table a record index names (DskitChain's RECORD_TABLE; pinned by a test against record.jl).
 RECORD_TABLE = "joint_record"
@@ -67,6 +69,23 @@ def _bound(read_bound):
 
 def _sha256(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def _verified(path, manifest, read_bound):
+    """Return ``(manifest document, file bytes)`` of a task table, after its sha256 and read_bound pass.
+
+    The one check every reader of a ``copula_terms`` or ``copula_scenarios`` table applies: the
+    file's sha256 is its manifest's, and the manifest's read_bound is not later than ``read_bound``.
+    """
+    bound = _bound(read_bound)
+    doc = json.loads(pathlib.Path(manifest).read_text(encoding="utf-8"))
+    raw = pathlib.Path(path).read_bytes()
+    if _sha256(raw) != doc.get("sha256"):
+        raise ValueError(f"the sha256 of {path} is not its manifest's {doc.get('sha256')}")
+    own = iso_day(doc.get("read_bound"), f"the {doc.get('table')} manifest's read_bound")
+    if own > bound:
+        raise ValueError(f"{path} was written under read_bound {own}, later than this reader's read_bound {bound}")
+    return doc, raw
 
 
 def _arrow_rows(name, raw):
@@ -201,14 +220,7 @@ class CopulaTermsFile:
 
     def __init__(self, path, manifest, read_bound):
         self.read_bound = _bound(read_bound)
-        doc = json.loads(pathlib.Path(manifest).read_text(encoding="utf-8"))
-        raw = pathlib.Path(path).read_bytes()
-        if _sha256(raw) != doc.get("sha256"):
-            raise ValueError(f"the sha256 of {path} is not its manifest's {doc.get('sha256')}")
-        own = iso_day(doc.get("read_bound"), "the terms manifest's read_bound")
-        if own > self.read_bound:
-            raise ValueError(f"the terms were written under read_bound {own}, later than this reader's "
-                             f"read_bound {self.read_bound}")
+        _, raw = _verified(path, manifest, self.read_bound)
         rows = _arrow_rows(str(path), raw)
         for row in rows:
             day = row[self.DATE_FIELD]
@@ -221,6 +233,84 @@ class CopulaTermsFile:
     def rows(self):
         """Return copies of the terms rows, ``origin_date`` as ``YYYY-MM-DD``."""
         return [dict(r) for r in self._rows]
+
+
+class CopulaDrawsFile:
+    """One table of a ``copula_scenarios`` run, ``copula_draws`` or ``copula_dispersion``, read under ``read_bound``.
+
+    After the check :class:`CopulaTermsFile` applies (sha256, the manifest's read_bound), the
+    manifest must name the expected ``candidate`` and ``record_sha256`` (the record index the fit
+    read), the rows must be the manifest's ``cells`` in order, and every row must hold ``count``
+    uniforms strictly inside (0, 1) (draws) or one finite value per cell (dispersion).
+
+    Parameters
+    ----------
+    path, manifest : str or path
+        The Arrow table and its manifest.
+    read_bound : str
+        This reader's bound. Required.
+    candidate : str
+        The candidate id the run must have fit.
+    record_sha256 : str
+        The sha256 of the record index the run must have read.
+
+    Attributes
+    ----------
+    table : str
+        ``copula_draws`` or ``copula_dispersion``.
+    coordinates : list of str
+        The rows' coordinates (the manifest's ``cells``).
+    matrix : numpy.ndarray
+        One row per coordinate: its uniforms (count columns) or its dispersion row (one per cell).
+    manifest : dict
+        The manifest document.
+    """
+
+    #: The tables this reader accepts -> the list column each holds (DskitChain's ``matrix_columns``).
+    TABLES = {"copula_draws": "uniforms", "copula_dispersion": "values"}
+
+    def __init__(self, path, manifest, read_bound, candidate, record_sha256):
+        import numpy as np
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        self.read_bound = _bound(read_bound)
+        doc, raw = _verified(path, manifest, self.read_bound)
+        table = doc.get("table")
+        if table not in self.TABLES:
+            raise ValueError(f"{manifest} names table {table!r}, not one of {sorted(self.TABLES)}")
+        if doc.get("candidate") != candidate:
+            raise ValueError(f"{manifest} holds candidate {doc.get('candidate')!r}, not the expected {candidate!r}")
+        if doc.get("record_index_sha256") != record_sha256:
+            raise ValueError(f"{manifest} was fit on record {doc.get('record_index_sha256')}, not the expected "
+                             f"{record_sha256}")
+        cells = doc.get("cells")
+        try:
+            data = pa.ipc.open_file(pa.BufferReader(raw)).read_all()
+        except pa.ArrowInvalid as exc:
+            raise ValueError(f"{path} is not an Arrow IPC file: {exc}") from exc
+        coordinates = data.column("coordinate").to_pylist()
+        if not isinstance(cells, list) or coordinates != cells:
+            raise ValueError(f"{path} holds coordinates {coordinates[:5]}..., not the manifest's cells in order")
+        column = data.column(self.TABLES[table]).combine_chunks()
+        width = doc.get("count") if table == "copula_draws" else len(cells)
+        if type(width) is not int or width < 1:
+            raise ValueError(f"{manifest}: count must be a whole number >= 1, got {width!r}")
+        lengths = pc.list_value_length(column)
+        if column.null_count or lengths.null_count or column.flatten().null_count:
+            raise ValueError(f"{path} holds a null row or value")
+        if not np.all(lengths.to_numpy() == width):
+            raise ValueError(f"{path}: every row must hold {width} values (length != {width})")
+        matrix = column.flatten().to_numpy(zero_copy_only=False).astype(float).reshape(len(cells), width)
+        if table == "copula_draws" and not np.all((matrix > 0) & (matrix < 1)):
+            raise ValueError(f"{path}: every uniform must lie strictly inside (0, 1)")
+        if not np.all(np.isfinite(matrix)):
+            raise ValueError(f"{path}: every value must be finite")
+        self.table, self.coordinates, self.matrix, self.manifest = table, list(cells), matrix, doc
+
+    def by_coordinate(self):
+        """Return ``{coordinate: its row}`` (views of :attr:`matrix`)."""
+        return {c: self.matrix[i] for i, c in enumerate(self.coordinates)}
 
 
 class RankRecord:
@@ -400,6 +490,18 @@ class RankRecord:
         return out, dropped, lost
 
     @staticmethod
+    def training_ranks(sample):
+        """Return the mid-rank of each value of ``sample`` within it: (r - 0.5) / n, r its ``average_ranks`` rank.
+
+        The record's rank rule on a training sample, public so a reader of other returns of the same
+        cells (the child's horizon table) ranks them by this rule and no other.
+        """
+        sample = list(sample)
+        if not sample:
+            raise ValueError("training_ranks needs a non-empty sample")
+        return [(r - 0.5) / len(sample) for r in average_ranks(sample)]
+
+    @staticmethod
     def _held_out_rank(training_sorted, y):
         """Return the mid-rank of ``y`` in the frozen training sample plus ``y``: (below + equal/2 + 1/2) / (n + 1)."""
         below = bisect.bisect_left(training_sorted, y)
@@ -413,7 +515,7 @@ class RankRecord:
         for g, cell in enumerate(roster, 1):
             sessions = list(training[cell])
             sample = [training[cell][s] for s in sessions]
-            ranks = {s: (r - 0.5) / len(sample) for s, r in zip(sessions, average_ranks(sample))}
+            ranks = dict(zip(sessions, cls.training_ranks(sample)))
             frozen = sorted(sample)
             for session, value in returns[cell].items():
                 rank = ranks[session] if session in ranks else cls._held_out_rank(frozen, value)

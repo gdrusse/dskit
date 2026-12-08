@@ -326,3 +326,13 @@ def test_two_stores_do_not_share_cache_entries(store, tmp_path):
     with pytest.raises(DataSourceError, match="tables/files"):
         DataFiles(other).path(ref("tables", "surface.parquet"))
     assert DataFiles(store.path).path(ref("tables", "surface.parquet")).is_file()
+
+
+def test_a_store_tree_lists_its_relpaths_and_a_legacy_directory_refuses(tmp_path):
+    """DataTree.relpaths lists a snapshot's files (sorted); a legacy directory has no manifest to list."""
+    tree = DataTree(snapshot={"source": "s", "stream": "files", "snapshot": "a1", "manifest_sha256": "0" * 64,
+                              "files": {"b/x.parquet": tmp_path / "x", "a.parquet": tmp_path / "a"},
+                              "sha256": {}})
+    assert tree.relpaths() == ["a.parquet", "b/x.parquet"]
+    with pytest.raises(DataSourceError, match="legacy"):
+        DataTree(directory=tmp_path).relpaths()

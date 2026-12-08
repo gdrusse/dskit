@@ -193,8 +193,9 @@ class PredictionJoin:
     stored keys and time at that row must equal the prediction's ``fields``; the dataset member of
     the prediction's ``member_field`` value is then read through ``DateBoundedParquet`` under
     ``read_bounds``, and the one row whose ``fields`` and float32 ``match`` value (the precision the
-    panel stores features at) equal the panel row's is taken. Its ``columns`` are carried onto the
-    prediction; a carried column the prediction already holds must agree.
+    panel stores features at) equal the panel row's is taken. Its ``columns`` and its own float64
+    ``match`` value are carried onto the prediction (the layout's z role is the match column, which
+    ``columns`` may not repeat); a carried column the prediction already holds must agree.
 
     Params (:attr:`_PARAMS`, all required): ``fields`` (prediction columns that are panel keys or its
     time), ``member_field`` (one of them, naming the dataset member), ``match`` (a panel feature),
@@ -356,8 +357,10 @@ class PredictionJoin:
             if key not in found:
                 raise ValueError(f"no dataset row for prediction row {predictions[i]['row']} in {path}")
             joined = dict(predictions[i])
-            for name in self.columns:
-                value = table[name][found[key]]
+            carried = {name: table[name][found[key]] for name in self.columns}
+            # the dataset's own match value (float64), not the panel's float32 copy the key compared
+            carried[self.match] = float(table[self.match][found[key]])
+            for name, value in carried.items():
                 if name in joined and not _same(joined[name], value):
                     raise ValueError(f"prediction row {joined['row']}: {name} mismatch: prediction "
                                      f"{joined[name]!r}, dataset {value!r}")
