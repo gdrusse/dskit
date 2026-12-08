@@ -206,9 +206,11 @@ class PredictionJoin:
     ``columns`` (dataset columns carried), ``read_bounds`` (``DateBoundedParquet`` bounds on projected
     columns only, every one ending at or before the development seal, covering every date field and
     every projected column that may hold dates: ``DateBoundedParquet.unbounded_dates`` must be empty
-    before a member is read).
+    before a member is read; that check knows temporal types and canonical ISO days only, so a
+    carried column of another date format must be bounded by name).
 
-    Refuses: a duplicate prediction row, a row the panel does not hold, a field that disagrees with
+    Refuses: a prediction count other than the manifest's (``expected``), a duplicate prediction
+    row, a row the panel does not hold, a field that disagrees with
     the panel, a date outside ``read_bounds``, a projected date column without a bound, no member,
     no dataset row, two dataset rows for one key, and a carried column that disagrees.
     """
@@ -238,7 +240,7 @@ class PredictionJoin:
             raise ValueError(f"{owner}: read_bounds names column(s) {stray} that are not projected")
         self.member_field, self.match, self.read_bounds = p["member_field"], p["match"], p["read_bounds"]
 
-    def join(self, predictions, panel, members):
+    def join(self, predictions, panel, members, expected):
         """Return one dict per prediction, in order: the prediction plus its dataset row's ``columns``.
 
         Parameters
@@ -249,9 +251,13 @@ class PredictionJoin:
             The panel the predictions index.
         members : dict
             ``member_field`` value -> the path of its registered dataset member.
+        expected : int
+            The row count the predictions' manifest declares; any other count refuses.
         """
         import numpy as np
 
+        if type(expected) is not int or len(predictions) != expected:
+            raise ValueError(f"{len(predictions)} predictions, but the manifest declares {expected!r}")
         rows = self._rows(predictions, len(panel.time))
         dates = [name for name in self.fields if name in panel.dates]
         self._check_bounds(predictions, dates)
@@ -470,7 +476,9 @@ class OvershootTable:
     ``kappa = ln(K / S) / z``; the overshoot is ``z - z_T`` for a put and ``z_T - z`` for a call,
     positive past the strike. A cell is (type label, range label, bucket). A row at the money
     (z = 0) has no scale: it is counted in ``zero_scale`` and left out. Quantiles are
-    ``stats.sample_quantile``'s rule (linear between order statistics), vectorized.
+    ``stats.sample_quantile``'s rule (linear between order statistics), vectorized; a test pins the two.
+    :meth:`build` accumulates: building chunk by chunk equals one build over every row, and a
+    refused chunk leaves the table as it was.
 
     Params (:attr:`_PARAMS`, all required): ``layout``, ``history_start``, ``history_before``
     (every row needs ``history_start <= session`` and session and expiry before
@@ -492,10 +500,10 @@ class OvershootTable:
         self._values, self.zero_scale, self.rows_read = {}, 0, 0
 
     def build(self, rows):
-        """Take the crossed rows of ``rows`` into their cells; return self."""
+        """Add the crossed rows of ``rows`` to their cells; return self. Nothing changes if a row refuses."""
         import numpy as np
 
-        values = {}
+        values, read, zero_scale = {}, 0, 0
         for row in rows:
             session = iso_day(self.layout.value(row, "session"), "history session")
             expiry = iso_day(self.layout.value(row, "expiry"), "history expiry")
@@ -505,18 +513,21 @@ class OvershootTable:
             terminal = self.layout.number(row, "terminal", True)
             payoff = self.layout.payoff(row, terminal)
             self.layout.checked_itm(row, payoff)
-            self.rows_read += 1
+            read += 1
             if not payoff > 0:
                 continue
             kappa = self.layout.scale(row)
             if kappa is None:
-                self.zero_scale += 1
+                zero_scale += 1
                 continue
             z, spot = self.layout.number(row, "z"), self.layout.number(row, "spot", True)
             depth = _SIGN[self.layout.side(row)] * (z - math.log(terminal / spot) / kappa)
             values.setdefault(self.layout.cell(row), []).append(depth)
         for cell, depths in values.items():
-            self._values[cell] = np.sort(np.asarray(depths, dtype=float))
+            self._values[cell] = np.sort(np.concatenate([self._values.get(cell, np.empty(0)),
+                                                         np.asarray(depths, dtype=float)]))
+        self.rows_read += read
+        self.zero_scale += zero_scale
         return self
 
     def rows_in(self, cell):
@@ -557,14 +568,15 @@ class LandingRule:
     share): the dataset's ``seller_loss`` is defined by its target builder as
     ``(bid * growth - pay < 0)``, that is ``1{loss > 0}`` at ``L = S_T``, and a realized row that
     disagrees refuses. The count is each option's own crossing; options that pay without crossing are counted
-    in ``disagree``.
+    in ``disagree``. Every option's session must be at or past the table's ``history_before``, so no
+    snapshot reads depth built from its own outcomes; an earlier one refuses.
 
     Params (:attr:`_PARAMS`): ``layout``, the same as the table's.
     """
 
     _PARAMS = ("layout",)
-    _ROLES = ("stock", "expiry", "type", "range", "bucket", "z", "spot", "strike", "terminal", "itm", "prob",
-              "bid", "growth", "seller_loss", "flagged")
+    _ROLES = ("stock", "session", "expiry", "type", "range", "bucket", "z", "spot", "strike", "terminal", "itm",
+              "prob", "bid", "growth", "seller_loss", "flagged")
 
     def __init__(self, params, table):
         owner = type(self).__name__
@@ -584,6 +596,7 @@ class LandingRule:
         """
         kept, excluded = [], {"thin_cell": 0, "roster_absent": 0, "zero_scale": 0}
         for row in options:
+            self._after_history(row)
             if not self.layout.flagged(row):
                 raise ValueError(f"an unflagged option ({self.layout.value(row, 'stock')!r}, strike "
                                  f"{self.layout.value(row, 'strike')!r}) reached the landing rule")
@@ -598,8 +611,17 @@ class LandingRule:
                 kept.append(row)
         return kept, excluded
 
+    def _after_history(self, row):
+        """Refuse an option quoted before the depth history ends: its own outcome may be in the table."""
+        session = iso_day(self.layout.value(row, "session"), "option session")
+        if session < self.table.before:
+            raise ValueError(f"an option of {session} is quoted inside the depth history, which runs to "
+                             f"{self.table.before}")
+
     def _one_expiry(self, kept):
-        """Refuse options of more than one expiry: one landing serves one (stock, expiry)."""
+        """Refuse options of more than one expiry (one landing serves one (stock, expiry)) or inside the history."""
+        for row in kept:
+            self._after_history(row)
         expiries = {iso_day(self.layout.value(row, "expiry"), "expiry") for row in kept}
         if len(expiries) > 1:
             raise ValueError(f"one snapshot holds one expiry, got {sorted(expiries)}")
@@ -710,7 +732,8 @@ class SnapshotScores:
     range and per regime period, the mean scores, the ``PitCalibration`` and ``BerkowitzTest`` of
     the PITs in (session, expiry) order, and for each declared comparison [a, b] a
     ``BlockedComparison`` on per-``unit`` sums of ``score(b) - score(a)`` (positive: arm a scores
-    lower). Fewer than ``MIN_INDEPENDENT_UNITS`` units report no test.
+    lower). Fewer than ``MIN_INDEPENDENT_UNITS`` units report no test. A (session, expiry, range)
+    scored twice refuses.
 
     Params (:attr:`_PARAMS`, all required): ``arms``, ``comparisons``, ``pit_bins``, ``n_boot``,
     ``seed``, ``alpha_family``, ``resolution_factor`` (the ``BlockedComparison`` knobs),
@@ -747,7 +770,7 @@ class SnapshotScores:
         import numpy as np
 
         self._stream = np.random.default_rng(p["seed"])
-        self.rows = []
+        self.rows, self._seen = [], set()
 
     def add(self, snapshot, simulated, realized):
         """Score one snapshot. ``simulated`` maps arm -> measure -> draws; ``realized`` maps measure -> value."""
@@ -760,20 +783,22 @@ class SnapshotScores:
                 raise ValueError(f"realized {measure} must be a finite number, got {realized[measure]!r}")
         session = iso_day(snapshot["session"], "snapshot session")
         expiry = iso_day(snapshot["expiry"], "snapshot expiry")
+        key = (session, expiry, snapshot["range"])
+        if key in self._seen:
+            raise ValueError(f"snapshot {key} is already scored")
         dists = {(arm, m): SampleDistribution([float(x) for x in simulated[arm][m]])
                  for arm in self.arms for m in _MEASURES}
-        # drawn only once every input has passed, so a refused snapshot never moves the stream
+        scores = {arm: {} for arm in self.arms}
+        for (arm, measure), dist in dists.items():
+            y = realized[measure]
+            scores[arm][measure] = {"crps": Crps().score(dist, y)}
+            if measure == "loss" and self.weighted is not None:
+                scores[arm][measure]["twcrps"] = self.weighted.score(dist, y)
+        # drawn after every input check and every CRPS, so a refused snapshot does not move the stream
         v = {m: (int(self._stream.integers(0, self._V_STEPS)) + 0.5) / self._V_STEPS for m in _MEASURES}
-        scores = {}
-        for arm in self.arms:
-            scores[arm] = {}
-            for measure in _MEASURES:
-                y = realized[measure]
-                dist = dists[(arm, measure)]
-                entry = {"crps": Crps().score(dist, y), "pit": dist.randomized_pit(y, v[measure])}
-                if measure == "loss" and self.weighted is not None:
-                    entry["twcrps"] = self.weighted.score(dist, y)
-                scores[arm][measure] = entry
+        for (arm, measure), dist in dists.items():
+            scores[arm][measure]["pit"] = dist.randomized_pit(realized[measure], v[measure])
+        self._seen.add(key)
         self.rows.append({"session": session, "expiry": expiry, "range": snapshot["range"],
                           "realized": {m: float(realized[m]) for m in _MEASURES}, "v": v, "scores": scores})
 

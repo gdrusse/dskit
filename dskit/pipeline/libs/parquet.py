@@ -141,6 +141,10 @@ class DateBoundedParquet:
         minimum or maximum in some row group is a canonical ISO day, or a string column whose
         statistics are missing in some row group (it cannot be cleared). A caller that must never
         decode an unbounded date refuses a non-empty answer before :meth:`read`.
+
+        It is a heuristic over temporal types and canonical ISO days only: a string of another
+        date format (a timestamp text, ``yyyymmdd``) or an integer date is not recognized. A caller
+        names every column it carries in its own declaration and bounds such a column itself.
         """
         import pyarrow as pa
         import pyarrow.parquet as pq

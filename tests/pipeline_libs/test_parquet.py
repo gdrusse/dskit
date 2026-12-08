@@ -1329,3 +1329,16 @@ def test_unbounded_dates_names_every_projected_date_column_the_bounds_leave_open
               "listed": {"end_before": "2022-01-01"}}
     assert pack.DateBoundedParquet(path, every, closed).unbounded_dates() == []
     assert pack.DateBoundedParquet(path, ["symbol", "price"], bounds).unbounded_dates() == []
+
+
+def test_unbounded_dates_is_a_temporal_and_canonical_iso_heuristic(tmp_path):
+    """Its stated limit: a timestamp string or a yyyymmdd integer is not recognized as a date.
+
+    A caller that carries such a column names it in its own declaration; the guard does not clear it.
+    """
+    path = tmp_path / "t.parquet"
+    pq.write_table(pa.table({
+        "session": ["2021-03-01", "2021-03-02"], "stamp": ["2021-03-01 10:00:00", "2021-03-02T00:00:00"],
+        "yyyymmdd": [20210301, 20210302]}), path)
+    bounds = {"session": {"end_before": "2022-01-01"}}
+    assert pack.DateBoundedParquet(path, ["session", "stamp", "yyyymmdd"], bounds).unbounded_dates() == []

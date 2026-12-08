@@ -32,7 +32,9 @@ LAYOUT = {"columns": {"stock": "symbol", "session": "quote_date", "expiry": "exp
                       "strike": "strike", "terminal": "ST", "itm": "itm", "prob": "prediction", "bid": "bid",
                       "growth": "growth", "seller_loss": "seller_loss", "flagged": "in_cells"},
           "put": "put", "call": "call"}
-#: The dataset's db buckets: pandas.cut(actual_calendar_dte, [0, 14, 21, 35, 60]), right-inclusive.
+#: Declared as a per-year JSON declares them (label -> [lo, hi], lo < dte <= hi); the labels are the dataset's
+#: db labels. Nothing pins them to the dataset's bucket edges: ``SnapshotPicker.rows`` checks each row's own
+#: db label and days against them and refuses a disagreement.
 RANGES = {"8-14": [0, 14], "15-21": [14, 21], "22-35": [21, 35], "36-60": [35, 60]}
 
 
@@ -101,6 +103,28 @@ def test_only_crossed_rows_enter_and_quantiles_follow_sample_quantile():
     assert table.rows_in(cell) == len(crossed)
     qs = np.array([0.0, 0.013, 0.25, 0.5, 0.9, 1.0])
     assert table.quantiles(cell, qs) == pytest.approx([stats.sample_quantile(values, q) for q in qs], rel=1e-12)
+
+
+def test_building_in_chunks_equals_one_build_over_every_row():
+    first, second = _history(n=300, seed=0), _history(n=300, seed=1)
+    chunked = _table(first)
+    chunked.build(second)
+    whole = _table(first + second)
+    cell = ("put", "22-35", 0.75)
+    assert chunked.rows_in(cell) == whole.rows_in(cell)
+    assert chunked.report() == whole.report()
+    qs = np.linspace(0.0, 1.0, 11)
+    assert chunked.quantiles(cell, qs) == pytest.approx(whole.quantiles(cell, qs), rel=0, abs=0)
+
+
+def test_a_refused_build_leaves_the_table_as_it_was():
+    table = _table(_history(n=100))
+    before = table.report()
+    bad = _history(n=50, seed=3)
+    bad[40]["itm"] = 1 - bad[40]["itm"]
+    with pytest.raises(ValueError, match="itm"):
+        table.build(bad)
+    assert table.report() == before
 
 
 def test_a_cell_under_min_depth_rows_is_thin_and_never_answers():
@@ -251,6 +275,20 @@ def test_a_thin_cell_and_a_roster_absent_stock_are_excluded_from_both_sides_and_
         rule.simulate(book[2:3], {"A": np.array([0.1])})
     with pytest.raises(ValueError, match="one expiry"):
         rule.simulate([book[0], dict(book[0], expiry="2021-04-16")], {"A": np.array([0.1])})
+
+
+@pytest.mark.parametrize("call", ["included", "simulate", "realized"])
+def test_an_option_dated_inside_the_depth_history_refuses(call):
+    """The depth history must end before every scored session: a snapshot may not read its own outcomes."""
+    rule = LandingRule({"layout": LAYOUT}, _table(history_before="2021-03-02"))
+    option = _option("A", "put", 95.0, 0.3)           # session 2021-03-01
+    with pytest.raises(ValueError, match="history"):
+        if call == "included":
+            rule.included([option], {"A"})
+        elif call == "simulate":
+            rule.simulate([option], {"A": np.array([0.1])})
+        else:
+            rule.realized([option])
 
 
 def test_an_option_at_the_money_has_no_scale_and_is_excluded_and_counted():
@@ -437,7 +475,7 @@ def _predictions(kept, rows):
 def test_the_panel_row_joins_the_exact_dataset_row_past_a_dropped_row(joined_world):
     rows, kept, panel, members = joined_world
     picks = [0, 4, 5, 6, 30, len(kept) - 1]
-    out = _join().join(_predictions(kept, picks), panel, members)
+    out = _join().join(_predictions(kept, picks), panel, members, expected=len(picks))
     assert [o["row"] for o in out] == picks
     for o, i in zip(out, picks):
         assert o["strike"] == kept[i]["strike"] and o["spot"] == kept[i]["spot"]
@@ -449,13 +487,24 @@ def test_a_prediction_that_disagrees_with_its_panel_row_refuses(joined_world):
     preds = _predictions(kept, [3, 7])
     preds[1]["type"] = "call" if preds[1]["type"] == "put" else "put"
     with pytest.raises(ValueError, match="mismatch"):
-        _join().join(preds, panel, members)
+        _join().join(preds, panel, members, expected=len(preds))
 
 
 def test_a_duplicate_prediction_row_refuses(joined_world):
     rows, kept, panel, members = joined_world
     with pytest.raises(ValueError, match="duplicate"):
-        _join().join(_predictions(kept, [3, 3]), panel, members)
+        _join().join(_predictions(kept, [3, 3]), panel, members, expected=2)
+
+
+def test_a_prediction_count_other_than_the_manifest_refuses(joined_world):
+    rows, kept, panel, members = joined_world
+    preds = _predictions(kept, [3, 7, 9])
+    assert len(_join().join(preds, panel, members, expected=3)) == 3
+    for expected in (2, 4):
+        with pytest.raises(ValueError, match="manifest"):
+            _join().join(preds, panel, members, expected=expected)
+    with pytest.raises(ValueError, match="manifest"):
+        _join().join(preds, panel, members, expected=True)
 
 
 def test_a_row_the_panel_does_not_hold_refuses(joined_world):
@@ -463,7 +512,7 @@ def test_a_row_the_panel_does_not_hold_refuses(joined_world):
     preds = _predictions(kept, [3])
     preds[0]["row"] = len(kept)
     with pytest.raises(ValueError, match="panel holds"):
-        _join().join(preds, panel, members)
+        _join().join(preds, panel, members, expected=len(preds))
 
 
 def test_no_dataset_match_refuses(joined_world, tmp_path):
@@ -474,7 +523,8 @@ def test_no_dataset_match_refuses(joined_world, tmp_path):
     path = tmp_path / "short.parquet"
     pq.write_table(pa.table({n: [r[n] for r in part] for n in schema.names}, schema=schema), path)
     with pytest.raises(ValueError, match="no dataset row"):
-        _join().join(_predictions(kept, [10]), panel, {**members, target["symbol"]: str(path)})
+        _join().join(_predictions(kept, [10]), panel, {**members, target["symbol"]: str(path)},
+                     expected=1)
 
 
 def test_a_duplicate_dataset_key_refuses(joined_world, tmp_path):
@@ -485,7 +535,8 @@ def test_a_duplicate_dataset_key_refuses(joined_world, tmp_path):
     path = tmp_path / "dup.parquet"
     pq.write_table(pa.table({n: [r[n] for r in part] for n in schema.names}, schema=schema), path)
     with pytest.raises(ValueError, match="duplicate"):
-        _join().join(_predictions(kept, [10]), panel, {**members, target["symbol"]: str(path)})
+        _join().join(_predictions(kept, [10]), panel, {**members, target["symbol"]: str(path)},
+                     expected=1)
 
 
 def test_a_carried_column_that_disagrees_with_the_prediction_refuses(joined_world):
@@ -493,7 +544,7 @@ def test_a_carried_column_that_disagrees_with_the_prediction_refuses(joined_worl
     preds = _predictions(kept, [2])
     preds[0]["itm"] = 1
     with pytest.raises(ValueError, match="mismatch"):
-        _join().join(preds, panel, members)
+        _join().join(preds, panel, members, expected=len(preds))
 
 
 def test_the_join_reads_nothing_past_its_bounds(joined_world):
@@ -501,11 +552,12 @@ def test_the_join_reads_nothing_past_its_bounds(joined_world):
     with pytest.raises(ValueError, match="2024-01-01"):
         _join(read_bounds={"quote_date": {"end_before": "2024-02-01"}, "expiry": {"end_before": "2022-01-01"}})
     with pytest.raises(ValueError, match="read_bounds"):
-        _join(read_bounds={"expiry": {"end_before": "2022-01-01"}}).join(_predictions(kept, [1]), panel, members)
+        _join(read_bounds={"expiry": {"end_before": "2022-01-01"}}).join(_predictions(kept, [1]), panel, members,
+                                                                                  expected=1)
     preds = _predictions(kept, [1])
     with pytest.raises(ValueError, match="read_bounds"):
         _join(read_bounds={"quote_date": {"end_before": "2021-03-01"},
-                           "expiry": {"end_before": "2022-01-01"}}).join(preds, panel, members)
+                           "expiry": {"end_before": "2022-01-01"}}).join(preds, panel, members, expected=len(preds))
 
 
 def test_a_carried_date_column_without_a_bound_refuses_before_any_row_is_read(joined_world, monkeypatch):
@@ -516,7 +568,7 @@ def test_a_carried_date_column_without_a_bound_refuses_before_any_row_is_read(jo
                  read_bounds={"quote_date": {"end_before": "2022-01-01"}})
     preds = [{k: v for k, v in p.items() if k != "expiry"} for p in _predictions(kept, [1])]
     with pytest.raises(ValueError, match="expiry"):
-        join.join(preds, panel, members)
+        join.join(preds, panel, members, expected=len(preds))
     with pytest.raises(ValueError, match="read_bounds"):
         _join(read_bounds={"quote_date": {"end_before": "2022-01-01"}, "expiry": {"end_before": "2022-01-01"},
                            "settle": {"end_before": "2022-01-01"}})
@@ -629,6 +681,20 @@ def test_regime_periods_split_the_summary_with_inclusive_ends(tmp_path):
         SnapshotScores.load_periods(str(path), "0" * 64, "/a/periods")
     with pytest.raises(ValueError, match="all"):
         _fill(_scores()).summary({"all": ("2021-01-01", "2021-12-31")})
+
+
+def test_a_repeated_snapshot_refuses_and_leaves_the_pit_stream_where_it_was():
+    sim = {arm: {"count": np.array([0.0, 1.0]), "loss": np.array([0.0, 2.0])} for arm in ("t", "gaussian", "independence")}
+    snap = {"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"}
+    scores, clean = _scores(), _scores()
+    scores.add(snap, sim, {"count": 1.0, "loss": 1.5})
+    clean.add(snap, sim, {"count": 1.0, "loss": 1.5})
+    with pytest.raises(ValueError, match="already scored"):
+        scores.add(dict(snap), sim, {"count": 0.0, "loss": 0.0})
+    later = dict(snap, session="2021-03-02")
+    scores.add(later, sim, {"count": 1.0, "loss": 1.5})
+    clean.add(later, sim, {"count": 1.0, "loss": 1.5})
+    assert scores.rows == clean.rows
 
 
 def test_an_arm_that_is_not_declared_refuses():
