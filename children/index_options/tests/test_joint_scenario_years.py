@@ -4,8 +4,9 @@
 years (tex section 11): the year's own two dates, plus the year as a label (``w<u>``, the
 ``in_cells_<u>`` flag, the year's prediction folder). Every other date (the history starts, the
 first scored quarter, the outcome bound) is the same in every year. A section is the params
-tuple of the class it feeds, less the keys this module's ``_composed`` fills from the year:
-the JSON states each value once, and the existing constructors validate it.
+tuple of the class it feeds, less the keys ``JointRunPlan.consumer_params`` (the one owner,
+tests/test_joint_runs.py) fills from the year: the JSON states each value once, and the
+existing constructors validate it.
 """
 
 import datetime
@@ -20,11 +21,10 @@ import pytest
 
 from dskit.onboarding.connector import check_config
 from dskit.onboarding.libs.localblobs import LocalBlobsConnector
-from dskit.pipeline.libs.boundary_writer import BoundaryWindow
 from dskit.pipeline.libs.copula import RankRecord
 from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
-from index_options.joint_checks import (LandingRule, OvershootTable, PairCoItm, PredictionJoin, SnapshotPicker,
-                                        SnapshotScores)
+from index_options.joint_checks import SnapshotScores
+from index_options.joint_runs import JointRunPlan
 
 CHILD = Path(__file__).resolve().parents[1]
 CONFIGS = CHILD / "configs"
@@ -60,34 +60,6 @@ def _leaves(node, pointer=""):
             yield from _leaves(value, f"{pointer}/{index}")
     else:
         yield pointer, node
-
-
-def _quarters(first, before):
-    """Return the (start, after) of every calendar quarter in [first, before), through BoundaryWindow's one owner."""
-    out, year, number = [], int(first[:4]), (int(first[5:7]) - 1) // 3 + 1
-    while True:
-        start, after = BoundaryWindow.quarter_bounds(year, number)
-        if start >= before:
-            return out
-        out.append((start, after))
-        year, number = (year + 1, 1) if number == 4 else (year, number + 1)
-
-
-def _composed(doc):
-    """Return the constructor params of each consumer: a section plus what the year fills in."""
-    year, layout = doc["year"], _plain(doc["layout"])
-    bound = doc["snapshots"]["outcome_bound"]
-    return {
-        "picker": {**_plain(doc["snapshots"]), "layout": layout, "session_start": year["start"],
-                   "session_before": year["before"]},
-        "depth": {**_plain(doc["depth"]), "layout": layout, "history_before": year["start"]},
-        "landing": {"layout": layout},
-        "scores": {**_plain(doc["scores"]), "seed": doc["seed"]},
-        "pairs": _plain(doc["pairs"]),
-        "join": {**_plain(doc["join"]),
-                 "read_bounds": {layout["columns"]["session"]: {"start": year["start"], "end_before": year["before"]},
-                                 doc["join"]["outcome_date"]: {"end_before": bound}}},
-    }
 
 
 def _julia_tuple(name):
@@ -149,10 +121,10 @@ def test_the_two_documents_of_a_year_differ_only_where_the_year_label_sits():
 @pytest.mark.parametrize("u", YEARS)
 def test_the_folds_are_the_quarters_of_the_spec_and_never_reach_the_year(u):
     doc = _doc(u)
-    folds = _quarters(doc["folds"]["first"], doc["year"]["start"])
+    folds = JointRunPlan(doc).folds()
     assert len(folds) == SPEC_FOLDS[u]
-    assert folds[0][0] == "2018-01-01" and folds[-1][1] == doc["year"]["start"]
-    assert doc["ranks"]["start"] < folds[0][0]
+    assert folds[0].start == "2018-01-01" and folds[-1].end_before == doc["year"]["start"]
+    assert doc["ranks"]["start"] < folds[0].start
 
 
 @pytest.mark.parametrize("u", YEARS)
@@ -166,31 +138,20 @@ def test_every_bound_is_at_or_before_the_seal(u):
 
 @pytest.mark.parametrize("u", YEARS)
 def test_the_joint_checks_constructors_accept_every_section(u):
-    p = _composed(_doc(u))
-    assert set(p["picker"]) == set(SnapshotPicker._PARAMS)
-    assert set(p["depth"]) == set(OvershootTable._PARAMS)
-    assert set(p["scores"]) == set(SnapshotScores._PARAMS)
-    assert set(p["pairs"]) == set(PairCoItm._PARAMS)
-    assert set(p["join"]) == set(PredictionJoin._PARAMS)
-    picker = SnapshotPicker(p["picker"])
-    table = OvershootTable(p["depth"])
-    LandingRule(p["landing"], table)
-    SnapshotScores(p["scores"])
-    PairCoItm(p["pairs"], ["A", "B"], [[1.0, 0.0], [0.0, 1.0]])
-    PredictionJoin(p["join"])
-    assert picker.session_start == f"{u}-01-01" and table.before == f"{u}-01-01"
+    plan = JointRunPlan(_doc(u))
+    plan.consumers()
+    plan.pairs(["A", "B"], [[1.0, 0.0], [0.0, 1.0]])
 
 
 @pytest.mark.parametrize("u", YEARS)
 def test_the_rank_record_accepts_every_fold_and_the_final_record(u):
     doc = _doc(u)
-    ranks = _plain(doc["ranks"])
-    assert set(ranks) | {"cells", "train_before", "score_before", "config_hash", "declaration_hash"} == set(
-        RankRecord._PARAMS)
-    common = {**ranks, "cells": ["A", "B"], "config_hash": HEX, "declaration_hash": HEX}
-    for start, after in _quarters(doc["folds"]["first"], doc["year"]["start"]):
-        RankRecord({**common, "train_before": start, "score_before": after})
-    RankRecord({**common, "train_before": doc["year"]["start"], "score_before": doc["year"]["start"]})
+    plan = JointRunPlan(doc)
+    assert set(_plain(doc["ranks"])) | {"cells", "train_before", "score_before", "config_hash",
+                                        "declaration_hash"} == set(RankRecord._PARAMS)
+    for fold in plan.folds():
+        RankRecord(plan.record_params(["A", "B"], fold.start, fold.end_before, HEX, HEX))
+    RankRecord(plan.record_params(["A", "B"], doc["year"]["start"], doc["year"]["start"], HEX, HEX))
 
 
 @pytest.mark.parametrize("u", YEARS)

@@ -99,7 +99,7 @@ Use README.md for installation, the temporary demo and focused tests.
   dskit.pipeline; this child keeps only condor/index domain code.
 - Reuse parent acquisition, deduplication, vintage, fingerprint, artifacts and
   journal seams. Generic gaps require an approved upstream proposal, not local
-  plumbing. Do not add registries, readers, fit loops or execution loops.
+  plumbing. Do not add registries, readers, fit loops or execution loops (owner-approved exception, Path A0014 and ADR-0331 amendment 2: joint_checks.py, joint_runs.py).
 - Three clocks differ: event time, known_at, actual acquired_at. The acquisition
   cutoff does not establish historical availability or tradability.
 - Fresh roots only for fixture pulls. Strict cursor resume misses equal-time
@@ -167,7 +167,7 @@ index_options/             # __init__.py, contracts.py, observations.py, nodes.p
                            # ADR-0236 zoo over both stock universes read via ADR-0237; and, through
                            # its ZooVariant PerTickerZoo, run-perticker-zoo-417.json, workflow- and
                            # report-spec-perticker-zoo-417.json, the same zoo per ticker (ADR-0236 amendment 3, 2026-10-05); never hand-edit)
-                           # joint_checks.py (ADR-0331 amendment 2, Path A0014: PredictionJoin, SnapshotPicker, OvershootTable, LandingRule, SnapshotScores, PairCoItm; the copula joint-scenario checks, report only)
+                           # joint_checks.py (ADR-0331 amendment 2, Path A0014: PredictionJoin, SnapshotPicker, OvershootTable, LandingRule, SnapshotScores, PairCoItm; the copula joint-scenario checks, report only); joint_runs.py (same ADR: JointRunPlan composes a per-year JSON into the checks' params, folds and RankRecord params; fold records, generated configs, nomination and DailyCloses not built yet)
                            # theta_exact_expiry.py (ADR-0276: ThetaExactExpiryTables, frozen Theta chains -> the
                            # exact-expiry surface, lifecycle, chain archive and own_iv series; no model)
                            # strike_region_scores.py (ADR-0276: StrikeRegionScores, saved CDFExperiment fits scored around the
@@ -247,7 +247,7 @@ tests/                     # conftest.py; test_contracts, observations, nodes,
                            # synthetic_distribution_run, distribution_zoo, real_data,
                            # quote_backtest, debit_backtest, ledger_studies, theta_hypotheses (+ theta_synthetic.py, its
                            # synthetic world), theta_exact_expiry, strike_screen_panel_source, panel_source_rule_fixes, strike_screen_fits, strike_region_scores,
-                           # mio_run_report, mio_run_report_contract (ADR-0283), mio_book_outcomes (ADR-0285), mio_worker, mio_parallel_queue (ADR-0297; imports tools/), joint_scenario_years (.py)
+                           # mio_run_report, mio_run_report_contract (ADR-0283), mio_book_outcomes (ADR-0285), mio_worker, mio_parallel_queue (ADR-0297; imports tools/), joint_checks, joint_scenario_years, joint_runs (.py)
 ```
 
 2026-10-27 owner-approved executable MIO packet: use mio_contract.py plus the
