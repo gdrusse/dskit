@@ -1,0 +1,853 @@
+"""The joint-scenario checks of Path A0014 (ADR-0331 amendment 2, decision 3).
+
+A year's copula draws (one uniform per stock and scenario) are turned into option outcomes and
+scored against what happened, one snapshot at a time. A snapshot is one expiry seen from the first
+session of one days-to-expiry range; it holds the year's flagged options quoted on that session.
+
+* :class:`PredictionJoin` maps each classifier prediction back to its dataset row through the
+  panel the classifier read, and refuses anything but an exact one-to-one match.
+* :class:`SnapshotPicker` names each snapshot's session and selects its rows.
+* :class:`OvershootTable` holds, per depth cell (type, range, bucket), how far past the strike the
+  crossed contract-days of the training years finished, in the dataset's z units.
+* :class:`LandingRule` crosses each option by its own probability against its stock's uniform,
+  sets one landing price per (stock, expiry) and type from the deepest implied landing, and
+  prices every option at it; the realized side is the same formula at the terminal price.
+* :class:`SnapshotScores` scores the simulated count and loss of each snapshot against the
+  realized ones (``Crps``, ``SampleDistribution.pit``, ``PitCalibration``, ``BerkowitzTest``,
+  ``ThresholdWeightedCrps`` when declared) and compares arms on quote-month unit sums
+  (``BlockedComparison``).
+* :class:`PairCoItm` compares, per pair of stocks, how often both finished in the money with
+  how often the draws say they should, grouped by terciles of the fitted correlation.
+
+Column names come from the per-year JSON's ``layout`` (role -> dataset column, plus the two
+type labels); nothing here names a dataset column. No pass rule: every class reports.
+"""
+
+import bisect
+import copy
+import datetime
+import hashlib
+import json
+import math
+
+from dskit.pipeline import stats
+from dskit.pipeline.blocked_comparison import BlockedComparison
+from dskit.pipeline.distribution_scores import (BerkowitzTest, Crps, PitCalibration, SampleDistribution,
+                                                ThresholdWeightedCrps)
+from dskit.pipeline.libs.array_panel import DAY_MS
+from dskit.pipeline.libs.boundary_writer import iso_day
+from dskit.pipeline.libs.parquet import DateBoundedParquet
+from dskit.pipeline.mean_interval import MIN_INDEPENDENT_UNITS
+from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
+from dskit.pipeline.node import reject_unknown_params
+from dskit.pipeline.records import number_ok
+
+__all__ = ["LandingRule", "OvershootTable", "PairCoItm", "PredictionJoin", "SnapshotPicker", "SnapshotScores"]
+
+#: Every role a ``layout.columns`` entry may name.
+_LAYOUT_ROLES = ("stock", "session", "expiry", "type", "range", "dte", "bucket", "z", "spot", "strike", "terminal", "itm",
+         "prob", "bid", "growth", "seller_loss")
+#: The two option sides. A put pays sign * (strike - price) with sign +1, a call with sign -1.
+_SIGN = {"put": 1.0, "call": -1.0}
+#: The scored measures of a snapshot.
+_MEASURES = ("count", "loss")
+_EPOCH = datetime.date(1970, 1, 1)
+
+
+def _checked(owner, params, names):
+    """Return a deep copy of ``params`` after default-deny and every name required."""
+    if not isinstance(params, dict):
+        raise ValueError(f"{owner}: params must be an object")
+    problems = []
+    reject_unknown_params(problems, params, names)
+    missing = [name for name in names if name not in params]
+    if missing:
+        problems.append(f"missing required params {missing}")
+    if problems:
+        raise ValueError(f"{owner}: " + "; ".join(problems))
+    return copy.deepcopy(params)
+
+
+def _sealed_day(owner, name, value):
+    """Return ``value`` as an ISO day not past the development seal."""
+    day = iso_day(value, f"{owner}: {name}")
+    if day > DEVELOPMENT_SEAL:
+        raise ValueError(f"{owner}: {name} {day} is past the development seal {DEVELOPMENT_SEAL}")
+    return day
+
+
+def _whole(owner, name, value, least):
+    """Return ``value`` when it is an int (not a bool) of at least ``least``."""
+    if type(value) is not int or value < least:
+        raise ValueError(f"{owner}: {name} must be a whole number >= {least}, got {value!r}")
+    return value
+
+
+def _names(owner, name, value, allow_empty=False):
+    """Return ``value`` as a list of distinct non-empty strings."""
+    if (not isinstance(value, list) or (not value and not allow_empty)
+            or not all(isinstance(v, str) and v for v in value) or len(set(value)) != len(value)):
+        raise ValueError(f"{owner}: {name} must be a list of distinct non-empty strings, got {value!r}")
+    return list(value)
+
+
+def _same(a, b):
+    """Return whether two cell values agree: numerically when both are numbers, else by equality."""
+    if number_ok(a) and number_ok(b):
+        return float(a) == float(b)
+    return a == b
+
+
+def _day_text(value):
+    """Return a date as its ISO string; return anything else unchanged."""
+    if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
+        return value.isoformat()
+    return value
+
+
+class _Layout:
+    """The per-year JSON's ``layout``: the dataset column of each role and the put and call labels."""
+
+    def __init__(self, owner, layout, needed):
+        if not isinstance(layout, dict) or set(layout) != {"columns", "put", "call"}:
+            raise ValueError(f"{owner}: layout must be an object with exactly columns, put and call")
+        columns = layout["columns"]
+        if not isinstance(columns, dict):
+            raise ValueError(f"{owner}: layout.columns must map role to column")
+        unknown = sorted(set(columns) - set(_LAYOUT_ROLES))
+        if unknown:
+            raise ValueError(f"{owner}: layout.columns names unknown role(s) {unknown}; roles are "
+                             f"{list(_LAYOUT_ROLES)}")
+        absent = [role for role in needed if role not in columns]
+        if absent:
+            raise ValueError(f"{owner}: layout.columns lacks role(s) {absent}")
+        names = list(columns.values())
+        if not all(isinstance(v, str) and v for v in names) or len(set(names)) != len(names):
+            raise ValueError(f"{owner}: layout.columns must name distinct non-empty columns")
+        labels = (layout["put"], layout["call"])
+        if not all(isinstance(v, str) and v for v in labels) or labels[0] == labels[1]:
+            raise ValueError(f"{owner}: layout.put and layout.call must be distinct non-empty labels")
+        self.doc = copy.deepcopy(layout)
+        self.columns, self.labels = dict(columns), {labels[0]: "put", labels[1]: "call"}
+
+    def value(self, row, role):
+        """Return the row's value of a role."""
+        try:
+            return row[self.columns[role]]
+        except KeyError:
+            raise ValueError(f"a row lacks column {self.columns[role]!r} (role {role})") from None
+
+    def number(self, row, role, positive=False):
+        """Return the role's value as a finite float (strictly positive when asked)."""
+        value = self.value(row, role)
+        if not number_ok(value) or (positive and value <= 0):
+            raise ValueError(f"column {self.columns[role]!r} must be a finite{' positive' if positive else ''} "
+                             f"number, got {value!r}")
+        return float(value)
+
+    def side(self, row):
+        """Return ``"put"`` or ``"call"`` for the row's type label."""
+        label = self.value(row, "type")
+        if label not in self.labels:
+            raise ValueError(f"type {label!r} is neither of the layout's labels {sorted(self.labels)}")
+        return self.labels[label]
+
+    def cell(self, row):
+        """Return the row's depth cell: (type label, range label, bucket)."""
+        return (self.value(row, "type"), self.value(row, "range"), self.number(row, "bucket"))
+
+    def scale(self, row):
+        """Return kappa = ln(K / S) / z, the price move of one z unit, or None at the money (z = 0)."""
+        strike, spot = self.number(row, "strike", True), self.number(row, "spot", True)
+        z = self.number(row, "z")
+        if z == 0 or strike == spot:
+            return None
+        kappa = math.log(strike / spot) / z
+        if not kappa > 0:
+            raise ValueError(f"z {z!r} has the wrong sign for strike {strike!r} and spot {spot!r}")
+        return kappa
+
+    def payoff(self, row, price):
+        """Return the option's payoff at ``price``: max(sign (K - price), 0)."""
+        return max(_SIGN[self.side(row)] * (self.number(row, "strike", True) - price), 0.0)
+
+    def checked_itm(self, row, payoff):
+        """Refuse a row whose itm flag disagrees with its payoff at the terminal price."""
+        itm = self.value(row, "itm")
+        if itm not in (0, 1) or bool(itm) != (payoff > 0):
+            raise ValueError(f"itm {itm!r} disagrees with the payoff {payoff!r} at the terminal price")
+
+
+class PredictionJoin:
+    """Join each prediction to its dataset row through the panel row the classifier scored.
+
+    The prediction's ``row`` indexes the panel (``TablePanel``) the classifier read. The panel's own
+    stored keys and time at that row must equal the prediction's ``fields``; the dataset member of
+    the prediction's ``member_field`` value is then read through ``DateBoundedParquet`` under
+    ``read_bounds``, and the one row whose ``fields`` and float32 ``match`` value (the precision the
+    panel stores features at) equal the panel row's is taken. Its ``columns`` are carried onto the
+    prediction; a carried column the prediction already holds must agree.
+
+    Params (:attr:`_PARAMS`, all required): ``fields`` (prediction columns that are panel keys or its
+    time), ``member_field`` (one of them, naming the dataset member), ``match`` (a panel feature),
+    ``columns`` (dataset columns carried), ``read_bounds`` (``DateBoundedParquet`` bounds, every one
+    ending at or before the development seal, covering every date field).
+
+    Refuses: a duplicate prediction row, a row the panel does not hold, a field that disagrees with
+    the panel, a date outside ``read_bounds``, no member, no dataset row, two dataset rows for one
+    key, and a carried column that disagrees.
+    """
+
+    _PARAMS = ("fields", "member_field", "match", "columns", "read_bounds")
+
+    def __init__(self, params):
+        owner = type(self).__name__
+        p = _checked(owner, params, self._PARAMS)
+        self.fields = _names(owner, "fields", p["fields"])
+        if p["member_field"] not in self.fields:
+            raise ValueError(f"{owner}: member_field {p['member_field']!r} must be one of fields")
+        if not isinstance(p["match"], str) or not p["match"] or p["match"] in self.fields:
+            raise ValueError(f"{owner}: match must be a column name outside fields, got {p['match']!r}")
+        self.columns = _names(owner, "columns", p["columns"])
+        if set(self.columns) & {*self.fields, p["match"]}:
+            raise ValueError(f"{owner}: columns may not repeat fields or match")
+        problems = DateBoundedParquet.problems(p["read_bounds"])
+        if problems:
+            raise ValueError(f"{owner}: " + "; ".join(problems))
+        for name, limits in p["read_bounds"].items():
+            if "end_before" not in limits:
+                raise ValueError(f"{owner}: read_bounds[{name!r}] needs an end_before")
+            _sealed_day(owner, f"read_bounds[{name!r}].end_before", limits["end_before"])
+        self.member_field, self.match, self.read_bounds = p["member_field"], p["match"], p["read_bounds"]
+
+    def join(self, predictions, panel, members):
+        """Return one dict per prediction, in order: the prediction plus its dataset row's ``columns``.
+
+        Parameters
+        ----------
+        predictions : list of dict
+            Each with an int ``row`` and every one of ``fields``.
+        panel : TablePanel
+            The panel the predictions index.
+        members : dict
+            ``member_field`` value -> the path of its registered dataset member.
+        """
+        import numpy as np
+
+        rows = self._rows(predictions, len(panel.time))
+        dates = [name for name in self.fields if name in panel.dates]
+        self._check_bounds(predictions, dates)
+        at = np.asarray(rows, dtype=np.int64)
+        for name in self.fields:
+            self._check_field(predictions, panel, name, np.asarray(panel.column(name))[at])
+        order = np.argsort(at, kind="stable")
+        gathered = panel.gather(at[order], panel.feature_indices([self.match]))[:, 0]
+        match = np.empty(len(rows), dtype=np.float32)
+        match[order] = gathered
+        by_member = {}
+        for i, prediction in enumerate(predictions):
+            by_member.setdefault(prediction[self.member_field], []).append(i)
+        out = [None] * len(predictions)
+        for member, indices in by_member.items():
+            if member not in members:
+                raise ValueError(f"no dataset member for {self.member_field} {member!r}")
+            self._join_member(predictions, indices, match, members[member], out)
+        return out
+
+    @staticmethod
+    def _rows(predictions, n_rows):
+        """Return the predictions' panel rows after refusing a duplicate or a row the panel lacks."""
+        rows, seen = [], set()
+        for prediction in predictions:
+            row = prediction.get("row")
+            if type(row) is not int or not 0 <= row < n_rows:
+                raise ValueError(f"prediction row {row!r}: the panel holds {n_rows} rows")
+            if row in seen:
+                raise ValueError(f"duplicate prediction row {row}")
+            seen.add(row)
+            rows.append(row)
+        return rows
+
+    def _check_bounds(self, predictions, dates):
+        """Refuse a date field ``read_bounds`` does not bound, or a prediction dated outside it."""
+        unbounded = [name for name in dates if name not in self.read_bounds]
+        if unbounded:
+            raise ValueError(f"read_bounds does not bound the date field(s) {unbounded}")
+        for prediction in predictions:
+            for name in dates:
+                day = iso_day(_day_text(prediction[name]), f"prediction row {prediction['row']}: {name}")
+                limits = self.read_bounds[name]
+                if not limits.get("start", day) <= day < limits["end_before"]:
+                    raise ValueError(f"prediction row {prediction['row']}: {name} {day} is outside read_bounds "
+                                     f"{limits}")
+
+    @staticmethod
+    def _check_field(predictions, panel, name, stored):
+        """Refuse a prediction whose ``name`` differs from the panel's value at its row."""
+        vocabulary = panel.categories.get(name)
+        for prediction, code in zip(predictions, stored.tolist()):
+            value = prediction.get(name)
+            if vocabulary is not None:
+                ok, held = 0 <= code < len(vocabulary) and vocabulary[code] == value, vocabulary
+            elif name in panel.dates:
+                day = iso_day(_day_text(value), f"prediction row {prediction['row']}: {name}")
+                ok, held = code == (datetime.date.fromisoformat(day) - _EPOCH).days * DAY_MS, None
+            else:
+                ok, held = _same(value, code), None
+            if not ok:
+                shown = held[code] if held is not None and 0 <= code < len(held) else code
+                raise ValueError(f"prediction row {prediction['row']}: {name} mismatch: prediction {value!r}, "
+                                 f"panel {shown!r}")
+
+    def _join_member(self, predictions, indices, match, path, out):
+        """Fill ``out`` at ``indices`` from the one dataset member they all belong to."""
+        import numpy as np
+
+        wanted = {}
+        for i in indices:
+            key = (*(_day_text(predictions[i][name]) for name in self.fields), float(match[i]))
+            if key in wanted:
+                raise ValueError(f"prediction rows {predictions[wanted[key]]['row']} and {predictions[i]['row']} "
+                                 "share one dataset key: duplicate panel rows")
+            wanted[key] = i
+        names = [*self.fields, self.match, *self.columns]
+        table = DateBoundedParquet(path, names, self.read_bounds).read().to_pydict()
+        found = {}
+        for j, value in enumerate(table[self.match]):
+            if value is None:
+                continue
+            key = (*(_day_text(table[name][j]) for name in self.fields), float(np.float32(value)))
+            if key in wanted:
+                if key in found:
+                    raise ValueError(f"duplicate dataset rows for prediction row {predictions[wanted[key]]['row']} "
+                                     f"in {path}")
+                found[key] = j
+        for key, i in wanted.items():
+            if key not in found:
+                raise ValueError(f"no dataset row for prediction row {predictions[i]['row']} in {path}")
+            joined = dict(predictions[i])
+            for name in self.columns:
+                value = table[name][found[key]]
+                if name in joined and not _same(joined[name], value):
+                    raise ValueError(f"prediction row {joined['row']}: {name} mismatch: prediction "
+                                     f"{joined[name]!r}, dataset {value!r}")
+                joined[name] = value
+            out[i] = joined
+
+
+class SnapshotPicker:
+    """Name each snapshot's session and select its rows.
+
+    A snapshot is one (expiry, range): its session is the first calendar session whose days to the
+    expiry lie in the range, ``lo < days <= hi`` (the dataset's right-inclusive db buckets). It
+    belongs to the year of its session: only sessions in [``session_start``, ``session_before``) are
+    kept. :meth:`rows` re-checks every selected row's own range label and days against the declared
+    range, so declared ranges that disagree with the dataset's buckets refuse.
+
+    Params (:attr:`_PARAMS`, all required): ``layout``, ``ranges`` (label -> [lo, hi], whole
+    calendar days, non-overlapping), ``session_start``, ``session_before``, ``outcome_bound``
+    (``session_start < session_before <= outcome_bound <= DEVELOPMENT_SEAL``).
+    """
+
+    _PARAMS = ("layout", "ranges", "session_start", "session_before", "outcome_bound")
+    _ROLES = ("session", "expiry", "range", "dte")
+
+    def __init__(self, params):
+        owner = type(self).__name__
+        p = _checked(owner, params, self._PARAMS)
+        self.layout = _Layout(owner, p["layout"], self._ROLES)
+        ranges = p["ranges"]
+        if not isinstance(ranges, dict) or not ranges:
+            raise ValueError(f"{owner}: ranges must map label to [lo, hi]")
+        spans = []
+        for label, span in ranges.items():
+            if (not isinstance(span, list) or len(span) != 2 or any(type(v) is not int for v in span)
+                    or not 0 <= span[0] < span[1]):
+                raise ValueError(f"{owner}: ranges[{label!r}] must be [lo, hi] whole days with 0 <= lo < hi")
+            spans.append((span[0], span[1], label))
+        spans.sort()
+        for (_, hi, left), (lo, _, right) in zip(spans, spans[1:]):
+            if lo < hi:
+                raise ValueError(f"{owner}: ranges {left!r} and {right!r} overlap")
+        self.ranges = {label: (lo, hi) for lo, hi, label in spans}
+        start = iso_day(p["session_start"], f"{owner}: session_start")
+        before = _sealed_day(owner, "session_before", p["session_before"])
+        self.outcome_bound = _sealed_day(owner, "outcome_bound", p["outcome_bound"])
+        if not start < before <= self.outcome_bound:
+            raise ValueError(f"{owner}: needs session_start < session_before <= outcome_bound")
+        self.session_start, self.session_before = start, before
+
+    def _bounded(self, day, name):
+        """Return ``day`` as an ISO day before the outcome bound."""
+        day = iso_day(_day_text(day), name)
+        if day >= self.outcome_bound:
+            raise ValueError(f"{name} {day} is at or past the outcome_bound {self.outcome_bound}")
+        return day
+
+    def pick(self, calendar, expiries):
+        """Return the snapshots of ``expiries`` whose session falls in the year, in (session, expiry) order.
+
+        Parameters
+        ----------
+        calendar : list of str
+            Every trading session, ascending, from before the earliest window on.
+        expiries : iterable of str
+            The expiries to snapshot.
+
+        Returns
+        -------
+        list of dict
+            ``{"session", "expiry", "range", "dte"}``.
+        """
+        days = [self._bounded(day, "calendar session") for day in calendar]
+        if not days or any(a >= b for a, b in zip(days, days[1:])):
+            raise ValueError("calendar must be a non-empty strictly increasing list of sessions")
+        picks = []
+        for expiry in sorted({self._bounded(e, "expiry") for e in expiries}):
+            end = datetime.date.fromisoformat(expiry)
+            for label, (lo, hi) in self.ranges.items():
+                earliest = (end - datetime.timedelta(days=hi)).isoformat()
+                if days[0] > earliest:
+                    raise ValueError(f"the calendar starts {days[0]}, after {earliest}, the first day of range "
+                                     f"{label!r} for expiry {expiry}: its first session is unknown")
+                i = bisect.bisect_left(days, earliest)
+                if i == len(days):
+                    continue
+                dte = (end - datetime.date.fromisoformat(days[i])).days
+                if dte > lo and self.session_start <= days[i] < self.session_before:
+                    picks.append({"session": days[i], "expiry": expiry, "range": label, "dte": dte})
+        order = list(self.ranges)
+        return sorted(picks, key=lambda p: (p["session"], p["expiry"], order.index(p["range"])))
+
+    def rows(self, snapshot, rows):
+        """Return the rows quoted on the snapshot's session for its expiry; each must carry its range."""
+        lo, hi = self.ranges[snapshot["range"]]
+        out = []
+        for row in rows:
+            session = self._bounded(self.layout.value(row, "session"), "session")
+            expiry = self._bounded(self.layout.value(row, "expiry"), "expiry")
+            if session != snapshot["session"] or expiry != snapshot["expiry"]:
+                continue
+            dte = self.layout.value(row, "dte")
+            if (self.layout.value(row, "range") != snapshot["range"] or not number_ok(dte) or dte != int(dte)
+                    or not lo < dte <= hi):
+                raise ValueError(f"a row of {session} for {expiry} has range {self.layout.value(row, 'range')!r} "
+                                 f"and {dte!r} days, not the declared range {snapshot['range']!r} ({lo}, {hi}]")
+            out.append(row)
+        return out
+
+
+class OvershootTable:
+    """How far past the strike the crossed contract-days of the history finished, per depth cell.
+
+    For a crossed row (itm) the realized z is ``z_T = ln(S_T / S) / kappa`` with
+    ``kappa = ln(K / S) / z``; the overshoot is ``z - z_T`` for a put and ``z_T - z`` for a call,
+    positive past the strike. A cell is (type label, range label, bucket). A row at the money
+    (z = 0) has no scale: it is counted in ``zero_scale`` and left out. Quantiles are
+    ``stats.sample_quantile``'s rule (linear between order statistics), vectorized.
+
+    Params (:attr:`_PARAMS`, all required): ``layout``, ``history_start``, ``history_before``
+    (every row needs ``history_start <= session`` and session and expiry before
+    ``history_before <= DEVELOPMENT_SEAL``), ``min_depth_rows`` (a cell with fewer is thin).
+    """
+
+    _PARAMS = ("layout", "history_start", "history_before", "min_depth_rows")
+    _ROLES = ("session", "expiry", "type", "range", "bucket", "z", "spot", "strike", "terminal", "itm")
+
+    def __init__(self, params):
+        owner = type(self).__name__
+        p = _checked(owner, params, self._PARAMS)
+        self.layout = _Layout(owner, p["layout"], self._ROLES)
+        self.start = iso_day(p["history_start"], f"{owner}: history_start")
+        self.before = _sealed_day(owner, "history_before", p["history_before"])
+        if not self.start < self.before:
+            raise ValueError(f"{owner}: needs history_start < history_before")
+        self.min_depth_rows = _whole(owner, "min_depth_rows", p["min_depth_rows"], 1)
+        self._values, self.zero_scale, self.rows_read = {}, 0, 0
+
+    def build(self, rows):
+        """Take the crossed rows of ``rows`` into their cells; return self."""
+        import numpy as np
+
+        values = {}
+        for row in rows:
+            session = iso_day(_day_text(self.layout.value(row, "session")), "history session")
+            expiry = iso_day(_day_text(self.layout.value(row, "expiry")), "history expiry")
+            if not (self.start <= session < self.before and expiry < self.before):
+                raise ValueError(f"a history row ({session}, {expiry}) is outside the history window "
+                                 f"[{self.start}, {self.before})")
+            terminal = self.layout.number(row, "terminal", True)
+            payoff = self.layout.payoff(row, terminal)
+            self.layout.checked_itm(row, payoff)
+            self.rows_read += 1
+            if not payoff > 0:
+                continue
+            kappa = self.layout.scale(row)
+            if kappa is None:
+                self.zero_scale += 1
+                continue
+            z, spot = self.layout.number(row, "z"), self.layout.number(row, "spot", True)
+            depth = _SIGN[self.layout.side(row)] * (z - math.log(terminal / spot) / kappa)
+            values.setdefault(self.layout.cell(row), []).append(depth)
+        for cell, depths in values.items():
+            self._values[cell] = np.sort(np.asarray(depths, dtype=float))
+        return self
+
+    def rows_in(self, cell):
+        """Return the number of crossed rows in a cell."""
+        return len(self._values.get(cell, ()))
+
+    def thin(self, cell):
+        """Return whether a cell holds fewer than ``min_depth_rows`` crossed rows."""
+        return self.rows_in(cell) < self.min_depth_rows
+
+    def quantiles(self, cell, levels):
+        """Return the cell's overshoot at each level in [0, 1]; a thin cell refuses."""
+        import numpy as np
+
+        if self.thin(cell):
+            raise ValueError(f"cell {cell} is thin: {self.rows_in(cell)} rows, below {self.min_depth_rows}")
+        levels = np.asarray(levels, dtype=float)
+        if levels.size and not (np.all(levels >= 0) and np.all(levels <= 1)):
+            raise ValueError("quantile levels must lie in [0, 1]")
+        return np.quantile(self._values[cell], levels, method="linear")
+
+    def report(self):
+        """Return the cell counts and what was left out."""
+        return {"cells": {"|".join(str(v) for v in cell): len(v) for cell, v in sorted(self._values.items())},
+                "rows_read": self.rows_read, "zero_scale": self.zero_scale, "min_depth_rows": self.min_depth_rows}
+
+
+class LandingRule:
+    """Cross each option by its own probability and price it at one landing per (stock, expiry) and type.
+
+    With ``v = u`` for a put and ``v = 1 - u`` for a call (u the stock's uniform), an option crosses
+    when ``v < prob``; its depth level is ``q = 1 - v / prob``, so the lowest ranks read the deepest
+    overshoots. Its implied landing is ``K exp(-sign o kappa)`` with ``o`` the overshoot of its cell
+    at ``q``. Among the crossed options of one stock and type the lowest landing (puts) or the
+    highest (calls) is the landing price L for all of them; each pays ``max(sign (K - L), 0)``. The
+    loss of one sold unit is the payoff less the bid grown to expiry, ``payoff - bid * growth``: the
+    dataset's ``seller_loss`` is ``1{loss > 0}`` at ``L = S_T``, and a realized row that disagrees
+    refuses. The count is each option's own crossing; options that pay without crossing are counted
+    in ``disagree``.
+
+    Params (:attr:`_PARAMS`): ``layout``, the same as the table's.
+    """
+
+    _PARAMS = ("layout",)
+    _ROLES = ("stock", "expiry", "type", "range", "bucket", "z", "spot", "strike", "terminal", "itm", "prob",
+              "bid", "growth", "seller_loss")
+
+    def __init__(self, params, table):
+        owner = type(self).__name__
+        p = _checked(owner, params, self._PARAMS)
+        self.layout = _Layout(owner, p["layout"], self._ROLES)
+        if not isinstance(table, OvershootTable):
+            raise ValueError(f"{owner}: table must be an OvershootTable")
+        if table.layout.doc != self.layout.doc:
+            raise ValueError(f"{owner}: the table was built under another layout")
+        self.table = table
+
+    def included(self, options, roster):
+        """Split ``options`` into the kept ones and counts of the excluded (both sides drop them)."""
+        kept, excluded = [], {"thin_cell": 0, "roster_absent": 0, "zero_scale": 0}
+        for row in options:
+            if self.layout.value(row, "stock") not in roster:
+                excluded["roster_absent"] += 1
+            elif self.layout.scale(row) is None:
+                excluded["zero_scale"] += 1
+            elif self.table.thin(self.layout.cell(row)):
+                excluded["thin_cell"] += 1
+            else:
+                kept.append(row)
+        return kept, excluded
+
+    def _one_expiry(self, kept):
+        """Refuse options of more than one expiry: one landing serves one (stock, expiry)."""
+        expiries = {_day_text(self.layout.value(row, "expiry")) for row in kept}
+        if len(expiries) > 1:
+            raise ValueError(f"one snapshot holds one expiry, got {sorted(expiries)}")
+
+    def _loss_offset(self, row):
+        """Return the bid grown to expiry: what the seller keeps."""
+        bid, growth = self.layout.number(row, "bid"), self.layout.number(row, "growth", True)
+        if bid < 0:
+            raise ValueError(f"bid must not be negative, got {bid!r}")
+        return bid * growth
+
+    def _uniforms(self, uniforms):
+        """Return the stocks' draws as float arrays of one length, each strictly inside (0, 1)."""
+        import numpy as np
+
+        if not isinstance(uniforms, dict) or not uniforms:
+            raise ValueError("uniforms must map each stock to its draws")
+        out, length = {}, None
+        for stock, draws in uniforms.items():
+            u = np.asarray(draws, dtype=float)
+            if u.ndim != 1 or not u.size or not np.all((u > 0) & (u < 1)):
+                raise ValueError(f"uniforms of {stock!r} must be a non-empty 1-D array inside (0, 1)")
+            if length is not None and u.size != length:
+                raise ValueError("uniforms must hold one length for every stock")
+            out[stock], length = u, u.size
+        return out, length
+
+    def simulate(self, kept, uniforms):
+        """Return the scenarios of the kept options of one snapshot.
+
+        Returns
+        -------
+        dict
+            ``count`` and ``loss`` (one value per scenario), ``crossed`` and ``payoff`` (option x
+            scenario, in ``kept`` order), ``landing`` ({(stock, side): L per scenario, NaN where none
+            crossed}), ``stock_itm`` ({stock: any of its options crossed, per scenario}) and
+            ``disagree`` (option-scenarios whose payoff and own crossing differ).
+        """
+        import numpy as np
+
+        self._one_expiry(kept)
+        draws, length = self._uniforms(uniforms)
+        crossed = np.zeros((len(kept), length), dtype=bool)
+        payoff = np.zeros((len(kept), length))
+        groups = {}
+        for i, row in enumerate(kept):
+            stock = self.layout.value(row, "stock")
+            if stock not in draws:
+                raise ValueError(f"no uniforms for stock {stock!r}")
+            groups.setdefault((stock, self.layout.side(row)), []).append(i)
+        landing = {}
+        for (stock, side), members in groups.items():
+            sign = _SIGN[side]
+            v = draws[stock] if side == "put" else 1.0 - draws[stock]
+            best = np.full(length, np.inf)
+            for i in members:
+                row = kept[i]
+                prob = self.layout.number(row, "prob")
+                if not 0 <= prob <= 1:
+                    raise ValueError(f"prob must lie in [0, 1], got {prob!r}")
+                hit = v < prob
+                crossed[i] = hit
+                if hit.any():
+                    depth = self.table.quantiles(self.layout.cell(row), 1.0 - v[hit] / prob)
+                    implied = self.layout.number(row, "strike", True) * np.exp(-sign * depth * self.layout.scale(row))
+                    best[hit] = np.minimum(best[hit], sign * implied)
+            found = np.isfinite(best)
+            price = np.where(found, sign * np.where(found, best, 0.0), np.nan)
+            landing[(stock, side)] = price
+            for i in members:
+                strike = self.layout.number(kept[i], "strike", True)
+                payoff[i] = np.where(found, np.maximum(sign * (strike - np.where(found, price, strike)), 0.0), 0.0)
+        offsets = np.array([self._loss_offset(row) for row in kept]).reshape(-1, 1)
+        stock_itm = {}
+        for (stock, _side), members in groups.items():
+            stock_itm[stock] = stock_itm.get(stock, np.zeros(length, dtype=bool)) | crossed[members].any(axis=0)
+        return {"count": crossed.sum(axis=0), "loss": (payoff - offsets).sum(axis=0), "crossed": crossed,
+                "payoff": payoff, "landing": landing, "stock_itm": stock_itm,
+                "disagree": int(((payoff > 0) != crossed).sum())}
+
+    def realized(self, kept):
+        """Return the realized ``count``, ``loss`` and ``stock_itm`` of the kept options, at L = S_T."""
+        self._one_expiry(kept)
+        count, losses, stock_itm = 0, [], {}
+        for row in kept:
+            payoff = self.layout.payoff(row, self.layout.number(row, "terminal", True))
+            self.layout.checked_itm(row, payoff)
+            loss = payoff - self._loss_offset(row)
+            flag = self.layout.value(row, "seller_loss")
+            if flag not in (0, 1) or bool(flag) != (loss > 0):
+                raise ValueError(f"seller_loss {flag!r} disagrees with the loss {loss!r} = payoff - bid * growth")
+            count += payoff > 0
+            losses.append(loss)
+            stock = self.layout.value(row, "stock")
+            stock_itm[stock] = stock_itm.get(stock, False) or payoff > 0
+        return {"count": int(count), "loss": math.fsum(losses), "stock_itm": stock_itm}
+
+
+class SnapshotScores:
+    """Score each snapshot's simulated count and loss against the realized ones, per arm; then summarize.
+
+    Per snapshot, arm and measure: ``Crps`` and ``SampleDistribution.pit`` of the realized value
+    against the simulated draws, plus ``ThresholdWeightedCrps`` of the loss when ``loss_intervals``
+    is declared. :meth:`summary` gives, per range and per regime period, the mean scores, the
+    ``PitCalibration`` and ``BerkowitzTest`` of the PITs in (session, expiry) order, and for each
+    declared comparison [a, b] a ``BlockedComparison`` on quote-month sums of ``score(b) - score(a)``
+    (positive: arm a scores lower). Fewer than ``MIN_INDEPENDENT_UNITS`` months report no test.
+
+    Params (:attr:`_PARAMS`, all required): ``arms``, ``comparisons``, ``pit_bins``, ``n_boot``,
+    ``seed``, ``alpha_family``, ``resolution_factor`` (the ``BlockedComparison`` knobs) and
+    ``loss_intervals`` (``null``, or ``ThresholdWeightedCrps`` intervals).
+    """
+
+    _PARAMS = ("arms", "comparisons", "pit_bins", "n_boot", "seed", "alpha_family", "resolution_factor",
+               "loss_intervals")
+
+    def __init__(self, params):
+        owner = type(self).__name__
+        p = _checked(owner, params, self._PARAMS)
+        self.arms = _names(owner, "arms", p["arms"])
+        pairs = p["comparisons"]
+        if (not isinstance(pairs, list) or not pairs
+                or not all(isinstance(c, list) and len(c) == 2 and c[0] != c[1] and set(c) <= set(self.arms)
+                           for c in pairs)):
+            raise ValueError(f"{owner}: comparisons must be a non-empty list of [arm, other arm], got {pairs!r}")
+        self.comparisons = {f"{a}-{b}": (a, b) for a, b in pairs}
+        if len(self.comparisons) != len(pairs):
+            raise ValueError(f"{owner}: comparisons repeat a key")
+        self.calibration = PitCalibration(p["pit_bins"])
+        self.blocked = BlockedComparison(n_boot=p["n_boot"], seed=p["seed"], alpha_family=p["alpha_family"],
+                                      keys=list(self.comparisons), resolution_factor=p["resolution_factor"])
+        intervals = p["loss_intervals"]
+        self.weighted = None if intervals is None else ThresholdWeightedCrps(intervals)
+        self.rows = []
+
+    def add(self, snapshot, simulated, realized):
+        """Score one snapshot. ``simulated`` maps arm -> measure -> draws; ``realized`` maps measure -> value."""
+        if set(simulated) != set(self.arms):
+            raise ValueError(f"simulated arms {sorted(simulated)} are not the declared arms {self.arms}")
+        scores = {}
+        for arm in self.arms:
+            scores[arm] = {}
+            for measure in _MEASURES:
+                y = realized[measure]
+                if not number_ok(y):
+                    raise ValueError(f"realized {measure} must be a finite number, got {y!r}")
+                dist = SampleDistribution([float(v) for v in simulated[arm][measure]])
+                entry = {"crps": Crps().score(dist, y), "pit": dist.pit(y)}
+                if measure == "loss" and self.weighted is not None:
+                    entry["twcrps"] = self.weighted.score(dist, y)
+                scores[arm][measure] = entry
+        self.rows.append({"session": iso_day(snapshot["session"], "snapshot session"),
+                          "expiry": iso_day(snapshot["expiry"], "snapshot expiry"), "range": snapshot["range"],
+                          "realized": {m: float(realized[m]) for m in _MEASURES}, "scores": scores})
+
+    @staticmethod
+    def load_periods(path, sha256, pointer):
+        """Return the regime periods {name: [first, last]} (inclusive) at a JSON pointer of a pinned file."""
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if hashlib.sha256(raw).hexdigest() != sha256:
+            raise ValueError(f"{path} does not match its pinned sha256")
+        node = json.loads(raw)
+        for part in [p for p in pointer.split("/") if p]:
+            node = node[part]
+        periods = {}
+        for name, span in node.items():
+            first, last = (iso_day(v, f"period {name}") for v in span)
+            if first > last:
+                raise ValueError(f"period {name} ends before it starts")
+            periods[name] = (first, last)
+        return periods
+
+    def summary(self, periods=None):
+        """Return {range or "all": {period or "all": block}}; see the class docstring for a block."""
+        periods = dict(periods or {})
+        ranges = sorted({row["range"] for row in self.rows})
+        ordered = sorted(self.rows, key=lambda r: (r["session"], r["expiry"], r["range"]))
+        out = {}
+        for label in ["all", *ranges]:
+            out[label] = {}
+            for name in ["all", *periods]:
+                rows = [r for r in ordered if (label == "all" or r["range"] == label)
+                        and (name == "all" or periods[name][0] <= r["session"] <= periods[name][1])]
+                out[label][name] = self._block(rows)
+        return out
+
+    def _block(self, rows):
+        """Means, calibration and comparisons of one set of snapshots."""
+        block = {"snapshots": len(rows), "mean": {}, "calibration": {}, "comparisons": {}}
+        for arm in self.arms:
+            block["mean"][arm], block["calibration"][arm] = {}, {}
+            for measure in _MEASURES:
+                entries = [r["scores"][arm][measure] for r in rows]
+                block["mean"][arm][measure] = {
+                    key: (math.fsum(e[key] for e in entries) / len(entries) if entries else None)
+                    for key in ("crps", "twcrps") if key == "crps" or (entries and key in entries[0])}
+                pits = [e["pit"] for e in entries]
+                block["calibration"][arm][measure] = {"pit_ks": self.calibration.evaluate(pits),
+                                                      "berkowitz": BerkowitzTest().evaluate(pits)}
+        for measure in _MEASURES:
+            block["comparisons"][measure] = {}
+            for key, (a, b) in self.comparisons.items():
+                sums = {}
+                for r in rows:
+                    unit = r["session"][:7]
+                    sums[unit] = sums.get(unit, 0.0) + (r["scores"][b][measure]["crps"]
+                                                        - r["scores"][a][measure]["crps"])
+                if len(sums) < MIN_INDEPENDENT_UNITS:
+                    block["comparisons"][measure][key] = {
+                        "key": key, "n_units": len(sums), "p_value": None,
+                        "reason": f"{len(sums)} quote-month units, fewer than {MIN_INDEPENDENT_UNITS}"}
+                else:
+                    block["comparisons"][measure][key] = self.blocked.test(sums, key)
+        return block
+
+
+class PairCoItm:
+    """Per pair of stocks: how often both finished in the money against how often the draws say so.
+
+    A stock is in the money in a snapshot when any of its kept options finished in the money
+    (realized) or crossed (a scenario). Pairs are grouped by ``stats.quantile_edges`` of the fitted
+    correlations over every pair of the year's coordinates (``groups`` equal-count groups), fixed at
+    construction, before any outcome; a pair's group is ``stats.quantile_bin`` of its rho.
+
+    Params (:attr:`_PARAMS`): ``groups`` (whole number >= 2).
+    """
+
+    _PARAMS = ("groups",)
+
+    def __init__(self, params, coordinates, rho):
+        import numpy as np
+
+        owner = type(self).__name__
+        p = _checked(owner, params, self._PARAMS)
+        _whole(owner, "groups", p["groups"], 2)
+        self.coordinates = _names(owner, "coordinates", list(coordinates))
+        rho = np.asarray(rho, dtype=float)
+        n = len(self.coordinates)
+        if rho.shape != (n, n) or not np.all(np.isfinite(rho)) or not np.allclose(rho, rho.T, rtol=0, atol=1e-12):
+            raise ValueError(f"{owner}: rho must be a finite symmetric {n} x {n} matrix")
+        self.rho = rho
+        self.edges = stats.quantile_edges(rho[np.triu_indices(n, 1)].tolist(), p["groups"])
+        self._index = {c: i for i, c in enumerate(self.coordinates)}
+        self._pairs = {}
+
+    def add(self, snapshot, simulated, realized):
+        """Count one snapshot. ``simulated``: stock -> in the money per scenario; ``realized``: stock -> bool."""
+        import numpy as np
+
+        if set(simulated) != set(realized):
+            raise ValueError("simulated and realized must name the same stocks")
+        stray = sorted(set(simulated) - set(self._index))
+        if stray:
+            raise ValueError(f"stocks {stray} are not among the fitted coordinates")
+        stocks = sorted(simulated, key=self._index.get)
+        if len(stocks) < 2:
+            return
+        draws = np.vstack([np.asarray(simulated[s], dtype=bool) for s in stocks]).astype(float)
+        together = draws @ draws.T / draws.shape[1]
+        for i, j in zip(*np.triu_indices(len(stocks), 1)):
+            a, b = stocks[i], stocks[j]
+            entry = self._pairs.setdefault((a, b), {"snapshots": 0, "simulated": 0.0, "realized": 0})
+            entry["snapshots"] += 1
+            entry["simulated"] += float(together[i, j])
+            entry["realized"] += int(bool(realized[a]) and bool(realized[b]))
+
+    def pairs(self):
+        """Return one row per pair seen: a, b, rho, group, snapshots, simulated (expected) and realized counts."""
+        rows = []
+        for (a, b), entry in sorted(self._pairs.items(), key=lambda kv: (self._index[kv[0][0]],
+                                                                          self._index[kv[0][1]])):
+            rho = float(self.rho[self._index[a], self._index[b]])
+            rows.append({"a": a, "b": b, "rho": rho, "group": stats.quantile_bin(rho, self.edges), **entry})
+        return rows
+
+    def summary(self):
+        """Return {group: pairs, pair_snapshots, simulated, realized} over the pairs seen."""
+        out = {}
+        for row in self.pairs():
+            group = out.setdefault(str(row["group"]), {"pairs": 0, "pair_snapshots": 0, "simulated": 0.0,
+                                                       "realized": 0})
+            group["pairs"] += 1
+            group["pair_snapshots"] += row["snapshots"]
+            group["simulated"] += row["simulated"]
+            group["realized"] += row["realized"]
+        return out
