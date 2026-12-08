@@ -810,3 +810,40 @@ def test_dskitchain_read_record_reads_the_rank_record(tmp_path):
     assert int(out[0]) == len(rows)
     assert float(out[1]) == pytest.approx(sum(r["w"] for r in rows), rel=1e-12)
     assert out[2] == "A,B,C"
+
+
+
+JULIA_RANK_FIXTURE = CHAIN_PACKAGE / "test" / "fixtures" / "rank_record" / copula.RECORD_INDEX
+
+
+def _fixture_book(days, seed=20261208):
+    """The Julia fixture's closes: B follows A in part so the pair is dependent; C misses day 10."""
+    import random
+    rng = random.Random(seed)
+    names = RANK_PARAMS["cells"]
+    book, prices = {name: [] for name in names}, {name: 100.0 for name in names}
+    for i, day in enumerate(days):
+        common = rng.gauss(0, 0.02)
+        steps = {"A": common, "B": 0.7 * common + rng.gauss(0, 0.012), "C": rng.gauss(0, 0.02)}
+        for name in names:
+            prices[name] = round(prices[name] * math.exp(steps[name]), 2)
+            if not (name == "C" and i == 10):
+                book[name].append((day, prices[name]))
+    return book
+
+
+def test_the_julia_rank_record_fixture_is_rank_records_output(tmp_path):
+    # the Julia tests' fixture: the book over its 33 sessions, held out from 2019-02-01
+    pinned, pinned_rows = _segment_rows({"record": {"path": str(JULIA_RANK_FIXTURE)}})
+    days = [e["date"] for e in pinned["sessions"]]
+    assert days == DAYS[:len(days)]
+    result = _rank_record(train_before="2019-02-01", score_before=pinned["read_bound"]).write(
+        tmp_path / "record", _fixture_book(days))
+    written, rows = _segment_rows(result)
+    assert rows == pinned_rows
+
+    def unhashed(index):
+        """The index with its segment bytes' sha256 left out (they follow the pyarrow version)."""
+        return {**index, "segments": [{k: v for k, v in s.items() if k != "sha256"} for s in index["segments"]]}
+
+    assert unhashed(written) == unhashed(pinned)

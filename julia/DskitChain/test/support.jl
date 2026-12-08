@@ -313,7 +313,8 @@ end
 
 """
 The rank record fixture: written by `dskit.pipeline.libs.copula.RankRecord` on seeded synthetic
-closes (cells A, B, C; training before 2019-02-01, held out to 2019-02-16; read_bound 2019-02-16).
+closes (cells A, B, C; training before 2019-02-01, held out to 2019-02-16; read_bound 2019-02-16);
+`tests/pipeline_libs/test_copula.py` pins it to that writer's output.
 """
 const RANK_FIXTURE = joinpath(@__DIR__, "fixtures", "rank_record", "index.json")
 const RANK_BOUND = "2019-02-16"

@@ -924,13 +924,19 @@ end
 """`doc` as the run config reads it (JSON lists as `Vector{Any}`)."""
 as_read(doc) = DskitJuMP.parse_json(DskitJuMP.JSON.json(doc))
 
-"""The fit `copula_scenarios` makes from `candidate` at `cutoff` on the fixture, made directly."""
-function direct_fit(candidate, cutoff)
+"""The fit `copula_scenarios` makes from `candidate` at `cutoff` over `cells` on the fixture, made directly."""
+function direct_fit(candidate, cutoff; cells=RANK_CELLS)
     rows, index = rank_fixture()
-    c = DskitChain.candidate_from(as_read(candidate), RANK_CELLS, "direct")
-    return DskitCopulas.fit_copula(DskitChain.records_from(rows, index.cells), cutoff, RANK_CELLS;
+    c = DskitChain.candidate_from(as_read(candidate), cells, "direct")
+    return DskitCopulas.fit_copula(DskitChain.records_from(rows, index.cells), cutoff, cells;
                                    family=c.family, c.options...)
 end
+
+"""Every pair of `cells`, in order, as score_pairs."""
+all_pairs(cells) = [[cells[i], cells[j]] for i in eachindex(cells) for j in (i + 1):lastindex(cells)]
+
+"""The rows of a table's list column as a matrix."""
+rows_matrix(column) = reduce(vcat, permutedims.(collect.(column)))
 
 @testset "rank record fixture: index_doc and read_record round-trip a RankRecord record" begin
     rows, index = rank_fixture()
@@ -975,6 +981,9 @@ end
         @test m["candidate"] == "t5" && m["family"] == Dict("id" => "fixed", "df" => 5) && m["df"] == 5
         @test m["effective_shrinkage"] == fitted.diagnostics.effective_shrinkage
         @test m["raw_eigenmin"] == fitted.diagnostics.raw_eigenmin
+        # the candidate's requested inputs (score_pairs are named by the config hash in the receipt)
+        @test m["options"] == Dict("min_overlap" => 5, "shrinkage" => 0.2, "eigen_floor" => 0.01,
+                                   "overlap_pseudocount" => 0, "df_grid" => [4, 8], "epsilon" => 1e-6)
         @test m["versions"]["julia"] == string(VERSION)
         @test m["versions"]["packages"]["DskitCopulas"] == string(pkgversion(DskitCopulas))
         @test haskey(m["versions"]["packages"], "Distributions")
@@ -996,6 +1005,54 @@ end
     fields = DskitChain.fit_fields(parsed, fitted)
     doc = DskitChain.fit_doc(1, parsed, fitted, [])
     @test all(doc[k] == v for (k, v) in fields) && all(manifest[k] == v for (k, v) in fields)
+end
+
+@testset "copula_scenarios: cells a subset or a permutation of the record's roster" begin
+    full = direct_fit(copula_candidate(id="t5", min_overlap=5, family=Dict{String,Any}("id" => "fixed", "df" => 5),
+                                       score_pairs=all_pairs(RANK_CELLS)), 23)
+    for cells in (["C", "B", "A"], ["B", "C", "A"], ["C", "A"])
+        candidate = copula_candidate(id="t5", min_overlap=5, family=Dict{String,Any}("id" => "fixed", "df" => 5),
+                                     score_pairs=all_pairs(cells))
+        path, out = copula_scenarios_config(mktempdir(); candidate, cells, count=50, seed=7)
+        run_named_task("copula_scenarios", path)
+        dispersion, manifest = table_of(out, "copula_dispersion")
+        draws, _ = table_of(out, "copula_draws")
+        fitted = direct_fit(candidate, 23; cells)
+        # rows in cells order, each the coordinate's own: the fit over cells, and for a permutation
+        # of the whole roster, the roster-order fit permuted
+        @test dispersion.coordinate == cells && draws.coordinate == cells && manifest["cells"] == cells
+        @test manifest["rows"] == length(cells)
+        @test rows_matrix(dispersion.values) == fitted.model.dispersion
+        @test rows_matrix(draws.uniforms) == DskitCopulas.sample_copula(DskitChain.cutoff_rng(7, 23), fitted.model, 50)
+        if length(cells) == length(RANK_CELLS)
+            p = indexin(cells, RANK_CELLS)
+            @test rows_matrix(dispersion.values) ≈ full.model.dispersion[p, p]
+        end
+    end
+end
+
+@testset "copula_scenarios: the record is read through the cutoff only" begin
+    # a record whose bound falls on session 25: a fit at 23 never opens a later session
+    dir = mktempdir()
+    record = joinpath(dir, "record")
+    cp(dirname(RANK_FIXTURE), record)
+    index = joinpath(record, DskitChain.RECORD_INDEX)
+    doc = DskitJuMP.parse_json(read(index, String))
+    bound = Dict(e["session"] => e["date"] for e in doc["sessions"])[25]
+    doc["read_bound"] = bound
+    write(index, DskitJuMP.JSON.json(doc))
+    candidate = copula_candidate(min_overlap=5, score_pairs=all_pairs(RANK_CELLS))
+    path, out = copula_scenarios_config(mktempdir(), index; candidate, read_bound=bound)
+    run_named_task("copula_scenarios", path)
+    dispersion, _ = table_of(out, "copula_dispersion")
+    @test rows_matrix(dispersion.values) == direct_fit(candidate, 23).model.dispersion
+    # a cutoff past the bound's session opens it and refuses, writing nothing
+    for cutoff in (26, 34)
+        path, out = copula_scenarios_config(mktempdir(), index; candidate, read_bound=bound, cutoff)
+        r = refusal_of(() -> run_named_task("copula_scenarios", path))
+        @test r !== nothing && r.kind == "bound" && occursin("read_bound", r.message)
+        @test filter(f -> f != DskitChain.LAUNCH_RECEIPT, readdir(out)) == []
+    end
 end
 
 @testset "copula_scenarios: independence, Gaussian and a cutoff past the last session" begin

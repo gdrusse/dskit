@@ -383,8 +383,9 @@ last dated session), `read_record` under `boundary.read_bound` through `cutoff`,
 then `fit_copula` at `cutoff` and `sample_copula` on `cutoff_rng(seed, cutoff)`, each inside
 `copula_call`. Writes `copula_dispersion` (coordinate, values) and `copula_draws` (coordinate,
 uniforms of length count) under the output root, each manifest carrying the record index
-sha256, read_bound, seal, cells, cutoff, seed, count, the candidate's family and `fit_fields`, and
-the versions. Nothing is written before every refusal has passed.
+sha256, read_bound, seal, cells, cutoff, seed, count, the candidate's family, its requested
+`options` (every parsed option but score_pairs, which the config hash in the launch receipt
+names) and `fit_fields`, and the versions. Nothing is written before every refusal has passed.
 """
 function run_task(::CopulaScenarios, config::RunConfig, launch)
     settings = object_with("settings", setting(config, "settings"), COPULA_SCENARIOS_KEYS)
@@ -413,7 +414,8 @@ function run_task(::CopulaScenarios, config::RunConfig, launch)
     manifest = merge(fit_fields(candidate, fitted), Dict{String,Any}(
         "record_index_sha256" => sha, "read_bound" => string(read_bound), "seal" => string(index.seal),
         "cells" => cells, "cutoff" => cutoff, "seed" => seed, "count" => count,
-        "family" => settings["candidate"]["family"], "versions" => copula_versions()))
+        "family" => settings["candidate"]["family"], "versions" => copula_versions(),
+        "options" => Dict{String,Any}(string(k) => v for (k, v) in pairs(candidate.options) if k != :score_pairs)))
     root = output_root(config)
     order = fitted.model.coordinates  # the rows of the dispersion and of the draws
     dispersion_sha = write_table(root, DISPERSION_TABLE, matrix_columns(order, fitted.model.dispersion, :values), manifest)
