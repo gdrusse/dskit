@@ -177,6 +177,47 @@ def test_each_option_crosses_with_exactly_its_probability():
     assert out["count"].mean() == pytest.approx(0.5, abs=0.005)
 
 
+def test_a_call_crosses_above_one_minus_prob_and_a_put_below_prob_on_one_uniform():
+    """One stock, one uniform: the put crosses where u < p_put, the call where u > 1 - p_call (tex section 8)."""
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    put, call = _option("A", "put", 95.0, 0.3), _option("A", "call", 105.0, 0.4)
+    u = _grid(20)
+    out = rule.simulate([put, call], {"A": u})
+    assert out["crossed"][0].tolist() == (u < 0.3).tolist()
+    assert out["crossed"][1].tolist() == (u > 1 - 0.4).tolist()
+    # p_put + p_call <= 1: the two sides never cross together on one uniform (negative association)
+    assert not np.any(out["crossed"][0] & out["crossed"][1])
+    assert out["both_sides"] == 0
+
+
+def test_a_stock_is_in_the_money_in_a_scenario_when_any_of_its_options_crossed():
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    book = [_option("A", "put", 90.0, 0.1), _option("A", "put", 95.0, 0.4), _option("A", "call", 105.0, 0.2)]
+    u = _grid(20)
+    out = rule.simulate(book, {"A": u})
+    expected = (u < 0.1) | (u < 0.4) | (u > 1 - 0.2)
+    assert out["stock_itm"]["A"].tolist() == expected.tolist()
+    assert np.any(out["crossed"][1] & ~out["crossed"][0])    # the members cross in different scenarios
+
+
+def test_a_put_and_a_call_of_one_stock_crossing_together_are_counted():
+    """Landing prices are per (stock, side): a scenario where both sides cross gets two, and is counted."""
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    put, call = _option("A", "put", 95.0, 0.9), _option("A", "call", 105.0, 0.9)
+    u = np.array([0.05, 0.5, 0.95])
+    out = rule.simulate([put, call], {"A": u})
+    both = (u < 0.9) & (u > 1 - 0.9)
+    assert out["both_sides"] == int(both.sum()) == 1
+    assert out["landing"][("A", "put")][1] < 95.0 < 105.0 < out["landing"][("A", "call")][1]
+
+
+@pytest.mark.parametrize("call", ["simulate", "realized"])
+def test_a_snapshot_with_no_kept_options_refuses(call):
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    with pytest.raises(ValueError, match="no kept options"):
+        rule.simulate([], {"A": np.array([0.3, 0.6])}) if call == "simulate" else rule.realized([])
+
+
 @pytest.mark.parametrize("probs", [(0.10, 0.20, 0.35), (0.30, 0.10, 0.25)])
 def test_one_landing_price_per_stock_and_expiry_keeps_payoffs_monotone_in_strike(probs):
     """Puts at 90, 95, 98 (the second case is not monotone in strike); calls mirror it."""
@@ -366,6 +407,45 @@ def test_nothing_at_or_past_the_outcome_bound_is_accepted(calendar_end, expiry):
         _picker().pick(_weekdays("2020-10-01", calendar_end), [expiry])
 
 
+def test_the_outcome_bound_itself_is_refused():
+    """Half-open: a day equal to outcome_bound is already past it (2022-01-03 is a Monday)."""
+    picker = _picker(outcome_bound="2022-01-03")
+    picker.pick(_weekdays("2020-10-01", "2021-12-31"), ["2021-12-31"])
+    with pytest.raises(ValueError, match="outcome_bound"):
+        picker.pick(_weekdays("2020-10-01", "2022-01-03"), ["2021-12-17"])
+    with pytest.raises(ValueError, match="outcome_bound"):
+        picker.pick(_weekdays("2020-10-01", "2021-12-31"), ["2022-01-03"])
+    snap = {"session": "2021-12-20", "expiry": "2021-12-31", "range": "8-14", "dte": 11}
+    row = _option("A", "put", 95.0, 0.3, rng="8-14", session="2021-12-20", expiry="2021-12-31")
+    assert picker.rows(snap, [row]) == [row]
+    with pytest.raises(ValueError, match="outcome_bound"):
+        picker.rows(snap, [dict(row, expiry="2022-01-03")])
+
+
+def test_a_range_holds_its_upper_edge_and_not_its_lower_edge():
+    """lo < dte <= hi: with no session 15 to 21 days out, the first session at 14 days is not a 15-21 snapshot."""
+    calendar = _weekdays("2020-10-01", "2021-12-31",
+                         skip={"2021-02-26", "2021-03-01", "2021-03-02", "2021-03-03", "2021-03-04"})
+    picks = {(p["expiry"], p["range"]): p for p in _picker().pick(calendar, ["2021-03-19"])}
+    assert ("2021-03-19", "15-21") not in picks
+    assert picks[("2021-03-19", "8-14")] == {"session": "2021-03-05", "expiry": "2021-03-19", "range": "8-14",
+                                              "dte": 14}
+    picker = _picker()
+    at_hi = _option("A", "put", 95.0, 0.3, rng="15-21", session="2021-02-26", expiry="2021-03-19")
+    assert picker.rows({"session": "2021-02-26", "expiry": "2021-03-19", "range": "15-21"}, [at_hi]) == [at_hi]
+    at_lo = _option("A", "put", 95.0, 0.3, rng="15-21", session="2021-03-05", expiry="2021-03-19")
+    with pytest.raises(ValueError, match="range"):
+        picker.rows({"session": "2021-03-05", "expiry": "2021-03-19", "range": "15-21"}, [at_lo])
+
+
+def test_the_truncated_tail_of_the_year_is_reported_per_range():
+    """Expiries at or past outcome_bound are never picked: from outcome_bound - hi on, a range's snapshots are short."""
+    assert _picker().truncation() == {"8-14": "2021-12-18", "15-21": "2021-12-11", "22-35": "2021-11-27",
+                                      "36-60": "2021-11-02"}
+    late = _picker(outcome_bound="2023-06-01")         # no range reaches back into the year: nothing truncated
+    assert late.truncation() == {label: None for label in RANGES}
+
+
 def test_snapshot_rows_are_its_session_and_expiry_and_must_carry_its_range():
     picker = _picker()
     snap = {"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21", "dte": 18}
@@ -462,8 +542,24 @@ def _join(**over):
     params = {"fields": ["symbol", "quote_date", "expiry", "type"], "member_field": "symbol", "match": "z",
               "columns": ["strike", "spot", "ST", "itm"],
               "read_bounds": {"quote_date": {"end_before": "2022-01-01"}, "expiry": {"end_before": "2022-01-01"}},
-              **over}
+              "outcome_date": "expiry", **over}
     return PredictionJoin(params)
+
+
+def test_the_outcome_date_must_be_projected_and_bounded():
+    """Carrying ST or itm decodes outcomes dated by the expiry: it must be read under a bound."""
+    with pytest.raises(ValueError, match="outcome_date"):
+        _join(fields=["symbol", "quote_date", "type"], columns=["strike", "ST", "itm"],
+              read_bounds={"quote_date": {"end_before": "2022-01-01"}})
+    with pytest.raises(ValueError, match="outcome_date"):
+        _join(fields=["symbol", "quote_date", "type"], columns=["expiry", "strike", "ST", "itm"],
+              read_bounds={"quote_date": {"end_before": "2022-01-01"}})
+    with pytest.raises(ValueError, match="outcome_date"):
+        _join(outcome_date=None)
+    with pytest.raises(ValueError, match="missing"):
+        PredictionJoin({"fields": ["symbol", "quote_date"], "member_field": "symbol", "match": "z", "columns": ["ST"],
+                        "read_bounds": {"quote_date": {"end_before": "2022-01-01"}}})
+    _join(fields=["symbol", "quote_date", "type"], columns=["expiry", "strike", "ST", "itm"])
 
 
 def _predictions(kept, rows):
@@ -564,8 +660,9 @@ def test_a_carried_date_column_without_a_bound_refuses_before_any_row_is_read(jo
     rows, kept, panel, members = joined_world
     from dskit.pipeline.libs import parquet as pack
     monkeypatch.setattr(pack.DateBoundedParquet, "read", lambda self: pytest.fail("decoded an unbounded date"))
+    # outcome_date names quote_date here so construction passes and the read-time guard is the one tested
     join = _join(fields=["symbol", "quote_date", "type"], columns=["expiry", "strike"],
-                 read_bounds={"quote_date": {"end_before": "2022-01-01"}})
+                 read_bounds={"quote_date": {"end_before": "2022-01-01"}}, outcome_date="quote_date")
     preds = [{k: v for k, v in p.items() if k != "expiry"} for p in _predictions(kept, [1])]
     with pytest.raises(ValueError, match="expiry"):
         join.join(preds, panel, members, expected=len(preds))
@@ -695,6 +792,25 @@ def test_a_repeated_snapshot_refuses_and_leaves_the_pit_stream_where_it_was():
     scores.add(later, sim, {"count": 1.0, "loss": 1.5})
     clean.add(later, sim, {"count": 1.0, "loss": 1.5})
     assert scores.rows == clean.rows
+
+
+def test_an_empty_snapshot_is_counted_not_scored():
+    scores = _fill(_scores())
+    before = scores.summary()["all"]["all"]
+    snap = {"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"}
+    scores.add_empty(snap)
+    summary = scores.summary()
+    assert summary["all"]["all"]["snapshots_empty"] == 1 and before["snapshots_empty"] == 0
+    assert summary["all"]["all"]["snapshots"] == before["snapshots"]
+    assert summary["all"]["all"]["mean"] == before["mean"]
+    assert (summary["15-21"]["all"]["snapshots"], summary["15-21"]["all"]["snapshots_empty"]) == (0, 1)
+    sim = {arm: {"count": np.array([0.0, 1.0]), "loss": np.array([0.0, 2.0])} for arm in ("t", "gaussian", "independence")}
+    with pytest.raises(ValueError, match="already"):
+        scores.add(snap, sim, {"count": 1.0, "loss": 1.5})
+    with pytest.raises(ValueError, match="already"):
+        scores.add_empty(dict(snap))
+    with pytest.raises(ValueError, match="already"):
+        scores.add_empty({"session": "2021-01-05", "expiry": "2021-02-19", "range": "22-35"})   # scored by _fill
 
 
 def test_an_arm_that_is_not_declared_refuses():

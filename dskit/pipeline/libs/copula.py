@@ -37,7 +37,7 @@ from abc import abstractmethod
 from dskit.pipeline.attempts import AttemptRegistry
 from dskit.pipeline.blocked_comparison import BlockedComparison, QuarterAlignedBlocks
 from dskit.pipeline.copula_selection import ConfirmationLadder, NominatingScreen
-from dskit.pipeline.libs.boundary_writer import BoundaryWindow, SessionCalendar, iso_day
+from dskit.pipeline.libs.boundary_writer import BoundaryWindow, SessionCalendar, iso_day, sealed_day
 from dskit.pipeline.libs.parquet import write_arrow_file
 from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
 from dskit.pipeline.node import Node, reject_unknown_params
@@ -62,10 +62,7 @@ def _bound(read_bound):
     """Return ``read_bound`` as a date string at most DEVELOPMENT_SEAL; a missing one refuses."""
     if read_bound is None:
         raise ValueError("read_bound is required: every copula config and reader carries one")
-    day = iso_day(read_bound, "read_bound")
-    if day > DEVELOPMENT_SEAL:
-        raise ValueError(f"read_bound {day} is past DEVELOPMENT_SEAL {DEVELOPMENT_SEAL}")
-    return day
+    return sealed_day(read_bound, "read_bound")
 
 
 def _sha256(raw):

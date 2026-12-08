@@ -35,10 +35,9 @@ from dskit.pipeline.blocked_comparison import BlockedComparison
 from dskit.pipeline.distribution_scores import (BerkowitzTest, Crps, PitCalibration, SampleDistribution,
                                                 ThresholdWeightedCrps)
 from dskit.pipeline.libs.array_panel import DAY_MS
-from dskit.pipeline.libs.boundary_writer import BoundaryWindow, iso_day
+from dskit.pipeline.libs.boundary_writer import BoundaryWindow, iso_day, sealed_day
 from dskit.pipeline.libs.parquet import DateBoundedParquet
 from dskit.pipeline.mean_interval import MIN_INDEPENDENT_UNITS
-from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
 from dskit.pipeline.node import reject_unknown_params
 from dskit.pipeline.records import distinct_names, number_ok
 
@@ -56,6 +55,8 @@ _MEASURES = ("count", "loss")
 _POOLED = "all"
 #: The independent unit of the paired arm comparison (``SnapshotScores`` param ``unit``) -> its label of a session.
 _UNITS = {"month": lambda day: day[:7], "quarter": BoundaryWindow.quarter_name}
+#: How far apart rho[i, j] and rho[j, i] may be for :class:`PairCoItm` to call the fitted matrix symmetric.
+_SYMMETRY_ATOL = 1e-12
 _EPOCH = datetime.date(1970, 1, 1)
 
 
@@ -71,14 +72,6 @@ def _checked(owner, params, names):
     if problems:
         raise ValueError(f"{owner}: " + "; ".join(problems))
     return copy.deepcopy(params)
-
-
-def _sealed_day(owner, name, value):
-    """Return ``value`` as an ISO day not past the development seal."""
-    day = iso_day(value, f"{owner}: {name}")
-    if day > DEVELOPMENT_SEAL:
-        raise ValueError(f"{owner}: {name} {day} is past the development seal {DEVELOPMENT_SEAL}")
-    return day
 
 
 def _whole(owner, name, value, least):
@@ -207,15 +200,18 @@ class PredictionJoin:
     columns only, every one ending at or before the development seal, covering every date field and
     every projected column that may hold dates: ``DateBoundedParquet.unbounded_dates`` must be empty
     before a member is read; that check knows temporal types and canonical ISO days only, so a
-    carried column of another date format must be bounded by name).
+    carried column of another date format must be bounded by name), ``outcome_date`` (the column
+    that dates the outcomes a carried column may hold, the expiry: it must be projected, in
+    ``fields`` or ``columns``, and bounded by ``read_bounds``, so a terminal price or itm flag is
+    never decoded for an outcome past the bound).
 
-    Refuses: a prediction count other than the manifest's (``expected``), a duplicate prediction
+    Refuses: an ``outcome_date`` not projected or not bounded, a prediction count other than the manifest's (``expected``), a duplicate prediction
     row, a row the panel does not hold, a field that disagrees with
     the panel, a date outside ``read_bounds``, a projected date column without a bound, no member,
     no dataset row, two dataset rows for one key, and a carried column that disagrees.
     """
 
-    _PARAMS = ("fields", "member_field", "match", "columns", "read_bounds")
+    _PARAMS = ("fields", "member_field", "match", "columns", "read_bounds", "outcome_date")
 
     def __init__(self, params):
         owner = type(self).__name__
@@ -234,10 +230,15 @@ class PredictionJoin:
         for name, limits in p["read_bounds"].items():
             if "end_before" not in limits:
                 raise ValueError(f"{owner}: read_bounds[{name!r}] needs an end_before")
-            _sealed_day(owner, f"read_bounds[{name!r}].end_before", limits["end_before"])
+            sealed_day(limits["end_before"], f"{owner}: read_bounds[{name!r}].end_before")
         stray = sorted(set(p["read_bounds"]) - {*self.fields, p["match"], *self.columns})
         if stray:
             raise ValueError(f"{owner}: read_bounds names column(s) {stray} that are not projected")
+        outcome = p["outcome_date"]
+        if (not isinstance(outcome, str) or outcome not in {*self.fields, *self.columns}
+                or outcome not in p["read_bounds"]):
+            raise ValueError(f"{owner}: outcome_date {outcome!r} must be a projected column (in fields or columns) "
+                             "bounded by read_bounds")
         self.member_field, self.match, self.read_bounds = p["member_field"], p["match"], p["read_bounds"]
 
     def join(self, predictions, panel, members, expected):
@@ -400,8 +401,8 @@ class SnapshotPicker:
                 raise ValueError(f"{owner}: ranges {left!r} and {right!r} overlap")
         self.ranges = {label: (lo, hi) for lo, hi, label in spans}
         start = iso_day(p["session_start"], f"{owner}: session_start")
-        before = _sealed_day(owner, "session_before", p["session_before"])
-        self.outcome_bound = _sealed_day(owner, "outcome_bound", p["outcome_bound"])
+        before = sealed_day(p["session_before"], f"{owner}: session_before")
+        self.outcome_bound = sealed_day(p["outcome_bound"], f"{owner}: outcome_bound")
         if not start < before <= self.outcome_bound:
             raise ValueError(f"{owner}: needs session_start < session_before <= outcome_bound")
         self.session_start, self.session_before = start, before
@@ -448,6 +449,22 @@ class SnapshotPicker:
         order = list(self.ranges)
         return sorted(picks, key=lambda p: (p["session"], p["expiry"], order.index(p["range"])))
 
+    def truncation(self):
+        """Return {range: first session from which the range's snapshots are short, or None}.
+
+        :meth:`pick` refuses an expiry at or past ``outcome_bound``, so the caller drops such
+        expiries before picking (their outcomes may not be read). A dropped (expiry, range) would
+        have its session on or after ``outcome_bound - hi``: from that day on (within the year) the
+        range's snapshots are incomplete. Expiries themselves past the bound are not listed, so the
+        dropped snapshots are not counted; this window is what every result report states.
+        """
+        bound = datetime.date.fromisoformat(self.outcome_bound)
+        out = {}
+        for label, (_, hi) in self.ranges.items():
+            first = max((bound - datetime.timedelta(days=hi)).isoformat(), self.session_start)
+            out[label] = first if first < self.session_before else None
+        return out
+
     def rows(self, snapshot, rows):
         """Return the flagged rows quoted on the snapshot's session for its expiry; each must carry its range.
 
@@ -493,7 +510,7 @@ class OvershootTable:
         p = _checked(owner, params, self._PARAMS)
         self.layout = _Layout(owner, p["layout"], self._ROLES)
         self.start = iso_day(p["history_start"], f"{owner}: history_start")
-        self.before = _sealed_day(owner, "history_before", p["history_before"])
+        self.before = sealed_day(p["history_before"], f"{owner}: history_before")
         if not self.start < self.before:
             raise ValueError(f"{owner}: needs history_start < history_before")
         self.min_depth_rows = _whole(owner, "min_depth_rows", p["min_depth_rows"], 1)
@@ -568,7 +585,10 @@ class LandingRule:
     share): the dataset's ``seller_loss`` is defined by its target builder as
     ``(bid * growth - pay < 0)``, that is ``1{loss > 0}`` at ``L = S_T``, and a realized row that
     disagrees refuses. The count is each option's own crossing; options that pay without crossing are counted
-    in ``disagree``. Every option's session must be at or past the table's ``history_before``, so no
+    in ``disagree``. The landing is per (stock, side): where a put and a call of one stock cross in
+    one scenario (possible only when their probabilities sum past 1) each side keeps its own L, and
+    those stock-scenarios are counted in ``both_sides``. A snapshot with no kept options refuses:
+    the caller counts it (:meth:`SnapshotScores.add_empty`). Every option's session must be at or past the table's ``history_before``, so no
     snapshot reads depth built from its own outcomes; an earlier one refuses.
 
     Params (:attr:`_PARAMS`): ``layout``, the same as the table's.
@@ -619,7 +639,12 @@ class LandingRule:
                              f"{self.table.before}")
 
     def _one_expiry(self, kept):
-        """Refuse options of more than one expiry (one landing serves one (stock, expiry)) or inside the history."""
+        """Refuse an empty snapshot, options of several expiries or options inside the history.
+
+        An empty one is counted with :meth:`SnapshotScores.add_empty`; one landing serves one (stock, expiry).
+        """
+        if not kept:
+            raise ValueError("a snapshot with no kept options is not scored: count it with SnapshotScores.add_empty")
         for row in kept:
             self._after_history(row)
         expiries = {iso_day(self.layout.value(row, "expiry"), "expiry") for row in kept}
@@ -657,8 +682,9 @@ class LandingRule:
         dict
             ``count`` and ``loss`` (one value per scenario), ``crossed`` and ``payoff`` (option x
             scenario, in ``kept`` order), ``landing`` ({(stock, side): L per scenario, NaN where none
-            crossed}), ``stock_itm`` ({stock: any of its options crossed, per scenario}) and
-            ``disagree`` (option-scenarios whose payoff and own crossing differ).
+            crossed}), ``stock_itm`` ({stock: any of its options crossed, per scenario}),
+            ``disagree`` (option-scenarios whose payoff and own crossing differ) and ``both_sides``
+            (stock-scenarios where a put and a call of the stock both crossed: two landings).
         """
         import numpy as np
 
@@ -695,12 +721,15 @@ class LandingRule:
                 strike = self.layout.number(kept[i], "strike", True)
                 payoff[i] = np.where(found, np.maximum(sign * (strike - np.where(found, price, strike)), 0.0), 0.0)
         offsets = np.array([self._loss_offset(row) for row in kept]).reshape(-1, 1)
-        stock_itm = {}
-        for (stock, _side), members in groups.items():
-            stock_itm[stock] = stock_itm.get(stock, np.zeros(length, dtype=bool)) | crossed[members].any(axis=0)
+        stock_itm, sides = {}, {}
+        for (stock, side), members in groups.items():
+            hit = crossed[members].any(axis=0)
+            stock_itm[stock] = stock_itm.get(stock, np.zeros(length, dtype=bool)) | hit
+            sides.setdefault(stock, {})[side] = hit
+        both = sum(int((s["put"] & s["call"]).sum()) for s in sides.values() if len(s) == len(_SIGN))
         return {"count": crossed.sum(axis=0), "loss": (payoff - offsets).sum(axis=0), "crossed": crossed,
                 "payoff": payoff, "landing": landing, "stock_itm": stock_itm,
-                "disagree": int(((payoff > 0) != crossed).sum())}
+                "disagree": int(((payoff > 0) != crossed).sum()), "both_sides": both}
 
     def realized(self, kept):
         """Return the realized ``count``, ``loss`` and ``stock_itm`` of the kept options, at L = S_T."""
@@ -732,8 +761,9 @@ class SnapshotScores:
     range and per regime period, the mean scores, the ``PitCalibration`` and ``BerkowitzTest`` of
     the PITs in (session, expiry) order, and for each declared comparison [a, b] a
     ``BlockedComparison`` on per-``unit`` sums of ``score(b) - score(a)`` (positive: arm a scores
-    lower). Fewer than ``MIN_INDEPENDENT_UNITS`` units report no test. A (session, expiry, range)
-    scored twice refuses.
+    lower). Fewer than ``MIN_INDEPENDENT_UNITS`` units report no test. A snapshot with no kept
+    options is counted by :meth:`add_empty` (``snapshots_empty`` in each block), never scored. A
+    (session, expiry, range) scored or counted twice refuses.
 
     Params (:attr:`_PARAMS`, all required): ``arms``, ``comparisons``, ``pit_bins``, ``n_boot``,
     ``seed``, ``alpha_family``, ``resolution_factor`` (the ``BlockedComparison`` knobs),
@@ -770,22 +800,17 @@ class SnapshotScores:
         import numpy as np
 
         self._stream = np.random.default_rng(p["seed"])
-        self.rows, self._seen = [], set()
+        self.rows, self.empty, self._seen = [], [], set()
 
     def add(self, snapshot, simulated, realized):
         """Score one snapshot. ``simulated`` maps arm -> measure -> draws; ``realized`` maps measure -> value."""
         if set(simulated) != set(self.arms):
             raise ValueError(f"simulated arms {sorted(simulated)} are not the declared arms {self.arms}")
-        if snapshot["range"] == _POOLED:
-            raise ValueError(f"a range may not be named {_POOLED!r}: it names the pooled block")
         for measure in _MEASURES:
             if not number_ok(realized[measure]):
                 raise ValueError(f"realized {measure} must be a finite number, got {realized[measure]!r}")
-        session = iso_day(snapshot["session"], "snapshot session")
-        expiry = iso_day(snapshot["expiry"], "snapshot expiry")
-        key = (session, expiry, snapshot["range"])
-        if key in self._seen:
-            raise ValueError(f"snapshot {key} is already scored")
+        key = self._new_key(snapshot)
+        session, expiry = key[0], key[1]
         dists = {(arm, m): SampleDistribution([float(x) for x in simulated[arm][m]])
                  for arm in self.arms for m in _MEASURES}
         scores = {arm: {} for arm in self.arms}
@@ -801,6 +826,22 @@ class SnapshotScores:
         self._seen.add(key)
         self.rows.append({"session": session, "expiry": expiry, "range": snapshot["range"],
                           "realized": {m: float(realized[m]) for m in _MEASURES}, "v": v, "scores": scores})
+
+    def add_empty(self, snapshot):
+        """Count a snapshot with no kept options: not scored (0 against 0 would dilute every mean), but reported."""
+        key = self._new_key(snapshot)
+        self._seen.add(key)
+        self.empty.append({"session": key[0], "expiry": key[1], "range": key[2]})
+
+    def _new_key(self, snapshot):
+        """Return the snapshot's (session, expiry, range) after refusing the pooled name or a repeat."""
+        if snapshot["range"] == _POOLED:
+            raise ValueError(f"a range may not be named {_POOLED!r}: it names the pooled block")
+        key = (iso_day(snapshot["session"], "snapshot session"), iso_day(snapshot["expiry"], "snapshot expiry"),
+               snapshot["range"])
+        if key in self._seen:
+            raise ValueError(f"snapshot {key} is already scored or counted")
+        return key
 
     @staticmethod
     def load_periods(path, sha256, pointer):
@@ -825,20 +866,22 @@ class SnapshotScores:
         periods = dict(periods or {})
         if _POOLED in periods:
             raise ValueError(f"a period may not be named {_POOLED!r}: it names the pooled block")
-        ranges = sorted({row["range"] for row in self.rows})
+        ranges = sorted({row["range"] for row in [*self.rows, *self.empty]})
         ordered = sorted(self.rows, key=lambda r: (r["session"], r["expiry"], r["range"]))
         out = {}
         for label in [_POOLED, *ranges]:
             out[label] = {}
             for name in [_POOLED, *periods]:
-                rows = [r for r in ordered if (label == _POOLED or r["range"] == label)
-                        and (name == _POOLED or periods[name][0] <= r["session"] <= periods[name][1])]
-                out[label][name] = self._block(rows)
+                def inside(r):
+                    return ((label == _POOLED or r["range"] == label)
+                            and (name == _POOLED or periods[name][0] <= r["session"] <= periods[name][1]))
+                out[label][name] = self._block([r for r in ordered if inside(r)],
+                                               sum(1 for r in self.empty if inside(r)))
         return out
 
-    def _block(self, rows):
-        """Means, calibration and comparisons of one set of snapshots."""
-        block = {"snapshots": len(rows), "mean": {}, "calibration": {}, "comparisons": {}}
+    def _block(self, rows, empty):
+        """Means, calibration and comparisons of one set of snapshots; ``empty`` counts the unscored ones."""
+        block = {"snapshots": len(rows), "snapshots_empty": empty, "mean": {}, "calibration": {}, "comparisons": {}}
         for arm in self.arms:
             block["mean"][arm], block["calibration"][arm] = {}, {}
             for measure in _MEASURES:
@@ -888,7 +931,8 @@ class PairCoItm:
         self.coordinates = distinct_names(list(coordinates), f"{owner}: coordinates")
         rho = np.asarray(rho, dtype=float)
         n = len(self.coordinates)
-        if rho.shape != (n, n) or not np.all(np.isfinite(rho)) or not np.allclose(rho, rho.T, rtol=0, atol=1e-12):
+        if (rho.shape != (n, n) or not np.all(np.isfinite(rho))
+                or not np.allclose(rho, rho.T, rtol=0, atol=_SYMMETRY_ATOL)):
             raise ValueError(f"{owner}: rho must be a finite symmetric {n} x {n} matrix")
         self.rho = rho
         self.edges = stats.quantile_edges(rho[np.triu_indices(n, 1)].tolist(), p["groups"])
