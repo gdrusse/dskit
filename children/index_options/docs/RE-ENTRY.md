@@ -1,6 +1,6 @@
 # RE-ENTRY - index_options
 
-Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-05 note). Two workstreams share this lane: (A) option-mispricing research, now with the cell test run per scored year and the ITM classifier scored 2020-2023, and (B) the options-edge build, MIO chain and efficiency corrections (other session).
+Updated 2026-12-07 by Claude Opus 5.5 (copula design session, begun on Claude Fable 5.2; (B) carried unchanged from the 2026-12-05 note). Two workstreams share this lane: (A) option-mispricing research: cell test per scored year, ITM classifier scored 2020-2023, copula design decided (nothing built); and (B) the options-edge build, MIO chain and efficiency corrections (other session).
 
 ## Now
 
@@ -10,7 +10,9 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 - **(A) Classifier:** LightGBM, setting `r2_60`, 9 features, both chosen on 2017-2019 only (17 + 65 tuning settings, feature selection 49 -> 9, fit check). Document: `docs/explanations/itm-classifier-training.pdf`.
 - **(A) Yearly result (memo `docs/memos/2026-12-07-itm-classifier-yearly-2020-2023.md`):** log loss / AUC: 2020 0.287 / 0.71; 2021 0.319 / 0.81; 2022 0.330 / 0.84; 2023 0.174 / 0.82. Beats the constant guess every year. Puts under-predicted in 2021 and 2022 (2022: 11.3% said, 20.2% realized). Per-cell table: `docs/memos/data/2026-12-07-itm-walkforward/cells-2020-2023.csv`.
 - **(A) Against the market (memo `docs/memos/2026-12-07-itm-classifier-vs-market.md`):** model vs Black-76 N(d2) at mid, paired log loss by expiry week: 2020 −0.019 (t −1.3; Brier t −3.3), 2021 +0.011 (t 0.5), 2022 +0.025 (t 2.2, market better: puts), 2023 −0.008 (t −5.0). Model wins on calls 2020-2022 and puts 2023. Market probability is risk-neutral and skew-free: approximate.
-- **(A) Documents:** `option-miscalibration-test.pdf` (section 15 = the yearly procedure), `itm-classifier-training.pdf`, `mio-inputs.pdf` (sets and inputs only), `joint-scenarios-design.pdf` (proposed copula design, nothing built), all in `docs/explanations/`.
+- **(A) Copula decided by the owner (Path A0014, document `joint-scenarios-design.pdf`):** Student t from `julia/DskitCopulas` on daily returns 2017..Y-1 (all of a stock's sessions, dependence only), 125-day minimum, shrinkage and nu by forward quarterly holdout, sqrt(shorter/longer) across expiries, crossing from the classifier on flagged options, depth from pooled overshoot history; checks per days-to-expiry range on 2020-2023. Nothing built or run.
+- **(A) Build plan (read-only check, two independent Opus inventories + a gap-refuting pass):** `/mnt/d/survivorship-20261201/ml-plan-20261204/copula-build-plan-20261207/plan.json` (inventories in `workflow-results.json`). Fit and holdout scoring reuse DskitChain `copula_terms` by JSON; the checks reuse `Crps`/`ThresholdWeightedCrps`. New: a rank-record writer (dskit `libs/copula.py`), a fit-and-draw task (DskitChain), one child module for join/snapshots/overshoot/checks, per-year JSONs, a daily-close registration. Needs an ADR-0331 amendment first. Compute unmeasured (arithmetic up to ~44 h single-thread for 2023): pilot one fold first.
+- **(A) Documents:** `option-miscalibration-test.pdf` (section 15 = the yearly procedure), `itm-classifier-training.pdf`, `mio-inputs.pdf` (sets and inputs only), `joint-scenarios-design.pdf` (the decided copula), all in `docs/explanations/`.
 - **(B) Efficiency corrections (ADR-0341), reviewed candidate 22d7884 (GPT-6):** closed; limits unchanged (opt-in POSIX cache; custom preprocessing uncached). Options-edge build (ADR-0336..0340) and MIO chain unchanged; everything synthetic.
 
 ## JSONs used (all under `children/index_options/configs/`)
@@ -32,22 +34,21 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 
 ## Next (in order)
 
-1. Owner: answer the copula design's open questions (2: pre-admission history; 3: classifier probabilities on unflagged strikes, which unblocks the calibration gate; 4: validation lead). Question 1 is answered: Student t copula first, existing `julia/DskitCopulas`.
+1. Owner: approve the copula build (ADR-0331 amendment for the rank-record writer and fit-and-draw task; the four child files) and answer the plan's questions: held-out ranks against the fold's training days or all earlier days; the 125-day rule per fold; holdout stocks (flagged only or all alive); one landing point for several strikes on one stock and expiry; rho groups (terciles or fixed); year of a snapshot near the year boundary; pair check per stock or per option; the 15 rebuilt price series with >0.5% close disagreement; shrinkage grid (proposed 0, 0.05, 0.1, 0.2, 0.3). Then: ADR, build test-first with two skeptic lenses, one-fold pilot, the 2020-2023 run on D:.
 2. Owner: decide what follows the put shortfall of 2021-2022 (nothing is authorized).
 3. ADR-0342 review backlog (Sonnet lens 2026-12-07, 0 Critical/Major, merged): refuse a `mask` on a text or date key; optional `mask` on the fit or state the asymmetry; check the time column's unit and that `read_bounds` cover it; optional `verify` on panel reuse and the train cut in the model sidecar; docstring for the once-per-process payload hash in `ParquetStreamRows`.
-4. Copula design continues in its own session (worktree `/home/russell/wt/fable-copula-design-20261207`, branch `fable/copula-design-20261207`).
-5. Deferred, unanswered: implied-volatility features proposal; vendor implied volatility recompute check; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
+4. Deferred, unanswered: implied-volatility features proposal; vendor implied volatility recompute check; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
 
 ## Blocked / owner decisions
 
-- Disk: C: about 11 GiB free against a 5 GiB reserve; D: about 3 GiB above its 150 GiB reserve before the purge. Holdout 2024-25 (A0003) stays sealed.
+- Disk (2026-12-08): C: about 8.9 GiB free against a 5 GiB reserve; D: about 18 GiB above its 150 GiB reserve. Copula outputs go to D:. Holdout 2024-25 (A0003) stays sealed.
 - `host_reserve_gib` is 5 (owner, 2026-12-04); restore to 10 when C: has room.
 - Alarmed batches stay excluded (never cleared), except a batch whose only alarm is date coverage and that passes on trading sessions (owner).
 - `/home/russell/storage-investigation/storage_guard.py.bak-20261206-freephysical` is a leftover backup of an edit that was reverted; owner's call to delete.
 
 ## Read first
 
-- `docs/decisioning/path.csv` (A0009, A0011, A0012, A0013); the memo above; the four documents in `docs/explanations/`
+- `docs/decisioning/path.csv` (A0009, A0011, A0012, A0013, A0014); the memos above; the four documents in `docs/explanations/`
 - `/mnt/d/survivorship-20261201/onboard/README.md` (new stocks)
 - (B) ADR-0341; [Options edge study](research/strategy-economics/2026-12-01-options-edge.md); ADR-0336..0340
 
@@ -55,7 +56,7 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 
 - Request, read or decode anything dated 2024 or later; every parquet read takes a date bound at the read call.
 - Re-tune the setting or the features per year, or choose a year's cells from that year's outcomes.
-- Use a rank-selected stock's sessions from before its admission year (Path A0009).
+- Use a rank-selected stock's sessions from before its admission year for entry, testing or the classifier (Path A0009); the copula's dependence estimate is the one exception (A0014).
 - Impute, fill or interpolate a model input; clear an alarmed snapshot; overwrite a hashed file.
 - Bypass storage_guard or change reserves.
 - Edit Path rows or Current Work; treat a flag as a trade; build new modules where a JSON on the existing nodes will do.
