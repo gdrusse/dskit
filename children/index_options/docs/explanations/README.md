@@ -2,13 +2,12 @@
 
 ## TL;DR
 
-Worked explanations for this child. The current work is option mispricing
-(Path A0011): a statistical test flags cells of single options, a classifier
-gives each flagged option a probability of finishing in the money, and a
-copula, decided but not built, joins them into scenarios (A0012, A0013,
-A0014). The iron condor is no longer the only structure: it remains below as
-the synthetic S0 payoff example. Nothing here proves profit or that quotes
-could fill.
+The current work is option mispricing (Path A0011): a statistical test flags
+cells of single options, a classifier gives each flagged option a probability
+of finishing in the money, and a copula, decided but not built, joins them
+into scenarios (A0012, A0013, A0014). The iron condor is no longer the only
+structure: it remains below as the synthetic S0 payoff example. Nothing here
+proves profit or that quotes could fill.
 
 ## Current documents
 
@@ -20,15 +19,17 @@ could fill.
 | [mio-inputs.pdf](mio-inputs.pdf) | Sets, symbols and inputs, and the formal definition of a scenario from the classifier and the copula |
 
 Each PDF sits beside its `.tex` source. `mio-inputs` owns the symbols; the
-other three still write some quantities as upright words, mapped there.
+other three still write some quantities as upright words or other letters,
+mapped in its section "Symbols and what the other documents write".
 
 ## Earlier material
 
 - [mio-glossary.md](mio-glossary.md): terms of the earlier MIO run reports (ADR-0283).
 - [robust-condor-selection.md](robust-condor-selection.md): robust condor selection by hand.
 - [archive/mio-chain-20261130/](archive/mio-chain-20261130/): the retired forecast-to-scenario chain.
-- [archive/t-copula-20261201/](archive/t-copula-20261201/): the 1 December t copula
-  implementation write-up of `julia/DskitCopulas`, its evidence and source PDF.
+- [archive/t-copula-20261127/](archive/t-copula-20261127/): the 27 November t copula
+  implementation write-up of `julia/DskitCopulas`, its evidence and the draft
+  excerpt it builds on (in the repository since 1 December, archived 8 December).
 
 ## Synthetic condor example (S0)
 

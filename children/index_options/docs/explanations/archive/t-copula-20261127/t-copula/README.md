@@ -8,23 +8,23 @@ MIO. [Implementation PDF](../t-copula-implementation.pdf) ·
 ## Run and inspect
 
 - Run the native Julia example, then inspect the kernel and its tests.
-  [Package guide](../../../../../julia/DskitCopulas/README.md) ·
-  [Source](../../../../../julia/DskitCopulas/src/DskitCopulas.jl) ·
-  [Tests](../../../../../julia/DskitCopulas/test/runtests.jl)
+  [Package guide](../../../../../../../julia/DskitCopulas/README.md) ·
+  [Source](../../../../../../../julia/DskitCopulas/src/DskitCopulas.jl) ·
+  [Tests](../../../../../../../julia/DskitCopulas/test/runtests.jl)
 - Reproduce the synthetic benchmark. At 1,328 coordinates, the median fit was
   0.54 s and 2,048 draws took 0.48 s. The process peaked at 0.74 GiB RSS.
-  [Benchmark driver](../../../../../julia/DskitCopulas/benchmark/run.jl) ·
+  [Benchmark driver](../../../../../../../julia/DskitCopulas/benchmark/run.jl) ·
   [First receipt](evidence/benchmark-v1.txt) ·
   [Repeat and compilation receipt](evidence/benchmark-v2.txt)
 - Read the input, chronology and numerical contract.
-  [ADR-0331](../../../../../docs/architecture/decision-log.md#adr-0331--fit-and-sample-an-elliptical-copula-from-issued-settled-pits-2026-11-27)
+  [ADR-0331](../../../../../../../docs/architecture/decision-log.md#adr-0331--fit-and-sample-an-elliptical-copula-from-issued-settled-pits-2026-11-27)
 
 ## Compare dependence models
 
 The research proposes testing a structured Gaussian challenger alongside the
 dense Gaussian and Student t references. The engineering checks used synthetic
 inputs. Performance on market data remains unknown.
-[Research report](../../research/joint-dependence-model-selection/2026-11-28-synthesis.md) ·
+[Research report](../../../../research/joint-dependence-model-selection/2026-11-28-synthesis.md) ·
 [Comparison data](comparison.json)
 
 The reviewed canvas is a local Codex artifact. GitHub shows its source, and the
