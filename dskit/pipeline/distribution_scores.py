@@ -236,6 +236,32 @@ class SampleDistribution:
         count = bisect.bisect_right(self.samples, y)
         return (count + 0.5) / (len(self.samples) + 1)
 
+    def randomized_pit(self, y, v):
+        """Return the randomized PIT of an outcome: its rank among the draws and itself, ties split by ``v``.
+
+        Uses ``(#{x < y} + v (#{x == y} + 1)) / (n + 1)``: ``y`` is placed uniformly inside its tie
+        block among the ``n + 1`` values. When ``y`` and the draws are exchangeable this is exactly
+        Uniform(0, 1) for any law, atoms included, where :meth:`pit` (the top of the tie block) is
+        not: use it for a count or any outcome with an atom. Without ties it is ``(#{x < y} + v) / (n + 1)``.
+
+        Parameters
+        ----------
+        y : float
+            The realized value.
+        v : float
+            A uniform draw strictly inside ``(0, 1)``, supplied by the caller's seeded stream.
+
+        Returns
+        -------
+        float
+            The PIT value in ``(0, 1)``.
+        """
+        if isinstance(v, bool) or not number_ok(v) or not 0.0 < v < 1.0:
+            raise ValueError(f"v must be a number strictly inside (0, 1), got {v!r}")
+        below = bisect.bisect_left(self.samples, y)
+        equal = bisect.bisect_right(self.samples, y) - below
+        return (below + v * (equal + 1)) / (len(self.samples) + 1)
+
 
 class ScoringRule(ABC):
     """A negatively oriented score of one forecast against one outcome.

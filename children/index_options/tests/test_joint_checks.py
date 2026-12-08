@@ -30,7 +30,7 @@ from index_options.joint_checks import (LandingRule, OvershootTable, PairCoItm, 
 LAYOUT = {"columns": {"stock": "symbol", "session": "quote_date", "expiry": "expiry", "type": "type",
                       "range": "db", "dte": "actual_calendar_dte", "bucket": "zb", "z": "z", "spot": "spot",
                       "strike": "strike", "terminal": "ST", "itm": "itm", "prob": "prediction", "bid": "bid",
-                      "growth": "growth", "seller_loss": "seller_loss"},
+                      "growth": "growth", "seller_loss": "seller_loss", "flagged": "in_cells"},
           "put": "put", "call": "call"}
 #: The dataset's db buckets: pandas.cut(actual_calendar_dte, [0, 14, 21, 35, 60]), right-inclusive.
 RANGES = {"8-14": [0, 14], "15-21": [14, 21], "22-35": [21, 35], "36-60": [35, 60]}
@@ -42,11 +42,16 @@ def _days(a, b):
 
 def _option(stock, kind, strike, prob, spot=100.0, terminal=100.0, bid=0.5, growth=1.0, bucket=0.75,
             rng="22-35", session="2021-03-01", expiry="2021-03-26"):
-    """One joined snapshot row; z = ln(K/S)/kappa with kappa 0.1, and the realized flags from ST."""
+    """One joined, flagged snapshot row; z = ln(K/S)/kappa with kappa 0.1, and the realized flags from ST.
+
+    ``seller_loss`` is the dataset's definition, quoted from the target builder that writes it
+    (target/itm-686/scripts/build_target.py, sha256 9035166e...f7b7, line 153):
+    ``seller_loss = (bid * growth - pay < 0)`` with ``pay`` the payoff at ST.
+    """
     pay = max(strike - terminal, 0.0) if kind == "put" else max(terminal - strike, 0.0)
     return {"symbol": stock, "type": kind, "strike": strike, "spot": spot, "ST": terminal,
             "z": math.log(strike / spot) / 0.1, "zb": bucket, "db": rng, "prediction": prob, "bid": bid,
-            "growth": growth, "itm": int(pay > 0), "seller_loss": int(bid * growth - pay < 0),
+            "growth": growth, "itm": int(pay > 0), "seller_loss": int(bid * growth - pay < 0), "in_cells": 1,
             "quote_date": session, "expiry": expiry, "actual_calendar_dte": _days(session, expiry)}
 
 
@@ -255,6 +260,27 @@ def test_an_option_at_the_money_has_no_scale_and_is_excluded_and_counted():
     assert kept == [] and excluded["zero_scale"] == 1
 
 
+@pytest.mark.parametrize("change", [{"z": 0.0}, {"strike": 100.0}])
+def test_a_zero_z_off_the_money_or_a_money_strike_with_nonzero_z_refuses(change):
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    bad = dict(_option("A", "put", 95.0, 0.3), **change)
+    with pytest.raises(ValueError, match="inconsistent"):
+        rule.included([bad], {"A"})
+
+
+def test_only_flagged_options_enter_a_snapshot_and_an_unflagged_one_never_reaches_the_landing_rule():
+    picker = _picker()
+    snap = {"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21", "dte": 18}
+    flagged = _option("A", "put", 95.0, 0.3, rng="15-21", session="2021-03-01", expiry="2021-03-19")
+    unflagged = dict(flagged, strike=90.0, in_cells=0)
+    assert picker.rows(snap, [flagged, unflagged]) == [flagged]
+    with pytest.raises(ValueError, match="flag"):
+        picker.rows(snap, [dict(flagged, in_cells=None)])
+    rule = LandingRule({"layout": LAYOUT}, _table())
+    with pytest.raises(ValueError, match="flag"):
+        rule.included([_option("A", "put", 95.0, 0.3), dict(_option("A", "put", 90.0, 0.3), in_cells=0)], {"A"})
+
+
 # -- snapshots ---------------------------------------------------------------------------------------------------
 
 
@@ -321,6 +347,8 @@ def test_overlapping_or_reversed_ranges_refuse():
         _picker(ranges={"a": [0, 14], "b": [10, 21]})
     with pytest.raises(ValueError, match="ranges"):
         _picker(ranges={"a": [14, 14]})
+    with pytest.raises(ValueError, match="pooled"):
+        _picker(ranges={"all": [0, 14]})
 
 
 # -- the join ---------------------------------------------------------------------------------------------------
@@ -480,13 +508,27 @@ def test_the_join_reads_nothing_past_its_bounds(joined_world):
                            "expiry": {"end_before": "2022-01-01"}}).join(preds, panel, members)
 
 
+def test_a_carried_date_column_without_a_bound_refuses_before_any_row_is_read(joined_world, monkeypatch):
+    rows, kept, panel, members = joined_world
+    from dskit.pipeline.libs import parquet as pack
+    monkeypatch.setattr(pack.DateBoundedParquet, "read", lambda self: pytest.fail("decoded an unbounded date"))
+    join = _join(fields=["symbol", "quote_date", "type"], columns=["expiry", "strike"],
+                 read_bounds={"quote_date": {"end_before": "2022-01-01"}})
+    preds = [{k: v for k, v in p.items() if k != "expiry"} for p in _predictions(kept, [1])]
+    with pytest.raises(ValueError, match="expiry"):
+        join.join(preds, panel, members)
+    with pytest.raises(ValueError, match="read_bounds"):
+        _join(read_bounds={"quote_date": {"end_before": "2022-01-01"}, "expiry": {"end_before": "2022-01-01"},
+                           "settle": {"end_before": "2022-01-01"}})
+
+
 # -- scores ---------------------------------------------------------------------------------------------------
 
 
 def _scores(**over):
     params = {"arms": ["t", "gaussian", "independence"], "comparisons": [["t", "gaussian"], ["t", "independence"]],
               "pit_bins": 10, "n_boot": 199, "seed": 7, "alpha_family": 0.1, "resolution_factor": 1,
-              "loss_intervals": None, **over}
+              "loss_intervals": None, "unit": "month", **over}
     return SnapshotScores(params)
 
 
@@ -509,12 +551,35 @@ def test_each_snapshot_is_scored_by_crps_and_pit_of_the_simulated_draws():
            "independence": {"count": np.array([1.0, 1.0, 1.0, 1.0]), "loss": np.array([1.0, 1.0, 1.0, 1.0])}}
     scores.add({"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"}, sim, {"count": 2.0, "loss": 0.4})
     (row,) = scores.rows
-    for arm in sim:
-        for measure, y in (("count", 2.0), ("loss", 0.4)):
+    again = _scores()
+    again.add({"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"}, sim, {"count": 2.0, "loss": 0.4})
+    for measure, y in (("count", 2.0), ("loss", 0.4)):
+        v = row["v"][measure]                     # one seeded uniform per snapshot and measure, shared by the arms
+        assert 0 < v < 1
+        for arm in sim:
             dist = SampleDistribution(sim[arm][measure].tolist())
             assert row["scores"][arm][measure]["crps"] == pytest.approx(Crps().score(dist, y))
-            assert row["scores"][arm][measure]["pit"] == pytest.approx(dist.pit(y))
+            assert row["scores"][arm][measure]["pit"] == pytest.approx(dist.randomized_pit(y, v))
             assert "twcrps" not in row["scores"][arm][measure]
+    assert again.rows == scores.rows               # the declared seed fixes every PIT
+    other = _scores(seed=8)
+    other.add({"session": "2021-03-01", "expiry": "2021-03-19", "range": "15-21"}, sim, {"count": 2.0, "loss": 0.4})
+    assert other.rows[0]["v"] != row["v"]
+
+
+def test_a_discrete_count_drawn_from_the_simulated_law_is_not_rejected_as_miscalibrated():
+    scores = _scores(arms=["t", "gaussian"], comparisons=[["t", "gaussian"]])
+    rng = np.random.default_rng(2)
+    for i in range(300):
+        draws = rng.poisson(3.0, 2000).astype(float)
+        session = (date(2021, 1, 4) + timedelta(days=i)).isoformat()
+        y = float(rng.poisson(3.0))
+        scores.add({"session": session, "expiry": "2022-06-17", "range": "22-35"},
+                   {arm: {"count": draws, "loss": -draws} for arm in ("t", "gaussian")}, {"count": y, "loss": -y})
+    block = scores.summary()["all"]["all"]["calibration"]["t"]
+    for measure in ("count", "loss"):
+        assert block[measure]["pit_ks"]["pvalue"] > 0.01
+        assert block[measure]["berkowitz"]["pvalue"] > 0.01
 
 
 def test_threshold_weighted_crps_runs_only_when_intervals_are_declared():
@@ -539,6 +604,10 @@ def test_the_summary_compares_arms_on_quote_month_sums_and_tests_pits_in_order()
             r["scores"]["gaussian"]["count"]["crps"] - r["scores"]["t"]["count"]["crps"])
     assert comparison["n_units"] == 10
     assert comparison["mean"] == pytest.approx(sum(sums.values()) / 10)
+    quarterly = _fill(_scores(unit="quarter"), months=10).summary()["all"]["all"]["comparisons"]["count"]["t-gaussian"]
+    assert quarterly["n_units"] == 4 and quarterly["p_value"] is None   # 2021Q1..Q4: too few units for a test
+    with pytest.raises(ValueError, match="unit"):
+        _scores(unit="week")
 
 
 def test_too_few_units_report_no_test_rather_than_a_number():
@@ -558,6 +627,8 @@ def test_regime_periods_split_the_summary_with_inclusive_ends(tmp_path):
     assert summary["22-35"]["all"]["snapshots"] == 20
     with pytest.raises(ValueError, match="sha256"):
         SnapshotScores.load_periods(str(path), "0" * 64, "/a/periods")
+    with pytest.raises(ValueError, match="all"):
+        _fill(_scores()).summary({"all": ("2021-01-01", "2021-12-31")})
 
 
 def test_an_arm_that_is_not_declared_refuses():

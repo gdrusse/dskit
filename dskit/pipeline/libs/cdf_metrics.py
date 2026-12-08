@@ -44,7 +44,7 @@ import math
 from abc import ABC, abstractmethod
 
 from dskit.pipeline.node import reject_unknown_params
-from dskit.pipeline.records import number_ok
+from dskit.pipeline.records import distinct_names, number_ok
 
 __all__ = ["ComparisonRoster", "FrozenRoster", "GateSet", "GridCDFMetrics", "GridCDFMetricsResult",
            "ReferenceInventory", "StageEvaluation", "StageResult"]
@@ -1886,14 +1886,6 @@ def _identity_keys(values, label):
     return found
 
 
-def _names(value, label, allow_empty=False):
-    """Return ``value`` as a list of distinct non-empty strings, or raise naming ``label``."""
-    if (not isinstance(value, (list, tuple)) or (not value and not allow_empty)
-            or not all(_is_name(v) for v in value) or len(set(value)) != len(value)):
-        raise ValueError(f"{label} must be a {'' if allow_empty else 'non-empty '}list of distinct names")
-    return list(value)
-
-
 def _count(value):
     """Whether ``value`` is an exact builtin integer of at least one."""
     return type(value) is int and value >= 1
@@ -1955,10 +1947,10 @@ class ReferenceInventory:
         from dskit.pipeline.base import value_hash
 
         strings = lambda v: [str(x) for x in v] if isinstance(v, (list, tuple)) else v  # noqa: E731
-        units = sorted(_names(strings(units), "units"))
-        regimes = sorted(_names(strings(regimes), "regimes"))
-        required = _names(required, "required references")
-        optional = _names(optional, "optional references", allow_empty=True)
+        units = sorted(distinct_names(strings(units), "units"))
+        regimes = sorted(distinct_names(strings(regimes), "regimes"))
+        required = distinct_names(required, "required references")
+        optional = distinct_names(optional, "optional references", allow_empty=True)
         if set(required) & set(optional):
             raise ValueError("required and optional references must be disjoint")
         if not isinstance(available, dict) or set(available) != set(required + optional):
@@ -2992,8 +2984,8 @@ class StageEvaluation:
         if not _exact_keys(problems, refs, "references", ("optional", "required")):
             return problems
         try:
-            required = _names(refs["required"], "references.required")
-            optional = _names(refs["optional"], "references.optional", allow_empty=True)
+            required = distinct_names(refs["required"], "references.required")
+            optional = distinct_names(refs["optional"], "references.optional", allow_empty=True)
         except ValueError as exc:
             return problems + [str(exc)]
         declared = required + optional

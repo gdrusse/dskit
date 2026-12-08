@@ -305,3 +305,11 @@ class TestWeekdayFlags:
     def test_the_public_surface_names_the_rule_and_leaks_nothing_private(self):
         assert {"WEEKDAY_TAGS", "weekday_flags"} <= set(records.__all__)
         assert [name for name in records.__all__ if name.startswith("_")] == []
+
+
+def test_distinct_names_returns_a_list_of_distinct_non_empty_strings_or_refuses_naming_the_label():
+    assert records.distinct_names(("a", "b"), "fields") == ["a", "b"]
+    assert records.distinct_names([], "fields", allow_empty=True) == []
+    for bad in ([], ["a", "a"], ["a", ""], ["a", 1], "ab", None):
+        with pytest.raises(ValueError, match="fields"):
+            records.distinct_names(bad, "fields")

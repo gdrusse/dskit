@@ -70,6 +70,7 @@ __all__ = [
     "PositionOutcome",
     "cluster_of",
     "cluster_ok",
+    "distinct_names",
     "lead_frac_ok",
     "number_ok",
     "price_ok",
@@ -335,6 +336,18 @@ def cluster_of(row):
         if cluster_ok(value):
             return value
     return None
+
+
+def distinct_names(value, label, allow_empty=False):
+    """Return ``value`` (a list or tuple) as a list of distinct non-empty strings, or raise naming ``label``.
+
+    The one owner of the "list of distinct names" rule that parameter checks ask of field, arm
+    and coordinate lists. ``allow_empty`` admits an empty list.
+    """
+    if (not isinstance(value, (list, tuple)) or (not value and not allow_empty)
+            or not all(isinstance(v, str) and v for v in value) or len(set(value)) != len(value)):
+        raise ValueError(f"{label} must be a {'' if allow_empty else 'non-empty '}list of distinct names")
+    return list(value)
 
 
 def _require_str(name, value):
