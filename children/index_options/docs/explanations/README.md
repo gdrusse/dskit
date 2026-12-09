@@ -27,9 +27,10 @@ mapped in its section "Symbols and what the other documents write".
 - [mio-glossary.md](mio-glossary.md): terms of the earlier MIO run reports (ADR-0283).
 - [robust-condor-selection.md](robust-condor-selection.md): robust condor selection by hand.
 - [archive/mio-chain-20261130/](archive/mio-chain-20261130/): the retired forecast-to-scenario chain.
-- [archive/t-copula-20261127/](archive/t-copula-20261127/): the 27 November t copula
+- [archive/t-copula-20261127/](archive/t-copula-20261127/): the t copula
   implementation write-up of `julia/DskitCopulas`, its evidence and the draft
-  excerpt it builds on (in the repository since 1 December, archived 8 December).
+  excerpt it builds on (written 27 November, archived 8 December; its
+  publication map and evidence records keep the pre-archive paths and hashes).
 
 ## Synthetic condor example (S0)
 

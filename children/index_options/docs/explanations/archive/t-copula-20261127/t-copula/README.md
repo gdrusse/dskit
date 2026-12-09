@@ -48,6 +48,9 @@ dispersion. The research review closed with zero findings.
 [Research review](evidence/synthesis-review.md)
 
 The evidence records preserve their historical local paths and review status.
+This folder was moved to `docs/explanations/archive/t-copula-20261127/` on
+8 December 2026: the paths and hashes in `publication-map.json` and in the
+evidence records are those from before the move.
 [Immutable implementation lock](evidence/review-lock.json) ·
 [Implementation and test evidence](evidence/implementation-evidence.md) ·
 [Focused documentation checks](evidence/root-focused-checks.json) ·
