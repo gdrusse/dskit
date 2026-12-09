@@ -659,7 +659,8 @@ python -m dskit.pipeline staged configs/run-real-zoo.json --asof 2026-09-23
   absolute P&L is indicative and the model/always/implied comparison on
   identical prices is the signal. Recorded chains later calibrate the proxy.
 
-[Explanation](docs/explanations/README.md) defines the instrument and example.
+[Explanations](docs/explanations/README.md) indexes the current documents and
+keeps the synthetic instrument example.
 [Plan](docs/plans/README.md) describes the separately gated data/ML/MIO work.
 
 
@@ -819,8 +820,10 @@ configs/grid/              # ADR-0187, generated: 21 cell documents <symbol>-<bu
                            # -long-put-spread.json (ADR-0197 debit structures)
 fixtures/                  # contracts.jsonl, quotes.jsonl, settlements.jsonl
 docs/decisioning/           # actions.csv, owner path.csv, generated README.md; technical-design.json + .html (TDD)
-docs/explanations/README.md # glossary and worked synthetic payoff
-docs/explanations/generated/ # the chain's LaTeX fragments from configs/mio-chain.json (never hand-edit)
+docs/explanations/README.md # index of the explanations; the synthetic condor payoff example
+                            # mio-inputs, itm-classifier-training, option-miscalibration-test, joint-scenarios-design (.tex + .pdf): the current documents
+                            # archive/mio-chain-20261130/: the retired chain document and its generated LaTeX fragments (never hand-edit)
+                            # archive/t-copula-20261127/: the 27 November t copula implementation write-up and its evidence
                             # robust-condor-selection.md (+ .svg): robust selection by hand
                             # mio-glossary.md: plain-language MIO run-report terms (ADR-0283)
 docs/plans/README.md        # gated research stages

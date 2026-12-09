@@ -1,11 +1,41 @@
-# Synthetic index-option condor
+# index_options explanations
 
 ## TL;DR
 
+The current work is option mispricing (Path A0011): a statistical test flags
+cells of single options, a classifier gives each flagged option a probability
+of finishing in the money, and a copula, decided but not built, joins them
+into scenarios (A0012, A0013, A0014). The iron condor is no longer the only
+structure: it remains below as the synthetic S0 payoff example. Nothing here
+proves profit or that quotes could fill.
+
+## Current documents
+
+| Document | What it defines |
+|---|---|
+| [option-miscalibration-test.pdf](option-miscalibration-test.pdf) | The cell test: data, cells, sides, the statistic, the correction, the yearly procedure (A0012) |
+| [itm-classifier-training.pdf](itm-classifier-training.pdf) | The in-the-money classifier: features, tuning, yearly refit (A0013) |
+| [joint-scenarios-design.pdf](joint-scenarios-design.pdf) | The decided Student t copula and its checks; nothing built (A0014) |
+| [mio-inputs.pdf](mio-inputs.pdf) | Sets, symbols and inputs, and the formal definition of a scenario from the classifier and the copula |
+
+Each PDF sits beside its `.tex` source. `mio-inputs` owns the symbols; the
+other three still write some quantities as upright words or other letters,
+mapped in its section "Symbols and what the other documents write".
+
+## Earlier material
+
+- [mio-glossary.md](mio-glossary.md): terms of the earlier MIO run reports (ADR-0283).
+- [robust-condor-selection.md](robust-condor-selection.md): robust condor selection by hand.
+- [archive/mio-chain-20261130/](archive/mio-chain-20261130/): the retired forecast-to-scenario chain.
+- [archive/t-copula-20261127/](archive/t-copula-20261127/): the t copula
+  implementation write-up of `julia/DskitCopulas`, its evidence and the draft
+  excerpt it builds on (written 27 November, archived 8 December; its
+  publication map and evidence records keep the pre-archive paths and hashes).
+
+## Synthetic condor example (S0)
+
 This example checks the arithmetic of a limited-loss four-option position.
 It does not predict prices, prove profit, or establish that quotes could fill.
-
-## Terms and example
 
 An option gives its buyer a contractual payoff. A put pays max(strike minus
 settlement value, 0); a call pays max(settlement value minus strike, 0).

@@ -5,35 +5,46 @@
 \usepackage{lmodern}
 \usepackage{array}
 \usepackage{booktabs}
-\usepackage[hidelinks,pdftitle={MIO inputs: sets, parameters and sizes}]{hyperref}
+\usepackage{needspace}
+\usepackage{longtable}
+\usepackage[hidelinks,pdftitle={MIO inputs: sets, symbols, inputs and scenarios}]{hyperref}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{6pt}
-\newcommand{\head}[1]{\vspace{5pt}{\large\textbf{#1}}\par}
+\setlength{\LTleft}{0pt}
+\setlength{\LTright}{0pt plus 1fill}
+\setlength{\LTpre}{4pt}
+\setlength{\LTpost}{2pt}
+\newcommand{\head}[1]{\Needspace{6\baselineskip}\vspace{5pt}{\large\textbf{#1}}\par\nopagebreak}
 \pagestyle{plain}
 \raggedbottom
+\widowpenalty=10000
+\clubpenalty=10000
 \begin{document}
-{\LARGE\textbf{MIO inputs: sets, parameters and sizes}}\par
-{\large What the cell test and the classifier hand to a later formulation}\par
+{\LARGE\textbf{MIO inputs: sets, symbols, inputs and scenarios}}\par
+{\large What the cell test, the classifier and the copula hand to a later formulation}\par
 
-Owner: Russell. Version of 7 December 2026 by Claude Fable 5.2.
+Owner: Russell. Version of 8 December 2026 by Claude Fable 5.2 (replaces the version of 7 December: every quantity is now a symbol, and a scenario is defined).
 
 \head{Summary}
 
-This document lists the sets, the parameters and the inputs that the current procedure produces, each with its index sets and its size. It defines no objective, no constraint and no decision variable: no MIO is defined or locked (A0010). The procedure is the option miscalibration test, which chooses the cells (A0012), followed by the in-the-money classifier (A0013). Sizes that depend on the yearly runs are reported in the run memo.
+This document lists the sets, the parameters and the inputs that the current procedure produces, each with its index sets and its size, and it defines a \emph{scenario}. It defines no objective, no constraint and no decision variable: no MIO is defined or locked (A0010). The procedure is the option miscalibration test, which chooses the cells (A0012); the in-the-money classifier, a LightGBM model (A0013); and the Student \(t\) copula (A0014). The cell test and the classifier have been run; the copula and the scenarios are decided in outline (A0014) but not built, and the points under \emph{Not defined yet} are open, so no scenario exists yet. Sizes that depend on the yearly runs are reported in the run memo.
 
-Sources: \emph{The option miscalibration test} (cells, sides, the test, the correction) and \emph{The in-the-money classifier} (features, tuning, yearly scoring). Symbols marked (existing) are the MIO's own; (test) are defined in the first document; (new) are defined here.
+Sources: \emph{The option miscalibration test} (cells, sides, the test, the correction), \emph{The in-the-money classifier} (features, tuning, yearly scoring) and \emph{Joint scenarios} (the copula, crossing and depth). Symbols marked (existing) are the MIO's own; (test) are defined in the first document; (copula) are quantities of the third, most of which it writes as words or other letters; (new) are defined here. This document owns the symbols: the section \emph{Symbols and what the other documents write} maps each symbol that another document spells differently.
 
 \head{Reading the notation}
 
-\(:=\) means ``is defined as''. \(n\in N\) means \(n\) is a member of the set \(N\), and \(\lvert N\rvert\) is the number of members. \(\subseteq\) means ``is part of''. A superscript says which kind of piece is meant (side, year); a subscript says which stock, contract, session, cell or year. A quantity written as an upright word (feat, itm, tstat, pval, dir, clf, prob, bid, ask) is one quantity, not a product of letters.
+\(:=\) means ``is defined as''. \(n\in N\) means \(n\) is a member of the set \(N\), and \(\lvert N\rvert\) is the number of members; around a number the same bars give its size without the sign. \(\subseteq\) means ``is part of'', and \(\cup\) joins two sets. \(\sum\) is a sum, and \(\min\) and \(\max\) are the smaller and the larger of two numbers. \(\mathbb R^{9}\) is a list of 9 numbers, and \(f:A\to B\) a rule that turns a member of \(A\) into a member of \(B\). Round brackets around two letters, as in \((k,d)\), make a pair; around two numbers, as in \((0,1)\), they are the numbers strictly between them, and \([0,1]\) includes both ends. \(\mathbf 1\lbrace\cdot\rbrace\) is 1 when the condition in the braces holds and 0 otherwise. \(\Pr\) is a probability, \(\ln\) the natural logarithm, \(\exp\) its inverse, and \(\sin\) the sine of an angle given in degrees. A superscript says which kind of piece is meant (side, year); a subscript says which stock, contract, session, cell or year. A superscript minus means ``before'': \(\mathcal S_u^{-}\) is the rows before year \(u\) and \(d^-\) the session before \(d\). A prime marks a second object of the same kind (\(\tau'\) a second expiry, \(k'\) a second contract, \(d'\) a second session), and \(m\) is a second stock. A contract \(k\) fixes its stock \(n\), expiry \(\tau\), type \(j\) and strike \(s_k\): where a formula names \(k\), the \(n\), \(\tau\) and \(j\) beside it are those of \(k\).
+
+Every quantity is one letter with its indices; none is a spelled-out word. Case and typeface matter: \(s_k\) is a strike, \(S_{n,d}\) a stock price and \(\mathcal S_u\) a set of rows; \(q\) is a rank and \(Q\) a quantile function; \(F_\nu\) is a distribution function and \(\mathcal F_u^{i}\) a family of cells. A hat separates the rank of a past return, \(\hat q_{n,d}\), from the rank in a scenario, \(q_{n\tau}(\omega)\). Three letters are used twice and are told apart by position: \(c\) is a cell, and alone inside \(J\) the label ``call''; \(p\) with a subscript is a price, and alone inside \(J\) the label ``put''; \(s_k\) with a subscript is a strike, and \(s\) alone inside \(I\) the label ``sell''. One two-letter label is kept from the test document: the superscript of \(\kappa^{\text{iv}}\), which separates this scale, built from implied volatility, from the \(\kappa\) of the earlier chain, built from past returns and not used here (\emph{Joint scenarios} also writes this scale as a bare \(\kappa\)). ``Student \(t\)'' is the name of a distribution, not a quantity.
 
 \head{Sets}
 
 \[
 \begin{aligned}
 &i\in I=\lbrace b,s\rbrace,\qquad j\in J=\lbrace c,p\rbrace,\qquad n\in N,\qquad d:\ \text{session},\qquad k:\ \text{contract},\\
-&\tau:\ \text{expiry date},\qquad g\in\mathcal G,\qquad x\in\mathcal X,\qquad c=(n,g,x,j)\in\mathcal C^{\text{test}},\\
-&u\in\mathcal U=\lbrace 2020,2021,2022,2023\rbrace,\qquad v\in\mathcal V,\qquad (k,d)\in\mathcal S_u,\qquad \mathcal F_u^{i},\qquad \mathcal A_u^{i}\subseteq\mathcal F_u^{i}.
+&\tau:\ \text{expiry date},\qquad g\in\mathcal G,\qquad x\in\mathcal X,\qquad c=(n,g,x,j)\in\mathcal C,\\
+&u\in\mathcal U=\lbrace 2020,2021,2022,2023\rbrace,\qquad \mathcal V,\qquad (k,d)\in\mathcal S_u,\qquad \mathcal F_u^{i},\qquad \mathcal A_u^{i}\subseteq\mathcal F_u^{i},\\
+&N_u\subseteq N,\qquad k\in K_d,\qquad (n,\tau)\in E_d,\qquad \omega\in\Omega_d.
 \end{aligned}
 \]
 
@@ -42,39 +53,184 @@ Sources: \emph{The option miscalibration test} (cells, sides, the test, the corr
 \item \(n\), \(N\) (existing): one stock and the stocks of the dataset, \(\lvert N\rvert=614\). The universe rule is A0009.
 \item \(\tau\) (test): the calendar date of one expiry. \(t_{\tau,d}\) is the calendar days from session \(d\) to \(\tau\); only \(8\le t_{\tau,d}\le 60\) is used.
 \item \(g\), \(\mathcal G\) (test): a bucket of days to expiry; \(\mathcal G=\lbrace 8\text{--}14,\,15\text{--}21,\,22\text{--}35,\,36\text{--}60\rbrace\), \(\lvert\mathcal G\rvert=4\).
-\item \(x\), \(\mathcal X\) (test): a bin of the distance \(z\) from the stock price, width 0.5 from 0 to 3, \(\lvert\mathcal X\rvert=6\).
-\item \(c\), \(\mathcal C^{\text{test}}\) (test; A0006): a cell, one stock with one bucket, one bin and one type. At most \(\lvert N\rvert\,\lvert\mathcal G\rvert\,\lvert\mathcal X\rvert\,\lvert J\rvert=614\times 4\times 6\times 2=29{,}472\) cells. \(c(k,d)\) is the cell that contract \(k\) falls in on session \(d\); a contract changes cell as it nears expiry.
+\item \(x\), \(\mathcal X\) (test): a bin of the distance \(z\) of the strike from the stock price (\(z\) is defined under \emph{Parameters and inputs}), of width 0.5 on the option's own side: for a call \(0\le z<0.5\) up to \(2.5\le z<3\), for a put \(-0.5\le z<0\) down to \(-3\le z<-2.5\); \(\lvert\mathcal X\rvert=6\).
+\item \(c\), \(\mathcal C\) (test; A0006): a cell, one stock with one bucket, one bin and one type. At most \(\lvert N\rvert\,\lvert\mathcal G\rvert\,\lvert\mathcal X\rvert\,\lvert J\rvert=614\times 4\times 6\times 2=29{,}472\) cells. \(c(k,d)\) is the cell that contract \(k\) falls in on session \(d\); a contract changes cell as it nears expiry.
 \item \(u\), \(\mathcal U\) (new): a scored year, \(\lvert\mathcal U\rvert=4\). Its training period is every session and expiry from 2017-01-01 to 31 December of year \(u-1\). Nothing dated 2024 or later is read.
-\item \(\mathcal F_u^{i}\) (test, now per year and per side): the family of year \(u\) and side \(i\): the cells whose bets of side \(i\) in the training period of \(u\) meet the minimum data rule. Sell and buy are separate families (owner, 6 December).
-\item \(\mathcal A_u^{i}\) (new): the cells of \(\mathcal F_u^{i}\) flagged at the false discovery level 0.10. \(\mathcal A_u:=\mathcal A_u^{s}\cup\mathcal A_u^{b}\) is the set of cells scored in year \(u\). Sizes come from the yearly runs and are reported in the run memo; the single pooled run on 2017 to 2019 tested 30,960 pairs and flagged 2,177.
-\item \(v\), \(\mathcal V\) (new): one feature and the selected features, \(\lvert\mathcal V\rvert=9\): option type, distance \(z\), calendar days to expiry, three tenor features, momentum over 5 and 22 sessions, and the count of dividends in the trailing 12 months.
-\item \(\mathcal S_u\) (new): the rows of year \(u\): pairs \((k,d)\) with \(d\) in year \(u\), \(8\le t_{\tau,d}\le 60\) and every feature present. \(\mathcal S_u^{\text{train}}\) is the same for the training period of \(u\), with the expiry also inside it. \(\mathcal S_u^{\text{score}}:=\lbrace (k,d)\in\mathcal S_u:\ c(k,d)\in\mathcal A_u\rbrace\).
+\item \(\mathcal F_u^{i}\) (test, now per year and per side): the family of year \(u\) and side \(i\): every cell that meets the minimum data rule (20 bets, 12 expiry months) on the training period of \(u\), tested on side \(i\). Sell and buy are separate families (owner, 6 December) of the same cells: 15,480, 18,774, 22,274 and 24,996 cells for \(u=2020\) to 2023.
+\item \(\mathcal A_u^{i}\) (new): the cells of \(\mathcal F_u^{i}\) flagged at the false discovery level 0.10. \(\mathcal A_u:=\mathcal A_u^{s}\cup\mathcal A_u^{b}\) is the set of cells scored in year \(u\). \(\lvert\mathcal A_u\rvert\) is 2,477, 1,053, 1,680 and 2,259 for \(u=2020\) to 2023, all on the sell side, in 345, 270, 365 and 457 stocks (the test document, section~15). With one family for both sides, the window of scored year 2020 (expiries 2017 to 2019) flagged 2,177 of its 30,960 pairs of a cell and a side.
+\item \(\mathcal V\) (new): the selected features, \(\lvert\mathcal V\rvert=9\): option type, distance \(z\), calendar days to expiry, three tenor features, momentum over 5 and 22 sessions, and the count of dividends in the trailing 12 months.
+\item \(\mathcal S_u\) (new): the rows of year \(u\): pairs \((k,d)\) with \(d\) in year \(u\), \(8\le t_{\tau,d}\le 60\), the contract out of the money (\(z_{k,d}<0\) for a put, \(z_{k,d}\ge 0\) for a call, as in the cell test) with \(\lvert z_{k,d}\rvert<3\), the expiry before 2024-01-01 and every feature present. \(\mathcal S_u^{-}\) is the same for the training period of \(u\), with the expiry also inside it. \(\mathcal S_u^{\mathcal A}:=\lbrace (k,d)\in\mathcal S_u:\ c(k,d)\in\mathcal A_u\rbrace\). For \(u=2023\) a contract that expires in 2024 has no row, so the flagged contracts of a session thin from early November 2023 and there are none from 22 December 2023.
+\item \(N_u\), \(K_d\), \(E_d\), \(\Omega_d\) (new): the sets of a scenario: the stocks of the correlation table, the flagged contracts of session \(d\), their coordinates (a stock with an expiry) and the scenarios of session \(d\). They are defined under \emph{Copula inputs} and \emph{Definition of a scenario}.
 \end{itemize}
 
 \head{Parameters and inputs}
 
-{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.25in} >{\raggedright\arraybackslash}p{2.55in} >{\raggedright\arraybackslash}p{1.45in} >{\raggedright\arraybackslash}p{1.35in}@{}}
+{\small\begin{longtable}{@{}>{\raggedright\arraybackslash}p{1.25in} >{\raggedright\arraybackslash}p{2.55in} >{\raggedright\arraybackslash}p{1.45in} >{\raggedright\arraybackslash}p{1.35in}@{}}
 \hline
 \textbf{Symbol} & \textbf{Meaning} & \textbf{One for every} & \textbf{Size} \\
 \hline
-\(\text{feat}_{k,d}\in\mathbb R^{\lvert\mathcal V\rvert}\) (new) & the feature values of contract \(k\) on session \(d\) & row \((k,d)\) & 9 numbers \\
-\(\text{itm}_{k}\in\lbrace 0,1\rbrace\) (new) & 1 if contract \(k\) expired in the money & contract & 1 number \\
-\(\text{tstat}_{c}^{i,u}\), \(\text{pval}_{c}^{i,u}\) (test) & the test statistic and its \(p\)-value on the training period of \(u\) & cell, side and year & 1 number each \\
-\(\text{dir}_{c}^{u}\in I\) (new) & the flagged side of cell \(c\in\mathcal A_u\); at most one side of a cell can be flagged & flagged cell and year & 1 label \\
-\(\lambda\in\mathbb R^{7}\) (new) & the frozen classifier setting: learning rate, trees, leaves, minimum rows per leaf, column sample, row sample, L2 penalty & procedure & 7 numbers, same for every \(u\) \\
-\(\text{clf}_{u}\) (new) & the classifier fitted once on \(\mathcal S_u^{\text{train}}\) at \(\lambda\) & year & 751 trees of 4 leaves \\
-\(\text{prob}_{k,d}^{u}\in(0,1)\) (new) & \(\text{clf}_{u}\)'s probability that contract \(k\) expires in the money, given \(\text{feat}_{k,d}\) & row of \(\mathcal S_u\) & 1 number \\
-\(\text{bid}_{k,d}\), \(\text{ask}_{k,d}\) (test) & end-of-day quotes, dollars per share & row & 1 number each \\
+\endhead
 \hline
-\end{tabular}}
+\multicolumn{4}{@{}r@{}}{\footnotesize continued on the next page} \\
+\endfoot
+\hline
+\endlastfoot
+\(\xi_{k,d}\in\mathbb R^{\lvert\mathcal V\rvert}\) (new) & the feature values of contract \(k\) on session \(d\) & row \((k,d)\) & 9 numbers \\
+\(S_{n,d}\), \(p_{n\tau}\) (test) & the split-adjusted stock price at session \(d\), and the expiry price: the split-adjusted close of stock \(n\) on expiry date \(\tau\), or its last close before it; dollars per share & stock and session; stock and expiry & 1 number each \\
+\(s_k\), \(z_{k,d}\), \(\kappa^{\text{iv}}_{n\tau,d}\) (test) & the strike; the distance \(z_{k,d}:=\ln(s_k/S_{n,d})/\kappa^{\text{iv}}_{n\tau,d}\); the scale (at-the-money implied volatility times \(\sqrt{t_{\tau,d}/365}\)) & contract; row; stock, expiry and session & 1 number each \\
+\(y_{k}\in\lbrace 0,1\rbrace\) (new) & 1 if contract \(k\) expired in the money: \(y_k:=\mathbf 1\lbrace p_{n\tau}<s_k\rbrace\) for a put, \(\mathbf 1\lbrace p_{n\tau}>s_k\rbrace\) for a call & contract & 1 number \\
+\(T_{c}^{i,u}\), \(P_{c}^{i,u}\) (test) & the test statistic and its p-value on the training period of \(u\) & cell, side and year & 1 number each \\
+\(i_{c}^{u}\in I\) (new) & the flagged side of cell \(c\in\mathcal A_u\); at most one side of a cell can be flagged & flagged cell and year & 1 label \\
+\(\lambda\in\mathbb R^{7}\) (new) & the frozen classifier setting: learning rate, trees, leaves, minimum rows per leaf, column sample, row sample (drawn again for every tree), L2 penalty & procedure & 7 numbers, same for every \(u\) \\
+\(f_{u}:\mathbb R^{\lvert\mathcal V\rvert}\to(0,1)\) (new) & the LightGBM classifier fitted once on \(\mathcal S_u^{-}\) at \(\lambda\) & year & 751 trees of 4 leaves \\
+\(\pi_{k,d}^{u}:=f_u(\xi_{k,d})\) (new) & the classifier's probability that \(y_k=1\), given the features of session \(d\) & row of \(\mathcal S_u\) & 1 number \\
+\(\beta_{k,d}\), \(\alpha_{k,d}\) (test) & the end-of-day bid and ask, dollars per share; a sale receives \(\beta\), a purchase pays \(\alpha\) & row & 1 number each \\
+\end{longtable}}
 
 \head{What a later formulation may read}
 
-At session \(d\) of year \(u\). For each listed contract \(k\) with \(c(k,d)\in\mathcal A_u\): its cell, the cell's flagged side \(\text{dir}_{c}^{u}\), its probability \(\text{prob}_{k,d}^{u}\), and its quotes. All of them use information dated on or before \(d\), and the cell set and the classifier use nothing after year \(u-1\). How these enter a solve is not defined.
+At session \(d\) of year \(u\). For each row \((k,d)\in\mathcal S_u^{\mathcal A}\) (a contract in a flagged cell with every feature present): its cell, the cell's flagged side \(i_{c}^{u}\), its probability \(\pi_{k,d}^{u}\), and its quotes \(\beta_{k,d}\) and \(\alpha_{k,d}\). Once the copula is built it may also read the scenarios of session \(d\) defined below. All of them use information dated on or before \(d\), and the cell set and the classifier use nothing after year \(u-1\). How these enter a solve is not defined.
 
+\head{Copula inputs (A0014; not built)}
+
+Decided in A0014, except what the table marks open and what \emph{Not defined yet} lists. A \emph{fit window} is the set of days a correlation table is computed on: all days before year \(u\) for the table that is used, and the training days of a fold inside the holdout that chooses \(\delta\) and \(\nu\). The fit window is not written in the subscripts: a symbol of this table without one refers to the window of all days before \(u\), and \(\delta\), \(\nu\) and \(\delta^{+}\) are those of year \(u\).
+
+{\small\begin{longtable}{@{}>{\raggedright\arraybackslash}p{1.25in} >{\raggedright\arraybackslash}p{2.55in} >{\raggedright\arraybackslash}p{1.45in} >{\raggedright\arraybackslash}p{1.35in}@{}}
+\hline
+\textbf{Symbol} & \textbf{Meaning} & \textbf{One for every} & \textbf{Size} \\
+\hline
+\endhead
+\hline
+\multicolumn{4}{@{}r@{}}{\footnotesize continued on the next page} \\
+\endfoot
+\hline
+\endlastfoot
+\(N_u\subseteq N\) (new) & the stocks of the correlation table of year \(u\); only these can appear in a scenario. Decided: a stock with fewer than 125 trading days before year \(u\) is left out. Open: whether the others are the stocks with a flagged cell in year \(u\) or every stock still listed, and how the 125-day rule applies inside a fold & year & 1 set \\
+\(r_{n,d}:=\ln(S_{n,d}/S_{n,d^-})\) (copula) & the daily close-to-close log return; \(d^-\) is the session before \(d\). Every session of the stock counts, also those before its admission year (A0014, for dependence only) & stock and session, from 2017-01-01 or the first listed day to the end of \(u-1\) & 1 number \\
+\(\hat q_{n,d}\in(0,1)\) (copula) & the rank of \(r_{n,d}\) among the stock's own returns of the fit window & stock, session and fit window & 1 number \\
+\(\sigma_{n,d}\in\lbrace -1,+1\rbrace\) (copula) & \(+1\) if \(\hat q_{n,d}>0.5\), otherwise \(-1\); a rank of exactly 0.5 counts as below & stock, session and fit window & 1 sign \\
+\(D_{nm}\), \(a_{nm}\) (copula) & the sessions of the fit window on which both stocks have a rank, and \(a_{nm}:=\sum_{d\in D_{nm}}\sigma_{n,d}\,\sigma_{m,d}\): days the signs agree minus days they differ & pair of stocks and fit window & 1 set, 1 integer \\
+\(\delta\in[0,1]\) (copula) & the shrinkage declared to the package, chosen by forward quarterly holdout from a grid not yet declared & year & 1 number \\
+\(\gamma=(\gamma_1,\gamma_2,\gamma_3,\gamma_4)\) (copula) & settings of the package, not yet declared: the fewest shared days a pair needs (\(\gamma_1\ge 2\), a whole number), the overlap pseudocount (\(\gamma_2\ge 0\)), the eigenvalue floor (\(0<\gamma_3<1\)) and the bound that clips ranks whenever a fit is scored, for \(\nu\) and for \(\delta\) (\(0<\gamma_4<0.5\)) & procedure & 4 numbers \\
+\(\tilde\rho_{nm}\) (copula) & the raw correlation of a pair with \(\lvert D_{nm}\rvert\ge\gamma_1\): \(\tilde\rho_{nm}:=\sin\bigl(90^{\circ}\cdot a_{nm}/\lvert D_{nm}\rvert\bigr)\cdot\lvert D_{nm}\rvert/(\lvert D_{nm}\rvert+\gamma_2)\) & pair of stocks and fit window & 1 number \\
+\(\delta^{+}\) (copula) & the shrinkage applied, by the package's rule. With \(\mu\) the smallest eigenvalue of the raw matrix over \(N_u\) (\(\tilde\rho\) off the diagonal, 1 on it): \(\delta^{+}:=\delta\) when \(\mu\ge\gamma_3\), otherwise the larger of \(\delta\) and \((\gamma_3-\mu)/(1-\mu)\), the value that lifts the smallest eigenvalue to \(\gamma_3\) & fit window & 1 number \\
+\(\rho_{nm}^{u}\) (copula) & the stock correlation, from the fit window of all days before \(u\): \(\rho_{nm}^{u}:=(1-\delta^{+})\,\tilde\rho_{nm}\) for \(n\neq m\), and \(\rho_{nn}^{u}:=1\) & pair of stocks of \(N_u\), and year & 1 number \\
+\(\nu\) (copula) & the degrees of freedom, one for all stocks, from \(\lbrace 3,4,5,6,8,10,15,20,30,\infty\rbrace\), chosen by the same holdout; \(\infty\) is the Gaussian. The lower \(\nu\), the more often many coordinates are extreme together & year & 1 number \\
+\(h_{\tau,d}\) (copula) & trading days from session \(d\) to expiry \(\tau\) & expiry and session & 1 whole number \\
+\(Q^{u}_{j,g,x}\) (copula) & the quantile function of past overshoots (see \emph{The overshoot history}), pooled over stocks, from the training period of \(u\): for a level between 0 and 1 it returns the overshoot that this share of past overshoots does not exceed & type, bucket, bin and year & 1 function \\
+\end{longtable}}
+
+The correlation rule is the package's (\texttt{julia/DskitCopulas}, read from its source). With \(\gamma_2=0\), every pair at or above \(\gamma_1\) and \(\mu\ge\gamma_3\), it is the design's \((1-\delta)\sin\bigl(90^{\circ}\cdot a_{nm}/\lvert D_{nm}\rvert\bigr)\), which the design writes with the angle in radians. A pair is \emph{scored} when it enters the score that chooses \(\nu\) and \(\delta\). Below \(\gamma_1\) shared days the package gives a pair that is not scored the raw value 0, and refuses the fit when the pair is scored or when one stock alone has fewer than \(\gamma_1\) days. The design scores all stock pairs (its section~5), so under it every pair of \(N_u\) needs \(\gamma_1\) shared days. The smallest eigenvalue of a table is one number: it is zero or more exactly when the table is a possible set of correlations, and above zero when the table can be drawn from. When \(\mu<\gamma_3\) the applied shrinkage can exceed \(\delta\); it then depends on \(\gamma_3\) and on the stock set \(N_u\), not on the holdout.
+
+\head{Definition of a scenario}
+
+Fix a scored year \(u\) and a prediction session \(d\) in it.
+
+\textbf{What is random.} The only unknown is the vector of expiry prices \(p_{n\tau}\), one for each stock \(n\) and expiry \(\tau\) still ahead of \(d\). Write \(K_d:=\lbrace k:\ (k,d)\in\mathcal S_u^{\mathcal A} \text{ and the stock of } k \text{ is in } N_u\rbrace\) for the flagged contracts of session \(d\), and \(E_d:=\lbrace (n,\tau):\ \text{some } k\in K_d \text{ is on stock } n \text{ and expires at } \tau\rbrace\) for their coordinates. Both are known at \(d\) before any probability is computed.
+
+\textbf{What the classifier defines: one contract at a time.} For \(k\in K_d\), \(\pi_{k,d}^{u}\) is the classifier's estimate, made at session \(d\), of the probability that \(y_k=1\). In terms of the expiry price it estimates one point of that price's distribution:
+\[
+\pi_{k,d}^{u}\ \text{estimates}\ \Pr\bigl(p_{n\tau}<s_k\bigr)\ \ \text{(put)},\qquad \pi_{k,d}^{u}\ \text{estimates}\ \Pr\bigl(p_{n\tau}>s_k\bigr)\ \ \text{(call)}.
+\]
+A \emph{classifier scenario} of contract \(k\) is a value of \(y_k\in\lbrace 0,1\rbrace\): 1 (in the money) with probability \(\pi_{k,d}^{u}\), and 0 with probability \(1-\pi_{k,d}^{u}\). It is defined for one contract only: the classifier does not model two contracts jointly, and it says nothing about how far past the strike the price lands.
+
+\textbf{What the copula defines: all coordinates at once.} A \emph{copula scenario} \(\omega\) is one draw of a vector of ranks
+\[
+q(\omega)=\bigl(q_{n\tau}(\omega)\bigr)_{(n,\tau)\in E_d}\in(0,1)^{\lvert E_d\rvert}
+\]
+from the Student \(t\) copula with correlation matrix \(R_d\) (step 5) and \(\nu\) degrees of freedom; step 6 is the draw. \(q_{n\tau}(\omega)\) is the position of \(p_{n\tau}\) within its own distribution: near 0 the stock fell far, near 1 it rose far. Each \(q_{n\tau}(\omega)\) alone is uniform on \((0,1)\) (every value equally likely); the copula fixes only which coordinates are low or high together. It says nothing about any one stock's probabilities.
+
+\textbf{The scenario.} A \emph{scenario} of session \(d\) is one copula draw \(\omega\) read through the classifier: the rank vector \(q(\omega)\) and, for every \(k\in K_d\), the crossing \(\chi_k(\omega)\) (1 if the scenario puts the contract in the money, otherwise 0) and the payoff \(\varphi_k(\omega)\), with the landing price \(p_k(\omega)\) of each contract that crosses (steps 7 and 8). The scenario set \(\Omega_d\) holds independent draws, each with probability \(1/\lvert\Omega_d\rvert\). Its size \(\lvert\Omega_d\rvert\) is not yet declared.
+
+\head{A scenario step by step}
+
+Steps 1 to 3 are done once per scored year \(u\), on data dated before \(u\). Steps 4 to 8 are done at each prediction session \(d\).
+
+\begin{enumerate}\setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
+\item \textbf{Cells.} The cell test on the training period of \(u\) gives \(\mathcal A_u\) and \(i_c^u\).
+\item \textbf{Classifier.} LightGBM at \(\lambda\) is fitted on \(\mathcal S_u^{-}\), giving \(f_u\).
+\item \textbf{Dependence.} From the returns \(r_{n,d}\) up to the end of \(u-1\): the ranks \(\hat q\), the signs \(\sigma\), the counts \(a_{nm}\) and the raw correlations \(\tilde\rho\). Then \(\delta\) and \(\nu\) by forward quarterly holdout, in which every fold recomputes \(\hat q\), \(\sigma\) and its table from its own training days (\emph{Joint scenarios}, section~6). Then \(\delta^{+}\) and \(\rho_{nm}^{u}\) on all days before \(u\). Separately, the overshoot quantile functions \(Q^{u}_{j,g,x}\).
+\item \textbf{Probabilities at \(d\).} Read \(K_d\) and \(E_d\) off the session. For every \(k\in K_d\): \(\pi_{k,d}^{u}:=f_u(\xi_{k,d})\).
+\item \textbf{Matrix at \(d\).} For coordinates \((n,\tau)\) and \((m,\tau')\) of \(E_d\),
+\[
+R_d\bigl[(n,\tau),(m,\tau')\bigr]:=\rho_{nm}^{u}\,\sqrt{\frac{\min(h_{\tau,d},h_{\tau',d})}{\max(h_{\tau,d},h_{\tau',d})}}.
+\]
+Its diagonal is 1, and one stock at two expiries is linked by the square root alone. \(R_d\) is a valid correlation matrix: written over the coordinates of \(E_d\), the stock table is one, the table of square roots is one (it is the correlation of a random walk read at two horizons), and the entry-by-entry product of two valid correlation tables is valid. It can be drawn from unless one stock has two expiries of \(E_d\) with the same horizon. Reason: pair every stock of \(N_u\) with every distinct horizon. The table over all those pairs has as its smallest eigenvalue the product of two numbers: the smallest eigenvalue of the stock table over \(N_u\), at least \(\gamma_3\), and that of the table of square roots over the distinct horizons, above zero. \(R_d\) is the part of that table at the coordinates of \(E_d\), and a part of a table never has a smaller smallest eigenvalue than the whole. Written over \(E_d\) itself, each of the two tables usually repeats rows (a stock has several expiries, and many stocks share an expiry), so neither alone can be drawn from.
+\item \textbf{Draw.} Draw \(\varepsilon(\omega)\), one number per coordinate, from the normal distribution in which every coordinate has mean zero and variance 1 and the correlations are \(R_d\). For a finite \(\nu\) draw, independently, a chi-square variable with \(\nu\) degrees of freedom and divide it by \(\nu\): this is \(\psi(\omega)>0\). For \(\nu=\infty\) set \(\psi(\omega):=1\). Then
+\[
+q_{n\tau}(\omega):=F_\nu\Bigl(\varepsilon_{n\tau}(\omega)\big/\sqrt{\psi(\omega)}\Bigr),
+\]
+with \(F_\nu\) the distribution function of the Student \(t\) with \(\nu\) degrees of freedom, and \(F_\infty\) that of the standard normal. One shared \(\psi(\omega)\) scales every coordinate: a small \(\psi\) pushes all of them away from the middle at once, each to the side of its own \(\varepsilon\). The design's ``shared random scale'' is \(1/\sqrt{\psi(\omega)}\).
+\item \textbf{Crossing.} A contract \emph{crosses} in scenario \(\omega\) when the scenario puts it in the money; \(\chi_k(\omega)\) is the scenario's value of \(y_k\). For \(k\in K_d\) on \((n,\tau)\),
+\[
+\chi_k(\omega):=\mathbf 1\lbrace q_{n\tau}(\omega)<\pi_{k,d}^{u}\rbrace\ \ \text{(put)},\qquad \chi_k(\omega):=\mathbf 1\lbrace q_{n\tau}(\omega)>1-\pi_{k,d}^{u}\rbrace\ \ \text{(call)}.
+\]
+Because \(q_{n\tau}(\omega)\) is uniform, \(\Pr(\chi_k=1)=\pi_{k,d}^{u}\): under the copula every contract crosses with exactly the classifier's probability. In a finite set \(\Omega_d\) the share of scenarios in which \(k\) crosses is that probability only on average: from one set to the next it varies by about \(\sqrt{\pi_{k,d}^{u}(1-\pi_{k,d}^{u})/\lvert\Omega_d\rvert}\), for example 0.006 around 0.04 with 1,000 scenarios.
+\item \textbf{Depth and payoff.} For a contract that crosses, its position inside the crossing region is \(\eta_k(\omega):=q_{n\tau}(\omega)/\pi_{k,d}^{u}\) for a put and \(\eta_k(\omega):=\bigl(1-q_{n\tau}(\omega)\bigr)/\pi_{k,d}^{u}\) for a call, a number in \((0,1)\); a small \(\eta\) is an extreme rank. The overshoot, in units of \(z\), is
+\[
+\zeta_k(\omega):=Q^{u}_{j,g,x}\bigl(1-\eta_k(\omega)\bigr)\ \ge 0,
+\]
+with \((j,g,x)\) the type, bucket and bin of \(c(k,d)\). The landing price is
+\[
+p_k(\omega):=s_k\exp\bigl(-\zeta_k(\omega)\,\kappa^{\text{iv}}_{n\tau,d}\bigr)\ \ \text{(put)},\qquad p_k(\omega):=s_k\exp\bigl(+\zeta_k(\omega)\,\kappa^{\text{iv}}_{n\tau,d}\bigr)\ \ \text{(call)},
+\]
+and the payoff per share is
+\[
+\varphi_k(\omega):=\bigl\lvert s_k-p_k(\omega)\bigr\rvert\ \ \text{if } \chi_k(\omega)=1,\qquad \varphi_k(\omega):=0\ \ \text{if } \chi_k(\omega)=0 .
+\]
+\(\varphi_k(\omega)\) is what the seller owes the buyer at expiry. For a contract that does not cross, no landing price is defined: the scenario says only that it ends out of the money.
+\end{enumerate}
+
+\textbf{The overshoot history.} For a past row \((k',d')\) of type \(j\), bucket \(g\) and bin \(x\) whose contract expired in the money inside the training period of \(u\), the overshoot is \(\lvert\ln(p_{n\tau}/s_{k'})\rvert/\kappa^{\text{iv}}_{n\tau,d'}\), with \(n\) and \(\tau\) those of \(k'\). \(Q^{u}_{j,g,x}\) is the quantile function of these numbers, delisted stocks kept. The design fixes the units (\(z\)) and the pooling; that the overshoot is taken per row, as written here, is this document's first reading, to be confirmed before a build. The design states the depth rule for a put only; the call rule of step 8, its mirror image, is this document's second reading, also to be confirmed before a build.
+
+\textbf{Check against the design's example} (invented numbers). A put with \(S_{n,d}=100\), \(\kappa^{\text{iv}}_{n\tau,d}=0.08\) and \(z_{k,d}=-2.0\), so \(s_k=85.21\), and with \(\pi_{k,d}^{u}=0.04\). Rank \(q_{n\tau}(\omega)=0.30\): \(\chi_k=0\) and \(\varphi_k=0\). Rank 0.01: \(\chi_k=1\), \(\eta_k=0.25\), \(\zeta_k=Q^{u}_{j,g,x}(0.75)=0.6\), \(p_k=85.21\exp(-0.048)=81.22\) and \(\varphi_k=3.99\). Rank 0.02: \(\eta_k=0.5\) and \(\zeta_k=Q^{u}_{j,g,x}(0.5)=0.3\).
+
+\Needspace{9\baselineskip}\textbf{Who supplies what.}\nopagebreak
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.6in} >{\raggedright\arraybackslash}p{4.2in}@{}}
+\hline
+\textbf{Piece of a scenario} & \textbf{Comes from} \\
+\hline
+Which contracts are in it, \(K_d\) & the cell test, \(\mathcal A_u\) (A0012), on complete rows and stocks of \(N_u\) \\
+How often each contract crosses, \(\pi_{k,d}^{u}\) & the LightGBM classifier \(f_u\) (A0013) \\
+Which contracts cross together, \(q(\omega)\) & the copula: \(\rho^{u}\), \(\nu\) and the square-root rule in \(R_d\) (A0014) \\
+How deep a crossing goes, \(\zeta_k(\omega)\) & the overshoot history \(Q^{u}_{j,g,x}\), read at the copula's rank (A0014) \\
+\hline
+\end{tabular}}
+
+\textbf{Not defined yet.} No scenario has been drawn. Each item below is open and changes the numbers.
+\begin{itemize}\setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
+\item \emph{Owner decisions.} The stock set \(N_u\) beyond the 125-day exclusion, and that rule inside a fold. How a held-out day is ranked in a fold: the design says against the earlier history, which can mean the fold's training days or every day before the held-out day. The grid for \(\delta\) (proposed: 0, 0.05, 0.1, 0.2, 0.3). The size \(\lvert\Omega_d\rvert\). What is done when a stock, or a scored pair, has fewer than \(\gamma_1\) days in a fit window, where the package refuses the whole fit: drop the stock, or leave the pair unscored at the raw value 0. What is done with the 15 rebuilt price series that the copula build plan of 7 December lists with a close disagreement above 0.5 percent (\texttt{copula-build-plan-20261207/plan.json}; the lane note gives its location); they feed \(r_{n,d}\). The two readings stated under \emph{The overshoot history}.
+\item \emph{One price per coordinate.} Crossing and landing are defined per contract. Take two puts on one stock and expiry with \(s_k<s_{k'}\). One expiry price requires \(\chi_k(\omega)\le\chi_{k'}(\omega)\) (a price below the lower strike is below the higher one), and that holds in every scenario only if \(\pi_{k,d}^{u}\le\pi_{k',d}^{u}\). The classifier has no monotone constraint, so this is not guaranteed. Calls mirror it, and a put and a call on one coordinate can both cross in one scenario when their probabilities sum to more than 1. The landing prices \(p_k(\omega)\) and \(p_{k'}(\omega)\) can differ as well. Making several flagged strikes read one consistent price \(p_{n\tau}(\omega)\), so that a deeper put never pays less than a shallower one in the same scenario, is open in \emph{Joint scenarios}, section~8.
+\item \emph{Conventions to declare in the run's JSON before a build.} The settings \(\gamma\). The price series behind \(r_{n,d}\): the design says close to close, while \(S_{n,d}\) in the cell test is the price the vendor attaches to its option records. What \(d^-\) is when a stock skips a session. How ranks are scaled into \((0,1)\) and ties broken. Whether \(h_{\tau,d}\) counts \(d\) or \(\tau\), on which trading calendar, and what is done when two expiries of one stock have the same \(h_{\tau,d}\). Whether a row of \(\mathcal S_u\) needs a quote that can be traded, as a contract does to count in a cell of the cell test. Which past rows enter \(Q^{u}_{j,g,x}\), its rule between two observed overshoots, and what happens when a pool is empty. How the 125 trading days are counted. The random generator, its seed and the order of the coordinates of \(E_d\) (the package draws in the order it is given).
+\end{itemize}
+
+\head{Symbols and what the other documents write}
+
+{\small\begin{tabular}{@{}lll@{\hspace{0.45in}}lll@{}}
+\hline
+\textbf{Here} & \textbf{Elsewhere} & \textbf{Where} & \textbf{Here} & \textbf{Elsewhere} & \textbf{Where} \\
+\hline
+\(\xi_{k,d}\) & feat & 7 December version & \(r_{n,d}\) & ret & Joint scenarios \\
+\(y_k\) & itm & classifier & \(\hat q_{n,d}\) & rank & Joint scenarios \\
+\(\pi_{k,d}^{u}\) & prob; \(\hat p\) & Joint scenarios; classifier & \(\sigma_{n,d}\) & sign & Joint scenarios \\
+\(T_c^{i,u}\), \(P_c^{i,u}\) & tstat, pval & test & \(a_{nm}\), \(\lvert D_{nm}\rvert\) & \(c\); N, \(n\) & Joint scenarios \\
+\(i_c^u\) & dir & 7 December version & \(\tilde\rho_{nm}\) & \(\rho^{\text{raw}}\) & Joint scenarios \\
+\(f_u\) & clf & 7 December version & \(\delta\) & shr & Joint scenarios \\
+\(\beta_{k,d}\), \(\alpha_{k,d}\) & bid, ask & test & \(q_{n\tau}(\omega)\) & unif & Joint scenarios \\
+\(\varphi_k\) & pay & test & \(u\) & \(Y\) & test, classifier \\
+\(\mathcal C\) & \(\mathcal C^{\text{test}}\) & test & \(\mathcal F_u^{s}\), \(\mathcal F_u^{b}\) & \(\text{Fam}^{s}\), \(\text{Fam}^{b}\) & test \\
+\(\mathcal S_u^{-}\) & \(\mathcal S_u^{\text{train}}\) & 7 December version & \(\mathcal S_u^{\mathcal A}\) & \(\mathcal S_u^{\text{score}}\) & 7 December version \\
+\(\kappa^{\text{iv}}_{n\tau,d}\) & \(\kappa\) & Joint scenarios & & & \\
+\hline
+\end{tabular}}
+
+``7 December version'' is the earlier edition of this document; it also wrote itm, prob, tstat, pval, bid, ask and \(\mathcal C^{\text{test}}\). In the test document pay is the payoff at the realized expiry price, and its ``rank'' is a position among sorted p-values, not \(\hat q\). The package names \(\gamma_1\) to \(\gamma_4\) \texttt{min\_overlap}, \texttt{overlap\_pseudocount}, \texttt{eigen\_floor} and \texttt{epsilon}, and \(\delta\), \(\delta^{+}\), \(\mu\) and \(\nu\) \texttt{shrinkage}, \texttt{effective\_shrinkage}, \texttt{raw\_eigenmin} and \texttt{df}.
+
+\textbf{Letters that mean something else in another document.} In the test document \(h\) is a week, while here, as in \emph{Joint scenarios}, \(h_{\tau,d}\) is a number of trading days; \(P\) with a week index is a weekly sum; \(K_{c,\tau,d}\) is the contracts of one cell and expiry and \(\mathcal D_{c,\tau}\) its entry sessions. In the classifier document \(T\) is a cutoff date. In \emph{Joint scenarios} \(\sigma\) with a stock letter is a volatility, \(c\) is the count written \(a_{nm}\) here, \(\pi\) is the number 3.14159 and, in its section~1, \(n\) under \(c\) is the number of shared days. In the classifier document \(t\) alone is the ratio of a mean difference to its standard error. In the run memo \(p\) is the classifier's probability. In the package source \texttt{kappa} is \(\gamma_2\) and \texttt{epsilon} is \(\gamma_4\).
 
 \head{The earlier chain}
 
-The forecast chain of 27 to 30 November (a network forecast for 32 stocks, cells of one stock with one expiry rank, calibration counters, a copula and joint scenarios) is not the procedure in use and is not an input here. Its document is kept unchanged in \texttt{docs/explanations/archive/mio-chain-20261130/}. The symbols \(\rho\), \(\mathcal R_n\), \(\mathcal Q\), \(\mathcal Q^{\text{market}}\), \(\mathcal E\), \(Y\) and \(\Omega\) belong to it and have no meaning in this document.
+The forecast chain of 27 to 30 November (a network forecast for 32 stocks, cells of one stock with one expiry rank, calibration counters, a copula and joint scenarios) is not the procedure in use and is not an input here. Its document is kept unchanged in \texttt{docs/explanations/archive/mio-chain-20261130/}. Its symbols, among them \(\mathcal R_n\), \(\mathcal Q\), \(\mathcal Q^{\text{market}}\), \(\mathcal E\) and \(Y\), have no meaning in this document; a letter that appears in both, such as \(\rho\) or \(\Omega\), means here only what this document defines.
 
 \end{document}
