@@ -626,6 +626,12 @@ def test_the_pilot_times_one_fold_and_stops(synthetic_year, tmp_path):
     assert set(out["fold"]["values"]) == {c["id"] for c in JointRunPlan(doc).candidates()}
     assert {"predictions", "closes", "record", "copula_terms", "total"} <= set(out["seconds"])
     assert not (root / "final").exists()
+    # the fold's bulk is gone once its values are read; its manifests stay (owner, 2026-12-08)
+    fold = root / "folds" / "2017Q4"
+    assert not (fold / "record").exists() and not (fold / "terms-config.json").exists()
+    assert not (fold / "terms" / "copula_terms.arrow").exists()
+    assert (fold / "terms" / "copula_terms.json").exists() and (fold / "terms" / "fits.json").exists()
+    assert out["fold"]["scratch_bytes_removed"] > 0
     with pytest.raises(ValueError, match="no fold"):
         JointYear(JointRunPlan(doc), tmp_path / "other").pilot("2018Q1")
     # a run or a second pilot on a used root refuses before any fold, not after the first ones

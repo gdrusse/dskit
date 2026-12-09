@@ -21,6 +21,7 @@ import json
 import math
 import pathlib
 import sys
+import shutil
 import time
 
 from dskit.pipeline.attempts import AttemptRegistry
@@ -653,10 +654,31 @@ class JointYear:
         rows = CopulaTermsFile(directory / "terms" / f"{_TERMS}.arrow", directory / "terms" / f"{_TERMS}.json",
                                read_bound=window.end_before).rows()
         fit, known = self.plan.cutoffs(index, window.start)
-        return {"fold": window.name, "roster": len(result["roster"]), "absent": result["absent"],
-                "missing": missing, "score_pairs": len(result["score_pairs"]), "fit_cutoff": fit,
-                "known_through": known, "config_bytes": path.stat().st_size, "terms_rows": len(rows),
-                "values": self.plan.fold_values(rows)}
+        summary = {"fold": window.name, "roster": len(result["roster"]), "absent": result["absent"],
+                   "missing": missing, "score_pairs": len(result["score_pairs"]), "fit_cutoff": fit,
+                   "known_through": known, "config_bytes": path.stat().st_size, "terms_rows": len(rows),
+                   "values": self.plan.fold_values(rows)}
+        summary["scratch_bytes_removed"] = self._drop_fold_scratch(directory)
+        return summary
+
+    @staticmethod
+    def _drop_fold_scratch(directory):
+        """Remove a fold's rebuildable bulk once its values are read; return the bytes freed.
+
+        Nothing reads a fold's rank record, run config or terms table after ``fold`` (owner,
+        2026-12-08: about 2.2 GB a fold); the manifests (``terms/*.json``, ``fits.json``, the
+        receipt) stay as the fold's provenance, and the record rebuilds from the pinned closes.
+        """
+        scratch = [directory / "record", directory / "terms-config.json", directory / "terms" / f"{_TERMS}.arrow"]
+        freed = 0
+        for path in scratch:
+            if path.is_dir():
+                freed += sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+                shutil.rmtree(path)
+            elif path.is_file():
+                freed += path.stat().st_size
+                path.unlink()
+        return freed
 
     def cells(self, flagged):
         """Return (holdout cells, excluded flagged stocks): the year's flagged stocks less the excluded series."""
