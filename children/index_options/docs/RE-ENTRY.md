@@ -1,6 +1,6 @@
 # RE-ENTRY - index_options
 
-Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-05 note). Two workstreams share this lane: (A) option-mispricing research, now with the cell test run per scored year and the ITM classifier scored 2020-2023, and (B) the options-edge build, MIO chain and efficiency corrections (other session).
+Updated 2026-12-09 by Claude Opus 5.5 ((B) carried unchanged from the 2026-12-05 note). Two workstreams share this lane: (A) option-mispricing research, now with the cell test run per scored year and the ITM classifier scored 2020-2023, and (B) the options-edge build, MIO chain and efficiency corrections (other session).
 
 ## Now
 
@@ -11,6 +11,7 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 - **(A) Classifier:** LightGBM, setting `r2_60`, 9 features, both chosen on 2017-2019 only (17 + 65 tuning settings, feature selection 49 -> 9, fit check). Document: `docs/explanations/itm-classifier-training.pdf`.
 - **(A) Yearly result (memo `docs/memos/2026-12-07-itm-classifier-yearly-2020-2023.md`):** log loss / AUC: 2020 0.287 / 0.71; 2021 0.319 / 0.81; 2022 0.330 / 0.84; 2023 0.174 / 0.82. Beats the constant guess every year. Puts under-predicted in 2021 and 2022 (2022: 11.3% said, 20.2% realized). Per-cell table: `docs/memos/data/2026-12-07-itm-walkforward/cells-2020-2023.csv`.
 - **(A) Against the market (memo `docs/memos/2026-12-07-itm-classifier-vs-market.md`):** model vs Black-76 N(d2) at mid, paired log loss by expiry week: 2020 −0.019 (t −1.3; Brier t −3.3), 2021 +0.011 (t 0.5), 2022 +0.025 (t 2.2, market better: puts), 2023 −0.008 (t −5.0). Model wins on calls 2020-2022 and puts 2023. Market probability is risk-neutral and skew-free: approximate.
+- **(A) Reselection on 2017-2021, scored on 2022 (memo `docs/memos/2026-12-09-itm-reselect-2022.md`, 17 stocks excluded from round 2 on):** 46 features (realized and semi vol kept, chain implied vol and the stock's ITM history dropped), setting `r2_03`. 2022 log loss 0.3495 vs market 0.3050 vs old model 0.3297: worse, all in puts (put shading reversed in 2022). Calls slightly beat the market (−0.0009, t −1.2). Market for puts + model for calls: −0.0003 overall, loses Q2 2022 with `r2_03`; with the start-from-market ad hoc model it won all 12 quarters 2020-2022 (chosen seeing 2022). Decisions `configs/decisions/itm-w2022/`.
 - **(A) Documents:** `option-miscalibration-test.pdf` (section 15 = the yearly procedure), `itm-classifier-training.pdf`, `mio-inputs.pdf` (sets and inputs only), `joint-scenarios-design.pdf` (proposed copula design, nothing built), all in `docs/explanations/`.
 - **(B) Efficiency corrections (ADR-0341), reviewed candidate 22d7884 (GPT-6):** closed; limits unchanged (opt-in POSIX cache; custom preprocessing uncached). Options-edge build (ADR-0336..0340) and MIO chain unchanged; everything synthetic.
 
@@ -20,6 +21,7 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 - **Shared classifier inputs:** `itm-ml-args.json`; per year `itm-ml-window-2020.json` .. `-2023.json`; yearly overlay `itm-ml-walkforward-args.json`; dataset registrations `source-store-itm-dataset.json`, `source-store-itm-dataset-v20261207.json`.
 - **Tuning (both rounds):** `workflow-itm-lightgbm-bayes.json` + `itm-lightgbm-bayes-template.json`; round-two points `decisions/itm-w2020/hpo2-points.json`.
 - **Feature selection:** `workflow-itm-lgbm-s3a-blocks.json`, `workflow-itm-lgbm-s3b-nested.json`; order `decisions/itm-w2020/choice-order.json`.
+- **2017-2021 reselection:** overlays `itm-ml-window-2022.json`, `itm-ml-reselect-w2022-args.json`, `itm-ml-exclude-dubious-20261208.json`; decisions `decisions/itm-w2022/`; runs `/home/russell/data/index_options/runs/itm-lgbm-reselect-w2022/v20261207/` (final fit, fit check, interim, ad hoc, WSL round-2 lanes).
 - **Fit check and yearly fit:** `workflow-itm-lgbm-s5-s6-final.json` (steps `check`, `final`) + `itm-lightgbm-check-template.json`, `itm-lightgbm-final-template.json`.
 - **Decisions:** `decisions/itm-w2020/choice-features.json` (9 features), `choice-final.json` (frozen setting), `choice-hpo.json`.
 - **Yearly command:** `python -m dskit.pipeline workflow workflow-itm-lgbm-s5-s6-final.json --args itm-ml-args.json --args itm-ml-window-<YEAR>.json --args itm-ml-walkforward-args.json --args decisions/itm-w2020/choice-features.json --args decisions/itm-w2020/choice-final.json --only final`; the table-panel code it needs (ADR-0342) is on main since 2026-12-07.
@@ -34,10 +36,11 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 ## Next (in order)
 
 1. Owner: answer the copula design's open questions (2: pre-admission history; 3: classifier probabilities on unflagged strikes, which unblocks the calibration gate; 4: validation lead). Question 1 is answered: Student t copula first, existing `julia/DskitCopulas`.
-2. Owner: decide what follows the put shortfall of 2021-2022 (nothing is authorized).
-3. ADR-0342 review backlog (Sonnet lens 2026-12-07, 0 Critical/Major, merged): refuse a `mask` on a text or date key; optional `mask` on the fit or state the asymmetry; check the time column's unit and that `read_bounds` cover it; optional `verify` on panel reuse and the train cut in the model sidecar; docstring for the once-per-process payload hash in `ParquetStreamRows`.
-4. Copula design continues in its own session (worktree `/home/russell/wt/fable-copula-design-20261207`, branch `fable/copula-design-20261207`).
-5. Deferred, unanswered: implied-volatility features proposal; vendor implied volatility recompute check; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
+2. Owner: approve the proposed final rule (market for puts; market + start-from-market model correction for calls) and its one frozen 2023 score; nothing is authorized yet.
+3. Owner: D: is 2 GiB under its reserve after pulling the Mac's results to `/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2022/mac/runs` (3.8 GB of data takes 14 GB on exFAT, 10,446 small files). Proposal: tar it into one file and remove the loose copy, then delete the Mac staging (`~/Compute/itm-w2022`, already approved). Nothing deleted yet.
+4. ADR-0342 review backlog (Sonnet lens 2026-12-07, 0 Critical/Major, merged): refuse a `mask` on a text or date key; optional `mask` on the fit or state the asymmetry; check the time column's unit and that `read_bounds` cover it; optional `verify` on panel reuse and the train cut in the model sidecar; docstring for the once-per-process payload hash in `ParquetStreamRows`.
+5. Copula design continues in its own session (worktree `/home/russell/wt/fable-copula-design-20261207`, branch `fable/copula-design-20261207`).
+6. Deferred, unanswered: implied-volatility features proposal; vendor implied volatility recompute check; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
 
 ## Blocked / owner decisions
 

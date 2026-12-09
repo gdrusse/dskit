@@ -1,0 +1,24 @@
+{
+ "notes": "Reselection 2017-2021, round 2: best overall = r2_03; frozen for the fit check and the 2022 score.",
+ "round2_best": "r2_03",
+ "lgbm_tuned": {
+  "learning_rate": 0.0316,
+  "n_estimators": 269,
+  "num_leaves": 118,
+  "min_child_samples": 12659,
+  "colsample_bytree": 0.4625,
+  "subsample": 0.2176,
+  "reg_lambda": 0.1158,
+  "subsample_freq": 1
+ },
+ "lgbm_final": {
+  "learning_rate": 0.0316,
+  "n_estimators": 269,
+  "num_leaves": 118,
+  "min_child_samples": 12659,
+  "colsample_bytree": 0.4625,
+  "subsample": 0.2176,
+  "reg_lambda": 0.1158,
+  "subsample_freq": 1
+ }
+}
