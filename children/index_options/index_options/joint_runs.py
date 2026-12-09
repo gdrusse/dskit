@@ -583,6 +583,8 @@ class JointYear:
         carry = self._one(tree, section["carry"]["relpath"])
         carried = json.loads(pathlib.Path(carry).read_text(encoding="utf-8"))
         count, panel = (json_pointer(carried, section["carry"][key], f"carry {key}") for key in ("count", "panel"))
+        if "panel_root" in section["carry"]:
+            panel = str(pathlib.Path(section["carry"]["panel_root"]) / pathlib.Path(panel).name)
         if not number_ok(count) or count != int(count) or count < 0:
             raise ValueError(f"carry {section['carry']['count']} must be a whole row count, got {count!r}")
         import pyarrow.parquet as pq
@@ -594,6 +596,20 @@ class JointYear:
         columns = self.plan.doc["layout"]["columns"]
         sessions = sorted({iso_day(d, "prediction session") for d in pc.unique(table[columns["session"]]).to_pylist()})
         return self._flagged_rows(table), int(count), panel, sessions
+
+    @staticmethod
+    def open_panel(directory):
+        """Open the classifier's panel, every file re-hashed; refuse one whose identity is not its folder name.
+
+        A panel lives at ``<root>/<identity>`` and its identity leaves the root out, so a rebuild
+        under ``carry.panel_root`` is the same panel only if its manifest names that identity.
+        """
+        from dskit.pipeline.libs.table_panel import TablePanel
+        panel = TablePanel.open(directory, verify=True)
+        name = pathlib.Path(directory).name
+        if panel.manifest.get("identity") != name:
+            raise ValueError(f"panel {directory} carries identity {panel.manifest.get('identity')!r}, not {name!r}")
+        return panel
 
     def _flagged_rows(self, table):
         """Return the rows of ``table`` the layout's flag rule keeps; a value it refuses (null too) refuses.
@@ -814,8 +830,7 @@ class JointYear:
         built = plan.consumers()
         dataset, _ = _store_members(plan.doc["dataset"], "dataset")
         history_sessions, history_dropped = self._timed("depth", self.history, built["depth"], dataset)
-        from dskit.pipeline.libs.table_panel import TablePanel
-        panel = TablePanel.open(panel_path, verify=True)
+        panel = self.open_panel(panel_path)
         joined = self._timed("join", built["join"].join, flagged, panel, dataset, len(flagged))
         calendar = sorted(set(history_sessions) | set(year_sessions))
         checks = self._timed("checks", self.score, built, joined, calendar, final)

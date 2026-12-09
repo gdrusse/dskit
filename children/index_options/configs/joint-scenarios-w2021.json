@@ -427,9 +427,10 @@
     "carry": {
       "relpath": "w2021/s6-final/runs/*/carry.json",
       "count": "/val_logloss/metrics/n",
-      "panel": "/data/panel"
+      "panel": "/data/panel",
+      "panel_root": "/home/russell/data/index_options/cache/itm-table-panel-84b3414c/v20261207"
     },
-    "notes": "The year's frozen classifier predictions (quote_date in the year only, expiry before 2024). Each relpath glob must match exactly one file of the snapshot. carry.count is the predictions' row count (PredictionJoin.join's expected); carry.panel names the TablePanel the classifier read, whose row order and drop mask the join re-derives."
+    "notes": "The year's frozen classifier predictions (quote_date in the year only, expiry before 2024). Each relpath glob must match exactly one file of the snapshot. carry.count is the predictions' row count (PredictionJoin.join's expected); carry.panel names the TablePanel the classifier read, whose row order and drop mask the join re-derives. carry.panel_root (optional) reads that panel under another root, by its identity folder name: the 2026-12-07 purge removed the D: copy and the identity leaves the root out, so the rebuild on WSL is the same panel (the run refuses one whose manifest identity differs)."
   },
   "dataset": {
     "registration": "configs/source-store-itm-dataset-v20261207.json",

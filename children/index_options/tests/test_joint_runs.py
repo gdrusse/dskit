@@ -598,6 +598,7 @@ def _synthetic_year(tmp_path):
     doc["predictions"].update(root=pred_root, snapshot=pred_pin,
                               relpath="w2018/s6-final/runs/*/artifacts/val_logloss/predictions.parquet")
     doc["predictions"]["carry"]["relpath"] = "w2018/s6-final/runs/*/carry.json"
+    doc["predictions"]["carry"].pop("panel_root")
     doc["dataset"].update(root=data_root, snapshot=data_pin)
     return doc, len(predictions)
 
@@ -789,6 +790,7 @@ def _predictions_year(tmp_path, types="real", n=4, runs=("r1",), pinned=True):
     root, pin = _predictions_store(tmp_path, _predictions_table(_prediction_rows(), "in_cells_2020", types), 2020,
                                    n, "panel-dir", runs)
     doc["predictions"].update(root=root, snapshot=pin if pinned else None)
+    doc["predictions"]["carry"].pop("panel_root")
     return JointYear(JointRunPlan(doc), tmp_path / "out")
 
 
@@ -797,6 +799,39 @@ def test_predictions_read_the_real_column_types(tmp_path, types):
     flagged, count, panel, sessions = _predictions_year(tmp_path, types).predictions()
     assert count == 4 and panel == "panel-dir" and sessions == ["2020-02-03", "2020-02-04", "2020-02-05"]
     assert [r["row"] for r in flagged] == [0, 2, 3]
+
+
+def test_a_relocated_panel_is_read_under_panel_root(tmp_path):
+    year = _predictions_year(tmp_path)
+    year.plan.doc["predictions"]["carry"]["panel_root"] = str(tmp_path / "moved")
+    assert year.predictions()[2] == str(tmp_path / "moved" / "panel-dir")
+
+
+def test_a_panel_whose_identity_is_not_its_folder_name_refuses(tmp_path):
+    from dskit.pipeline.libs.table_panel import TablePanelBuild
+    from dskit.pipeline.node import NodeContext
+
+    data = tmp_path / "data" / "symbol=A"
+    data.mkdir(parents=True)
+    pq.write_table(pa.Table.from_pylist([{"symbol": "A", "quote_date": "2018-01-02", "expiry": "2018-02-16",
+                                          "z": 0.5, "itm": 1}]), data / "part-0.parquet")
+    root, pin = _acquire(tmp_path, "itm-dataset", tmp_path / "data")
+    source = {"root": root, "source": "itm-dataset", "stream": "files", "snapshot": pin,
+              "include": ["symbol=*/part-0.parquet"], "columns": {n: n for n in ("symbol", "quote_date", "expiry",
+                                                                                 "z", "itm")},
+              "read_bounds": {"quote_date": {"end_before": "2019-01-01"}}}
+    built = TablePanelBuild("panel", {"sources": [source], "features": ["z"], "label": "itm", "time": "quote_date",
+                                      "keys": ["symbol", "expiry"], "dates": ["quote_date", "expiry"],
+                                      "root": str(tmp_path / "panels")})
+    directory = Path(built.run(NodeContext(name="t", asof="2026-01-10", run_dir=str(tmp_path / "r")),
+                                       {})["panel"])
+    moved = tmp_path / "moved" / directory.name
+    shutil.copytree(directory, moved)
+    assert len(JointYear.open_panel(moved).time) == 1
+    renamed = tmp_path / "moved" / ("0" * 64)
+    shutil.copytree(directory, renamed)
+    with pytest.raises(ValueError, match="carries identity"):
+        JointYear.open_panel(renamed)
 
 
 @pytest.mark.parametrize("change, message", [
