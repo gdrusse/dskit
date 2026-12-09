@@ -4,6 +4,7 @@ Updated 2026-12-07 by Claude Fable 5.2 ((B) carried unchanged from the 2026-12-0
 
 ## Now
 
+- **(A) DUBIOUS DATA, EXCLUDED (owner 2026-12-08):** APRN ARNC AYX CHK.1 COG CS CTL CZR DD NRZ REGI SLCA TELL TIF WUBA WLL.1 I are out of every ITM run, feature selection, score and cell test from 2026-12-08 on. Pass `configs/itm-ml-exclude-dubious-20261208.json`; list and reasons `/home/russell/data/index_options/derived/daily-closes/v20261208/excluded-series.csv`. Every result below dated before 2026-12-08 still includes them.
 - **Direction (Path A0011):** find, confirm and size option mispricing that survives costs: (1) statistical tests flag cells, (2) an ML model, (3) the MIO sizes. Stage 3 is not defined: do not anchor on it.
 - **(A) Procedure locked by the owner (Path A0012, A0013):** for a scored year Y the cell test runs on bets expiring 2017-01-01 to 31 Dec of Y-1 (sell and buy separate 10% families); the frozen classifier is refitted on all rows up to that date and scored on year Y's rows of those cells.
 - **(A) Cells per year (all sell side):** 2020: 2,477; 2021: 1,053; 2022: 1,680; 2023: 2,259. Recomputed independently from the per-test rows, 0 differences.

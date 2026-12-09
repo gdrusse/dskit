@@ -1,0 +1,14 @@
+{
+  "notes": "RESELECTION ON 2017-2021 (owner 2026-12-07): the same procedure as Path A0013 (round-1 tuning, leave-one-group-out, nested drops, round-2 tuning, fit check), run on the 2022 window instead of 2017-2019, to see whether volatility features are selected when the development period holds the 2020 crash. Pass after the window file: `--args itm-ml-args.json --args itm-ml-window-2022.json --args itm-ml-reselect-w2022-args.json`. The window file supplies the dev bounds (entries and expiries before 2022-01-01), the 9 fold cutoffs 2017-07-01 .. 2021-07-01 and the scored-cells mask in_cells_2022 (cells flagged on bets expiring 2017-2021, Path A0012). This file only points the reads at ml-dataset-itm v20261207 (which carries in_cells_2022), stores that mask as a panel key, and puts the panel on D:. The 49 candidate features, folds' val_days and embargo, label, missing rule and seed are unchanged from itm-ml-args.json. Nothing dated 2022 or later is read by these stages; 2022 is scored only by the final fit.",
+  "data": {
+    "dataset": {
+      "root": "/home/russell/data/index_options/derived/ml-dataset-itm/v20261207/ob",
+      "snapshot": "df73b4504752e3d58d3b38c92213e2369c1353409984cb2a0b674b994bda50ea"
+    },
+    "columns": {
+      "in_cells_2022": "in_cells_2022"
+    },
+    "keys": ["expiry", "symbol", "type", "expiry_week", "in_cells_2022"],
+    "panel_root": "/mnt/d/survivorship-20261201/ml-plan-20261204/panels-v20261207"
+  }
+}
