@@ -373,7 +373,10 @@
       ],
       "shrinkage": 0
     },
-    "notes": "A0014: nu from {3,4,5,6,8,10,15,20,30,Gaussian}; each grid entry is crossed with every shrinkage value (50 candidates). family objects are copula_tasks.jl FAMILIES specs. df_grid only feeds fit_copula's in-sample diagnostics (a fixed df keeps its own df; Inf always competes), so a fixed nu declares [nu] and the Gaussian 30, the fewest in-sample scorings. The grid is listed simplest first, the NominatingScreen tie order of the ADR: gaussian, then larger df, and within one the smaller shrinkage. The plan adds id, min_overlap (= ranks.min_history) and score_pairs per fold. independence is a control, never a candidate; shrinkage and df_grid are required by the candidate grammar and unused by Independence."
+    "notes": "A0014: nu from {3,4,5,6,8,10,15,20,30,Gaussian}; each grid entry is crossed with every shrinkage value (50 candidates). family objects are copula_tasks.jl FAMILIES specs. df_grid only feeds fit_copula's in-sample diagnostics (a fixed df keeps its own df; Inf always competes), so a fixed nu declares [nu] and the Gaussian 30, the fewest in-sample scorings. The grid is listed simplest first, the NominatingScreen tie order of the ADR: gaussian, then larger df, and within one the smaller shrinkage. The plan adds id, min_overlap (= ranks.min_history) and score_pairs per fold. independence is a control, never a candidate; shrinkage and df_grid are required by the candidate grammar and unused by Independence. repair (owner 2026-12-08, ADR-0331 amendment 3): nearest_correlation, the nominal shrinkage then Higham's nearest valid matrix; the 2022Q4 pilot under the uniform shrink needed an effective shrinkage of 0.83 for every candidate (raw smallest eigenvalue -4.93), so the shrinkage grid had no effect.",
+    "repair": {
+      "id": "nearest_correlation"
+    }
   },
   "exceedance": {
     "levels": [

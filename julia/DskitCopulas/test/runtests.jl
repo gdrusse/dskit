@@ -442,3 +442,47 @@ end
     @test matrix.live[] <= 2  # previous RHS value may still be live at assignment
     @test length(matrix.factors) == length(unique([findall(!isnan, row) for row in eachrow(pits)]))
 end
+
+@testset "NearestCorrelation: Higham's projection instead of the uniform shrink" begin
+    # Higham (2002), section 4: the nearest correlation matrix to [1 1 0; 1 1 1; 0 1 1].
+    raw = [1.0 1 0; 1 1 1; 0 1 1]
+    near, iterations, change = DskitCopulas._repair(NearestCorrelation(), raw, 0.0, 1e-10)
+    @test near ≈ [1 .7607 .1573; .7607 1 .7607; .1573 .7607 1] atol=1e-4
+    @test all(near[j, j] == 1.0 for j in 1:3)
+    @test iterations >= 1
+    @test change ≈ maximum(abs.(near .- raw))
+    # A valid matrix after the nominal shrinkage is left exactly as the shrink made it.
+    valid = [1.0 .5 .2; .5 1 .3; .2 .3 1]
+    kept, none, unchanged = DskitCopulas._repair(NearestCorrelation(), valid, .1, .05)
+    @test kept == [j == k ? 1.0 : .9 * valid[j, k] for j in 1:3, k in 1:3]
+    @test (none, unchanged) == (0, 0.0)
+    # Non-convergence within the declared iterations refuses.
+    @test_throws ArgumentError DskitCopulas._repair(NearestCorrelation(; max_iterations=1, tolerance=1e-14),
+                                                    raw, 0.0, 1e-10)
+    @test_throws ArgumentError NearestCorrelation(; tolerance=0)
+    @test_throws ArgumentError NearestCorrelation(; max_iterations=0)
+end
+
+@testset "NearestCorrelation in a fit: the nominal shrinkage is the effective one" begin
+    labels = ["A", "B", "C"]
+    pits = [.2 .2 missing; .8 .8 missing; .2 missing .2; .8 missing .8;
+            missing .2 .8; missing .8 .2]
+    options = (shrinkage=0, eigen_floor=.2, score_pairs=[(1, 2), (1, 3), (2, 3)])
+    uniform = fit(observations(pits, labels), 8, labels; options...)
+    @test uniform.diagnostics.repair_method == "uniform_shrink"
+    @test uniform.diagnostics.projection_iterations == 0
+    nearest = fit(observations(pits, labels), 8, labels; options..., repair=NearestCorrelation())
+    d = nearest.model.dispersion
+    @test nearest.diagnostics.repair_method == "nearest_correlation"
+    @test nearest.diagnostics.raw_eigenmin ≈ -1
+    @test nearest.diagnostics.effective_shrinkage == 0
+    @test nearest.diagnostics.projection_iterations >= 1
+    @test all(d[j, j] == 1.0 for j in 1:3)
+    @test eigmin(Symmetric(d)) >= .2 - 1e-8
+    @test nearest.model.factor * nearest.model.factor' ≈ d
+    # The projection moves the matrix no further than the uniform shrink did (Frobenius).
+    raw = [1 1 1; 1 1 -1; 1 -1 1]
+    @test sum(abs2, d .- raw) <= sum(abs2, uniform.model.dispersion .- raw) + 1e-12
+    # The default stays the ADR-0331 uniform shrink, unchanged.
+    @test uniform.model.dispersion ≈ [1 .4 .4; .4 1 -.4; .4 -.4 1]
+end

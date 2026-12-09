@@ -892,6 +892,23 @@ end
                 Dict{String,Any}("id" => "selected", "df" => 4), "selected")
         @test refusal_of(() -> DskitChain.family_from(bad)).kind == "bad_config"
     end
+    # the optional repair (ADR-0331 amendment 3): absent is the uniform shrink, named it is the projection
+    @test DskitChain.repair_from(Dict{String,Any}("id" => "nearest_correlation")) isa DskitCopulas.NearestCorrelation
+    @test DskitChain.repair_from(Dict{String,Any}("id" => "uniform_shrink")) isa DskitCopulas.UniformShrink
+    for bad in (Dict{String,Any}("id" => "higham"), Dict{String,Any}("id" => "nearest_correlation", "tolerance" => 1),
+                "nearest_correlation")
+        @test refusal_of(() -> DskitChain.repair_from(bad)).kind == "bad_config"
+    end
+    cells = ["A", "B"]
+    @test DskitChain.candidate_from(DskitJuMP.parse_json(DskitJuMP.JSON.json(copula_candidate())), cells, "c").options.repair isa DskitCopulas.UniformShrink
+    named = DskitJuMP.parse_json(DskitJuMP.JSON.json(copula_candidate(repair=Dict{String,Any}("id" => "nearest_correlation"))))
+    @test DskitChain.candidate_from(named, cells, "c").options.repair isa DskitCopulas.NearestCorrelation
+    p, out = copula_terms_config(mktempdir(), index;
+                                 candidates=[copula_candidate(repair=Dict{String,Any}("id" => "nearest_correlation"))])
+    run_named_task("copula_terms", p)
+    fitted = DskitJuMP.parse_json(read(joinpath(out, "fits.json"), String))["fits"][1]
+    @test fitted["repair_method"] == "nearest_correlation" && fitted["effective_shrinkage"] == 0.2
+    @test haskey(fitted, "projection_iterations") && haskey(fitted, "projection_change")
     # an unknown settings key and a cell outside the record's roster refuse
     for edit in (doc -> doc["settings"]["extra"] = 1, doc -> doc["settings"]["cells"] = ["A", "Z"],
                  doc -> doc["settings"]["candidates"][1]["score_pairs"] = [["A", "Z"]],
@@ -981,6 +998,7 @@ end
         @test m["candidate"] == "t5" && m["family"] == Dict("id" => "fixed", "df" => 5) && m["df"] == 5
         @test m["effective_shrinkage"] == fitted.diagnostics.effective_shrinkage
         @test m["raw_eigenmin"] == fitted.diagnostics.raw_eigenmin
+        @test m["repair_method"] == "uniform_shrink"
         # the candidate's requested inputs (score_pairs are named by the config hash in the receipt)
         @test m["options"] == Dict("min_overlap" => 5, "shrinkage" => 0.2, "eigen_floor" => 0.01,
                                    "overlap_pseudocount" => 0, "df_grid" => [4, 8], "epsilon" => 1e-6)

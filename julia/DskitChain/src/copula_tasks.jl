@@ -19,6 +19,8 @@ const COPULA_SCENARIOS_KEYS = ("record", "cutoff", "cells", "candidate", "scenar
 const COPULA_STUDY_KEYS = ("seed", "geometry", "truth", "candidates")
 const CANDIDATE_KEYS = ("id", "family", "min_overlap", "shrinkage", "eigen_floor", "overlap_pseudocount",
                         "df_grid", "epsilon", "score_pairs")
+"""A candidate's optional key: its dispersion repair (absent = `uniform_shrink`, ADR-0331 amendment 3)."""
+const CANDIDATE_REPAIR_KEY = "repair"
 
 """The terms table and the study's terms table, written beside their manifests."""
 const TERMS_TABLE = "copula_terms"
@@ -54,7 +56,7 @@ end
 
 # --- families: config ids to DskitCopulas families ---------------------------------------------
 
-"""One family a config may name: the keys its spec holds and its constructor from the spec."""
+"""One family or dispersion repair a config may name: the keys its spec holds and its constructor from the spec."""
 struct FamilyEntry{F}
     keys::Tuple{Vararg{String}}
     build::F
@@ -66,6 +68,26 @@ const FAMILIES = Dict{String,FamilyEntry}(
     "fixed" => FamilyEntry(("id", "df"), spec -> DskitCopulas.FixedDf(number_at("family.df", spec["df"]))),
     "gaussian" => FamilyEntry(("id",), spec -> DskitCopulas.FixedDf(Inf)),
     "independence" => FamilyEntry(("id",), spec -> DskitCopulas.Independence()))
+
+"""The dispersion repairs a candidate names by `repair.id` (ADR-0331 amendment 3)."""
+const REPAIRS = Dict{String,FamilyEntry}(
+    "uniform_shrink" => FamilyEntry(("id",), spec -> DskitCopulas.UniformShrink()),
+    "nearest_correlation" => FamilyEntry(("id",), spec -> DskitCopulas.NearestCorrelation()))
+
+"""
+    repair_from(spec)
+
+The DskitCopulas dispersion repair of a config spec `{id}`: `uniform_shrink` or
+`nearest_correlation`. Refuses (`bad_config`) an unknown id or an extra key.
+"""
+function repair_from(spec)
+    spec isa Dict{String,Any} && get(spec, "id", nothing) isa String ||
+        refuse("bad_config", "a repair is an object {id}")
+    entry = get(REPAIRS, spec["id"], nothing)
+    entry === nothing && refuse("bad_config", "unknown repair $(repr(spec["id"])); known: $(sort!(collect(keys(REPAIRS))))")
+    object_with("repair $(spec["id"])", spec, entry.keys)
+    return entry.build(spec)
+end
 
 """
     family_from(spec)
@@ -107,7 +129,8 @@ One candidate's settings from the object `doc` over the coordinate IDs `cells` (
 index tuples over `cells`); refuses (`bad_config`) a malformed one, naming `what`.
 """
 function candidate_from(doc, cells::Vector{String}, what::AbstractString)
-    object_with(what, doc, CANDIDATE_KEYS)
+    doc isa Dict{String,Any} || refuse("bad_config", "$(what) must be an object")
+    object_with(what, filter(kv -> kv.first != CANDIDATE_REPAIR_KEY, doc), CANDIDATE_KEYS)
     doc["id"] isa String || refuse("bad_config", "$(what).id must be a name")
     grid = doc["df_grid"]
     (grid isa Vector{Any} && all(x -> x isa Real && !(x isa Bool), grid)) ||
@@ -125,7 +148,9 @@ function candidate_from(doc, cells::Vector{String}, what::AbstractString)
                shrinkage=number_at("$(what).shrinkage", doc["shrinkage"]),
                eigen_floor=number_at("$(what).eigen_floor", doc["eigen_floor"]),
                overlap_pseudocount=number_at("$(what).overlap_pseudocount", doc["overlap_pseudocount"]),
-               df_grid=Float64.(grid), epsilon=number_at("$(what).epsilon", doc["epsilon"]))
+               df_grid=Float64.(grid), epsilon=number_at("$(what).epsilon", doc["epsilon"]),
+               repair=haskey(doc, CANDIDATE_REPAIR_KEY) ? repair_from(doc[CANDIDATE_REPAIR_KEY]) :
+                      DskitCopulas.UniformShrink())
     return Candidate(doc["id"], family_from(doc["family"]), options)
 end
 
@@ -161,7 +186,10 @@ json_number(x::Real) = isfinite(x) ? x : nothing
 """The fields that name one candidate's fit: its id, df and dispersion repair (`fits.json` and the scenario manifests)."""
 fit_fields(candidate::Candidate, fitted) = Dict{String,Any}(
     "candidate" => candidate.id, "df" => json_number(fitted.model.df),
-    "raw_eigenmin" => fitted.diagnostics.raw_eigenmin, "effective_shrinkage" => fitted.diagnostics.effective_shrinkage)
+    "raw_eigenmin" => fitted.diagnostics.raw_eigenmin, "effective_shrinkage" => fitted.diagnostics.effective_shrinkage,
+    "repair_method" => fitted.diagnostics.repair_method,
+    "projection_iterations" => fitted.diagnostics.projection_iterations,
+    "projection_change" => fitted.diagnostics.projection_change)
 
 """The fit diagnostics `fits.json` carries for one fold and candidate."""
 function fit_doc(fold, candidate::Candidate, fitted, exceedance)
@@ -415,7 +443,8 @@ function run_task(::CopulaScenarios, config::RunConfig, launch)
         "record_index_sha256" => sha, "read_bound" => string(read_bound), "seal" => string(index.seal),
         "cells" => cells, "cutoff" => cutoff, "seed" => seed, "count" => count,
         "family" => settings["candidate"]["family"], "versions" => copula_versions(),
-        "options" => Dict{String,Any}(string(k) => v for (k, v) in pairs(candidate.options) if k != :score_pairs)))
+        "options" => Dict{String,Any}(string(k) => v for (k, v) in pairs(candidate.options)
+                                      if k ∉ (:score_pairs, :repair))))  # the repair is repair_method
     root = output_root(config)
     order = fitted.model.coordinates  # the rows of the dispersion and of the draws
     dispersion_sha = write_table(root, DISPERSION_TABLE, matrix_columns(order, fitted.model.dispersion, :values), manifest)

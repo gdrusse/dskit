@@ -835,3 +835,12 @@ def test_a_flagged_excluded_series_leaves_the_cells_and_is_named(tmp_path):
     year = JointYear(JointRunPlan(doc), tmp_path / "out")
     cells, excluded = year.cells([{"symbol": s} for s in ("B", "APRN", "A", "B")])
     assert cells == ["A", "B"] and excluded == ["APRN"]
+
+
+def test_the_years_name_the_nearest_correlation_repair_for_every_candidate():
+    # owner 2026-12-08 (ADR-0331 amendment 3): the uniform shrink needed 0.83 in the 2022Q4 pilot
+    plan = JointRunPlan(_doc(2023))
+    assert {c["repair"]["id"] for c in plan.candidates()} == {"nearest_correlation"}
+    doc = _doc(2023)
+    del doc["candidates"]["repair"]
+    assert all("repair" not in c for c in JointRunPlan(doc).candidates())

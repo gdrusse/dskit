@@ -411,6 +411,8 @@ class JointRunPlan:
         c = _plain(self.doc["candidates"])
         common = {"min_overlap": self.doc["ranks"]["min_history"], "eigen_floor": c["eigen_floor"],
                   "epsilon": c["epsilon"], "overlap_pseudocount": c["overlap_pseudocount"]}
+        if "repair" in c:  # optional; absent is copula_tasks.jl's uniform shrink (ADR-0331 amendment 3)
+            common["repair"] = copy.deepcopy(c["repair"])
         out = []
         for entry in c["grid"]:
             family = entry["family"]
