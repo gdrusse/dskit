@@ -27,17 +27,228 @@
     "root": "/home/russell/data/index_options/derived/daily-closes/v20261208/ob",
     "source": "daily-closes",
     "stream": "files",
-    "snapshot": "84f705a107743f14acda615e3d40c313de3335687ea45f8e659361d100dd0df3",
+    "snapshot": "af7c416dec975c55ffa121551d529d6e1860041858a7b328f0e309a6dba09ba8",
     "date_column": "date",
     "close_column": "close",
     "basis": "split-adjusted, not dividend-adjusted",
     "split_check": 0.6931471805599453,
-    "cleared_moves": [],
+    "cleared_moves": [
+      {
+        "stock": "AIMT",
+        "date": "2020-08-31",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "AMC",
+        "date": "2021-01-27",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "AMC",
+        "date": "2021-01-28",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "APA",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "BCRX",
+        "date": "2019-05-21",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "BKKT",
+        "date": "2021-10-25",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "BTBT",
+        "date": "2021-07-26",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "CAR",
+        "date": "2021-11-02",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "CLR",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "CVE",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "DDD",
+        "date": "2021-01-07",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "DWAC",
+        "date": "2021-10-21",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "DWAC",
+        "date": "2021-10-22",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "EDU",
+        "date": "2021-07-23",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "GME",
+        "date": "2021-01-27",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "GME",
+        "date": "2021-02-02",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "GME",
+        "date": "2021-02-24",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "HOME",
+        "date": "2019-06-06",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "IOVA",
+        "date": "2022-05-27",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "ITCI",
+        "date": "2019-12-23",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "IVR",
+        "date": "2020-03-24",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "KNDI",
+        "date": "2020-07-29",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "MAXR",
+        "date": "2022-12-16",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "MDGL",
+        "date": "2018-05-31",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "MDGL",
+        "date": "2022-12-19",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "MDR",
+        "date": "2019-09-18",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "NKLA",
+        "date": "2020-06-08",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "NVAX",
+        "date": "2019-02-28",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "OVV",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "OXY",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "PCG",
+        "date": "2019-01-14",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "PTLA",
+        "date": "2020-05-05",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SAGE",
+        "date": "2019-12-05",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SAVA",
+        "date": "2020-05-15",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SAVA",
+        "date": "2020-09-14",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SAVA",
+        "date": "2021-02-02",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SM",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SRPT",
+        "date": "2021-01-08",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "TAL",
+        "date": "2021-07-23",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "TRGP",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "UPST",
+        "date": "2022-05-10",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "XNET",
+        "date": "2019-10-25",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      }
+    ],
     "excluded_series": {
-      "path": "/mnt/d/survivorship-20261201/ml-plan-20261204/features/panel-686/price-fill-v20261205/report/close-diff-over-0p5pct.csv",
-      "sha256": "458db83fd46b92ab1e676c6fbfc72fbfe712a40027ad0a699bb269c6902a366c",
+      "path": "/home/russell/data/index_options/derived/daily-closes/v20261208/excluded-series.csv",
+      "sha256": "1c6eecd794a0e006adcffe838fc45bf39c6fdc2f7d24b763a1f9bf0a8b3acdb4",
       "name_column": "symbol",
-      "rule": "A rebuilt close series with any close more than 0.5% from the cross-check close is excluded (owner rule: no dubious data). The registration's exclude names keep the 15 series out of the store and must equal the names in the list's name_column (DailyCloses.excluded refuses otherwise; only that column is converted); a flagged stock excluded this way is absent from the roster and counted in the report."
+      "rule": "Excluded (owner rule: no dubious data): a rebuilt close series with any close more than 0.5% from the cross-check close (15), and, by the owner on 2026-12-08, I (a missing close) and WLL.1 (unconfirmed moves); the reason for each name is in the list. The registration's exclude names keep the 15 series out of the store and must equal the names in the list's name_column (DailyCloses.excluded refuses otherwise; only that column is converted); a flagged stock excluded this way is absent from the roster and counted in the report."
     },
     "notes": "The daily closes every rank record is built from (one file per stock, columns date and close; the basis is declared here because the localblobs registration takes connector knobs only). DailyCloses reads each file through DateBoundedParquet with {date: {start: ranks.start, end_before: the record's score_before}}. A one-day |ln return| above split_check (ln 2) refuses the build naming the stock and date, unless cleared_moves lists that {stock, date, note} with the owner's note; the agent never clears one. snapshot is the manifest sha256 printed by acquire, null until the owner's acquire run."
   },

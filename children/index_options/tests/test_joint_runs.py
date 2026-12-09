@@ -239,7 +239,7 @@ def test_daily_closes_refuses_a_date_column_the_scan_cannot_bound(tmp_path):
 def test_the_excluded_series_are_the_registration_s_after_the_list_pin(tmp_path):
     closes = _daily(tmp_path)
     excluded = closes.excluded()
-    assert len(excluded) == 15 and "APRN" in excluded and "CHK.1" in excluded
+    assert len(excluded) == 17 and {"APRN", "CHK.1", "I", "WLL.1"} <= set(excluded)
     bad = _daily(tmp_path, excluded_series={**_excluded_list(tmp_path), "sha256": "0" * 64})
     with pytest.raises(ValueError, match="pinned sha256"):
         bad.excluded()
@@ -265,7 +265,7 @@ def test_excluded_series_needs_a_name_column_the_list_holds(tmp_path):
 
 def test_a_closes_snapshot_that_is_not_pinned_refuses_before_any_read(tmp_path):
     with pytest.raises(ValueError, match="acquire first"):
-        _daily(tmp_path).members()
+        _daily(tmp_path, snapshot=None).members()
 
 
 # the plan's candidates, configs and nomination -----------------------------------------------------------

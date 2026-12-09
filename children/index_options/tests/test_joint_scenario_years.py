@@ -234,7 +234,7 @@ def test_the_excluded_series_are_kept_out_of_the_store_by_name():
     registration = _registration(Path(closes["registration"]).name)
     excluded = sorted(p[: -len(".parquet")] for p in registration["exclude"])
     assert all(p.endswith(".parquet") and "*" not in p for p in registration["exclude"])
-    assert len(excluded) == 15
+    assert len(excluded) == 17  # 15 rebuilt series over 0.5% + I and WLL.1 (owner, 2026-12-08)
     listed = Path(closes["excluded_series"]["path"])
     if not listed.exists():
         pytest.skip(f"{listed} is not on this machine")
@@ -258,4 +258,7 @@ def test_the_close_columns_and_the_split_check_are_declared():
     closes = _doc(YEARS[0])["closes"]
     assert (closes["date_column"], closes["close_column"]) == ("date", "close")
     assert closes["split_check"] == pytest.approx(math.log(2))
-    assert closes["cleared_moves"] == []
+    # owner 2026-12-08: the 42 one-day moves past ln 2 verified online as genuine, the same list every year
+    cleared = closes["cleared_moves"]
+    assert len(cleared) == 42 and len({(c["stock"], c["date"]) for c in cleared}) == 42
+    assert all(c["note"] and ISO.match(c["date"]) and c["date"] < "2023-01-01" for c in cleared)
