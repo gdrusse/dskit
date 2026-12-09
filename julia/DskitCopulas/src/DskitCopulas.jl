@@ -130,7 +130,7 @@ function _dispersion_for(::Independence, counts, concordance, labels, pairs, min
     p = length(labels)
     matrix = [j == k ? 1.0 : 0.0 for j in 1:p, k in 1:p]
     diagnostics = (; raw_eigenmin=1.0, effective_shrinkage=1.0, prior_only_pairs,
-                   repair_method=_repair_name(repair), projection_iterations=0, projection_change=0.0)
+                   repair_method="none", projection_iterations=0, projection_change=0.0)
     return matrix, cholesky(Symmetric(matrix, :L)).L, diagnostics
 end
 
@@ -223,7 +223,8 @@ end
 
 How a fit turns the raw pairwise estimate into a valid dispersion (ADR-0331 amendment 3). A repair
 answers one hook, `_repair(repair, raw, shrinkage, floor)`, returning the matrix (unit diagonal,
-smallest eigenvalue at least `floor`), the projection iterations and the largest absolute change
+smallest eigenvalue at least `floor`; after `NearestCorrelation`'s final rescale, to within about 1e-9),
+the projection iterations and the largest absolute change
 the projection made. The fit never branches on a repair's name.
 """
 abstract type DispersionRepair end
@@ -238,7 +239,8 @@ Shrink by the nominal `shrinkage` only, then, if the smallest eigenvalue is belo
 to the nearest unit-diagonal matrix (Frobenius) whose eigenvalues reach it, by Higham's (2002)
 alternating projections with Dykstra's correction. Iteration stops when the relative change of
 an iterate falls below `tolerance`; more than `max_iterations` refuses. A last eigenvalue clip
-and unit-diagonal rescale make the result positive definite exactly.
+and unit-diagonal rescale make the result positive definite with a unit diagonal; the rescale can
+leave the smallest eigenvalue below the floor by about 1e-9.
 """
 struct NearestCorrelation <: DispersionRepair
     tolerance::Float64
