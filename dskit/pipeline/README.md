@@ -1201,7 +1201,10 @@ they register only into private registries, never the default one.
   reused by identity; `TablePanel` opens it read-only; `TableRows` is the one place split rows are cut (purge and mask included).
 - `libs/table_fit.py`: `SklearnTableFit` is `SklearnFit` fed from the panel's train rows (float32, no dict per row;
   `StandardizedEstimator.fit_inplace` scales on train only); `TableBinaryScore` reports log loss / Brier / AUC on one split
-  and writes per-row `predictions.parquet`. Worked example: `tests/pipeline_libs/test_table_fit.py` (3 folds, then a final refit).
+  and writes per-row `predictions.parquet` (empty `metrics`: predictions and `n` only; `carry` copies panel features into it).
+  `PairedBinaryScore` (amendment 1) reads such files, one per period, under `read_bounds`: log-loss difference of two
+  probability columns per period, the equal-period mean with a cluster-robust error (clusters across periods counted once),
+  per `by` value, and the worst quarter. Worked example: `tests/pipeline_libs/test_table_fit.py` (3 folds, then a final refit).
 - `libs/option_probability.py` (amendment 1): `OptionProbabilityColumns` adds implied vol (`Black76Columns`, declared bisection, NaN when not invertible),
   flat and per-chain linear-smile (`SmileSlope`) exercise probabilities, a fallback flag and two clipped logits to every bounded member; no fill.
 
