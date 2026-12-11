@@ -1,0 +1,23 @@
+{
+  "notes": "WINDOW ARGS, scored year 2021: pass after the shared file, `--args itm-forecast-args.json --args itm-forecast-window-2021.json`. Fit on the sampled complete rows quoted and expired before 2021-01-01 (from 2017-01-01); forecast the rows quoted in 2021 in the year's cells, expiry before 2024-01-01 (the panel bound). Only the dates, the mask, the metrics and the folder differ between windows.",
+  "year": "2021",
+  "window_dir": "/home/russell/data/index_options/runs/itm-forecast/v20261211/w2021",
+  "asof": "2020-12-31",
+  "score": {
+    "mask": "in_cells_2021",
+    "metrics": [
+      "logloss"
+    ],
+    "mask_notes": "in_cells_2021: the cells flagged by the stage-1 test on bets expiring 2017-01-01 .. 2020-12-31 (stage1-cell-test-w2021.json; Path A0012); a column of ml-dataset-itm v20261207, kept in v20261211.",
+    "metrics_notes": "log loss of the rule's forecast on the scored rows."
+  },
+  "final": {
+    "notes": "train_end_ms = 2020-12-31T00:00Z (the fit keeps quote_date and expiry <= it, i.e. before 2021-01-01); val = quote_date 2021-01-01 .. 2021-12-31 (val_end_ms = 2021-12-31T00:00Z); test is the 1 ms tail the split grammar requires (no row).",
+    "splits": {
+      "kind": "time",
+      "train_end_ms": 1609372800000,
+      "val_end_ms": 1640908800000,
+      "test_end_ms": 1640908800001
+    }
+  }
+}

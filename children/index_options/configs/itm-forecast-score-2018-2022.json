@@ -1,0 +1,118 @@
+{
+  "name": "index-options-itm-forecast-score-2018-2022",
+  "notes": "PAIRED SCORE of the ITM forecast on 2018-2022 (Path A0015; tex sections 9-10): per row delta = log loss of the forecast minus log loss of the flat market (p_flat), both clipped at 1e-6 (metrics.CLIP, the one-off's logit clip); per year the mean; the equal-year mean with its error clustered by expiry week; calls and puts apart (by type: the same split as is_call, read as 'call'/'put'); quarters of the quote day (worst quarter, quarters above zero). Four nodes reissue the section 10 table: the rule in force and the smile market alone, each over 2018-2022 and over 2020-2022 (the headline mean and the worst quarter are 2020-2022: 2018 and 2019 use the 2020 cells). 2023 is never listed (predictions only). files: the five yearly predictions files, whose run folder names carry a run hash known only after the runs: fill each marked path from that year's carry.json (forecast.predictions_path); the same path appears in two or four nodes and must be identical. read_bounds end at the year after the last one on quote_date and at 2024-01-01 on expiry (owner hard limit). Run from children/index_options: `python -m dskit.pipeline run configs/itm-forecast-score-2018-2022.json --asof 2022-12-31`.",
+  "pipeline": {
+    "rule_2018_2022": {
+      "uses": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
+      "params": {
+        "files": {
+          "2018": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2018/runs/*/carry.json>",
+          "2019": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2019/runs/*/carry.json>",
+          "2020": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2020/runs/*/carry.json>",
+          "2021": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2021/runs/*/carry.json>",
+          "2022": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2022/runs/*/carry.json>"
+        },
+        "prediction": "prediction",
+        "reference": "p_flat",
+        "label": "itm",
+        "cluster": "expiry_week",
+        "by": "type",
+        "quarters_of": "quote_date",
+        "read_bounds": {
+          "quote_date": {
+            "start": "2018-01-01",
+            "end_before": "2023-01-01"
+          },
+          "expiry": {
+            "end_before": "2024-01-01"
+          }
+        }
+      },
+      "notes": "Rule in force (prediction) against p_flat, years 2018-2022."
+    },
+    "rule_2020_2022": {
+      "uses": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
+      "params": {
+        "files": {
+          "2020": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2020/runs/*/carry.json>",
+          "2021": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2021/runs/*/carry.json>",
+          "2022": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2022/runs/*/carry.json>"
+        },
+        "prediction": "prediction",
+        "reference": "p_flat",
+        "label": "itm",
+        "cluster": "expiry_week",
+        "by": "type",
+        "quarters_of": "quote_date",
+        "read_bounds": {
+          "quote_date": {
+            "start": "2020-01-01",
+            "end_before": "2023-01-01"
+          },
+          "expiry": {
+            "end_before": "2024-01-01"
+          }
+        }
+      },
+      "notes": "Rule in force (prediction) against p_flat, years 2020-2022."
+    },
+    "smile_2018_2022": {
+      "uses": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
+      "params": {
+        "files": {
+          "2018": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2018/runs/*/carry.json>",
+          "2019": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2019/runs/*/carry.json>",
+          "2020": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2020/runs/*/carry.json>",
+          "2021": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2021/runs/*/carry.json>",
+          "2022": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2022/runs/*/carry.json>"
+        },
+        "prediction": "p_smile",
+        "reference": "p_flat",
+        "label": "itm",
+        "cluster": "expiry_week",
+        "by": "type",
+        "quarters_of": "quote_date",
+        "read_bounds": {
+          "quote_date": {
+            "start": "2018-01-01",
+            "end_before": "2023-01-01"
+          },
+          "expiry": {
+            "end_before": "2024-01-01"
+          }
+        }
+      },
+      "notes": "Smile market alone (p_smile) against p_flat, years 2018-2022."
+    },
+    "smile_2020_2022": {
+      "uses": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
+      "params": {
+        "files": {
+          "2020": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2020/runs/*/carry.json>",
+          "2021": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2021/runs/*/carry.json>",
+          "2022": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-forecast/v20261211/w2022/runs/*/carry.json>"
+        },
+        "prediction": "p_smile",
+        "reference": "p_flat",
+        "label": "itm",
+        "cluster": "expiry_week",
+        "by": "type",
+        "quarters_of": "quote_date",
+        "read_bounds": {
+          "quote_date": {
+            "start": "2020-01-01",
+            "end_before": "2023-01-01"
+          },
+          "expiry": {
+            "end_before": "2024-01-01"
+          }
+        }
+      },
+      "notes": "Smile market alone (p_smile) against p_flat, years 2020-2022."
+    }
+  },
+  "outputs": {
+    "run_root": "/home/russell/data/index_options/runs/itm-forecast/v20261211/score",
+    "notes": "Placement only: each node writes paired_score.json in its artifact folder."
+  }
+}

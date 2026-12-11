@@ -1,0 +1,9 @@
+{
+  "path": "/home/russell/data/index_options/derived/ml-dataset-itm/v20261211/<IDENTITY: fill after the build, the 64-hex folder the run logs as 'option probabilities /home/russell/data/index_options/derived/ml-dataset-itm/v20261211/<identity>' (= manifest.json identity)>",
+  "as_of": "2026-12-11T00:00:00+00:00",
+  "stream": "files",
+  "include": [
+    "symbol=*/part-0.parquet"
+  ],
+  "notes": "Registration input, not a run input: ml-dataset-itm v20261211, the output of option-probability-itm-v20261211.json (v20261207 less the 16 dubious members, plus the flat and smile market probabilities; ADR-0342 amendment 1, Path A0015). OptionProbabilityColumns writes into <root>/<identity>, so `path` is that identity folder, known only after the build: replace the marked tail with it before registering (localblobs refuses a path that does not exist). include matches only the members symbol=*/part-0.parquet (the folder also holds manifest.json; one pattern with one '*', as joint_runs._store_members requires). Acquired with the localblobs connector as source itm-dataset, stream files, into the onboarding root /home/russell/data/index_options/derived/ml-dataset-itm/v20261211/ob. The printed manifest sha256 goes in itm-forecast-args.json data.dataset.snapshot (and, next slice, the joint-scenarios dataset.snapshot)."
+}

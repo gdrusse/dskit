@@ -1,0 +1,66 @@
+{
+  "name": "index-options-itm-forecast-${Y}",
+  "notes": "ITM FORECAST of one scored year (Path A0015; ADR-0342 amendment 1; tex sections 6-8): the table panel of the v20261211 dataset (one panel for every year: same bounds, same identity), ONE fit of the correction f on the sampled complete rows quoted and expired before 1 January of the year (final.splits train_end_ms with purge on expiry; sample 15% seed 20261208), and the forecast of the year's rows in its scored cells (split val = quote_date inside the year; mask = the window's in_cells column; the panel's expiry bound keeps expiry before 2024). The rule lives in the estimator: OffsetClassifier fits LightGBM started from logit_flat and predicts sigmoid(logit_smile + share x f), share 1 for calls and 0 for puts (tex section 7). Filled by workflow-itm-forecast.json from itm-forecast-args.json and itm-forecast-window-<Y>.json.",
+  "pipeline": {
+    "data": {
+      "uses": "dskit.pipeline.libs.table_panel:TablePanelBuild",
+      "params": {
+        "sources": [
+          {
+            "root": "${data.dataset.root}",
+            "source": "${data.dataset.source}",
+            "stream": "${data.dataset.stream}",
+            "snapshot": "${data.dataset.snapshot}",
+            "include": "${data.dataset.include}",
+            "columns": "${data.columns}",
+            "read_bounds": "${data.bounds}"
+          }
+        ],
+        "features": "${data.features}",
+        "label": "${data.label}",
+        "time": "${data.time}",
+        "keys": "${data.keys}",
+        "dates": "${data.dates}",
+        "missing": "${data.missing}",
+        "root": "${data.panel_root}"
+      },
+      "notes": "The forecast panel (ADR-0342): bounds applied at the Arrow scan; built by the first year's run, reused by the others."
+    },
+    "model": {
+      "uses": "dskit.pipeline.libs.table_fit:SklearnTableFit",
+      "mode": "train",
+      "inputs": {
+        "panel": "$data.panel"
+      },
+      "params": {
+        "estimator": "dskit.pipeline.libs.sklearn.OffsetClassifier",
+        "estimator_params": "${model.estimator_params}",
+        "features": "${model.features}",
+        "label": "${data.label}",
+        "predict_method": "predict_proba",
+        "purge": "${data.purge}",
+        "sample": "${model.sample}"
+      },
+      "notes": "No `seed`: OffsetClassifier takes none; LightGBM's random_state 0 is inside estimator_params (validate_fit.py). The wrapped LightGBM sees the 46 features only: OffsetClassifier trains on every column but its two offsets."
+    },
+    "forecast": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "val",
+        "metrics": "${score.metrics}",
+        "mask": "${score.mask}",
+        "carry": "${score.carry}"
+      },
+      "notes": "The year's forecast of every scored row: predictions.parquet holds row, quote_date, the panel keys, itm, prediction (the rule's probability) and the carried columns; metrics = log loss (2018-2022) or none (2023: predictions only)."
+    }
+  },
+  "splits": "${final.splits}",
+  "outputs": {
+    "run_root": "${runs}",
+    "notes": "Placement only (not identity): the step's own `runs` output."
+  }
+}
