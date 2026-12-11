@@ -124,7 +124,7 @@ forecasts, every flagged row, percent:
   source; the four `joint-scenarios-w<Y>.json` point at the old ones. 2023's
   outcomes were used for the locked rule only.
 
-## Proposed Path text (owner-only; nothing applied)
+## Path text (applied 2026-12-11 on the owner's instruction)
 
 - **A0013:** "Retired 2026-12-11: the 2026-12-07 classifier (setting r2_60, 9
   features) is superseded by A0015; its document is in
@@ -175,8 +175,10 @@ forecasts, every flagged row, percent:
 
 ## Status and handoff
 
-Proposal only; the locked rule stands until the owner decides. Path rows are
-owner-only. Proposed text if accepted: "A00xx: ITM forecast: puts = smile
+**Accepted by the owner on 11 December 2026** ("Let's go with the new work"): the
+forecast of Proposal item 1 replaces the 9 December rule. Path A0013 (retired),
+A0014 (updated) and A0015 (new) were written with the text below on the owner's
+instruction. Proposed text if accepted: "A00xx: ITM forecast: puts = smile
 market probability (linear implied-volatility fit per chain); calls = that
 plus the start-from-market LightGBM correction; chosen on 2018-2022, not
 proven; no further tuning on 2018-2023; risk handled in the portfolio; scored

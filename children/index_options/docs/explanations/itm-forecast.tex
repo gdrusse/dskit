@@ -25,7 +25,7 @@
 {\LARGE\textbf{The in-the-money forecast}}\par
 {\large From the features to the transformations and the rules by which an option and a model are scored}\par
 
-Owner: Russell. Version of 11 December 2026 by Claude Fable 5.2. It replaces \emph{The in-the-money classifier} of 7 December (9 features, setting \texttt{r2\_60}), now in \file{archive/itm-classifier-20261207/}. The cells come from \emph{The option miscalibration test}, which defines a cell and the test; neither is restated here. Status: section 7 is the proposal of 11 December and awaits the owner; until it is accepted the rule in force is the locked rule of 9 December, also given in section 7.
+Owner: Russell. Version of 11 December 2026 by Claude Fable 5.2. It replaces \emph{The in-the-money classifier} of 7 December (9 features, setting \texttt{r2\_60}), now in \file{archive/itm-classifier-20261207/}. The cells come from \emph{The option miscalibration test}, which defines a cell and the test; neither is restated here. Status: the owner accepted the rule of section 7 on 11 December 2026 (Path A0015); the rule of 9 December that it replaces is given there for reference.
 
 \head{Summary}
 
@@ -118,15 +118,15 @@ Frozen before the validation fits: the 46 features; setting \texttt{sobol\_03} (
 
 \plain{Puts take the market's probability once the smile is allowed for. Calls take the same and add the model's correction, because calls are where the model has shown skill.}
 
-\textbf{Proposed (11 December 2026, awaiting the owner).}
+\textbf{In force (owner, 11 December 2026, Path A0015).}
 \[
 \operatorname{logit}\hat p:=\operatorname{logit}p^{\mathrm{s}}+a_j\,f(x),\qquad a_{\mathrm{call}}=1,\quad a_{\mathrm{put}}=0.
 \]
-\textbf{Locked (owner, 9 December 2026), in force until the proposal is accepted.}
+\textbf{Replaced (owner's rule of 9 December 2026), the ``earlier rule'' below.}
 \[
 \operatorname{logit}\hat p:=\operatorname{logit}p^{\mathrm{flat}}+a_j\,f(x),\qquad a_{\mathrm{call}}=1,\quad a_{\mathrm{put}}=0.2.
 \]
-The shares \(a_j\) are fixed numbers; nothing is trained for them. \(f\) is the same model in both rules and is not refitted for the proposed one.
+The shares \(a_j\) are fixed numbers; nothing is trained for them. \(f\) is the same model in both rules and is not refitted.
 
 \head{8. The yearly procedure}
 
@@ -163,8 +163,8 @@ Mean \(\delta\) against the flat market. Each year fitted on earlier years only.
 Forecast & 2018* & 2019* & 2020 & 2021 & 2022 & 2020--2022 & Worst quarter \\
 \midrule
 Smile market alone & \(-0.0089\) & \(-0.0180\) & \(-0.0108\) & \(-0.0034\) & \(+0.0014\) & \(-0.0043\) & \(+0.0289\) \\
-Locked rule & \(-0.0100\) & \(-0.0084\) & \(-0.0085\) & \(-0.0035\) & \(+0.0006\) & \(-0.0038\) & \(+0.0169\) \\
-Proposed rule & \(-0.0084\) & \(-0.0185\) & \(-0.0117\) & \(-0.0053\) & \(-0.0005\) & \(-0.0058\) & \(+0.0283\) \\
+Earlier rule & \(-0.0100\) & \(-0.0084\) & \(-0.0085\) & \(-0.0035\) & \(+0.0006\) & \(-0.0038\) & \(+0.0169\) \\
+Rule in force & \(-0.0084\) & \(-0.0185\) & \(-0.0117\) & \(-0.0053\) & \(-0.0005\) & \(-0.0058\) & \(+0.0283\) \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -172,8 +172,8 @@ Proposed rule & \(-0.0084\) & \(-0.0185\) & \(-0.0117\) & \(-0.0053\) & \(-0.000
 
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item On top of the smile market the correction adds \(-0.0076\) for calls (standard error 0.0007) and \(+0.0001\) for puts (0.0020) on 2020 to 2022. That is the reason for \(a_{\mathrm{put}}=0\).
-\item Proposed against locked: \(-0.0021\) on 2020 to 2022 (standard error 0.0011). The proposed rule loses 5 of 12 quarters, the locked rule 4.
-\item The locked rule was scored once on 2023: \(-0.0026\) (\(t=-1.6\)), not significant. The proposed rule has never been scored on 2023.
+\item In force against earlier: \(-0.0021\) on 2020 to 2022 (standard error 0.0011). The rule in force loses 5 of 12 quarters, the earlier rule 4.
+\item The earlier rule was scored once on 2023: \(-0.0026\) (\(t=-1.6\)), not significant. The rule in force has never been scored on 2023.
 \end{itemize}
 
 \head{11. Limits}
@@ -193,7 +193,7 @@ Purpose & Location \\
 \midrule
 \endhead
 Proposal and evidence & \file{docs/memos/2026-12-11-itm-forecast-final-proposal.md} \\
-Locked rule, share check, 2023 score, 20 methods & \file{docs/memos/2026-12-09-itm-final-rule-decision.md} \\
+Earlier rule, share check, 2023 score, 20 methods & \file{docs/memos/2026-12-09-itm-final-rule-decision.md} \\
 Literature check & \file{docs/research/stock-options/} \file{2026-12-11-itm-premium-instability-literature.md} \\
 Features and setting & \file{configs/decisions/itm-w2022/choice-features.json}, \file{choice-hpo.json} \\
 Fit of \(f\) per year & \file{docs/memos/data/2026-12-08-itm-reselect-2022/validate_fit.py} \\
