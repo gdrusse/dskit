@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import warnings
 from datetime import date, datetime, timedelta, timezone
 from statistics import NormalDist
 
@@ -162,14 +163,14 @@ def as_float(values):
 # -- the reference: the one-off's arithmetic, linear branch -------------------------------------------
 
 
-def reference_smile(part):
+def reference_smile(part, knobs=KNOBS):
     """Return ``(implied vol, flat, smile, fallback)`` by the one-off's ``smile(x)`` (branch "l"), verbatim.
 
-    Only the knobs come from ``KNOBS``; the chain key is ``d|e`` as the one-off's ``quote_date|expiry``.
+    Only the knobs come from ``knobs`` (default ``KNOBS``); the chain key is ``d|e`` as the one-off's ``quote_date|expiry``.
     ``pd.factorize`` is replaced by ``numpy.unique``: ``bincount`` sums in row order whatever the codes are.
     """
     ndtr = special.ndtr
-    t = as_float([r["dte"] for r in part]) / float(KNOBS["year_days"])
+    t = as_float([r["dte"] for r in part]) / float(knobs["year_days"])
     g = as_float([r["g"] for r in part])
     F = as_float([r["s"] for r in part]) * g
     K = as_float([r["k"] for r in part])
@@ -180,10 +181,10 @@ def reference_smile(part):
         def price(v):
             sd = v * np.sqrt(t); d1 = np.log(F / K) / sd + sd / 2; d2 = d1 - sd  # noqa: E702
             return np.where(call, df * (F * ndtr(d1) - K * ndtr(d2)), df * (K * ndtr(-d2) - F * ndtr(-d1)))
-        lo, hi = np.full(len(part), KNOBS["vol_bounds"][0]), np.full(len(part), KNOBS["vol_bounds"][1])
-        margin = KNOBS["price_margin"]
+        lo, hi = np.full(len(part), knobs["vol_bounds"][0]), np.full(len(part), knobs["vol_bounds"][1])
+        margin = knobs["price_margin"]
         ok = (P > price(lo) + margin) & (P < price(hi) - margin) & np.isfinite(P)
-        for _ in range(KNOBS["steps"]):
+        for _ in range(knobs["steps"]):
             m = 0.5 * (lo + hi); up = price(m) < P; lo = np.where(up, m, lo); hi = np.where(up, hi, m)  # noqa: E702
         v = 0.5 * (lo + hi); d2 = np.log(F / K) / (v * np.sqrt(t)) - v * np.sqrt(t) / 2  # noqa: E702
         pm = np.where(ok, np.where(call, ndtr(d2), ndtr(-d2)), np.nan)
@@ -196,9 +197,9 @@ def reference_smile(part):
         S = lambda a: np.bincount(gid, a, G)  # noqa: E731
         s2, t1 = S(u * u), S(vv * u)
         bl = t1 / s2
-        sl = np.where((n >= KNOBS["min_chain"])[gid] & (s2[gid] > KNOBS["min_spread"]), bl[gid], np.nan)
+        sl = np.where((n >= knobs["min_chain"])[gid] & (s2[gid] > knobs["min_spread"]), bl[gid], np.nan)
         dens = np.sqrt(t) * np.exp(-d2 * d2 / 2) / np.sqrt(2 * np.pi)
-        clip = KNOBS["clip"]
+        clip = knobs["clip"]
         p = np.where(call, ndtr(d2) - dens * sl, ndtr(-d2) + dens * sl)
         bad = ~(ok & np.isfinite(p) & (p > clip) & (p < 1 - clip))
     return np.where(ok, v, np.nan), pm, np.where(bad, pm, p), bad
@@ -319,6 +320,26 @@ def test_itm_probability_is_phi_of_d2_for_a_call_and_of_minus_d2_for_a_put():
                                            np.array([1.0]), np.array([100.0]), np.array([30.0]))).all()
 
 
+def test_price_agrees_with_the_scalar_owner():
+    pricer = Black76Columns(KNOBS["year_days"], KNOBS["vol_bounds"], KNOBS["steps"], KNOBS["price_margin"])
+    call, price, spot, growth, strike, days, vol = random_options(4, 50)
+    assert np.abs(growth - 1).max() > 0.01                      # the discount matters on these rows
+    np.testing.assert_allclose(pricer.price(call, vol, spot, growth, strike, days), price, rtol=1e-12, atol=1e-12)
+
+
+def test_a_zero_or_negative_growth_gives_nan_and_no_warning():
+    pricer = Black76Columns(KNOBS["year_days"], KNOBS["vol_bounds"], KNOBS["steps"], KNOBS["price_margin"])
+    call, growth = np.array([True, False, True, False]), np.array([0.0, 0.0, -1.0, -1.0])
+    spot, strike, days = np.full(4, 100.0), np.full(4, 100.0), np.full(4, 30.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        vol = pricer.implied_vol(call, np.full(4, 5.0), spot, growth, strike, days)
+        pricer.price(call, np.full(4, 0.2), spot, growth, strike, days)
+        flat = pricer.itm_probability(call, np.full(4, 0.2), spot, growth, strike, days)
+        moneyness = pricer.log_moneyness(spot, growth, strike)
+    assert np.isnan(vol).all() and np.isnan(flat[2:]).all() and np.isnan(moneyness[2:]).all()
+
+
 @pytest.mark.parametrize("args, message", [
     ((0, [1e-4, 10.0], 80, 0.0), "year_days"),
     ((365, [0.5, 0.5], 80, 0.0), "vol_bounds"),
@@ -420,27 +441,66 @@ def test_the_array_pieces_match_the_one_off_bit_for_bit(data):
     assert ref[3][defined].any() and not ref[3][defined].all()
 
 
-def test_the_node_matches_the_one_off_on_every_written_row(built, data):
-    rows, marks = data
+def assert_node_matches_reference(out, rows, knobs=KNOBS, names=NAMES, right_column="cp"):
+    """Every written row of ``out`` equals ``reference_smile`` run with ``knobs``, read through ``names``."""
     for unit in UNITS:
         part = [r for r in in_bounds(rows[unit]) if r["cp"] is not None]
-        table = written(built, unit)
-        right = table.column("cp").to_pylist()
+        table = written(out, unit)
+        right = table.column(right_column).to_pylist()
         keep = np.array([r is not None for r in right])
-        vol, flat, smile, bad = reference_smile(part)
-        out = {key: table.column(NAMES[key]).to_pylist() for key in NAMES}
+        vol, flat, smile, bad = reference_smile(part, knobs)
+        out_columns = {key: table.column(names[key]).to_pylist() for key in names}
         have = {key: np.array([np.nan if v is None else v for v in values], dtype=float)[keep]
-                for key, values in out.items() if key != "fallback"}
-        flags = [f for f, k in zip(out["fallback"], keep) if k]
+                for key, values in out_columns.items() if key != "fallback"}
+        flags = [f for f, k in zip(out_columns["fallback"], keep) if k]
         np.testing.assert_allclose(have["implied_vol"], vol, rtol=0, atol=1e-12, equal_nan=True)
         np.testing.assert_allclose(have["flat_probability"], flat, rtol=0, atol=1e-12, equal_nan=True)
         np.testing.assert_allclose(have["smile_probability"], smile, rtol=0, atol=1e-12, equal_nan=True)
         defined = np.isfinite(flat)
         assert [f for f, d in zip(flags, defined) if d] == bad[defined].tolist()
         assert all(f is None for f, d in zip(flags, defined) if not d)
-        lg = lambda p: special.logit(np.clip(p, KNOBS["clip"], 1 - KNOBS["clip"]))  # noqa: E731
+        lg = lambda p: special.logit(np.clip(p, knobs["clip"], 1 - knobs["clip"]))  # noqa: E731
         np.testing.assert_allclose(have["flat_logit"], lg(flat), rtol=0, atol=1e-9, equal_nan=True)
         np.testing.assert_allclose(have["smile_logit"], lg(smile), rtol=0, atol=1e-9, equal_nan=True)
+
+
+def test_the_node_matches_the_one_off_on_every_written_row(built, data):
+    rows, _marks = data
+    assert_node_matches_reference(built, rows)
+
+
+#: A projection that renames every column, so no default name can reach the computation by accident.
+RENAMED = {"d": "day", "e": "expiry", "cp": "kind", "k": "strike_px", "s": "spot_px", "g": "carry", "mid": "quote",
+           "dte": "tenor", "n": "row", "note": "memo"}
+RENAMED_FIELDS = {"right": "kind", "strike": "strike_px", "spot": "spot_px", "growth": "carry", "price": "quote",
+                  "days": "tenor", "call": "C", "put": "P"}
+RENAMED_CHAIN = ["day", "expiry"]
+RENAMED_NAMES = {"implied_vol": "sigma", "flat_probability": "q_flat", "smile_probability": "q_smile",
+                 "fallback": "kept_flat", "flat_logit": "z_flat", "smile_logit": "z_smile"}
+#: One non-default value per knob, each chosen so it moves at least one output on the fixture rows.
+KNOB_MOVES = [("year_days", 360), ("vol_bounds", [0.2, 0.3]), ("steps", 20), ("price_margin", 0.05),
+              ("min_chain", 13), ("min_spread", 0.2), ("clip", 0.05)]
+
+
+@pytest.mark.parametrize("knob, value", KNOB_MOVES)
+def test_the_node_passes_each_knob_and_every_name_to_the_computation(source, tmp_path, data, knob, value):
+    rows, _marks = data
+    knobs = dict(KNOBS, **{knob: value})
+    moved = False                                   # the knob must change some output, or the test is vacuous
+    for unit in UNITS:
+        part = [r for r in in_bounds(rows[unit]) if r["cp"] is not None]
+        for before, after in zip(reference_smile(part), reference_smile(part, knobs)):
+            before, after = np.asarray(before, dtype=float), np.asarray(after, dtype=float)
+            same = np.isclose(before, after, rtol=0, atol=1e-9) | (np.isnan(before) & np.isnan(after))
+            moved = moved or not same.all()
+    assert moved, knob
+    renamed = dict(source, columns=dict(RENAMED))
+    out = OptionProbabilityColumns("cols", node_params(
+        renamed, tmp_path / "cols", fields=dict(RENAMED_FIELDS), chain=list(RENAMED_CHAIN),
+        names=dict(RENAMED_NAMES), **{knob: value})).run(ctx(tmp_path), {})
+    for unit in UNITS:
+        assert written(out, unit).column_names == list(RENAMED.values()) + list(RENAMED_NAMES.values())
+    assert_node_matches_reference(out, rows, knobs, RENAMED_NAMES, "kind")
 
 
 def test_the_special_chains_fall_back_as_the_one_off_does(built, data):
@@ -473,6 +533,7 @@ def test_a_well_formed_declaration_has_no_problem(source):
     ({"fields": dict(FIELDS, put="C")}, "fields"),
     ({"fields": dict(FIELDS, strike="")}, "fields"),
     ({"fields": dict(FIELDS, strike="absent")}, "does not project"),
+    ({"fields": dict(FIELDS, spot="k")}, "distinct non-empty column names"),
     ({"chain": []}, "chain"),
     ({"chain": ["d", "d"]}, "chain"),
     ({"chain": ["d", "absent"]}, "does not project"),
@@ -529,6 +590,96 @@ def test_a_right_value_that_is_neither_call_nor_put_refuses_and_leaves_no_direct
     with pytest.raises(ValueError, match="right"):
         OptionProbabilityColumns("cols", node_params(source, root)).run(ctx(tmp_path), {})
     assert not [name for name in os.listdir(root) if not name.endswith(".lock")]
+
+
+def no_output_left(root):
+    return not [name for name in os.listdir(root) if not name.endswith(".lock")]
+
+
+def with_bucket(part, values):
+    """``member_table(part)`` plus a float64 column ``bucket``."""
+    return member_table(part).append_column("bucket", pa.array(values, type=pa.float64()))
+
+
+def test_a_member_altered_after_the_pin_refuses_and_leaves_no_directory(tmp_path, data):
+    rows, _ = data
+    source = build_store(tmp_path, {"A": member_table(rows["A"])})
+    root = tmp_path / "cols"
+    node = OptionProbabilityColumns("cols", node_params(source, root))
+    path = node._snapshots()[0]["files"][0][1]          # the pin is verified once per process
+    os.chmod(path, 0o644)
+    pq.write_table(member_table(rows["A"][:20]), path)
+    with pytest.raises(ValueError, match="no longer matches manifest sha256"):
+        node.run(ctx(tmp_path), {})
+    assert no_output_left(root)
+
+
+def test_one_member_path_in_two_sources_refuses_and_leaves_no_directory(source, tmp_path):
+    root = tmp_path / "cols"
+    with pytest.raises(ValueError, match="occur in more than one source"):
+        OptionProbabilityColumns("cols", node_params(source, root, sources=[source, dict(source)])).run(
+            ctx(tmp_path), {})
+    assert no_output_left(root)
+
+
+def test_a_null_chain_value_refuses_and_leaves_no_directory(tmp_path, data):
+    rows, _ = data
+    part = [dict(r) for r in rows["A"]]
+    part[4]["note"] = None
+    source = build_store(tmp_path, {"A": member_table(part)})
+    root = tmp_path / "cols"
+    with pytest.raises(ValueError, match="chain column 'note' holds 1 null"):
+        OptionProbabilityColumns("cols", node_params(source, root, chain=["d", "e", "note"])).run(ctx(tmp_path), {})
+    assert no_output_left(root)
+
+
+def test_a_nan_chain_value_refuses_like_a_null(tmp_path, data):
+    rows, _ = data
+    values = [0.5] * len(rows["A"])
+    values[4] = float("nan")
+    source = dict(build_store(tmp_path, {"A": with_bucket(rows["A"], values)}), columns=dict(COLUMNS, bucket="bucket"))
+    root = tmp_path / "cols"
+    with pytest.raises(ValueError, match="chain column 'bucket' holds 1 NaN"):
+        OptionProbabilityColumns("cols", node_params(source, root, chain=["d", "e", "bucket"])).run(ctx(tmp_path), {})
+    assert no_output_left(root)
+
+
+def test_float_chain_values_group_exactly_never_truncated(tmp_path, data):
+    rows, _ = data
+    part = rows["A"]                                    # no null right in this unit
+    bucket = [0.25 if r["cp"] == "C" else 0.75 for r in part]
+    source = dict(build_store(tmp_path, {"A": with_bucket(part, bucket)}), columns=dict(COLUMNS, bucket="bucket"))
+
+    def smile(chain, where):
+        out = OptionProbabilityColumns("cols", node_params(source, tmp_path / where, chain=chain)).run(
+            ctx(tmp_path), {})
+        return written(out, "A").column(NAMES["smile_probability"]).to_pylist()
+
+    by_bucket, by_right = smile(["d", "e", "bucket"], "bucket"), smile(["d", "e", "cp"], "right")
+    assert by_bucket == by_right
+    assert by_bucket != smile(["d", "e"], "pooled")     # splitting the chain moves the smile here
+
+
+def test_a_build_with_no_row_inside_the_bounds_refuses_and_leaves_no_directory(source, tmp_path):
+    early = dict(source, read_bounds={"d": {"end_before": "2020-01-01"}, "e": {"end_before": EXPIRY_SEAL}})
+    root = tmp_path / "cols"
+    with pytest.raises(ValueError, match="no row survives the bounds"):
+        OptionProbabilityColumns("cols", node_params(early, root)).run(ctx(tmp_path), {})
+    assert no_output_left(root)
+
+
+def test_a_zero_or_negative_growth_row_has_null_outputs_and_raises_no_warning(tmp_path, data):
+    rows, _ = data
+    part = [dict(r) for r in rows["A"]]
+    part[30]["g"], part[31]["g"] = 0.0, -1.0
+    source = build_store(tmp_path, {"A": member_table(part)})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = OptionProbabilityColumns("cols", node_params(source, tmp_path / "cols")).run(ctx(tmp_path), {})
+    table = written(out, "A")
+    for i in (30, 31):
+        at = table.column("n").to_pylist().index(part[i]["n"])
+        assert all(table.column(name)[at].as_py() is None for name in NAMES.values()), i
 
 
 def test_the_call_and_put_values_are_the_declarations(tmp_path, data, built):
@@ -625,6 +776,21 @@ def test_every_knob_the_projection_and_the_bounds_move_the_identity(source):
     assert elsewhere._output_identity(elsewhere._snapshots()) == identities[0]
 
 
+def test_another_pin_and_the_output_format_move_the_identity(source, built, tmp_path, data, monkeypatch):
+    rows, _ = data
+    part = [dict(r) for r in rows["A"]]
+    part[0]["note"] = "other bytes"
+    other = build_store(tmp_path, {"A": member_table(part), "B": member_table(rows["B"])})
+    assert other["snapshot"] != source["snapshot"]
+    out = OptionProbabilityColumns("cols", node_params(other, tmp_path / "cols")).run(ctx(tmp_path), {})
+    assert os.path.basename(out["directory"]) != os.path.basename(built["directory"])
+    assert built["manifest"]["format"] == 1
+    node = OptionProbabilityColumns("cols", node_params(source, "/nowhere"))
+    before = node._output_identity(node._snapshots())
+    monkeypatch.setattr(op, "OUTPUT_FORMAT", 2)
+    assert node._output_identity(node._snapshots()) != before
+
+
 # -- I8: the date bound -----------------------------------------------------------------------------
 
 
@@ -651,6 +817,17 @@ def test_no_row_past_a_bound_is_read_or_written(source, tmp_path, monkeypatch, d
         table = written(out, unit)
         assert max(table.column("d").to_pylist()) < SEAL
         assert max(table.column("e").to_pylist()) < date.fromisoformat(EXPIRY_SEAL)
+
+
+@pytest.mark.parametrize("bounded, open_column", [("d", "e"), ("e", "d")])
+def test_a_projected_date_column_without_a_bound_refuses_before_any_read(source, tmp_path, monkeypatch,
+                                                                       bounded, open_column):
+    half = dict(source, read_bounds={bounded: source["read_bounds"][bounded]})
+    monkeypatch.setattr(DateBoundedParquet, "read", lambda self: pytest.fail("a member was read"))
+    root = tmp_path / "cols"
+    with pytest.raises(ValueError, match=rf"date column\(s\) \['{open_column}'\] .*no read_bounds"):
+        OptionProbabilityColumns("cols", node_params(half, root)).run(ctx(tmp_path), {})
+    assert no_output_left(root)
 
 
 def test_a_source_without_read_bounds_is_refused_as_the_parent_refuses_it(source):
