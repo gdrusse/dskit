@@ -134,6 +134,37 @@ all calls: +0.0176, realized 11.1% against 6.1% said by the market).
 2023 is spent: no share or setting may now be chosen on it and called validated.
 Outputs: `validation/score-2023.csv` under the run folder above.
 
+## Twenty other methods, 2018-2022 (2026-12-10)
+
+The owner asked for at least 10 methods in every year 2018-2022, 2023 left out.
+Claude Fable 5.2 fixed the list before scoring and ran 13 (18 variants); Opus
+5.5 reproduced its main rows and ran its other six plus a seventh (R7).
+**None beats the rule on 2020-2022, and none beats the market in 2022.** Log
+loss minus market, year-equal means:
+
+| Method | 2018* | 2019* | 2020 | 2021 | 2022 | 2018-2022 | 2020-2022 |
+|---|---|---|---|---|---|---|---|
+| **Rule (1.0 / 0.2)** | -0.0100 | -0.0084 | -0.0085 | -0.0035 | +0.0006 | -0.0060 | **-0.0038** |
+| R5 rule, five models averaged | -0.0097 | -0.0084 | -0.0087 | -0.0035 | +0.0008 | -0.0059 | -0.0038 |
+| R7 half recalibration (all options) + rule | -0.0186 | -0.0213 | -0.0154 | -0.0037 | +0.0096 | -0.0099 | -0.0032 |
+| R6 trained on flagged cells | -0.0215 | -0.0209 | -0.0093 | -0.0038 | +0.0055 | -0.0100 | -0.0025 |
+| R4 recalibration (all options) + trees | -0.0200 | -0.0275 | -0.0168 | -0.0016 | +0.0173 | -0.0097 | -0.0004 |
+| R2 realized volatility mix | -0.0185 | -0.0257 | -0.0151 | -0.0006 | +0.0159 | -0.0088 | +0.0001 |
+| R3 conditioned on vol premium | -0.0182 | -0.0255 | -0.0153 | +0.0010 | +0.0176 | -0.0081 | +0.0011 |
+| R1 skew-aware market | +0.0008 | -0.0123 | +0.0530 | +0.0316 | +0.0189 | +0.0184 | +0.0345 |
+
+*Cells flagged on 2017-2019 outcomes: favours any downward correction. R6 also
+trains on those cells.
+
+- The larger 2018-2022 gains come from the starred years. On 2020-2022 the
+  gaps to the rule (R7 half + rule: +0.0006, SE 0.0026) are noise.
+- R1 as specified fails mostly from noisy strike slopes: 6.5% of rows sit at
+  the probability floor and carry 81% of its loss. Two repairs tried after
+  seeing that still lose to the market on 2020-2022 (+0.0055, +0.0017).
+- The seed does not matter: five models agree within 0.0002.
+
+Specifications, code and all rows: `docs/memos/data/2026-12-10-itm-methods-2018-2022/`.
+
 ## Status
 
 Locked rule unchanged (1.0 / 0.2), validation plan finished. Path row
