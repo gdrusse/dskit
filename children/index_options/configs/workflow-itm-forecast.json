@@ -1,0 +1,46 @@
+{
+  "notes": "ITM FORECAST, one run per scored year (Path A0015; ADR-0342 amendment 1; tex section 8). One step, no lanes, ledger in the window's folder. Run from children/index_options/configs after storage_guard admission, once per year in 2018 .. 2023: `python -m dskit.pipeline workflow workflow-itm-forecast.json --args itm-forecast-args.json --args itm-forecast-window-<Y>.json`. The first run builds the shared panel; the others reuse it. Nothing is chosen here: features, setting, sample and shares are frozen (tex sections 6-7; no tuning on 2018-2023).",
+  "args": {
+    "notes": "Everything comes from the shared file and the window file; a launch without either refuses on its markers.",
+    "year": "<from itm-forecast-window-YEAR.json: pass --args after itm-forecast-args.json>",
+    "window_dir": "<from itm-forecast-window-YEAR.json>",
+    "asof": "<from itm-forecast-window-YEAR.json>",
+    "final": "<from itm-forecast-window-YEAR.json>",
+    "score": "<carry from itm-forecast-args.json; mask and metrics from itm-forecast-window-YEAR.json>",
+    "data": "<from itm-forecast-args.json: pass --args itm-forecast-args.json>",
+    "model": "<from itm-forecast-args.json: pass --args itm-forecast-args.json>"
+  },
+  "layout": {
+    "forecast": {
+      "dir": "{W}",
+      "runs": "{W}/runs"
+    }
+  },
+  "registry": {
+    "forecast": {
+      "notes": "One run: the panel (built once, then reused), the year's fit, the year's forecast.",
+      "template": "itm-forecast-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline run {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "forecast": {
+      "notes": "asof names the run; final.splits carries the dates.",
+      "registry": "forecast",
+      "in": {
+        "Y": "$args.year",
+        "W": "$args.window_dir",
+        "runs": "$self.out.runs",
+        "asof": "$args.asof",
+        "final": "$args.final",
+        "score": "$args.score",
+        "data": "$args.data",
+        "model": "$args.model"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}

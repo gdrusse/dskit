@@ -3773,3 +3773,39 @@ def test_synthetic_dispersion_cost_config_validates_and_runs(child_root, tmp_pat
     assert "screen" in planned.order
     result = run_document(document, asof="1972-11-25", journal=False)
     assert result.state == "ran", result.state
+
+
+# -- ADR-0342 amendment 1: the ITM forecast documents copy frozen values; each copy is pinned here --
+
+
+def test_itm_forecast_documents_copy_their_sources(child_root):
+    def load(name):
+        return json.loads((child_root / "configs" / name).read_text())
+
+    probs = load("option-probability-itm-v20261211.json")["pipeline"]["probabilities"]["params"]
+    source, names = probs["sources"][0], probs["names"]
+    args = load("itm-forecast-args.json")
+    selected = load("decisions/itm-w2022/choice-features.json")["features_selected"]
+    tuned = load("decisions/itm-w2022/choice-hpo.json")["lgbm_tuned"]
+    # the 16 dubious members stay out (owner 2026-12-08)
+    assert source["include"] == load("itm-ml-exclude-dubious-20261208.json")["data"]["dataset"]["include"]
+    # the panel reads only columns the dataset version writes
+    assert set(args["data"]["columns"]) <= set(source["columns"].values()) | set(names.values())
+    probabilities = [names[k] for k in ("flat_probability", "smile_probability", "flat_logit", "smile_logit")]
+    assert args["data"]["features"] == selected + probabilities
+    inner = args["model"]["estimator_params"]
+    assert args["model"]["features"] == selected + [inner["fit_offset"], inner["predict_offset"]]
+    assert (inner["fit_offset"], inner["predict_offset"]) == (names["flat_logit"], names["smile_logit"])
+    assert {k: inner["estimator_params"][k] for k in tuned} == tuned
+    assert set(args["score"]["carry"]) <= set(args["data"]["features"])
+    # 2023 is forecast, never scored
+    assert load("itm-forecast-window-2023.json")["score"]["metrics"] == []
+    score = load("itm-forecast-score-2018-2022.json")["pipeline"]
+    for node in score.values():
+        assert "2023" not in node["params"]["files"]
+        assert node["params"]["reference"] == names["flat_probability"]
+    # every read ends at or before the seal
+    bounds = [source["read_bounds"], args["data"]["bounds"]] + [n["params"]["read_bounds"] for n in score.values()]
+    for bound in bounds:
+        assert {"quote_date", "expiry"} <= set(bound)
+        assert all(limits["end_before"] <= "2024-01-01" for limits in bound.values())
