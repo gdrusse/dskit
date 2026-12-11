@@ -15,8 +15,8 @@ proves profit or that quotes could fill.
 |---|---|
 | [option-miscalibration-test.pdf](option-miscalibration-test.pdf) | The cell test: data, cells, sides, the statistic, the correction, the yearly procedure (A0012) |
 | [itm-forecast.pdf](itm-forecast.pdf) | The in-the-money forecast: features, the flat and smile market probabilities, the correction model, the rule, and how an option and a model are scored (11 December; replaces the classifier document) |
-| [joint-scenarios-design.pdf](joint-scenarios-design.pdf) | The decided Student t copula and its checks; nothing built (A0014) |
-| [mio-inputs.pdf](mio-inputs.pdf) | Sets, symbols and inputs, and the formal definition of a scenario from the classifier and the copula |
+| [joint-scenarios-design.pdf](joint-scenarios-design.pdf) | The Student t copula as designed on 7 December (A0014); what was built since is in `mio-inputs` and the memo of 10 December |
+| [mio-inputs.pdf](mio-inputs.pdf) | Sets, symbols and inputs, and the formal definition of a scenario from the in-the-money forecast and the copula as built (version of 11 December) |
 
 Each PDF sits beside its `.tex` source. `mio-inputs` owns the symbols; the
 other three still write some quantities as upright words or other letters,
@@ -29,8 +29,8 @@ mapped in its section "Symbols and what the other documents write".
 - [archive/mio-chain-20261130/](archive/mio-chain-20261130/): the retired forecast-to-scenario chain.
 - [archive/itm-classifier-20261207/](archive/itm-classifier-20261207/): the
   classifier document of 7 December (9 features, setting `r2_60`, Path A0013),
-  replaced on 11 December by `itm-forecast`; `mio-inputs` and
-  `joint-scenarios-design` still cite it by its title.
+  replaced on 11 December by `itm-forecast`; `joint-scenarios-design`
+  still cites it by its title.
 - [archive/t-copula-20261127/](archive/t-copula-20261127/): the t copula
   implementation write-up of `julia/DskitCopulas`, its evidence and the draft
   excerpt it builds on (written 27 November, archived 8 December; its
