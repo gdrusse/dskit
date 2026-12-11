@@ -31,6 +31,7 @@ __all__ = [
     "BinaryScores",
     "DEFAULT_SCORE_METRICS",
     "NODE_KINDS",
+    "PairedBinaryScore",
     "PREDICTIONS_FILE",
     "SklearnTableFit",
     "TableBinaryScore",
@@ -404,3 +405,16 @@ class TableBinaryScore(Node):
         if name in panel.categories:
             return pa.DictionaryArray.from_arrays(pa.array(values.astype(np.int32)), pa.array(panel.categories[name]))
         return pa.array(values, type=pa.int64())
+
+
+class PairedBinaryScore(Node):
+    """RED skeleton (ADR-0342 amendment 1, item 5)."""
+
+    role = "score"
+    outputs = ("metrics", "report", "report_path")
+
+    _PARAMS = ("files", "prediction", "reference", "label", "cluster", "by", "quarters_of", "read_bounds")
+
+    def run(self, ctx, inputs):
+        """RED skeleton."""
+        raise NotImplementedError("PairedBinaryScore: RED skeleton")
