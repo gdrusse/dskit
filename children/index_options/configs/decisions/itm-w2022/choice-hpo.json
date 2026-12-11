@@ -1,0 +1,14 @@
+{
+ "notes": "Reselection 2017-2021, round 1 (17 settings, 49 features, 9 folds, mask in_cells_2022): best overall pooled masked validation log loss = sobol_03.",
+ "lgbm_tuned": {
+  "learning_rate": 0.0334,
+  "n_estimators": 671,
+  "num_leaves": 7,
+  "min_child_samples": 248,
+  "colsample_bytree": 0.8,
+  "subsample": 0.36,
+  "reg_lambda": 2.72,
+  "subsample_freq": 1
+ },
+ "round1_best": "sobol_03"
+}

@@ -131,7 +131,7 @@ A five-seed fit on the 2019 folds took 80 s and 2.5 GiB (135 trials measured). W
 
 ## 10. Limits of this design
 
-- The claims about what the MIO reads from the forecast follow `docs/explanations/mio-forecast-to-scenarios.pdf`; they were not re-checked against the optimiser's code.
+- The claims about what the MIO reads from the forecast follow `docs/explanations/archive/mio-chain-20261130/mio-forecast-to-scenarios.pdf`; they were not re-checked against the optimiser's code.
 - The centre-neutral numbers come from one pattern search that was not independently re-derived.
 - Thresholds in G3 to G5 are judgement, set before any candidate was scored on them.
 - Selecting on 2020 to 2023 leaves 2024 to 2025 as the only untouched evidence; if the promoted recipe fails there, there is no further sample.
