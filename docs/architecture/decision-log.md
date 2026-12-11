@@ -40382,7 +40382,7 @@ windows with plain reads, so neither needs a writable mapping (a panel root
 on a 9p or exFAT volume works) and mapped pages do not count against the
 fit. Standardisation statistics come from the fitted (purged) rows.
 
-## ADR-0342 amendment 1 — Market probabilities per option row, a starting-score classifier with fixed shares, a seeded fit sample and a paired score (PROPOSED 2026-12-11; owner chose the four design options the same day; code waits for approval of this text)
+## ADR-0342 amendment 1 — Market probabilities per option row, a starting-score classifier with fixed shares, a seeded fit sample and a paired score (owner approved 2026-12-11)
 
 **Context.** The accepted ITM forecast (Path A0015; spec `children/index_options/docs/explanations/itm-forecast.tex`) exists only as one-off scripts (`validate_fit.py`, `skew.py`, `score_skew.py`). The ADR-0342 nodes cannot run it: no vectorised implied volatility, no per-chain smile fit, no starting score, no fit sample, and the panel has no price columns. Owner answers of 2026-12-11: all new code in dskit, the child holds JSON only; the starting score and the rule live in one estimator wrapper; the sample is a new seeded param (the one-off's draw is not reproduced); outputs are four `v20261211` assets under `/home/russell/data/index_options`.
 
@@ -40406,12 +40406,14 @@ fit. Standardisation statistics come from the fitted (purged) rows.
 
 **Limits kept.** Every read carries `read_bounds` ending at or before 2024-01-01 on quote day and expiry. No tuning: features, setting, shares and sample fraction are the frozen values of tex sections 6 and 7.
 
-## ADR-0331 amendment 4 — The joint scenarios read the A0015 forecast (PROPOSED 2026-12-11; waits for the owner with ADR-0342 amendment 1)
+## ADR-0331 amendment 4 — The joint scenarios read the A0015 forecast (owner approved 2026-12-11)
 
 **Context.** Path A0014 (updated 2026-12-11): register the A0015 predictions and rerun 2020-2023. The four `joint-scenarios-w<Y>.json` point at the retired 9-feature classifier's predictions and its panel on D:.
 
 **Decision.** No code change. The forecast runs of ADR-0342 amendment 1 write the file the join already reads (`row`, the panel keys, `itm`, `prediction`) and the workflow's `carry.json` (row count, panel pointer). New registration `configs/source-store-itm-forecast-predictions-v20261211.json` (localblobs, source `itm-forecast-predictions`, onboarding root under `runs/itm-forecast/v20261211/ob`), acquired and pinned. In the four JSONs, `predictions` (registration, root, source, snapshot, relpath, carry) and `dataset` (the `v20261211` registration and pin, so the join reads the members the panel was built from) change identically; only the year label differs, at the four pointers `tests/test_joint_scenario_years.py` already allows. `carry.panel_root` is dropped: the new panel sits where the run built it, under `/home/russell/data/index_options/cache/itm-table-panel/v20261211`.
 
 **Runs.** One-fold pilot first, then 2020-2023 through storage_guard (measured about 35 minutes, 5 GB RAM, 1.3 GB disk a year), outputs under `runs/joint-scenarios/v20261211/w<Y>`. Report only, no pass rule (owner, 8 December). 2023's snapshots with 2024 expiries stay missing (`outcome_bound`).
+
+**Depth history (owner approved 2026-12-11).** `JointRun.history` reads every dataset member, so the 10 December runs' depth history included the doubtful stocks, which only `closes.excluded_series` left out. Two effects follow. (1) By data, already in the decision above: the `v20261211` dataset holds no member for the excluded stocks, so the history loses them (the launching session measured 1.2-1.4% of crossed rows; pooled mean overshoot 0.6546 to 0.6529 in 2020). (2) By code, proposed by the launching session and approved by the owner on 2026-12-11: "The depth history reads every dataset member except the series of closes.excluded_series (owner rule of 2026-12-08); the report names them." That is one change in `index_options/joint_runs.py` (`history` skips `closes().excluded()`, the report gains `history_excluded_series`, `depth.notes` reworded), by TDD and skeptic review, before the 2020-2023 rerun.
 
 **Files.** New: the registration JSON above; one memo beside `2026-12-10-joint-scenarios-2020-2021.md`. Edited: `configs/joint-scenarios-w2020.json` .. `-w2023.json`, `tests/test_joint_scenario_years.py` only where it names the registration.
