@@ -1,0 +1,539 @@
+{
+  "name": "joint-scenarios-w2021",
+  "notes": "JOINT SCENARIOS, scored year 2021 (Path A0014; ADR-0331 amendment 2; design docs/explanations/joint-scenarios-design.tex). One document per scored year 2020..2023; ONLY DATES CHANGE between them: the year's two dates and the year as a label (the name, the in_cells flag, the year's prediction folder). tests/test_joint_scenario_years.py pins that. Every section is the params tuple of the class it feeds, less what the year fills in: index_options.joint_runs.JointRunPlan (ADR decision 3; JointYear runs the year: python -m index_options.joint_runs pilot|run) composes session_start/session_before = year, history_before = year.start, the PredictionJoin read_bounds from year and snapshots.outcome_bound, and every seed from the one top-level seed. Nothing here is read until the owner's timing pilot on one fold; no pass rule (owner, 8 Dec 2026): results are reported and the owner decides. Defaults taken by the orchestrator, not owner decisions (ADR decision 5): held-out days ranked against the fold's frozen training sample; the 125-day rule at each fold's cutoff; holdout coordinates = the year's flagged stocks; rho groups = terciles of fitted rho from the final fit, fixed before outcomes; a snapshot belongs to the year of its session; pair check per stock; rebuilt close series with >0.5% disagreement excluded; the shrinkage and nu grids, eigen_floor, epsilon, overlap_pseudocount and scenario count below. Defaults of the ADR itself (decision 6): exceedance levels and draws, quote-month comparison units, BlockedComparison n_boot and alpha, session_quorum, min_depth_rows, split_check.",
+  "authority": {
+    "path_row": "A0014",
+    "adr": "ADR-0331 amendment 2",
+    "spec": "docs/explanations/joint-scenarios-design.tex",
+    "notes": "A0014 is owner-locked: cite it, never contradict it. Owner decisions of 7-8 Dec 2026 besides A0014: one landing price per (stock, expiry) and side; no pass rule; guardrails and monitoring deferred."
+  },
+  "year": {
+    "start": "2021-01-01",
+    "before": "2022-01-01",
+    "notes": "Scored year u: snapshot sessions lie in [start, before). Every fit and the depth history read only days before start; this is the final record's train_before and score_before, the last fold's score end and the OvershootTable's history_before."
+  },
+  "seed": 20261208,
+  "outputs": {
+    "root": null,
+    "notes": "Generated fold configs, records and draws are build outputs, not child configs (ADR decision 3): their root is planned with storage_catalog.py and admitted by storage_guard.py at run time, on /mnt/d while C: is below its reserve. Outside the identity hash (docs/standards/configuration.md)."
+  },
+  "julia": {
+    "project": "julia/DskitChain",
+    "module": "DskitChain",
+    "notes": "The package that runs copula_terms and copula_scenarios; relative to the repository root. The plan writes it absolute into each generated config, since those live outside the repository."
+  },
+  "closes": {
+    "registration": "configs/source-store-daily-closes-v20261208.json",
+    "root": "/home/russell/data/index_options/derived/daily-closes/v20261208/ob",
+    "source": "daily-closes",
+    "stream": "files",
+    "snapshot": "af7c416dec975c55ffa121551d529d6e1860041858a7b328f0e309a6dba09ba8",
+    "date_column": "date",
+    "close_column": "close",
+    "basis": "split-adjusted, not dividend-adjusted",
+    "split_check": 0.6931471805599453,
+    "cleared_moves": [
+      {
+        "stock": "AIMT",
+        "date": "2020-08-31",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "AMC",
+        "date": "2021-01-27",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "AMC",
+        "date": "2021-01-28",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "APA",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "BCRX",
+        "date": "2019-05-21",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "BKKT",
+        "date": "2021-10-25",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "BTBT",
+        "date": "2021-07-26",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "CAR",
+        "date": "2021-11-02",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "CLR",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "CVE",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "DDD",
+        "date": "2021-01-07",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "DWAC",
+        "date": "2021-10-21",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "DWAC",
+        "date": "2021-10-22",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "EDU",
+        "date": "2021-07-23",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "GME",
+        "date": "2021-01-27",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "GME",
+        "date": "2021-02-02",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "GME",
+        "date": "2021-02-24",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "HOME",
+        "date": "2019-06-06",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "IOVA",
+        "date": "2022-05-27",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "ITCI",
+        "date": "2019-12-23",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "IVR",
+        "date": "2020-03-24",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "KNDI",
+        "date": "2020-07-29",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "MAXR",
+        "date": "2022-12-16",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "MDGL",
+        "date": "2018-05-31",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "MDGL",
+        "date": "2022-12-19",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "MDR",
+        "date": "2019-09-18",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "NKLA",
+        "date": "2020-06-08",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "NVAX",
+        "date": "2019-02-28",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "OVV",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "OXY",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "PCG",
+        "date": "2019-01-14",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "PTLA",
+        "date": "2020-05-05",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SAGE",
+        "date": "2019-12-05",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SAVA",
+        "date": "2020-05-15",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SAVA",
+        "date": "2020-09-14",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SAVA",
+        "date": "2021-02-02",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SM",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "SRPT",
+        "date": "2021-01-08",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "TAL",
+        "date": "2021-07-23",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "TRGP",
+        "date": "2020-03-09",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "UPST",
+        "date": "2022-05-10",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      },
+      {
+        "stock": "XNET",
+        "date": "2019-10-25",
+        "note": "owner 2026-12-08: genuine market move, verified online (research 2026-12-08, list in /mnt/d/index_options/runs/joint-scenarios/v20261208/large-moves-2017-2022.txt)"
+      }
+    ],
+    "excluded_series": {
+      "path": "/home/russell/data/index_options/derived/daily-closes/v20261208/excluded-series.csv",
+      "sha256": "1c6eecd794a0e006adcffe838fc45bf39c6fdc2f7d24b763a1f9bf0a8b3acdb4",
+      "name_column": "symbol",
+      "rule": "Excluded (owner rule: no dubious data): a rebuilt close series with any close more than 0.5% from the cross-check close (15), and, by the owner on 2026-12-08, I (a missing close) and WLL.1 (unconfirmed moves); the reason for each name is in the list. The registration's exclude names keep the 15 series out of the store and must equal the names in the list's name_column (DailyCloses.excluded refuses otherwise; only that column is converted); a flagged stock excluded this way is absent from the roster and counted in the report."
+    },
+    "notes": "The daily closes every rank record is built from (one file per stock, columns date and close; the basis is declared here because the localblobs registration takes connector knobs only). DailyCloses reads each file through DateBoundedParquet with {date: {start: ranks.start, end_before: the record's score_before}}. A one-day |ln return| above split_check (ln 2) refuses the build naming the stock and date, unless cleared_moves lists that {stock, date, note} with the owner's note; the agent never clears one. snapshot is the manifest sha256 printed by acquire, null until the owner's acquire run."
+  },
+  "ranks": {
+    "start": "2017-01-01",
+    "min_history": 125,
+    "session_quorum": 0.5,
+    "notes": "RankRecord params besides cells, train_before, score_before and the two hashes, which the plan sets per record. start: A0014 measures from 2017-01-01. min_history 125 is counted in returns and is also every candidate's min_overlap (one declared value; the plan writes it, a test pins that no min_overlap is declared here). session_quorum: a date is a session when at least half the live cells have a value on it."
+  },
+  "folds": {
+    "first": "2018-01-01",
+    "notes": "Forward quarterly holdout (tex section 6): one fold per calendar quarter from first up to year.start; fold k trains on [ranks.start, its quarter's start) and scores the quarter: 8, 12, 16 and 20 folds for 2020..2023. Held-out days are ranked against the fold's frozen training sample (no leakage). A stock under min_history at a fold's cutoff is absent from that fold."
+  },
+  "candidates": {
+    "grid": [
+      {
+        "family": {
+          "id": "gaussian"
+        },
+        "df_grid": [
+          30
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 30
+        },
+        "df_grid": [
+          30
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 20
+        },
+        "df_grid": [
+          20
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 15
+        },
+        "df_grid": [
+          15
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 10
+        },
+        "df_grid": [
+          10
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 8
+        },
+        "df_grid": [
+          8
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 6
+        },
+        "df_grid": [
+          6
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 5
+        },
+        "df_grid": [
+          5
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 4
+        },
+        "df_grid": [
+          4
+        ]
+      },
+      {
+        "family": {
+          "id": "fixed",
+          "df": 3
+        },
+        "df_grid": [
+          3
+        ]
+      }
+    ],
+    "shrinkage": [
+      0,
+      0.05,
+      0.1,
+      0.2,
+      0.3
+    ],
+    "eigen_floor": 0.01,
+    "epsilon": 1e-06,
+    "overlap_pseudocount": 0,
+    "independence": {
+      "family": {
+        "id": "independence"
+      },
+      "df_grid": [
+        30
+      ],
+      "shrinkage": 0
+    },
+    "notes": "A0014: nu from {3,4,5,6,8,10,15,20,30,Gaussian}; each grid entry is crossed with every shrinkage value (50 candidates). family objects are copula_tasks.jl FAMILIES specs. df_grid only feeds fit_copula's in-sample diagnostics (a fixed df keeps its own df; Inf always competes), so a fixed nu declares [nu] and the Gaussian 30, the fewest in-sample scorings. The grid is listed simplest first, the NominatingScreen tie order of the ADR: gaussian, then larger df, and within one the smaller shrinkage. The plan adds id, min_overlap (= ranks.min_history) and score_pairs per fold. independence is a control, never a candidate; shrinkage and df_grid are required by the candidate grammar and unused by Independence. repair (owner 2026-12-08, ADR-0331 amendment 3): nearest_correlation, the nominal shrinkage then Higham's nearest valid matrix; the 2022Q4 pilot under the uniform shrink needed an effective shrinkage of 0.83 for every candidate (raw smallest eigenvalue -4.93), so the shrinkage grid had no effect.",
+    "repair": {
+      "id": "nearest_correlation"
+    }
+  },
+  "exceedance": {
+    "levels": [
+      0.05
+    ],
+    "draws": 1000,
+    "notes": "Required by copula_terms; report only. Its seed is the top-level seed."
+  },
+  "selection": {
+    "term": "pair",
+    "notes": "NominatingScreen over the t-plus-Gaussian grid: units are folds, value = sum pair / sum pair_terms per fold, equal weight across folds. Arms: the nominated candidate is the selection; the t arm is the best finite-df candidate by the same means; the Gaussian control takes the t arm's shrinkage; independence has neither."
+  },
+  "scenarios": {
+    "count": 10000,
+    "notes": "Uniform draws per stock and arm for the year, from copula_scenarios with the top-level seed; the same draws serve every snapshot of the year."
+  },
+  "layout": {
+    "columns": {
+      "stock": "symbol",
+      "session": "quote_date",
+      "expiry": "expiry",
+      "type": "type",
+      "range": "db",
+      "dte": "actual_calendar_dte",
+      "bucket": "zb",
+      "z": "z",
+      "spot": "spot",
+      "strike": "strike",
+      "terminal": "ST",
+      "itm": "itm",
+      "prob": "prediction",
+      "bid": "bid",
+      "growth": "growth",
+      "seller_loss": "seller_loss",
+      "flagged": "in_cells_2021"
+    },
+    "put": "put",
+    "call": "call",
+    "notes": "joint_checks role -> column of the joined row (the ITM dataset v20261207 plus the prediction's own columns; prob is the classifier prediction). flagged is the year's scored-cells column (A0012, A0013): only flagged options enter a snapshot."
+  },
+  "predictions": {
+    "registration": "configs/source-store-itm-predictions-v20261207.json",
+    "root": "/home/russell/data/index_options/runs/itm-lgbm-walkforward/v20261207/ob",
+    "source": "itm-predictions",
+    "stream": "files",
+    "snapshot": "331c99c924213e708bb0cfb14795333d95d4acdf163cea3756d055d65f4a3104",
+    "relpath": "w2021/s6-final/runs/*/artifacts/val_logloss/predictions.parquet",
+    "carry": {
+      "relpath": "w2021/s6-final/runs/*/carry.json",
+      "count": "/val_logloss/metrics/n",
+      "panel": "/data/panel",
+      "panel_root": "/mnt/d/index_options/cache/itm-table-panel-84b3414c/v20261207"
+    },
+    "notes": "The year's frozen classifier predictions (quote_date in the year only, expiry before 2024). Each relpath glob must match exactly one file of the snapshot. carry.count is the predictions' row count (PredictionJoin.join's expected); carry.panel names the TablePanel the classifier read, whose row order and drop mask the join re-derives. carry.panel_root (optional) reads that panel under another root, by its identity folder name: the 2026-12-07 purge removed the D: copy and the identity leaves the root out, so the rebuild under panel_root is the same panel (the run refuses one whose manifest identity differs)."
+  },
+  "dataset": {
+    "registration": "configs/source-store-itm-dataset-v20261207.json",
+    "root": "/home/russell/data/index_options/derived/ml-dataset-itm/v20261207/ob",
+    "source": "itm-dataset",
+    "stream": "files",
+    "snapshot": "df73b4504752e3d58d3b38c92213e2369c1353409984cb2a0b674b994bda50ea",
+    "notes": "ml-dataset-itm v20261207, the snapshot of itm-ml-walkforward-args.json: the join's members, one per symbol, and the depth history's rows."
+  },
+  "join": {
+    "fields": [
+      "symbol",
+      "quote_date",
+      "expiry",
+      "type"
+    ],
+    "member_field": "symbol",
+    "match": "z",
+    "columns": [
+      "strike",
+      "spot",
+      "ST",
+      "bid",
+      "growth",
+      "seller_loss",
+      "zb",
+      "actual_calendar_dte"
+    ],
+    "outcome_date": "expiry",
+    "notes": "PredictionJoin params less read_bounds, which the plan sets to {quote_date: [year.start, year.before), expiry: before snapshots.outcome_bound}. match z is a panel feature stored as float32."
+  },
+  "snapshots": {
+    "ranges": {
+      "8-14": [
+        7,
+        14
+      ],
+      "15-21": [
+        14,
+        21
+      ],
+      "22-35": [
+        21,
+        35
+      ],
+      "36-60": [
+        35,
+        60
+      ]
+    },
+    "outcome_bound": "2024-01-01",
+    "notes": "SnapshotPicker params less session_start and session_before (the year). Ranges are the dataset's db labels with right-inclusive calendar-day edges, lo < dte <= hi; SnapshotPicker.rows refuses a row whose own label or days disagree. outcome_bound: no quote_date or expiry at or past it is read; for 2023 the snapshots of 2024 expiries are therefore missing (SnapshotPicker.truncation())."
+  },
+  "depth": {
+    "history_start": "2017-01-01",
+    "min_depth_rows": 30,
+    "notes": "OvershootTable params less history_before (year.start). All crossed contract-day rows of the dataset, every cell, with expiry before the year (an open owner item: flagged cells only is the alternative). A cell under min_depth_rows is excluded on both sides and counted."
+  },
+  "scores": {
+    "arms": [
+      "t",
+      "gaussian",
+      "independence"
+    ],
+    "comparisons": [
+      [
+        "t",
+        "independence"
+      ],
+      [
+        "t",
+        "gaussian"
+      ],
+      [
+        "gaussian",
+        "independence"
+      ]
+    ],
+    "pit_bins": 10,
+    "n_boot": 1999,
+    "alpha_family": 0.05,
+    "resolution_factor": 20,
+    "loss_intervals": null,
+    "unit": "month",
+    "notes": "SnapshotScores params less seed (the top-level seed). Units are quote-month clusters (A0005). loss_intervals null: ThresholdWeightedCrps runs only if the owner declares a threshold."
+  },
+  "pairs": {
+    "groups": 3,
+    "notes": "PairCoItm: terciles of fitted rho over every pair of the year's holdout coordinates, fixed from the final fit before outcomes."
+  },
+  "horizons": {
+    "trading_days": {
+      "8-14": 10,
+      "15-21": 15,
+      "22-35": 25,
+      "36-60": 42
+    },
+    "notes": "HorizonTable params: the measured horizon table Path A0014 requires REPORTED, never applied (the scenarios keep the square-root rule). One horizon per snapshot range, in trading days: default taken by this build (not an owner decision), each range's upper edge in calendar days times 5/7 (60 calendar days = 42 trading days, as the tex counts). Measured on the final record's training sessions only (before year.start), pooled over every stock pair, from overlapping windows that start on the same session, beside the 1-day baseline and the rule sqrt(shorter/longer)."
+  },
+  "regimes": {
+    "path": "configs/mio-selection.json",
+    "sha256": "74bb1f3eeaf3ea5122bb3576e247bd6d67837f40192dc85f4dd9159342aa543f",
+    "pointer": "/pipeline/selection/params/recipe/periods",
+    "notes": "The S0-S4 windows (A0007), read by reference through SnapshotScores.load_periods, never copied."
+  }
+}

@@ -1,8 +1,9 @@
-# The copula tasks of ADR-0331 amendment 1: `copula_terms` refits a copula per fold and
+# The copula tasks of ADR-0331 amendments 1 and 2: `copula_terms` refits a copula per fold and
 # candidate on a chain's joint record and writes per-origin log densities with a dated manifest;
 # `copula_study` does the same on a seeded synthetic panel and reports the refit share of the
-# block-sum variance. Both start through the launcher (ADR-0328 amendment 2). `copula_terms`
-# reads a record only through `read_record` under the config's read_bound (ADR-0334 D9).
+# block-sum variance; `copula_scenarios` fits one candidate on a joint record at a cutoff and
+# writes its dispersion and seeded draws. All start through the launcher (ADR-0328 amendment 2).
+# The record readers read only through `read_record` under the config's read_bound (ADR-0334 D9).
 
 """The task that writes per-origin copula terms from a chain's joint record."""
 struct CopulaTerms <: RunTask end
@@ -10,14 +11,24 @@ struct CopulaTerms <: RunTask end
 """The task that writes per-origin copula terms from a seeded synthetic panel."""
 struct CopulaStudy <: RunTask end
 
+"""The task that fits one candidate on a joint record at a cutoff and writes its dispersion and draws (ADR-0331 amendment 2)."""
+struct CopulaScenarios <: RunTask end
+
 const COPULA_TERMS_KEYS = ("record", "sessions", "cells", "folds", "candidates", "exceedance")
+const COPULA_SCENARIOS_KEYS = ("record", "cutoff", "cells", "candidate", "scenarios")
 const COPULA_STUDY_KEYS = ("seed", "geometry", "truth", "candidates")
 const CANDIDATE_KEYS = ("id", "family", "min_overlap", "shrinkage", "eigen_floor", "overlap_pseudocount",
                         "df_grid", "epsilon", "score_pairs")
+"""A candidate's optional key: its dispersion repair (absent = `uniform_shrink`, ADR-0331 amendment 3)."""
+const CANDIDATE_REPAIR_KEY = "repair"
 
 """The terms table and the study's terms table, written beside their manifests."""
 const TERMS_TABLE = "copula_terms"
 const STUDY_TABLE = "copula_study_terms"
+
+"""The fitted dispersion and the scenario uniforms of `copula_scenarios`, each beside its manifest."""
+const DISPERSION_TABLE = "copula_dispersion"
+const DRAWS_TABLE = "copula_draws"
 
 """`value` after checking it is a JSON object with exactly `keys` (plus `notes`); refuses (`bad_config`) naming `what`."""
 function object_with(what::AbstractString, value, keys)
@@ -45,7 +56,7 @@ end
 
 # --- families: config ids to DskitCopulas families ---------------------------------------------
 
-"""One family a config may name: the keys its spec holds and its constructor from the spec."""
+"""One family or dispersion repair a config may name: the keys its spec holds and its constructor from the spec."""
 struct FamilyEntry{F}
     keys::Tuple{Vararg{String}}
     build::F
@@ -57,6 +68,26 @@ const FAMILIES = Dict{String,FamilyEntry}(
     "fixed" => FamilyEntry(("id", "df"), spec -> DskitCopulas.FixedDf(number_at("family.df", spec["df"]))),
     "gaussian" => FamilyEntry(("id",), spec -> DskitCopulas.FixedDf(Inf)),
     "independence" => FamilyEntry(("id",), spec -> DskitCopulas.Independence()))
+
+"""The dispersion repairs a candidate names by `repair.id` (ADR-0331 amendment 3)."""
+const REPAIRS = Dict{String,FamilyEntry}(
+    "uniform_shrink" => FamilyEntry(("id",), spec -> DskitCopulas.UniformShrink()),
+    "nearest_correlation" => FamilyEntry(("id",), spec -> DskitCopulas.NearestCorrelation()))
+
+"""
+    repair_from(spec)
+
+The DskitCopulas dispersion repair of a config spec `{id}`: `uniform_shrink` or
+`nearest_correlation`. Refuses (`bad_config`) an unknown id or an extra key.
+"""
+function repair_from(spec)
+    spec isa Dict{String,Any} && get(spec, "id", nothing) isa String ||
+        refuse("bad_config", "a repair is an object {id}")
+    entry = get(REPAIRS, spec["id"], nothing)
+    entry === nothing && refuse("bad_config", "unknown repair $(repr(spec["id"])); known: $(sort!(collect(keys(REPAIRS))))")
+    object_with("repair $(spec["id"])", spec, entry.keys)
+    return entry.build(spec)
+end
 
 """
     family_from(spec)
@@ -98,7 +129,8 @@ One candidate's settings from the object `doc` over the coordinate IDs `cells` (
 index tuples over `cells`); refuses (`bad_config`) a malformed one, naming `what`.
 """
 function candidate_from(doc, cells::Vector{String}, what::AbstractString)
-    object_with(what, doc, CANDIDATE_KEYS)
+    doc isa Dict{String,Any} || refuse("bad_config", "$(what) must be an object")
+    object_with(what, filter(kv -> kv.first != CANDIDATE_REPAIR_KEY, doc), CANDIDATE_KEYS)
     doc["id"] isa String || refuse("bad_config", "$(what).id must be a name")
     grid = doc["df_grid"]
     (grid isa Vector{Any} && all(x -> x isa Real && !(x isa Bool), grid)) ||
@@ -116,7 +148,9 @@ function candidate_from(doc, cells::Vector{String}, what::AbstractString)
                shrinkage=number_at("$(what).shrinkage", doc["shrinkage"]),
                eigen_floor=number_at("$(what).eigen_floor", doc["eigen_floor"]),
                overlap_pseudocount=number_at("$(what).overlap_pseudocount", doc["overlap_pseudocount"]),
-               df_grid=Float64.(grid), epsilon=number_at("$(what).epsilon", doc["epsilon"]))
+               df_grid=Float64.(grid), epsilon=number_at("$(what).epsilon", doc["epsilon"]),
+               repair=haskey(doc, CANDIDATE_REPAIR_KEY) ? repair_from(doc[CANDIDATE_REPAIR_KEY]) :
+                      DskitCopulas.UniformShrink())
     return Candidate(doc["id"], family_from(doc["family"]), options)
 end
 
@@ -129,29 +163,39 @@ function candidates_from(docs, cells::Vector{String})
 end
 
 """
-    copula_call(f, fold, candidate)
+    copula_call(f, at, candidate)
 
 `f()`, with an `ArgumentError` of DskitCopulas (thin support, a numerical failure) turned into a
-refusal (`copula`) naming the fold and candidate: a fit the data cannot support is a result.
+refusal (`copula`) naming `at` (a fold number, or the text of where the fit ran) and the
+candidate: a fit the data cannot support is a result.
 """
-function copula_call(f, fold, candidate::Candidate)
+function copula_call(f, at::AbstractString, candidate::Candidate)
     return try
         f()
     catch err
         err isa ArgumentError || rethrow()
-        refuse("copula", "fold $(fold), candidate $(candidate.id): $(err.msg)")
+        refuse("copula", "$(at), candidate $(candidate.id): $(err.msg)")
     end
 end
+
+copula_call(f, fold::Integer, candidate::Candidate) = copula_call(f, "fold $(fold)", candidate)
 
 """A number for JSON: `nothing` for a non-finite value (an Inf df is the Gaussian, a NaN share has no origins)."""
 json_number(x::Real) = isfinite(x) ? x : nothing
 
+"""The fields that name one candidate's fit: its id, df and dispersion repair (`fits.json` and the scenario manifests)."""
+fit_fields(candidate::Candidate, fitted) = Dict{String,Any}(
+    "candidate" => candidate.id, "df" => json_number(fitted.model.df),
+    "raw_eigenmin" => fitted.diagnostics.raw_eigenmin, "effective_shrinkage" => fitted.diagnostics.effective_shrinkage,
+    "repair_method" => fitted.diagnostics.repair_method,
+    "projection_iterations" => fitted.diagnostics.projection_iterations,
+    "projection_change" => fitted.diagnostics.projection_change)
+
 """The fit diagnostics `fits.json` carries for one fold and candidate."""
 function fit_doc(fold, candidate::Candidate, fitted, exceedance)
     d = fitted.diagnostics
-    return Dict{String,Any}(
-        "fold" => fold, "candidate" => candidate.id, "df" => json_number(fitted.model.df),
-        "raw_eigenmin" => d.raw_eigenmin, "effective_shrinkage" => d.effective_shrinkage,
+    return merge(fit_fields(candidate, fitted), Dict{String,Any}(
+        "fold" => fold,
         "prior_only_pairs" => d.prior_only_pairs, "coverage" => d.coverage, "terms" => d.terms,
         "clipped_pits" => d.clipped_pits,
         "side_counts" => Dict{String,Any}("lower" => d.side_counts.lower, "upper" => d.side_counts.upper,
@@ -161,7 +205,7 @@ function fit_doc(fold, candidate::Candidate, fitted, exceedance)
                                           "observed_low" => json_number(r.observed_low),
                                           "observed_high" => json_number(r.observed_high),
                                           "simulated_low" => r.simulated_low, "simulated_high" => r.simulated_high)
-                         for r in exceedance])
+                         for r in exceedance]))
 end
 
 """The terms rows of one fold and candidate: one per scored origin, `date` mapping an origin to its date (or `nothing`)."""
@@ -324,6 +368,89 @@ function run_task(::CopulaTerms, config::RunConfig, launch)
     fits_sha = write_json_atomic(joinpath(root, "fits.json"), Dict{String,Any}("fits" => fits))
     return Dict{String,Any}("rows" => length(terms), "terms_sha256" => sha, "fits_sha256" => fits_sha,
                             "record_index_sha256" => settings["record"]["sha256"])
+end
+
+# --- copula_scenarios (ADR-0331 amendment 2, decision 2) -------------------------------------
+
+"""
+    scenario_cutoff(value, index)
+
+The fit cutoff of `settings.cutoff`: an integer of at least 2 and at most one past the record
+index's last dated session (that session is undated and holds no segment); refuses (`bad_config`).
+"""
+function scenario_cutoff(value, index::RecordIndex)
+    cutoff = int_at("settings.cutoff", value, 2)
+    isempty(index.sessions) && refuse("bad_config", "settings.cutoff: the record dates no session")
+    last_session = first(last(index.sessions))
+    cutoff <= last_session + 1 ||
+        refuse("bad_config", "settings.cutoff $(cutoff) is past the record's last dated session $(last_session) + 1")
+    return cutoff
+end
+
+"""The versions a scenario manifest records: `chain_versions` plus DskitCopulas and Distributions."""
+function copula_versions()
+    versions = chain_versions()
+    for m in (DskitCopulas, Distributions)
+        versions["packages"][string(nameof(m))] = string(pkgversion(m))
+    end
+    return versions
+end
+
+"""The rows of matrix `m` as (coordinate, list) columns named `coordinate` and `field`, over `cells`."""
+matrix_columns(cells::Vector{String}, m::AbstractMatrix, field::Symbol) =
+    NamedTuple{(:coordinate, field)}((copy(cells), Vector{Float64}[Vector{Float64}(m[i, :]) for i in axes(m, 1)]))
+
+"""
+    run_task(::CopulaScenarios, config, launch)
+
+Settings (default deny, every key required): `record` {path, sha256} (the record's index, also
+listed under `boundary.files`), `cutoff` (the fit session), `cells` (coordinate IDs among the
+record's roster), `candidate` (one object of `CANDIDATE_KEYS`) and `scenarios` {count, seed}. In
+this order: the settings, `listed_record`, the index (`cutoff` at least 2 and at most one past its
+last dated session), `read_record` under `boundary.read_bound` through `cutoff`, `records_from`,
+then `fit_copula` at `cutoff` and `sample_copula` on `cutoff_rng(seed, cutoff)`, each inside
+`copula_call`. Writes `copula_dispersion` (coordinate, values) and `copula_draws` (coordinate,
+uniforms of length count) under the output root, each manifest carrying the record index
+sha256, read_bound, seal, cells, cutoff, seed, count, the candidate's family, its requested
+`options` (every parsed option but score_pairs, which the config hash in the launch receipt
+names) and `fit_fields`, and the versions. Nothing is written before every refusal has passed.
+"""
+function run_task(::CopulaScenarios, config::RunConfig, launch)
+    settings = object_with("settings", setting(config, "settings"), COPULA_SCENARIOS_KEYS)
+    owned_section(config, "boundary", BOUNDARY_KEYS)
+    read_bound = parse_date("boundary.read_bound", setting(config, "boundary", "read_bound"))
+    cells = string_list("settings.cells", settings["cells"])
+    candidate = candidate_from(settings["candidate"], cells, "settings.candidate")
+    draws = object_with("settings.scenarios", settings["scenarios"], ("count", "seed"))
+    count = int_at("settings.scenarios.count", draws["count"], 1)
+    seed = int_at("settings.scenarios.seed", draws["seed"], 0)
+    path = listed_record(config, settings["record"])
+    sha = settings["record"]["sha256"]
+    index = read_index(dirname(path); sha256=sha)
+    cutoff = scenario_cutoff(settings["cutoff"], index)
+    missing_cells = setdiff(cells, index.cells)
+    isempty(missing_cells) || refuse("bad_config", "settings.cells $(missing_cells) are not in the record's roster $(index.cells)")
+    rows = read_record(dirname(path); sha256=sha, read_bound, through=cutoff)
+    records = records_from(rows, index.cells)
+    at = "cutoff $(cutoff)"
+    fitted = copula_call(at, candidate) do
+        DskitCopulas.fit_copula(records, cutoff, cells; family=candidate.family, candidate.options...)
+    end
+    uniforms = copula_call(at, candidate) do
+        DskitCopulas.sample_copula(cutoff_rng(seed, cutoff), fitted.model, count)
+    end
+    manifest = merge(fit_fields(candidate, fitted), Dict{String,Any}(
+        "record_index_sha256" => sha, "read_bound" => string(read_bound), "seal" => string(index.seal),
+        "cells" => cells, "cutoff" => cutoff, "seed" => seed, "count" => count,
+        "family" => settings["candidate"]["family"], "versions" => copula_versions(),
+        "options" => Dict{String,Any}(string(k) => v for (k, v) in pairs(candidate.options)
+                                      if k ∉ (:score_pairs, :repair))))  # the repair is repair_method
+    root = output_root(config)
+    order = fitted.model.coordinates  # the rows of the dispersion and of the draws
+    dispersion_sha = write_table(root, DISPERSION_TABLE, matrix_columns(order, fitted.model.dispersion, :values), manifest)
+    draws_sha = write_table(root, DRAWS_TABLE, matrix_columns(order, uniforms, :uniforms), manifest)
+    return Dict{String,Any}("dispersion_sha256" => dispersion_sha, "draws_sha256" => draws_sha,
+                            "record_index_sha256" => sha, "rows" => length(cells))
 end
 
 # --- copula_study -----------------------------------------------------------------------------

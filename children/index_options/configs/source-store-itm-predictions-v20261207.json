@@ -1,0 +1,10 @@
+{
+  "path": "/home/russell/data/index_options/runs/itm-lgbm-walkforward/v20261207",
+  "as_of": "2026-12-08T00:00:00+00:00",
+  "stream": "files",
+  "include": [
+    "w20*/s6-final/runs/*/artifacts/val_logloss/predictions.parquet",
+    "w20*/s6-final/runs/*/carry.json"
+  ],
+  "notes": "Registration input, not a run input: the frozen yearly ITM classifier predictions of the walk-forward fits w2020..w2023 (Path A0012, A0013; memo docs/memos/2026-12-07-itm-classifier-yearly-2020-2023.md), one predictions.parquet per year (columns row, quote_date, expiry, symbol, type, db, expiry_week, in_cells_2020..2023, itm, prediction; quote_date inside the year, expiry before 2024 by row-group statistics) plus the run's carry.json (val_logloss.metrics.n, the row count the join checks; data.panel, the TablePanel the classifier read). Acquired with the localblobs connector as source itm-predictions, stream files, into the onboarding root /home/russell/data/index_options/runs/itm-lgbm-walkforward/v20261207/ob, for the joint-scenario checks (ADR-0331 amendment 2; configs/joint-scenarios-w<u>.json predictions). THE ONLY PLACE THE RUN FOLDER IS NAMED. Each year's glob must match exactly one run."
+}

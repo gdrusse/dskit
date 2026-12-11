@@ -299,3 +299,34 @@ TestScoreDistributionsConformance = conformance_suite(
     expected_roles={"distribution-score": "score"},
     name="TestScoreDistributionsConformance",
 )
+
+
+def test_randomized_pit_spreads_y_uniformly_over_its_tie_block_among_n_plus_one():
+    dist = SampleDistribution([0.0, 1.0, 1.0, 2.0])
+    # y = 1: one draw below and two equal, so its block among the five values spans (1, 4)/5
+    assert dist.randomized_pit(1.0, 0.5) == pytest.approx((1 + 0.5 * 3) / 5)
+    assert dist.randomized_pit(1.5, 0.25) == pytest.approx((3 + 0.25) / 5)
+    assert dist.randomized_pit(-1.0, 0.01) == pytest.approx(0.01 / 5)
+    for bad in (0.0, 1.0, -0.1, float("nan"), True, "0.5"):
+        with pytest.raises(ValueError, match="v"):
+            dist.randomized_pit(1.0, bad)
+
+
+def test_randomized_pit_of_a_discrete_outcome_is_uniform_when_the_draws_share_its_law():
+    rng = random.Random(11)
+    def poisson(lam=3.0):
+        k, p, target = 0, 1.0, math.exp(-lam)
+        while True:
+            p *= rng.random()
+            if p <= target:
+                return k
+            k += 1
+    pits, plain = [], []
+    for _ in range(300):
+        dist = SampleDistribution([poisson() for _ in range(400)])
+        y = poisson()
+        pits.append(dist.randomized_pit(y, 1.0 - rng.random()))
+        plain.append(dist.pit(y))
+    assert PitCalibration(10).evaluate(pits)["pvalue"] > 0.01
+    assert BerkowitzTest().evaluate(pits)["pvalue"] > 0.01
+    assert PitCalibration(10).evaluate(plain)["pvalue"] < 0.01   # the tie-block top is biased on atoms

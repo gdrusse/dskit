@@ -277,24 +277,63 @@ Write a copula_terms run config under `dir` over the record index `index` (liste
 """
 function copula_terms_config(dir, index; read_bound="2020-04-01", known_through=7,
                              folds=[Dict{String,Any}("id" => 1, "fit_cutoff" => 6, "score_cutoff" => 7)],
-                             candidates=[copula_candidate()], listed=true, hash="a"^64, launch_bound=read_bound)
+                             candidates=[copula_candidate()], listed=true, hash="a"^64, launch_bound=read_bound,
+                             cells=ROSTER, origin_before=8)
+    return record_task_config(dir, index, "copula_terms", ref -> Dict{String,Any}(
+        "record" => ref, "sessions" => Dict{String,Any}("origin_before" => origin_before, "known_through" => known_through),
+        "cells" => cells, "folds" => folds, "candidates" => candidates,
+        "exceedance" => Dict{String,Any}("levels" => [0.1], "draws" => 500, "seed" => 11));
+        read_bound, listed, hash, launch_bound)
+end
+
+"""
+    record_task_config(dir, index, task, settings; read_bound, listed, hash, launch_bound)
+
+Write a run config of the record-reading `task` under `dir` over the record index `index`
+(listed under `boundary.files` unless `listed` is false), with `settings(ref)` built from the
+index's file reference, and its launch receipt. Returns (path, output root).
+"""
+function record_task_config(dir, index, task, settings; read_bound, listed, hash, launch_bound)
     out = joinpath(dir, "out")
     mkpath(out)
     ref = file_ref(index)
     files = listed ? Dict{String,Any}("record" => ref) : Dict{String,Any}()
     doc = Dict{String,Any}(
-        "julia" => Dict("project" => "julia/DskitChain", "module" => "DskitChain"), "task" => "copula_terms",
+        "julia" => Dict("project" => "julia/DskitChain", "module" => "DskitChain"), "task" => task,
         "boundary" => Dict{String,Any}("read_bound" => read_bound, "files" => files),
-        "outputs" => Dict("root" => "out"),
-        "settings" => Dict{String,Any}(
-            "record" => ref, "sessions" => Dict{String,Any}("origin_before" => 8, "known_through" => known_through),
-            "cells" => ROSTER, "folds" => folds, "candidates" => candidates,
-            "exceedance" => Dict{String,Any}("levels" => [0.1], "draws" => 500, "seed" => 11)))
+        "outputs" => Dict("root" => "out"), "settings" => settings(ref))
     path = joinpath(dir, "run.json")
     write(path, DskitJuMP.JSON.json(doc))
     write(joinpath(out, DskitChain.LAUNCH_RECEIPT),
           DskitJuMP.JSON.json(Dict("hash" => hash, "read_bound" => launch_bound, "seal" => SEAL)))
     return path, out
+end
+
+# --- the rank record fixture and copula_scenarios (ADR-0331 amendment 2) -----------------------
+
+"""
+The rank record fixture: written by `dskit.pipeline.libs.copula.RankRecord` on seeded synthetic
+closes (cells A, B, C; training before 2019-02-01, held out to 2019-02-16; read_bound 2019-02-16);
+`tests/pipeline_libs/test_copula.py` pins it to that writer's output.
+"""
+const RANK_FIXTURE = joinpath(@__DIR__, "fixtures", "rank_record", "index.json")
+const RANK_BOUND = "2019-02-16"
+const RANK_CELLS = ["A", "B", "C"]
+
+"""
+    copula_scenarios_config(dir, index; cutoff, cells, candidate, count, seed, read_bound, listed)
+
+Write a copula_scenarios run config under `dir` over the record index `index` (by default the
+rank record fixture) and its launch receipt. Returns (path, output root).
+"""
+function copula_scenarios_config(dir, index=RANK_FIXTURE; cutoff=23, cells=RANK_CELLS,
+                                 candidate=copula_candidate(min_overlap=5, score_pairs=[["A", "B"], ["A", "C"], ["B", "C"]]),
+                                 count=200, seed=7, read_bound=RANK_BOUND, listed=true, hash="a"^64,
+                                 launch_bound=read_bound)
+    return record_task_config(dir, index, "copula_scenarios", ref -> Dict{String,Any}(
+        "record" => ref, "cutoff" => cutoff, "cells" => cells, "candidate" => candidate,
+        "scenarios" => Dict{String,Any}("count" => count, "seed" => seed));
+        read_bound, listed, hash, launch_bound)
 end
 
 """Run the task registered as `name` on the config at `path` in process; returns its result."""

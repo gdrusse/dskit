@@ -50,7 +50,9 @@ uniforms = sample_copula(Xoshiro(321), model, 2000; batch_size=256)
 
 `family` and `overlap_pseudocount` are required ([ADR-0331 amendment 1](../../docs/architecture/decision-log.md)).
 `SelectedDf()` picks the df by score, `FixedDf(nu)` holds it (Inf is the Gaussian) and
-`Independence()` fits the identity. kappa multiplies a pair's raw estimate by cnt/(cnt + kappa);
+`Independence()` fits the identity. `repair` (optional) is `UniformShrink()` (the default) or
+`NearestCorrelation()`: the nominal shrinkage, then Higham's nearest valid matrix when the
+estimate is not positive definite ([ADR-0331 amendment 3](../../docs/architecture/decision-log.md)). kappa multiplies a pair's raw estimate by cnt/(cnt + kappa);
 kappa 0 is the fit above. `score_copula(...; origin_terms=true, cells)` adds per-origin terms:
 the full-dimension log copula density over the observed `cells`, and the pairwise sum and its
 count, whose totals give `selected_score`. `exceedance_diagnostics` reports observed and

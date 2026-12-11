@@ -7,12 +7,13 @@ module DskitCopulas
 
 using Dates: Date, DateTime
 using Distributions: Chisq, Normal, TDist, cdf, logpdf, params, quantile
-using LinearAlgebra: Cholesky, LowerTriangular, Symmetric, cholesky, diag, eigmin, isposdef, ldiv!, lmul!
+using LinearAlgebra: Cholesky, Diagonal, LowerTriangular, Symmetric, cholesky, diag, eigen, eigmin, isposdef, ldiv!, lmul!
 using Random: AbstractRNG, rand, randn!
 using SpecialFunctions: loggamma
 
 export fit_copula, score_copula, sample_copula, copula_model, exceedance_diagnostics
 export CopulaFamily, SelectedDf, FixedDf, Independence
+export DispersionRepair, UniformShrink, NearestCorrelation
 
 const MIN_DF = 1.0
 const MAX_DF = 200.0
@@ -123,11 +124,13 @@ _choose(::Independence, candidate_scores) = Inf
 """The dispersion, its factor and the repair diagnostics `family` fits from the pair moments."""
 _dispersion_for(::CopulaFamily, args...) = _dispersion(args...)
 
-function _dispersion_for(::Independence, counts, concordance, labels, pairs, minimum, shrinkage, floor, kappa)
+function _dispersion_for(::Independence, counts, concordance, labels, pairs, minimum, shrinkage, floor, kappa,
+                         repair=UniformShrink())
     prior_only_pairs = _check_support(counts, labels, pairs, minimum)
     p = length(labels)
     matrix = [j == k ? 1.0 : 0.0 for j in 1:p, k in 1:p]
-    diagnostics = (; raw_eigenmin=1.0, effective_shrinkage=1.0, prior_only_pairs)
+    diagnostics = (; raw_eigenmin=1.0, effective_shrinkage=1.0, prior_only_pairs,
+                   repair_method="none", projection_iterations=0, projection_change=0.0)
     return matrix, cholesky(Symmetric(matrix, :L)).L, diagnostics
 end
 
@@ -215,7 +218,97 @@ function _check_support(counts, labels, pairs, minimum)
     return count(counts[j, k] < minimum for k in 1:p for j in 1:k-1)
 end
 
-function _dispersion(counts, concordance, labels, pairs, minimum, shrinkage, floor, kappa)
+"""
+    DispersionRepair
+
+How a fit turns the raw pairwise estimate into a valid dispersion (ADR-0331 amendment 3). A repair
+answers one hook, `_repair(repair, raw, shrinkage, floor)`, returning the matrix (unit diagonal,
+smallest eigenvalue at least `floor`; after `NearestCorrelation`'s final rescale, to within about 1e-9),
+the projection iterations and the largest absolute change
+the projection made. The fit never branches on a repair's name.
+"""
+abstract type DispersionRepair end
+
+"""Interpolate toward the identity by max(shrinkage, the least that reaches the floor): ADR-0331, the default."""
+struct UniformShrink <: DispersionRepair end
+
+"""
+    NearestCorrelation(; tolerance = 1e-10, max_iterations = 10_000)
+
+Shrink by the nominal `shrinkage` only, then, if the smallest eigenvalue is below the floor, move
+to the nearest unit-diagonal matrix (Frobenius) whose eigenvalues reach it, by Higham's (2002)
+alternating projections with Dykstra's correction. Iteration stops when the relative change of
+an iterate falls below `tolerance`; more than `max_iterations` refuses. A last eigenvalue clip
+and unit-diagonal rescale make the result positive definite with a unit diagonal; the rescale can
+leave the smallest eigenvalue below the floor by about 1e-9.
+"""
+struct NearestCorrelation <: DispersionRepair
+    tolerance::Float64
+    max_iterations::Int
+    function NearestCorrelation(; tolerance=1e-10, max_iterations=10_000)
+        t = _finite_float(tolerance, "tolerance")
+        t > 0 || throw(ArgumentError("NearestCorrelation tolerance must be positive"))
+        return new(t, _integer(max_iterations, 1, "max_iterations"))
+    end
+end
+
+_repair_name(::UniformShrink) = "uniform_shrink"
+_repair_name(::NearestCorrelation) = "nearest_correlation"
+
+function _repair_value(value)
+    value isa DispersionRepair || throw(ArgumentError("repair must be UniformShrink() or NearestCorrelation()"))
+    return value
+end
+
+"""Shrink the off-diagonal of `raw` by `h` (unit diagonal)."""
+function _shrunk(raw, h)
+    matrix = (1.0 - h) .* raw
+    for j in axes(matrix, 1)
+        matrix[j, j] = 1.0
+    end
+    return matrix
+end
+
+"""The symmetric matrix `x` with its eigenvalues raised to at least `floor`."""
+function _clip(x, floor)
+    vals, vecs = eigen(Symmetric(x))
+    return Matrix(Symmetric(vecs * Diagonal(max.(vals, floor)) * vecs'))
+end
+
+function _repair(::UniformShrink, raw, shrinkage, floor)
+    b = eigmin(Symmetric(raw))
+    h = b < floor ? max(shrinkage, (floor - b) / (1.0 - b)) : shrinkage
+    return _shrunk(raw, h), 0, 0.0, h
+end
+
+function _repair(r::NearestCorrelation, raw, shrinkage, floor)
+    start = _shrunk(raw, shrinkage)
+    eigmin(Symmetric(start)) >= floor && return start, 0, 0.0, shrinkage
+    y, correction, iterations = copy(start), zeros(size(start)), 0
+    while true
+        iterations += 1
+        iterations > r.max_iterations &&
+            throw(ArgumentError("nearest correlation did not converge in $(r.max_iterations) iterations"))
+        residual = y .- correction
+        x = _clip(residual, floor)
+        correction = x .- residual
+        previous = y
+        y = copy(x)
+        for j in axes(y, 1)
+            y[j, j] = 1.0
+        end
+        sqrt(sum(abs2, y .- previous)) <= r.tolerance * sqrt(sum(abs2, y)) && break
+    end
+    x = _clip(y, floor)
+    scale = 1.0 ./ sqrt.(diag(x))
+    matrix = Matrix(Symmetric(scale .* x .* scale'))
+    for j in axes(matrix, 1)
+        matrix[j, j] = 1.0
+    end
+    return matrix, iterations, maximum(abs.(matrix .- start)), shrinkage
+end
+
+function _dispersion(counts, concordance, labels, pairs, minimum, shrinkage, floor, kappa, repair=UniformShrink())
     p = length(labels)
     prior_only_pairs = _check_support(counts, labels, pairs, minimum)
     raw = zeros(p, p)
@@ -229,16 +322,12 @@ function _dispersion(counts, concordance, labels, pairs, minimum, shrinkage, flo
     end
     raw_eigenmin = eigmin(Symmetric(raw))
     isfinite(raw_eigenmin) || throw(ArgumentError("the raw dispersion eigenvalue is nonfinite"))
-    repair = raw_eigenmin < floor ? (floor - raw_eigenmin) / (1.0 - raw_eigenmin) : 0.0
-    effective = max(shrinkage, repair)
-    matrix = (1.0 - effective) .* raw
-    for j in 1:p
-        matrix[j, j] = 1.0
-    end
+    matrix, iterations, change, effective = _repair(repair, raw, shrinkage, floor)
     decomposition = cholesky(Symmetric(matrix, :L); check=false)
     isposdef(decomposition) ||
         throw(ArgumentError("dispersion is not numerically positive definite at shrinkage $effective"))
-    diagnostics = (; raw_eigenmin, effective_shrinkage=effective, prior_only_pairs)
+    diagnostics = (; raw_eigenmin, effective_shrinkage=effective, prior_only_pairs,
+                   repair_method=_repair_name(repair), projection_iterations=iterations, projection_change=change)
     return matrix, decomposition.L, diagnostics
 end
 
@@ -408,6 +497,9 @@ the PITs used for numerical density evaluation only.
 at `nu`) or `Independence()` (identity dispersion, Gaussian). `overlap_pseudocount` kappa >= 0
 (required) multiplies each supported pair's raw estimate by cnt/(cnt + kappa) before the common
 shrinkage; `SelectedDf()` with kappa 0 is the fit of ADR-0331 exactly (ADR-0331 amendment 1).
+`repair` (optional) is `UniformShrink()` (the default, ADR-0331) or `NearestCorrelation()` (the
+nominal shrinkage, then Higham's nearest valid matrix; ADR-0331 amendment 3). Diagnostics name it
+(`repair_method`) with the projection's iterations and largest change.
 
 Return `(; model, diagnostics)`. The fitted state exposes its `cutoff`,
 `coordinates`, `dispersion`, `factor`, `df` and scoring settings for inspection.
@@ -416,9 +508,10 @@ counts, repair, all candidate scores, their common term count and clipping count
 Malformed input or numerical failure raises `ArgumentError`.
 """
 function fit_copula(records, cutoff, coordinates; score_pairs, min_overlap, shrinkage,
-                    eigen_floor, df_grid, epsilon, family, overlap_pseudocount)
+                    eigen_floor, df_grid, epsilon, family, overlap_pseudocount, repair=UniformShrink())
     _checked_clock(cutoff)
     chosen = _family(family)
+    method = _repair_value(repair)
     labels = _coordinates(coordinates)
     pairs = _pairs(score_pairs, length(labels))
     candidates = _family_candidates(chosen, _candidates(df_grid))
@@ -435,12 +528,13 @@ function fit_copula(records, cutoff, coordinates; score_pairs, min_overlap, shri
 
     pits, _ = _panel(records, cutoff, labels)
     counts, concordance, side_counts = _moments(pits)
-    matrix, factor, repair = _dispersion_for(chosen, counts, concordance, labels, pairs, minimum, s, floor, kappa)
+    matrix, factor, repaired = _dispersion_for(chosen, counts, concordance, labels, pairs, minimum, s, floor, kappa,
+                                               method)
     scores = _score_panel(pits, pairs, matrix, candidates, eps)
     df = _choose(chosen, scores.candidate_scores)
     model = _CopulaModel(cutoff, labels, matrix, factor, df, candidates, pairs, eps)
     diagnostics = (; overlap=counts, side_counts, min_overlap=minimum, shrinkage=s,
-                   eigen_floor=floor, overlap_pseudocount=kappa, family=chosen, repair..., scores...)
+                   eigen_floor=floor, overlap_pseudocount=kappa, family=chosen, repaired..., scores...)
     return (; model, diagnostics)
 end
 

@@ -341,8 +341,8 @@ synthetic certification with its pass limit in code) and the public
 ships as `copula_selection` (`StrengthScreen` on `ThresholdBrier`, `NominatingScreen`,
 `FeasibilityGate`, `ConfirmationLadder`), `copula_diagnostics` (`PitCentringCheck`,
 the Julia kernel's sample rule; `CoExceedanceReport`; `BreadthScore`) and the
-**copula** pack `libs/copula.py`: bounded `ChainRecordFile` and `CopulaTermsFile`
-readers, kinds `copula-screen` and `copula-confirm`, `chain_config`, `terms_config`.
+**copula** pack `libs/copula.py`: bounded `ChainRecordFile`, `CopulaTermsFile` and
+`CopulaDrawsFile` readers, `RankRecord` (ADR-0331 amendment 2), kinds `copula-screen` and `copula-confirm`, `chain_config`, `terms_config`.
 
 ADR-0314 adds opt-in `libs.option_ledger.DailyStockHedge`: prior-close option delta
 sets next-session long-stock inventory on non-decision days. Explicit settled

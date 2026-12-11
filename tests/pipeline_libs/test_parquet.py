@@ -1313,3 +1313,32 @@ def test_snapshot_is_verified_once_per_process_and_pin(blob_store, tmp_path, mon
     path.write_bytes(path.read_bytes() + b"changed")
     with pytest.raises(ValueError, match="sha256"):
         ParquetStreamRows("p", {"sources": [declaration]}).run(_ctx(tmp_path), {})
+
+
+def test_unbounded_dates_names_every_projected_date_column_the_bounds_leave_open(tmp_path):
+    path = tmp_path / "t.parquet"
+    pq.write_table(pa.table({
+        "session": ["2021-03-01", "2021-03-02"], "expiry": ["2021-03-19", "2021-04-16"],
+        "settle": pa.array([datetime(2021, 3, 19).date(), datetime(2021, 4, 16).date()], pa.date32()),
+        "symbol": ["2021", "A"], "price": [1.0, 2.0],
+        "listed": pa.array(["2020-01-02", "2020-01-02"]).dictionary_encode()}), path)
+    bounds = {"session": {"end_before": "2022-01-01"}}
+    every = ["session", "expiry", "settle", "symbol", "price", "listed"]
+    assert pack.DateBoundedParquet(path, every, bounds).unbounded_dates() == ["expiry", "listed", "settle"]
+    closed = {**bounds, "expiry": {"end_before": "2022-01-01"}, "settle": {"end_before": "2022-01-01"},
+              "listed": {"end_before": "2022-01-01"}}
+    assert pack.DateBoundedParquet(path, every, closed).unbounded_dates() == []
+    assert pack.DateBoundedParquet(path, ["symbol", "price"], bounds).unbounded_dates() == []
+
+
+def test_unbounded_dates_is_a_temporal_and_canonical_iso_heuristic(tmp_path):
+    """Its stated limit: a timestamp string or a yyyymmdd integer is not recognized as a date.
+
+    A caller that carries such a column names it in its own declaration; the guard does not clear it.
+    """
+    path = tmp_path / "t.parquet"
+    pq.write_table(pa.table({
+        "session": ["2021-03-01", "2021-03-02"], "stamp": ["2021-03-01 10:00:00", "2021-03-02T00:00:00"],
+        "yyyymmdd": [20210301, 20210302]}), path)
+    bounds = {"session": {"end_before": "2022-01-01"}}
+    assert pack.DateBoundedParquet(path, ["session", "stamp", "yyyymmdd"], bounds).unbounded_dates() == []

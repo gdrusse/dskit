@@ -19,6 +19,7 @@ import pytest
 from dskit.pipeline.ordering import (
     MIN_CROSS_SECTION_NAMES,
     USABLE_NAMES,
+    average_ranks,
     calibration_across_folds,
     calibration_slope,
     cross_section_by_stamp,
@@ -60,6 +61,13 @@ class TestTheRankArithmetic:
         assert spearman([1.0, 1.0, 2.0], [1.0, 2.0, 3.0]) == pytest.approx(
             0.8660254037844387
         )
+
+    def test_average_ranks_give_ties_their_mean_rank(self):
+        # ADR-0331 amendment 2: the one owner of the mid-rank the rank
+        # record reads; a tie block shares the mean of the ranks it spans.
+        assert average_ranks([3.0, 1.0, 3.0, 2.0, 3.0]) == [4.0, 1.0, 4.0, 2.0, 4.0]
+        assert average_ranks([0.0, 0.0]) == [1.5, 1.5]
+        assert average_ranks([]) == []
 
     def test_a_constant_side_is_undefined_not_zero(self):
         assert spearman([1.0, 1.0, 1.0], [1.0, 2.0, 3.0]) is None

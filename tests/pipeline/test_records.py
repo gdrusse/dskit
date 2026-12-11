@@ -305,3 +305,35 @@ class TestWeekdayFlags:
     def test_the_public_surface_names_the_rule_and_leaks_nothing_private(self):
         assert {"WEEKDAY_TAGS", "weekday_flags"} <= set(records.__all__)
         assert [name for name in records.__all__ if name.startswith("_")] == []
+
+
+def test_distinct_names_returns_a_list_of_distinct_non_empty_strings_or_refuses_naming_the_label():
+    assert records.distinct_names(("a", "b"), "fields") == ["a", "b"]
+    assert records.distinct_names([], "fields", allow_empty=True) == []
+    for bad in ([], ["a", "a"], ["a", ""], ["a", 1], "ab", None):
+        with pytest.raises(ValueError, match="fields"):
+            records.distinct_names(bad, "fields")
+
+
+def test_int_at_least_returns_an_int_at_or_above_its_floor_or_refuses_naming_owner_and_name():
+    assert records.int_at_least("Owner", "n_boot", 1, 1) == 1
+    assert records.int_at_least("Owner", "gap", 0, 0) == 0
+    for bad in (0, -1, True, 1.0, "2", None):
+        with pytest.raises(ValueError, match="Owner: n_boot must be an integer >= 1"):
+            records.int_at_least("Owner", "n_boot", bad, 1)
+
+
+def test_json_pointer_follows_a_slash_pointer_or_a_key_list_and_refuses_naming_the_label():
+    doc = {"a": {"b": {"c": [1, 2]}}, "x/y": 3, "t~": 4}
+    assert records.json_pointer(doc, "/a/b/c", "pin") == [1, 2]
+    assert records.json_pointer(doc, ["a", "b"], "pin") == {"c": [1, 2]}
+    assert records.json_pointer(doc, "", "pin") is doc
+    assert records.json_pointer(doc, "/x~1y", "pin") == 3 and records.json_pointer(doc, "/t~0", "pin") == 4
+    for bad in ("/a/z", ["a", "z"], "/a/b/c/0", ["a", "b", "c", "d"]):
+        with pytest.raises(ValueError, match="pin: no key"):
+            records.json_pointer(doc, bad, "pin")
+    with pytest.raises(ValueError, match="pin: the pointer"):
+        records.json_pointer(doc, 7, "pin")
+    with pytest.raises(ValueError, match="pin: the pointer"):
+        records.json_pointer(doc, "a/b", "pin")
+    assert "json_pointer" in records.__all__

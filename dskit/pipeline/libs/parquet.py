@@ -133,6 +133,52 @@ class DateBoundedParquet:
                 predicate = part if predicate is None else predicate & part
         return columns, predicate
 
+    def unbounded_dates(self):
+        """Return, sorted, the projected columns that may hold calendar dates and that no bound covers.
+
+        Read from the file's schema and row-group statistics only; no row is decoded. A column may
+        hold dates when its type (or a dictionary's value type) is temporal (date, timestamp), or when it is a string column whose
+        minimum or maximum in some row group is a canonical ISO day, or a string column whose
+        statistics are missing in some row group (it cannot be cleared). A caller that must never
+        decode an unbounded date refuses a non-empty answer before :meth:`read`.
+
+        It is a heuristic over temporal types and canonical ISO days only: a string of another
+        date format (a timestamp text, ``yyyymmdd``) or an integer date is not recognized. A caller
+        names every column it carries in its own declaration and bounds such a column itself.
+        """
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        def iso(value):
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", "replace")
+            try:
+                return isinstance(value, str) and datetime.date.fromisoformat(value).isoformat() == value
+            except ValueError:
+                return False
+
+        parquet = pq.ParquetFile(self.path)
+        schema = parquet.schema_arrow
+        out = []
+        for name in sorted(set(self.columns) - set(self.bounds)):
+            if name not in schema.names:
+                continue
+            dtype = schema.field(name).type
+            if pa.types.is_dictionary(dtype):
+                dtype = dtype.value_type
+            if pa.types.is_temporal(dtype):
+                out.append(name)
+                continue
+            if not (pa.types.is_string(dtype) or pa.types.is_large_string(dtype)):
+                continue
+            index = schema.get_field_index(name)
+            for group in range(parquet.metadata.num_row_groups):
+                stats = parquet.metadata.row_group(group).column(index).statistics
+                if stats is None or not stats.has_min_max or iso(stats.min) or iso(stats.max):
+                    out.append(name)
+                    break
+        return out
+
     def read(self):
         """Return the bounded Arrow table, refusing unverified temporal data."""
         import pyarrow.dataset as ds

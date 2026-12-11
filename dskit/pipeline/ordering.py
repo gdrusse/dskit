@@ -56,6 +56,7 @@ from dskit.pipeline.stats import (
 __all__ = [
     "MIN_CROSS_SECTION_NAMES",
     "USABLE_NAMES",
+    "average_ranks",
     "calibration_across_folds",
     "calibration_slope",
     "clustered_calibration_slope",
@@ -107,8 +108,12 @@ def _as_floats(values, label):
     return out
 
 
-def _ranks(values):
-    """Rank ``values``, ties sharing their mean rank."""
+def average_ranks(values):
+    """Rank ``values`` from 1, ties sharing their mean rank (the mid-rank).
+
+    The one owner of the mid-rank: :func:`spearman` and
+    :class:`~dskit.pipeline.libs.copula.RankRecord` (ADR-0331 amendment 2) read it.
+    """
     n = len(values)
     order = sorted(range(n), key=values.__getitem__)
     ranks = [0.0] * n
@@ -213,7 +218,7 @@ def spearman(x, y):
         raise ValueError(f"x has {len(xs)} values, y has {len(ys)} — must agree")
     if len(xs) < 2:
         raise ValueError(f"spearman needs at least 2 pairs, got {len(xs)}")
-    return pearson(_ranks(xs), _ranks(ys))
+    return pearson(average_ranks(xs), average_ranks(ys))
 
 
 def calibration_slope(y, yhat, lags=None, h_steps=1):

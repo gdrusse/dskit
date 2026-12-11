@@ -38,7 +38,7 @@ from dskit.pipeline.method_blocks import DEVELOPMENT_SEAL
 __all__ = ["AuthorisedReaderSource", "AvailabilityRule", "BookFile", "BoundaryFrames", "BoundarySource",
            "BoundaryTableFile", "BoundaryWindow", "ChainBoundary", "MixtureForecastFile", "PERIOD_LABELS",
            "RealDataAuthorisation", "SEAL", "SessionCalendar", "SessionFile", "SettlementFile", "SyntheticSource",
-           "WindowBatch", "iso_day"]
+           "WindowBatch", "iso_day", "sealed_day"]
 
 #: The seal every manifest carries: DEVELOPMENT_SEAL, by import; this module restates none.
 SEAL = DEVELOPMENT_SEAL
@@ -55,6 +55,14 @@ def iso_day(value, where="date"):
     except ValueError:
         pass
     raise ValueError(f"{where} must be a YYYY-MM-DD date, got {value!r}")
+
+
+def sealed_day(value, where="date"):
+    """Return ``value`` as :func:`iso_day` does; a day past the development seal refuses (the seal day passes)."""
+    day = iso_day(value, where)
+    if day > SEAL:
+        raise ValueError(f"{where} {day} is past the development seal {SEAL}")
+    return day
 
 
 @dataclass(frozen=True)

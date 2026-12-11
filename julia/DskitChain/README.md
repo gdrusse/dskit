@@ -34,6 +34,8 @@ julia --project=julia/DskitChain julia/DskitChain/test/runtests.jl
 - `conformance.jl`: the trace the generated conformance checks read.
 - `copula_tasks.jl`: the `copula_terms` task (per-origin copula terms from a joint
   record, read under the run's read_bound) and the `copula_study` task (a seeded
-  synthetic panel and the refit share), ADR-0331 amendment 1.
+  synthetic panel and the refit share), ADR-0331 amendment 1; the `copula_scenarios`
+  task (one candidate fit at a cutoff on a record's cells, written as the
+  `copula_dispersion` and `copula_draws` tables), ADR-0331 amendment 2.
 
 A run starts only through the launcher: `python -m dskit.pipeline.libs.jump run CONFIG`.

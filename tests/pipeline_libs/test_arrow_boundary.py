@@ -373,3 +373,13 @@ def test_a_written_file_is_never_overwritten(tmp_path):
     with pytest.raises(ValueError, match="written once"):
         boundary(hand_source(), "2020-04-01").write_quarter("2019Q4", tmp_path)
     assert sorted(os.listdir(tmp_path)) == before
+
+
+def test_sealed_day_is_iso_day_refused_past_the_development_seal():
+    assert bw.sealed_day(DEVELOPMENT_SEAL, "x") == DEVELOPMENT_SEAL
+    assert bw.sealed_day(datetime.date(2020, 3, 2), "x") == "2020-03-02"
+    after = (datetime.date.fromisoformat(DEVELOPMENT_SEAL) + datetime.timedelta(days=1)).isoformat()
+    with pytest.raises(ValueError, match=f"x {after} is past the development seal {DEVELOPMENT_SEAL}"):
+        bw.sealed_day(after, "x")
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        bw.sealed_day("2020-3-2", "x")
