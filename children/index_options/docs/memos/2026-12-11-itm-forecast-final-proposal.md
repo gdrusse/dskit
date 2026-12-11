@@ -98,6 +98,66 @@ Log loss minus the flat market, year-equal means:
 6. **Clean test:** score the frozen forecast once on 2024-2025 when the owner
    unseals it. Until then the copula work can use it as the working forecast.
 
+## Tie to the copula (Path A0014)
+
+The copula memo of 10 December ran on the retired 9-feature classifier and
+stopped on one finding: its probabilities sat near 10% every quarter while 3%
+to 27% of flagged options finished in the money. The same check on today's
+forecasts, every flagged row, percent:
+
+| | 2020 Q1 | Q2 | Q3 | Q4 | 2021 Q1 | Q2 | Q3 | Q4 | 2022 Q1 | Q2 | Q3 | Q4 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Realized | 26.7 | 2.7 | 5.2 | 5.2 | 11.8 | 8.3 | 11.4 | 22.2 | 17.7 | 15.8 | 13.9 | 8.4 |
+| Flat market | 15.9 | 16.4 | 15.0 | 14.6 | 16.7 | 16.1 | 15.6 | 15.4 | 14.3 | 14.2 | 13.6 | 12.9 |
+| Locked rule | 14.5 | 14.6 | 13.8 | 13.2 | 15.0 | 14.6 | 14.5 | 14.2 | 12.7 | 12.6 | 12.2 | 11.6 |
+| Proposed | 13.0 | 13.2 | 13.3 | 13.1 | 15.6 | 14.8 | 14.2 | 14.1 | 12.9 | 12.8 | 11.9 | 11.6 |
+
+- **No forecast tracks the quarterly swings, the market's own included**
+  (correlation of predicted with realized across the 12 quarters: about 0 for
+  all three). The swings are market-wide shocks after the quote day.
+- So "check that the probabilities move with volatility" cannot be the gate
+  for the copula rerun: nothing we have passes it. The quarterly swings have to
+  come from the dependence model (joint tails, a market factor), which is the
+  copula memo's own second step.
+- **What changes for the copula:** its input becomes this forecast in place of
+  the 9-feature classifier. The predictions are not yet registered as a
+  source; the four `joint-scenarios-w<Y>.json` point at the old ones. 2023's
+  outcomes were used for the locked rule only.
+
+## Proposed Path text (owner-only; nothing applied)
+
+- **A0013:** "Retired 2026-12-11: the 2026-12-07 classifier (setting r2_60, 9
+  features) is superseded by A0015; its document is in
+  docs/explanations/archive/itm-classifier-20261207/", locked N.
+- **A0015 (new), ITM forecast:** "Owner 2026-12-11: puts = smile market
+  probability (straight-line implied-volatility fit per chain, nothing fitted
+  on outcomes); calls = that plus the correction of a LightGBM started from
+  the flat market probability (46 features, setting sobol_03, fitted each year
+  on rows quoted and expired before it). Scored by log loss against the flat
+  market on flagged cells: year-equal means, errors clustered by expiry week.
+  Chosen on 2018-2022, not proven; quarters may be lost to the market for a
+  higher average; no further tuning on 2018-2023; scored once on 2024-2025
+  when unsealed." Files: docs/explanations/itm-forecast.pdf; this memo;
+  configs/decisions/itm-w2022/choice-features.json and choice-hpo.json. Locked Y.
+- **A0014, Joint scenarios (copula):** "Owner 2026-12-07, updated 2026-12-11:
+  first model is a Student t copula from julia/DskitCopulas (Gaussian and
+  independence as controls). For a scored year, dependence is measured on
+  daily stock returns from 2017-01-01 to 31 December of the prior year, using
+  all of a stock's sessions (dependence only); a stock needs 125 trading days.
+  Shrinkage and degrees of freedom are chosen by forward quarterly holdout,
+  the same rule every year. Mixed expiries: daily correlation times the square
+  root of shorter over longer horizon. Payoffs: the ITM forecast (A0015) on
+  flagged options decides crossing; depth comes from pooled prior-year
+  history. Built (ADR-0331 amendments 2-3) and scored on 2020 and 2021 with
+  the retired classifier: Student t beats independence in both years and
+  Gaussian in 2020 only; not production-ready. Next: register the A0015
+  predictions and rerun 2020-2023. No forecast, the market's included, tracks
+  the quarterly swings of the in-the-money rate, so those are tested in the
+  dependence model (joint tails, recent-data correlations), chosen on earlier
+  years only. 2024-2025 stays sealed." Files add:
+  docs/memos/2026-12-10-joint-scenarios-2020-2021.md;
+  index_options/joint_runs.py; configs/joint-scenarios-w2020..w2023.json.
+
 ## Limits
 
 - Features and settings were chosen on 2017-2021; the shares after seeing
