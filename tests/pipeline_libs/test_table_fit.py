@@ -442,3 +442,139 @@ def test_auc_on_one_class_refuses_instead_of_reporting_nan():
     with pytest.raises(ValueError, match="auc is undefined"):
         BinaryScores.auc(np.array([0.2, 0.4]), np.array([0.0, 0.0]))
     assert BinaryScores.auc(np.array([0.2, 0.4]), np.array([0.0, 1.0])) == 1.0
+
+
+# -- the seeded fit sample (ADR-0342 amendment 1, item 3) --------------------------------------------
+
+SAMPLE = {"fraction": 0.4, "seed": 20261208}
+
+
+class Recorder(LogisticRegression):
+    """A logistic regression that keeps a copy of the matrix and labels it was fitted on."""
+
+    def fit(self, matrix, labels):
+        SEEN.update(matrix=np.array(matrix), labels=np.array(labels))
+        return super().fit(matrix, labels)
+
+
+def sampled_rows(panel, sample=SAMPLE, splits=SPLITS):
+    """The documented rule restated with numpy: the purged train rows whose one draw is below the fraction."""
+    draw = np.random.default_rng(sample["seed"]).random(len(panel.time))
+    idx = train_rows(panel, splits)
+    return idx[draw[idx] < sample["fraction"]]
+
+
+@pytest.fixture(scope="module")
+def sampled(panel_dir, tmp_path_factory):
+    params = fit_params(estimator="tests.pipeline_libs.test_table_fit.Recorder", estimator_params={}, sample=SAMPLE)
+    SEEN.clear()
+    out = SklearnTableFit("model", params).run(ctx(tmp_path_factory.mktemp("sampled"), SPLITS), {"panel": panel_dir})
+    return params, out, dict(SEEN)
+
+
+def test_a_sampled_fit_reads_exactly_the_rows_the_documented_rule_selects(panel, sampled):
+    _params, out, seen = sampled
+    idx = sampled_rows(panel)
+    assert 0 < len(idx) < len(train_rows(panel)) and out["metrics"]["n_rows"] == float(len(idx))
+    np.testing.assert_array_equal(seen["matrix"], np.asarray(panel.features)[idx])
+    np.testing.assert_array_equal(seen["labels"], np.asarray(panel.label)[idx])
+
+
+def test_the_sidecar_records_the_sample_and_an_unsampled_sidecar_has_no_sample_field(sampled, fitted):
+    _params, out, _seen = sampled
+    with open(out["artifact_path"] + ".json", encoding="utf-8") as handle:
+        assert json.load(handle)["sample"] == SAMPLE
+    with open(fitted[1]["artifact_path"] + ".json", encoding="utf-8") as handle:
+        assert "sample" not in json.load(handle)
+
+
+def test_a_load_with_another_sample_refuses(sampled, fitted, tmp_path):
+    params, out, _seen = sampled
+    loaded = SklearnTableFit("model", params, mode="load", artifact=out["artifact_path"]).run(ctx(tmp_path, SPLITS), {})
+    assert loaded["metrics"]["loaded"] == 1.0
+    for other in ({"fraction": 0.5, "seed": SAMPLE["seed"]}, {"fraction": SAMPLE["fraction"], "seed": 1}):
+        with pytest.raises(ValueError, match="sample: artifact carries"):
+            SklearnTableFit("model", dict(params, sample=other), mode="load", artifact=out["artifact_path"]).run(
+                ctx(tmp_path, SPLITS), {})
+    bare = {k: v for k, v in params.items() if k != "sample"}
+    with pytest.raises(ValueError, match="sample: artifact carries"):
+        SklearnTableFit("model", bare, mode="load", artifact=out["artifact_path"]).run(ctx(tmp_path, SPLITS), {})
+    with pytest.raises(ValueError, match="sample: artifact carries None"):
+        SklearnTableFit("model", fit_params(sample=SAMPLE), mode="load", artifact=fitted[1]["artifact_path"]).run(
+            ctx(tmp_path, SPLITS), {})
+
+
+def test_a_train_score_of_a_sampled_fit_refuses_and_other_splits_score(panel_dir, sampled, tmp_path):
+    _params, out, _seen = sampled
+    inputs = {"panel": panel_dir, "signal": out["signal"]}
+    with pytest.raises(ValueError, match="sampled"):
+        TableBinaryScore("train", {"split": "train", "purge": "e"}).run(ctx(tmp_path, SPLITS), inputs)
+    got = TableBinaryScore("val", {"split": "val", "predictions": False}).run(ctx(tmp_path, SPLITS), inputs)
+    assert got["metrics"]["n"] > 0
+
+
+@pytest.mark.parametrize("sample", [{"fraction": 0, "seed": 1}, {"fraction": 0.5}, {"fraction": 0.5, "seed": 1, "x": 1},
+                                    {"fraction": 0.5, "seed": "1"}, "0.5"])
+def test_a_malformed_sample_is_a_plan_problem(sample):
+    problems = SklearnTableFit.validate_params(fit_params(sample=sample))
+    assert any("sample" in problem for problem in problems), problems
+    assert SklearnTableFit.validate_params(fit_params(sample=SAMPLE)) == []
+
+
+def test_the_sample_moves_the_document_identity(source, tmp_path):
+    def doc(**over):
+        nodes = pipeline(source, str(tmp_path / "panels"))
+        nodes["model"]["params"].update(over)
+        return PipelineDocument.from_obj({"name": "tablefit", "pipeline": nodes,
+                                          "outputs": {"run_root": str(tmp_path / "runs")}})
+
+    base = doc().hash
+    assert doc(sample=SAMPLE).hash != base
+    assert doc(sample=dict(SAMPLE, seed=1)).hash != doc(sample=SAMPLE).hash
+    assert doc(sample=dict(SAMPLE, fraction=0.5)).hash != doc(sample=SAMPLE).hash
+
+
+# -- feature names and the offset classifier through the panel nodes (ADR-0342 amendment 1, item 2) ----
+
+
+def test_the_table_fit_forwards_feature_names_only_where_fit_declares_them(panel_dir, tmp_path):
+    from tests.pipeline_libs import test_sklearn as sibling
+
+    for estimator, want in (("_DeclaresNames", {"feature_names": ["x1", "b"]}), ("_OnlyVarKwargs", {})):
+        sibling.SEEN_FIT_KWARGS.clear()
+        params = fit_params(estimator=f"tests.pipeline_libs.test_sklearn.{estimator}", estimator_params={},
+                            features=["x1", "b"], predict_method="predict")
+        SklearnTableFit("model", params).run(ctx(tmp_path / estimator, SPLITS), {"panel": panel_dir})
+        assert sibling.SEEN_FIT_KWARGS == [want]
+
+
+def test_an_offset_classifier_fits_on_a_sample_and_scores_through_the_panel_nodes(panel_dir, panel, tmp_path):
+    lightgbm = pytest.importorskip("lightgbm")
+    from scipy.special import expit
+
+    knobs = {"n_estimators": 8, "num_leaves": 4, "min_child_samples": 5, "verbose": -1, "n_jobs": 1,
+             "random_state": 0}
+    wrapper = {"estimator": "lightgbm.LGBMClassifier", "estimator_params": knobs, "fit_offset": "x0",
+               "predict_offset": "x0", "share_by": "b", "shares": {"0": 0.0, "1": 1.0},
+               "fit_keyword": "init_score", "predict_keywords": {"raw_score": True}}
+    params = fit_params(estimator=f"{LIB}.sklearn.OffsetClassifier", estimator_params=wrapper, sample=SAMPLE)
+    out = SklearnTableFit("model", params).run(ctx(tmp_path, SPLITS), {"panel": panel_dir})
+    features = np.asarray(panel.features)                  # columns x0, x1, b
+    idx = sampled_rows(panel)
+    assert out["metrics"]["n_rows"] == float(len(idx))
+    direct = lightgbm.LGBMClassifier(**knobs).fit(features[idx][:, [1, 2]], np.asarray(panel.label)[idx],
+                                                  init_score=features[idx, 0].astype(np.float64))
+    got = TableBinaryScore("val", {"split": "val", "metrics": ["logloss"]}).run(
+        ctx(tmp_path, SPLITS), {"panel": panel_dir, "signal": out["signal"]})
+    table = pq.read_table(got["predictions_path"])
+    rows = table["row"].to_numpy()
+    np.testing.assert_array_equal(rows, val_rows(panel))
+    raw = direct.predict(features[rows][:, [1, 2]], raw_score=True)
+    np.testing.assert_allclose(out["signal"].estimator.estimator_.predict(features[rows][:, [1, 2]], raw_score=True),
+                               raw, rtol=0, atol=1e-12)
+    offset, share = features[rows, 0].astype(np.float64), features[rows, 2].astype(np.float64)
+    beliefs = table["prediction"].to_numpy()
+    np.testing.assert_allclose(beliefs, expit(offset + share * raw), rtol=0, atol=1e-15)
+    zero = share == 0.0
+    assert zero.any() and (~zero).any()
+    np.testing.assert_array_equal(beliefs[zero], expit(offset[zero]))

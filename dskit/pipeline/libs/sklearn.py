@@ -228,6 +228,7 @@ from dskit.pipeline.records import number_ok
 __all__ = [
     "StandardizedEstimator",
     "TwoStageResidualEstimator",
+    "OffsetClassifier",
     "ColumnSubsetEstimator",
     "DEFAULT_LOGIT_CLIP",
     "DEFAULT_REFIT_ESTIMATOR_PARAMS",
@@ -2431,6 +2432,34 @@ class TwoStageResidualEstimator:
             if name == "intercept_":
                 return first.intercept_ + second.intercept_
         raise AttributeError(name)
+
+
+class OffsetClassifier:
+    """Skeleton (RED): a starting-score classifier with fixed shares (ADR-0342 amendment 1)."""
+
+    def __init__(self, estimator, estimator_params=None, fit_offset=None, predict_offset=None, share_by=None,
+                 shares=None, fit_keyword=None, predict_keywords=None):
+        self.estimator = estimator
+
+    def get_params(self, deep=True):
+        """Skeleton."""
+        return {}
+
+    def set_params(self, **params):
+        """Skeleton."""
+        return self
+
+    def fit(self, x, y, feature_names=None):
+        """Skeleton."""
+        return self
+
+    def predict_proba(self, x):
+        """Skeleton."""
+        return None
+
+    def predict(self, x):
+        """Skeleton."""
+        return None
 
 
 class SklearnFit(TrainableNode):

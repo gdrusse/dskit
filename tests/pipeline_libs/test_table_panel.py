@@ -354,6 +354,52 @@ def test_a_mask_narrows_any_split_to_its_nonzero_rows(panel):
     assert 0 < len(cut.rows("val", mask="scored")) < len(cut.rows("val"))
 
 
+def drawn(panel, fraction, seed):
+    """The documented sample rule restated: one uniform per panel row from ``default_rng(seed)``, kept below ``fraction``."""
+    return np.random.default_rng(seed).random(len(panel.time)) < fraction
+
+
+@pytest.mark.parametrize("splits", SPLITS)
+def test_a_sample_keeps_the_rows_whose_one_draw_over_the_whole_panel_is_below_the_fraction(panel, splits):
+    sample = {"fraction": 0.3, "seed": 11}
+    keep = drawn(panel, 0.3, 11)
+    for purge in (None, "e"):
+        cut = TableRows(panel, splits, purge=purge)
+        for name in ("train", "val", "cal", "test"):
+            for mask in (None, "scored"):
+                plain = cut.rows(name, mask=mask)
+                np.testing.assert_array_equal(cut.rows(name, mask=mask, sample=sample), plain[keep[plain]],
+                                              err_msg=f"{name} {mask} {purge}")
+    train = TableRows(panel, splits).rows("train", sample=sample)
+    assert 0 < len(train) < len(TableRows(panel, splits).rows("train"))
+
+
+def test_a_rows_draw_does_not_depend_on_any_other_row_and_the_seed_and_fraction_move_it(panel):
+    cut = TableRows(panel, None)
+    every = cut.rows("train", sample={"fraction": 0.4, "seed": 3})
+    np.testing.assert_array_equal(every, np.flatnonzero(drawn(panel, 0.4, 3)))
+    masked = cut.rows("train", mask="scored", sample={"fraction": 0.4, "seed": 3})
+    np.testing.assert_array_equal(masked, every[np.asarray(panel.column("scored"))[every] != 0])
+    smaller = cut.rows("train", sample={"fraction": 0.2, "seed": 3})
+    assert set(smaller) < set(every)                           # one draw per row: a lower fraction is a subset
+    assert not np.array_equal(cut.rows("train", sample={"fraction": 0.4, "seed": 4}), every)
+    np.testing.assert_array_equal(cut.rows("val", sample={"fraction": 1, "seed": 0}), cut.rows("val"))
+
+
+@pytest.mark.parametrize("sample", [
+    {"fraction": 0.0, "seed": 1}, {"fraction": 1.5, "seed": 1}, {"fraction": -0.1, "seed": 1},
+    {"fraction": "0.5", "seed": 1}, {"fraction": True, "seed": 1}, {"fraction": float("nan"), "seed": 1},
+    {"fraction": 0.5, "seed": 1.0}, {"fraction": 0.5, "seed": True}, {"fraction": 0.5, "seed": -1},
+    {"fraction": 0.5}, {"seed": 1}, {"fraction": 0.5, "seed": 1, "replace": False}, [0.5, 1], 0.5,
+])
+def test_a_malformed_sample_refuses(panel, sample):
+    assert TableRows.sample_problems(sample)
+    with pytest.raises(ValueError, match="sample"):
+        TableRows(panel, SPLITS[0]).rows("train", sample=sample)
+    assert TableRows.sample_problems({"fraction": 1, "seed": 0}) == []
+    assert TableRows.sample_problems({"fraction": 0.15, "seed": 20261208}) == []
+
+
 def test_no_splits_puts_every_row_in_every_split_and_refuses_a_purge(panel):
     assert len(TableRows(panel, None).rows("val")) == len(panel.time)
     with pytest.raises(ValueError, match="purge needs a splits declaration"):

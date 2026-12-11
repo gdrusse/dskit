@@ -5184,3 +5184,297 @@ def test_two_stage_residual_works_inside_the_standardized_wrapper_and_refuses_ba
     with pytest.raises(ValueError, match="before fit"):
         TwoStageResidualEstimator(first_estimator="sklearn.linear_model.Ridge", first_params={}, first_columns=1,
                                   second_estimator="sklearn.linear_model.Ridge", second_params={}).predict(x)
+
+
+# -- OffsetClassifier: a starting score plus a fixed share of the wrapped raw score (ADR-0342 amendment 1) ----
+
+from dskit.pipeline.libs.sklearn import OffsetClassifier  # noqa: E402
+
+#: Column layout of the synthetic offset design: two features, a fit offset, a share key and a predict offset.
+OFFSET_NAMES = ["f0", "fit_off", "f1", "group", "pred_off"]
+OFFSET_INNER = [0, 2, 3]                       # every column but the two offsets, in order (the share key stays)
+OFFSET_SHARES = {"0": 0.0, "1": 1.0, "2": 0.5}  # JSON-shaped: text keys naming numeric values
+OFFSET_LGBM = {"n_estimators": 12, "num_leaves": 5, "min_child_samples": 5, "learning_rate": 0.2,
+               "verbose": -1, "n_jobs": 1, "random_state": 0}
+
+
+def _offset_design(seed=0, rows=400, dtype=np.float64):
+    """A float design in ``OFFSET_NAMES`` order and a 0/1 label drawn from the fit offset plus a signal."""
+    rng = np.random.default_rng(seed)
+    f0, f1 = rng.normal(size=rows), rng.normal(size=rows)
+    fit_off = rng.normal(0.0, 1.0, rows)
+    group = rng.integers(0, 3, rows).astype(float)
+    pred_off = fit_off + rng.normal(0.0, 0.3, rows)
+    y = (rng.random(rows) < 1.0 / (1.0 + np.exp(-(fit_off + 0.8 * f0)))).astype(float)
+    return np.column_stack([f0, fit_off, f1, group, pred_off]).astype(dtype), y
+
+
+def _offset_params(**over):
+    params = {"estimator": "lightgbm.LGBMClassifier", "estimator_params": dict(OFFSET_LGBM),
+              "fit_offset": "fit_off", "predict_offset": "pred_off", "share_by": "group",
+              "shares": dict(OFFSET_SHARES), "fit_keyword": "init_score", "predict_keywords": {"raw_score": True}}
+    params.update(over)
+    return params
+
+
+class _OffsetStub:
+    """A recording estimator whose starting-score and raw-score keywords are NOT LightGBM's.
+
+    ``predict(x, raw=True)`` returns column 0 of ``x`` as the raw score, so a test chooses it row by row
+    (including non-finite values); a plain ``predict`` refuses, proving the declared keywords are passed.
+    """
+
+    def __init__(self, scale=1.0):
+        self.scale = scale
+
+    def fit(self, x, y, start=None):
+        """Record the matrix, the label and the starting score."""
+        self.seen_ = {"x": np.array(x), "y": np.array(y), "start": None if start is None else np.array(start)}
+        return self
+
+    def predict(self, x, raw=False):
+        """Return column 0 times ``scale`` as the raw score; refuse unless asked for it."""
+        if not raw:
+            raise AssertionError("predict was called without the declared raw-score keyword")
+        return self.scale * np.asarray(x, dtype=float)[:, 0]
+
+
+STUB = "tests.pipeline_libs.test_sklearn._OffsetStub"
+
+
+def _stub_params(**over):
+    return _offset_params(estimator=STUB, estimator_params={}, fit_keyword="start",
+                          predict_keywords={"raw": True}, **over)
+
+
+def _expit(z):
+    from scipy.special import expit
+
+    return expit(z)
+
+
+def test_offset_classifier_around_lightgbm_matches_a_direct_init_score_fit(tmp_path):
+    lightgbm = pytest.importorskip("lightgbm")
+    pytest.importorskip("scipy")
+    import pickle
+
+    import joblib
+    from sklearn.base import clone
+
+    x, y = _offset_design()
+    model = OffsetClassifier(**_offset_params()).fit(x, y, feature_names=list(OFFSET_NAMES))
+    direct = lightgbm.LGBMClassifier(**OFFSET_LGBM).fit(x[:, OFFSET_INNER], y, init_score=x[:, 1])
+    probe, _ = _offset_design(seed=1, rows=300)
+    raw = direct.predict(probe[:, OFFSET_INNER], raw_score=True)
+    # (i) the wrapped booster is the direct one: started from the FIT offset, on every column but the offsets
+    np.testing.assert_allclose(model.estimator_.predict(probe[:, OFFSET_INNER], raw_score=True), raw,
+                               rtol=0, atol=1e-12)
+    # (ii) the belief is sigmoid(predict offset + share x raw), the share looked up by the group column
+    share = np.select([probe[:, 3] == 0.0, probe[:, 3] == 1.0, probe[:, 3] == 2.0], [0.0, 1.0, 0.5])
+    proba = model.predict_proba(probe)
+    assert proba.shape == (300, 2) and proba.dtype == np.float64
+    np.testing.assert_allclose(proba[:, 1], _expit(probe[:, 4] + share * raw), rtol=0, atol=1e-15)
+    np.testing.assert_allclose(proba[:, 0], 1.0 - proba[:, 1], rtol=0, atol=1e-15)
+    # (iii) a zero share is exactly sigmoid(predict offset)
+    zero = probe[:, 3] == 0.0
+    assert zero.any() and (~zero).any()
+    np.testing.assert_array_equal(proba[zero, 1], _expit(probe[zero, 4]))
+    assert not np.allclose(proba[~zero, 1], _expit(probe[~zero, 4]))
+    np.testing.assert_array_equal(model.classes_, [0.0, 1.0])
+    np.testing.assert_array_equal(model.predict(probe), np.where(proba[:, 1] > 0.5, 1.0, 0.0))
+    # (iv) pickle, joblib and clone
+    np.testing.assert_array_equal(pickle.loads(pickle.dumps(model)).predict_proba(probe), proba)
+    joblib.dump(model, tmp_path / "m.joblib")
+    np.testing.assert_array_equal(joblib.load(tmp_path / "m.joblib").predict_proba(probe), proba)
+    twin = clone(model)
+    assert twin.get_params() == model.get_params() == _offset_params()
+    with pytest.raises(ValueError, match="before fit"):
+        twin.predict_proba(probe)
+    np.testing.assert_array_equal(twin.fit(x, y, feature_names=list(OFFSET_NAMES)).predict_proba(probe), proba)
+
+
+def test_offset_classifier_reads_columns_by_name_whatever_their_position():
+    pytest.importorskip("scipy")
+    x, y = _offset_design()
+    model = OffsetClassifier(**_stub_params()).fit(x, y, feature_names=list(OFFSET_NAMES))
+    np.testing.assert_array_equal(model.estimator_.seen_["x"], x[:, OFFSET_INNER])
+    np.testing.assert_array_equal(model.estimator_.seen_["start"], x[:, 1])
+    order = [4, 3, 2, 1, 0]
+    moved = OffsetClassifier(**_stub_params()).fit(x[:, order], y, feature_names=[OFFSET_NAMES[i] for i in order])
+    np.testing.assert_array_equal(moved.estimator_.seen_["x"], x[:, [3, 2, 0]])
+    np.testing.assert_array_equal(moved.estimator_.seen_["start"], x[:, 1])
+    probe, _ = _offset_design(seed=2)
+    share = np.select([probe[:, 3] == 0.0, probe[:, 3] == 1.0], [0.0, 1.0], 0.5)
+    np.testing.assert_array_equal(moved.predict_proba(probe[:, order])[:, 1],
+                                  _expit(probe[:, 4] + share * probe[:, 3]))   # stub raw = first inner column
+
+
+def test_offset_classifier_one_offset_column_may_serve_both_roles_and_float32_is_read_in_float64():
+    pytest.importorskip("scipy")
+    x, y = _offset_design(dtype=np.float32)
+    model = OffsetClassifier(**_stub_params(predict_offset="fit_off")).fit(x, y, feature_names=list(OFFSET_NAMES))
+    np.testing.assert_array_equal(model.estimator_.seen_["x"], x[:, [0, 2, 3, 4]])
+    assert model.estimator_.seen_["start"].dtype == np.float64
+    proba = model.predict_proba(x)
+    assert proba.dtype == np.float64
+    share = np.select([x[:, 3] == 0.0, x[:, 3] == 1.0], [0.0, 1.0], 0.5)
+    want = _expit(x[:, 1].astype(np.float64) + share * x[:, 0].astype(np.float64))
+    np.testing.assert_array_equal(proba[:, 1], want)
+
+
+def test_offset_classifier_a_zero_share_never_multiplies_a_non_finite_raw_score():
+    pytest.importorskip("scipy")
+    x, y = _offset_design(rows=60)
+    model = OffsetClassifier(**_stub_params()).fit(x, y, feature_names=list(OFFSET_NAMES))
+    probe = x.copy()
+    zero = probe[:, 3] == 0.0
+    probe[zero, 0] = np.where(np.arange(zero.sum()) % 2, np.inf, np.nan)    # raw is inf or NaN on share-0 rows
+    proba = model.predict_proba(probe)
+    np.testing.assert_array_equal(proba[zero, 1], _expit(probe[zero, 4]))
+    assert np.isfinite(proba).all()
+    probe[~zero, 0] = np.nan
+    with pytest.raises(ValueError, match="raw score is not finite"):
+        model.predict_proba(probe)
+
+
+def test_offset_classifier_refuses_a_share_key_value_it_was_not_given():
+    pytest.importorskip("scipy")
+    x, y = _offset_design(rows=60)
+    model = OffsetClassifier(**_stub_params()).fit(x, y, feature_names=list(OFFSET_NAMES))
+    probe = x.copy()
+    probe[5, 3] = 7.0
+    with pytest.raises(ValueError, match=r"group.*7\.0.*no entry in shares"):
+        model.predict_proba(probe)
+    with pytest.raises(ValueError, match="no entry in shares"):
+        OffsetClassifier(**_stub_params(shares={"0": 0.0, "1": 1.0})).fit(x, y, feature_names=list(OFFSET_NAMES)
+                                                                         ).predict_proba(x)
+
+
+@pytest.mark.parametrize("column, value, message", [
+    (1, np.nan, "fit_offset 'fit_off' is not finite on 1 fitted row"),
+    (1, np.inf, "fit_offset 'fit_off' is not finite on 1 fitted row"),
+])
+def test_offset_classifier_refuses_a_non_finite_fit_offset(column, value, message):
+    x, y = _offset_design(rows=60)
+    x[7, column] = value
+    with pytest.raises(ValueError, match=message):
+        OffsetClassifier(**_stub_params()).fit(x, y, feature_names=list(OFFSET_NAMES))
+
+
+def test_offset_classifier_refuses_a_non_finite_predict_offset():
+    pytest.importorskip("scipy")
+    x, y = _offset_design(rows=60)
+    model = OffsetClassifier(**_stub_params()).fit(x, y, feature_names=list(OFFSET_NAMES))
+    x[3, 4] = np.nan
+    with pytest.raises(ValueError, match="predict_offset 'pred_off' is not finite on 1 row"):
+        model.predict_proba(x)
+
+
+def test_offset_classifier_fit_refusals_name_the_cause():
+    x, y = _offset_design(rows=60)
+    with pytest.raises(ValueError, match="feature_names"):
+        OffsetClassifier(**_stub_params()).fit(x, y)
+    with pytest.raises(ValueError, match=r"share_by 'nope' is not in feature_names"):
+        OffsetClassifier(**_stub_params(share_by="nope")).fit(x, y, feature_names=list(OFFSET_NAMES))
+    with pytest.raises(ValueError, match=r"fit_offset 'gone' is not in feature_names"):
+        OffsetClassifier(**_stub_params(fit_offset="gone")).fit(x, y, feature_names=list(OFFSET_NAMES))
+    with pytest.raises(ValueError, match="5 column"):
+        OffsetClassifier(**_stub_params()).fit(x, y, feature_names=OFFSET_NAMES[:4])
+    with pytest.raises(ValueError, match="two classes"):
+        OffsetClassifier(**_stub_params()).fit(x, np.zeros(len(y)), feature_names=list(OFFSET_NAMES))
+    with pytest.raises(ValueError, match="does not accept the fit_keyword 'init_score'"):
+        OffsetClassifier(**_stub_params(fit_keyword="init_score")).fit(x, y, feature_names=list(OFFSET_NAMES))
+    two = ["fit_off", "pred_off"]
+    with pytest.raises(ValueError, match="no column left"):
+        OffsetClassifier(**_stub_params(share_by="fit_off")).fit(x[:, [1, 4]], y, feature_names=two)
+    model = OffsetClassifier(**_stub_params())
+    with pytest.raises(ValueError, match="before fit"):
+        model.predict_proba(x)
+    model.fit(x, y, feature_names=list(OFFSET_NAMES))
+    with pytest.raises(ValueError, match="4 column"):
+        model.predict_proba(x[:, :4])
+
+
+@pytest.mark.parametrize("over, message", [
+    ({"estimator": "lightgbm:LGBMClassifier"}, "estimator"),
+    ({"estimator_params": {1: 2}}, "estimator_params"),
+    ({"fit_offset": ""}, "fit_offset"),
+    ({"predict_offset": 3}, "predict_offset"),
+    ({"share_by": None}, "share_by"),
+    ({"shares": {}}, "shares"),
+    ({"shares": []}, "shares"),
+    ({"shares": {"call": 1.0}}, "shares"),
+    ({"shares": {"1": 1.0, "1.0": 0.0}}, "shares"),
+    ({"shares": {"nan": 1.0}}, "shares"),
+    ({"shares": {"1": float("inf")}}, "shares"),
+    ({"shares": {"1": True}}, "shares"),
+    ({"fit_keyword": ""}, "fit_keyword"),
+    ({"predict_keywords": ["raw_score"]}, "predict_keywords"),
+])
+def test_offset_classifier_refuses_a_malformed_knob_at_construction_and_set_params(over, message):
+    with pytest.raises(ValueError, match=message):
+        OffsetClassifier(**_offset_params(**over))
+    model = OffsetClassifier(**_offset_params())
+    with pytest.raises(ValueError, match=message):
+        model.set_params(**over)
+    with pytest.raises(ValueError, match="no parameter 'nope'"):
+        model.set_params(nope=1)
+    assert model.set_params(fit_keyword="start").fit_keyword == "start"
+
+
+def test_offset_classifier_is_exported_beside_its_siblings():
+    module = __import__("dskit.pipeline.libs.sklearn", fromlist=["x"])
+    assert "OffsetClassifier" in module.__all__
+
+
+# -- SklearnFit forwards feature_names only to an estimator whose fit declares it (ADR-0342 amendment 1) ----
+
+SEEN_FIT_KWARGS = []
+
+
+class _DeclaresNames:
+    """Records the keywords its ``fit`` received; declares ``feature_names`` by name."""
+
+    def fit(self, x, y, feature_names=None):
+        SEEN_FIT_KWARGS.append({"feature_names": feature_names})
+        self.mean_ = float(np.mean(y))
+        return self
+
+    def predict(self, x):
+        return np.full(len(x), self.mean_)
+
+
+class _OnlyVarKwargs:
+    """Takes ``**kwargs`` but declares no ``feature_names``: an existing estimator that must see no change."""
+
+    def fit(self, x, y, **kwargs):
+        SEEN_FIT_KWARGS.append(dict(kwargs))
+        self.mean_ = float(np.mean(y))
+        return self
+
+    def predict(self, x):
+        return np.full(len(x), self.mean_)
+
+
+@pytest.mark.parametrize("estimator, want", [
+    ("tests.pipeline_libs.test_sklearn._DeclaresNames", {"feature_names": ["b", "a"]}),
+    ("tests.pipeline_libs.test_sklearn._OnlyVarKwargs", {}),
+])
+def test_sklearn_fit_forwards_feature_names_only_where_fit_declares_them(tmp_path, estimator, want):
+    SEEN_FIT_KWARGS.clear()
+    data = [{"a": float(i), "b": float(i % 3), "t": float(i % 2)} for i in range(12)]
+    SklearnFit("m", {"estimator": estimator, "features": ["b", "a"], "label": "t"}).run(_ctx(tmp_path), {"rows": data})
+    assert SEEN_FIT_KWARGS == [want]
+
+
+def test_sklearn_fit_runs_an_offset_classifier_from_feature_rows(tmp_path):
+    pytest.importorskip("scipy")
+    x, y = _offset_design(rows=80)
+    data = [dict(zip(OFFSET_NAMES, map(float, row)), t=float(label)) for row, label in zip(x, y)]
+    params = {"estimator": "dskit.pipeline.libs.sklearn.OffsetClassifier", "estimator_params": _stub_params(),
+              "features": list(OFFSET_NAMES), "label": "t", "predict_method": "predict_proba"}
+    out = SklearnFit("m", params).run(_ctx(tmp_path), {"rows": data})
+    direct = OffsetClassifier(**_stub_params()).fit(x, y, feature_names=list(OFFSET_NAMES))
+    assert out["signal"].predict(data[0]) == pytest.approx(float(direct.predict_proba(x[:1])[0, 1]), abs=1e-15)
+    loaded = SklearnFit("m", params, mode="load", artifact=out["artifact_path"]).run(_ctx(tmp_path, "again"), {})
+    np.testing.assert_array_equal(loaded["signal"].estimator.predict_proba(x), direct.predict_proba(x))

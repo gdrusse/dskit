@@ -773,7 +773,12 @@ class TableRows:
             return in_val if split == "val" else np.zeros(len(t), dtype=bool)
         return in_val & ((t >= s.cal_start_ms) if split == "cal" else (t < s.cal_start_ms))
 
-    def rows(self, split, mask=None):
+    @staticmethod
+    def sample_problems(sample):
+        """Skeleton (RED)."""
+        return []
+
+    def rows(self, split, mask=None, sample=None):
         """Return the ascending global row indices of one split.
 
         Parameters

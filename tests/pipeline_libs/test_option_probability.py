@@ -163,10 +163,10 @@ def as_float(values):
 # -- the reference: the one-off's arithmetic, linear branch -------------------------------------------
 
 
-def reference_smile(part, knobs=KNOBS):
+def reference_smile(part, knobs=KNOBS, chain=CHAIN):
     """Return ``(implied vol, flat, smile, fallback)`` by the one-off's ``smile(x)`` (branch "l"), verbatim.
 
-    Only the knobs come from ``knobs`` (default ``KNOBS``); the chain key is ``d|e`` as the one-off's ``quote_date|expiry``.
+    Only the knobs come from ``knobs`` (default ``KNOBS``); the chain key joins the ``chain`` columns (default ``d|e``, the one-off's ``quote_date|expiry``).
     ``pd.factorize`` is replaced by ``numpy.unique``: ``bincount`` sums in row order whatever the codes are.
     """
     ndtr = special.ndtr
@@ -189,7 +189,7 @@ def reference_smile(part, knobs=KNOBS):
         v = 0.5 * (lo + hi); d2 = np.log(F / K) / (v * np.sqrt(t)) - v * np.sqrt(t) / 2  # noqa: E702
         pm = np.where(ok, np.where(call, ndtr(d2), ndtr(-d2)), np.nan)
         k = np.log(K / F)
-        gid = np.unique(np.array([f"{r['d']}|{r['e']}" for r in part]), return_inverse=True)[1]
+        gid = np.unique(np.array(["|".join(str(r[c]) for c in chain) for r in part]), return_inverse=True)[1]
         G = gid.max() + 1
         w = ok.astype(float); n = np.bincount(gid, w, G)  # noqa: E702
         kb = np.bincount(gid, np.where(ok, k, 0), G) / np.maximum(n, 1)
@@ -512,6 +512,42 @@ def test_the_special_chains_fall_back_as_the_one_off_does(built, data):
         assert flags and all(flag is True for flag in flags), mark
 
 
+def shared_expiry_rows(seed=3):
+    """Plain rows of one unit: three quote dates whose chains share two expiries, each chain with its own smile."""
+    rng = np.random.default_rng(seed)
+    rows, number = [], itertools.count()
+    expiries = (FIRST_DAY + timedelta(days=40), FIRST_DAY + timedelta(days=70))
+    for offset, slope in enumerate((-0.1, -0.3, -0.5)):
+        day = FIRST_DAY + timedelta(days=offset)
+        for expiry, steepness in zip(expiries, (1.0, 0.4)):
+            tenor = (expiry - day).days
+            spot, growth = 100.0 * (1 + 0.01 * rng.normal()), math.exp(0.03 * tenor / 365.0)
+            for ratio in MONEYNESS:
+                strike = round(spot * ratio, 2)
+                vol = 0.25 + steepness * slope * math.log(strike / (spot * growth))
+                for right in ("C", "P"):
+                    rows.append({"d": day.isoformat(), "e": expiry, "cp": right, "k": strike, "s": spot, "g": growth,
+                                 "mid": black_price({"C": "call", "P": "put"}[right], spot, growth, strike, vol, tenor),
+                                 "dte": tenor, "n": next(number), "note": f"r{right}"})
+    return rows
+
+
+def test_quote_dates_that_share_an_expiry_are_separate_chains(tmp_path):
+    part = shared_expiry_rows()
+    quote_dates = {}
+    for row in part:
+        quote_dates.setdefault(row["e"], set()).add(row["d"])
+    assert sorted(len(days) for days in quote_dates.values()) == [3, 3]      # several quote dates per expiry
+    assert in_bounds(part) == part
+    source = build_store(tmp_path, {"A": member_table(part)})
+    out = OptionProbabilityColumns("cols", node_params(source, tmp_path / "cols")).run(ctx(tmp_path), {})
+    got = np.array(written(out, "A").column(NAMES["smile_probability"]).to_pylist(), dtype=float)
+    want = reference_smile(part)[2]
+    np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)
+    for one_column in (["e"], ["d"]):                  # a node that ignored either chain column pools other chains
+        assert np.nanmax(np.abs(reference_smile(part, chain=one_column)[2] - got)) > 1e-6, one_column
+
+
 # -- I6: the node's knobs ---------------------------------------------------------------------------
 
 
@@ -789,6 +825,26 @@ def test_another_pin_and_the_output_format_move_the_identity(source, built, tmp_
     before = node._output_identity(node._snapshots())
     monkeypatch.setattr(op, "OUTPUT_FORMAT", 2)
     assert node._output_identity(node._snapshots()) != before
+
+
+def test_the_second_sources_pin_alone_moves_the_output_directory(tmp_path, data):
+    rows, _ = data
+    for name in ("first", "second", "altered"):
+        (tmp_path / name).mkdir()
+    part = [dict(r) for r in rows["B"]]
+    part[0]["note"] = "other bytes"
+    stores = {"first": build_store(tmp_path / "first", {"A": member_table(rows["A"])}),
+              "second": build_store(tmp_path / "second", {"B": member_table(rows["B"])}),
+              "altered": build_store(tmp_path / "altered", {"B": member_table(part)})}
+    assert stores["altered"]["snapshot"] != stores["second"]["snapshot"]
+
+    def directory(second, where):
+        params = node_params(stores["first"], tmp_path / "cols", sources=[stores["first"], second])
+        return OptionProbabilityColumns("cols", params).run(ctx(tmp_path / where), {})["directory"]
+
+    base = directory(stores["second"], "base")
+    assert directory(dict(stores["second"]), "again") == base
+    assert directory(stores["altered"], "altered_run") != base
 
 
 # -- I8: the date bound -----------------------------------------------------------------------------
