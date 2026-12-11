@@ -76,7 +76,12 @@ class SklearnTableFit(SklearnFit):
         ``label`` is the panel's one label, plus ``purge`` (str, optional): the panel's time
         column or a calendar-day key (one listed in the panel's ``dates``) whose instant must also be
         ``<= train_end_ms`` for a row to train, and
-        ``chunk_rows`` (int ``>= 1``): rows gathered from the memmap per step.
+        ``chunk_rows`` (int ``>= 1``): rows gathered from the memmap per step, and ``sample``
+        (optional ``{"fraction": f, "seed": s}``): fit on the train rows whose one seeded draw per
+        panel row is below ``f`` (:meth:`~dskit.pipeline.libs.table_panel.TableRows.rows`); it is
+        recorded in the sidecar, a load declaring another sample refuses, and a train-split score of
+        a sampled fit refuses. An estimator whose ``fit`` declares ``feature_names`` receives the
+        feature list (as from the parent).
 
     Examples
     --------
@@ -91,7 +96,7 @@ class SklearnTableFit(SklearnFit):
         out["metrics"]["n_rows"]   # -> rows fitted
     """
 
-    _PARAMS = SklearnFit._PARAMS + ("purge", "chunk_rows")
+    _PARAMS = SklearnFit._PARAMS + ("purge", "chunk_rows", "sample")
 
     @classmethod
     def validate_params(cls, params):
@@ -112,6 +117,8 @@ class SklearnTableFit(SklearnFit):
             problems.append(f"label must be the panel's one label column name, got {params['label']!r}")
         problems += _optional_name_problem(params, "purge")
         check_int_param(problems, "chunk_rows", params.get("chunk_rows", DEFAULT_CHUNK_ROWS), ge=1)
+        if "sample" in params:
+            problems += TableRows.sample_problems(params["sample"])
         return problems
 
     def validate_train_inputs(self, inputs):
@@ -150,27 +157,36 @@ class SklearnTableFit(SklearnFit):
         if self.params["label"] != panel.manifest["label"]:
             raise ValueError(f"{self.key}: label {self.params['label']!r} is not the panel's label "
                              f"{panel.manifest['label']!r}")
-        rows = TableRows(panel, ctx.splits, purge=self.params.get("purge")).rows("train")
+        rows = TableRows(panel, ctx.splits, purge=self.params.get("purge")).rows(
+            "train", sample=self.params.get("sample"))
         if not len(rows):
             raise ValueError(f"{self.key}: the train split holds no panel row")
-        matrix = panel.gather(rows, panel.feature_indices(list(self.params["features"])),
+        features = list(self.params["features"])
+        matrix = panel.gather(rows, panel.feature_indices(features),
                               self.params.get("chunk_rows", DEFAULT_CHUNK_ROWS))
         targets = np.asarray(panel.label)[rows]
-        fit = getattr(estimator, "fit_inplace", None) or estimator.fit
-        fit(matrix, targets)
+        inplace = getattr(estimator, "fit_inplace", None)
+        if inplace is not None:
+            inplace(matrix, targets)
+        else:
+            estimator.fit(matrix, targets, **self._fit_kwargs(estimator))
         self._panel_identity = panel.manifest["identity"]
         return len(rows)
 
     def _sidecar_extras(self):
-        """Record the purge column and the panel identity the model was fitted from."""
-        return {"purge": self.params.get("purge"), "panel": getattr(self, "_panel_identity", None)}
+        """Record the purge column, the panel identity and (only when declared) the row sample."""
+        extras = {"purge": self.params.get("purge"), "panel": getattr(self, "_panel_identity", None)}
+        if self.params.get("sample") is not None:
+            extras["sample"] = self.params["sample"]
+        return extras
 
     def _load_mismatches(self, sidecar):
-        """Add the purge column to the parent's identity comparison."""
+        """Add the purge column and the row sample to the parent's identity comparison."""
         out = super()._load_mismatches(sidecar)
-        if sidecar.get("purge") != self.params.get("purge"):
-            out.append(f"purge: artifact carries {sidecar.get('purge')!r}, params declare "
-                       f"{self.params.get('purge')!r}")
+        for knob in ("purge", "sample"):
+            if sidecar.get(knob) != self.params.get(knob):
+                out.append(f"{knob}: artifact carries {sidecar.get(knob)!r}, params declare "
+                           f"{self.params.get(knob)!r}")
         return out
 
 
@@ -237,7 +253,8 @@ class TableBinaryScore(Node):
         ``["logloss"]``): from ``logloss``, ``brier``, ``auc``; the first is ``metrics.loss``.
         ``mask`` (str, optional): a key column; only rows where it is nonzero are scored.
         ``purge`` (str, optional, ``split="train"`` only): the fit node's purge column, so the
-        train score reads the fitted rows; it must equal the purge in the model's sidecar.
+        train score reads the fitted rows; it must equal the purge in the model's sidecar. A train
+        score of a model whose sidecar records a row ``sample`` refuses.
         ``min_rows`` (int ``>= 1``, default 1): fewer scored rows refuses. ``predictions``
         (bool, default True): write the per-row file. ``chunk_rows`` (int ``>= 1``).
 
@@ -319,14 +336,15 @@ class TableBinaryScore(Node):
         Raises
         ------
         ValueError
-            A purge that differs from the model's sidecar, fewer than ``min_rows`` rows, a
+            A purge that differs from the model's sidecar, a train score of a sampled fit, fewer
+            than ``min_rows`` rows, a
             label that is not 0 or 1, or an estimator that does not return two classes.
         """
         import numpy as np
 
         panel = TablePanel.open(inputs["panel"])
         signal = inputs["signal"]
-        self._refuse_other_purge(signal)
+        self._refuse_other_train_rows(signal)
         rows = TableRows(panel, ctx.splits, purge=self.params.get("purge")).rows(
             self.params["split"], mask=self.params.get("mask"))
         floor = self.params.get("min_rows", self.DEFAULT_MIN_ROWS)
@@ -346,18 +364,21 @@ class TableBinaryScore(Node):
         self.log.info("scored %d row(s) of split %s: %s", len(rows), self.params["split"], metrics)
         return {"metrics": metrics, "predictions_path": path}
 
-    def _refuse_other_purge(self, signal):
-        """Refuse a train score whose purge differs from the one the model's sidecar records."""
+    def _refuse_other_train_rows(self, signal):
+        """Refuse a train score whose rows are not the fitted ones: another purge, or a sampled fit."""
         if self.params["split"] != "train":
             return
         sidecar = str(getattr(signal, "artifact_path", "")) + ".json"
         if not os.path.isfile(sidecar):
             return
         with open(sidecar, "r", encoding="utf-8") as handle:
-            fitted = json.load(handle).get("purge")
-        if fitted != self.params.get("purge"):
+            fitted = json.load(handle)
+        if fitted.get("purge") != self.params.get("purge"):
             raise ValueError(f"{self.key}: purge {self.params.get('purge')!r} differs from the model's "
-                             f"{fitted!r}; the train score would not read the fitted rows")
+                             f"{fitted.get('purge')!r}; the train score would not read the fitted rows")
+        if fitted.get("sample") is not None:
+            raise ValueError(f"{self.key}: the model was fitted on a sampled subset of the train rows "
+                             f"({fitted['sample']!r}); a train score would not read the fitted rows")
 
     def _beliefs(self, np, panel, signal, rows):
         """Return the positive-class probability of every row, predicted ``chunk_rows`` at a time."""

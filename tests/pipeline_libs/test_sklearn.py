@@ -5383,7 +5383,8 @@ def test_offset_classifier_fit_refusals_name_the_cause():
     with pytest.raises(ValueError, match="two classes"):
         OffsetClassifier(**_stub_params()).fit(x, np.zeros(len(y)), feature_names=list(OFFSET_NAMES))
     with pytest.raises(ValueError, match="does not accept the fit_keyword 'init_score'"):
-        OffsetClassifier(**_stub_params(fit_keyword="init_score")).fit(x, y, feature_names=list(OFFSET_NAMES))
+        OffsetClassifier(**_offset_params(estimator=STUB, estimator_params={}, predict_keywords={"raw": True})).fit(
+            x, y, feature_names=list(OFFSET_NAMES))
     two = ["fit_off", "pred_off"]
     with pytest.raises(ValueError, match="no column left"):
         OffsetClassifier(**_stub_params(share_by="fit_off")).fit(x[:, [1, 4]], y, feature_names=two)

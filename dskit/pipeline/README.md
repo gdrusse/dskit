@@ -1198,10 +1198,15 @@ they register only into private registries, never the default one.
 
 - `libs/table_panel.py`: `TablePanelBuild` streams pinned Parquet members (the `ParquetStreamRows` sources and `read_bounds`)
   into one memory-mapped flat table (float32 features, one label, a time, int64 keys; dates as epoch ms, text dictionary-coded),
-  reused by identity; `TablePanel` opens it read-only; `TableRows` is the one place split rows are cut (purge and mask included).
+  reused by identity; `TablePanel` opens it read-only; `TableRows` is the one place split rows are cut (purge, mask and a seeded
+  `sample`: one draw per panel row, kept below `fraction`, included).
 - `libs/table_fit.py`: `SklearnTableFit` is `SklearnFit` fed from the panel's train rows (float32, no dict per row;
-  `StandardizedEstimator.fit_inplace` scales on train only); `TableBinaryScore` reports log loss / Brier / AUC on one split
+  `StandardizedEstimator.fit_inplace` scales on train only; optional `sample`, recorded in the sidecar, refused on load
+  mismatch and for a train score); `TableBinaryScore` reports log loss / Brier / AUC on one split
   and writes per-row `predictions.parquet`. Worked example: `tests/pipeline_libs/test_table_fit.py` (3 folds, then a final refit).
+- `libs/sklearn.py:OffsetClassifier` (amendment 1): a binary classifier started from a per-row offset column (LightGBM
+  `init_score`), predicting `sigmoid(offset + share x raw)` with the share fixed per value of a declared column;
+  `SklearnFit` and `SklearnTableFit` pass `feature_names` to any estimator whose `fit` declares that keyword.
 - `libs/option_probability.py` (amendment 1): `OptionProbabilityColumns` adds implied vol (`Black76Columns`, declared bisection, NaN when not invertible),
   flat and per-chain linear-smile (`SmileSlope`) exercise probabilities, a fallback flag and two clipped logits to every bounded member; no fill.
 

@@ -525,7 +525,9 @@ def test_the_sample_moves_the_document_identity(source, tmp_path):
     def doc(**over):
         nodes = pipeline(source, str(tmp_path / "panels"))
         nodes["model"]["params"].update(over)
-        return PipelineDocument.from_obj({"name": "tablefit", "pipeline": nodes,
+        splits = {"kind": "time", "train_end_ms": SPLITS.train_end_ms, "val_start_ms": SPLITS.val_start_ms,
+                  "val_end_ms": SPLITS.val_end_ms, "test_end_ms": SPLITS.test_end_ms}
+        return PipelineDocument.from_obj({"name": "tablefit", "pipeline": nodes, "splits": splits,
                                           "outputs": {"run_root": str(tmp_path / "runs")}})
 
     base = doc().hash

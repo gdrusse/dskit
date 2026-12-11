@@ -66,6 +66,8 @@ _KEY_FILE = "key_{}.npy"
 _KEY_DTYPE = "int64"
 #: The split kind and policy whose rule :class:`TableRows` restates on arrays.
 _SPLIT_KIND = "time"
+#: The keys of a row ``sample`` declaration, all required, no other allowed.
+_SAMPLE_KEYS = ("fraction", "seed")
 
 
 def names_problem(name, value, allow_empty):
@@ -714,7 +716,8 @@ class TableRows:
     row is in every split, as the owned ``validate`` kind reads it. A ``purge`` column narrows
     TRAIN only: a row trains when its purge instant is also ``<= train_end_ms``, which under a
     walk-forward fold is strictly before the cutoff minus the embargo. A mask column narrows the
-    rows :meth:`rows` returns to those where it is nonzero.
+    rows :meth:`rows` returns to those where it is nonzero, and a seeded ``sample`` keeps a fixed random
+    subset of the panel's rows (one draw per panel row, whatever the split).
 
     Parameters
     ----------
@@ -775,8 +778,27 @@ class TableRows:
 
     @staticmethod
     def sample_problems(sample):
-        """Skeleton (RED)."""
-        return []
+        """Return the problems of a row ``sample`` declaration (empty when it is well formed).
+
+        Parameters
+        ----------
+        sample : object
+            ``{"fraction": f, "seed": s}``: ``f`` a real number in ``(0, 1]``, ``s`` an integer ``>= 0``
+            (``numpy.random.default_rng`` refuses a negative seed); no other key.
+
+        Returns
+        -------
+        list of str
+        """
+        if not isinstance(sample, dict) or set(sample) != set(_SAMPLE_KEYS):
+            return [f"sample must be an object with exactly the keys {list(_SAMPLE_KEYS)}, got {sample!r}"]
+        problems = []
+        fraction, seed = sample["fraction"], sample["seed"]
+        if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0.0 < fraction <= 1.0:
+            problems.append(f"sample.fraction must be a number in (0, 1], got {fraction!r}")
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            problems.append(f"sample.seed must be an integer >= 0, got {seed!r}")
+        return problems
 
     def rows(self, split, mask=None, sample=None):
         """Return the ascending global row indices of one split.
@@ -787,6 +809,11 @@ class TableRows:
             One of the document grammar's split names.
         mask : str, optional
             A key column; only rows where it is nonzero are returned.
+        sample : dict, optional
+            ``{"fraction", "seed"}``: one uniform number per PANEL row is drawn from
+            ``numpy.random.default_rng(seed).random(n_rows)`` and a row is kept when its number is below
+            ``fraction``. The draw covers the whole panel, so whether a row is sampled does not depend on
+            the split, the mask, the purge or any other row.
 
         Returns
         -------
@@ -796,7 +823,7 @@ class TableRows:
         Raises
         ------
         ValueError
-            An unknown split name, or a mask that is not a panel key.
+            An unknown split name, a mask that is not a panel key, or a malformed sample.
         """
         import numpy as np
 
@@ -805,4 +832,9 @@ class TableRows:
         inside = self._in_split(np, split)
         if mask is not None:
             inside &= np.asarray(self.panel.column(mask)) != 0
+        if sample is not None:
+            problems = self.sample_problems(sample)
+            if problems:
+                raise ValueError("; ".join(problems))
+            inside &= np.random.default_rng(sample["seed"]).random(len(inside)) < sample["fraction"]
         return np.flatnonzero(inside)

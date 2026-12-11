@@ -31,9 +31,15 @@ second feature pipeline upstream. It forwards the surviving column names
 RE-INDEXED to the surviving columns, so a native categorical such as
 ``symbol_code`` stays declared correctly after masking shifts its
 position. It needs a CALLER that forwards those two kwargs into its own
-``fit`` — :class:`SklearnFit` does not, so this class reaches an
-estimator only through a caller written to do so (``intraday_equities``'s
-``NoInformationScan``, not this pack's own train node).
+``fit``: :class:`SklearnFit` forwards ``feature_names`` (never
+``categorical_feature``) to an estimator whose ``fit`` declares that
+keyword by name (ADR-0342 amendment 1); ``intraday_equities``'s
+``NoInformationScan`` forwards both.
+
+:class:`OffsetClassifier` (ADR-0342 amendment 1) is the other plain
+wrapper that reads ``feature_names``: a binary classifier started from a
+per-row score column, its learned raw score added at a fixed share per
+row (``sigmoid(offset + share x raw)``).
 
 This is a DOORWAY, not a model registry: the estimator is named by the
 document, constructed from the document's own ``estimator_params``, and
@@ -1881,17 +1887,23 @@ class SklearnSignal:
 # ---------------------------------------------------------------------------
 
 
-def _accepts_kwarg(model, name):
-    """Report whether ``model.fit`` accepts the keyword ``name`` (or **kwargs)."""
+def _accepts_kwarg(model, name, declared=False):
+    """Report whether ``model.fit`` accepts the keyword ``name`` (or, unless ``declared``, **kwargs)."""
     import inspect
 
     try:
         parameters = inspect.signature(model.fit).parameters
     except (TypeError, ValueError):
         return False
-    return name in parameters or any(
+    return name in parameters or (not declared and any(
         p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
-    )
+    ))
+
+
+#: The keyword under which :class:`SklearnFit` (and its subclasses) pass the feature list to an
+#: estimator whose ``fit`` DECLARES it by name (ADR-0342 amendment 1); ``**kwargs`` alone does not count,
+#: so a routing ``fit`` (``Pipeline``, ``MultiOutputRegressor``) is called exactly as before.
+_FEATURE_NAMES_KWARG = "feature_names"
 
 
 #: The two spellings a wrapped estimator's ``fit`` might declare for the
@@ -1933,18 +1945,16 @@ class ColumnSubsetEstimator:
     This class expects its CALLER to forward ``feature_names`` (and,
     where one exists, ``categorical_feature``) into ``fit`` — it is a
     plain estimator, not a node, and arranges no forwarding of its own.
-    This pack's own :class:`SklearnFit` does NOT do this: ``run_train``
-    calls ``estimator.fit(matrix, targets)`` with neither kwarg, so
-    naming this class as ``SklearnFit``'s ``estimator`` refuses
-    immediately (the mask cannot be verified with no ``feature_names``).
-    The path that DOES forward both — by the same signature inspection
-    this class itself uses — is ``intraday_equities``'s
-    ``NoInformationScan``/``_fit_estimator``
+    This pack's own :class:`SklearnFit` forwards ``feature_names`` (this
+    class's ``fit`` declares it; ADR-0342 amendment 1) but never
+    ``categorical_feature``, so a mask works there and a native
+    categorical is not declared. The path that forwards both — by the
+    same signature inspection this class itself uses — is
+    ``intraday_equities``'s ``NoInformationScan``/``_fit_estimator``
     (``children/intraday_equities/intraday_equities/nodes.py:3160-3193``),
     which is what P16
     (``children/intraday_equities/configs/run-p16-feature-mask-zoo.json``)
-    actually runs through. Teaching ``SklearnFit`` to forward them too is
-    a named follow-up, not done here.
+    actually runs through.
 
     Parameters
     ----------
@@ -2435,32 +2445,271 @@ class TwoStageResidualEstimator:
 
 
 class OffsetClassifier:
-    """Skeleton (RED): a starting-score classifier with fixed shares (ADR-0342 amendment 1)."""
+    """A binary classifier started from a per-row score, its learned part added at a fixed share (ADR-0342 am. 1).
 
-    def __init__(self, estimator, estimator_params=None, fit_offset=None, predict_offset=None, share_by=None,
-                 shares=None, fit_keyword=None, predict_keywords=None):
+    A plain estimator, not a node. ``fit`` trains the wrapped estimator (named by DOTTED import path,
+    constructed from ``estimator_params``) on every column except the two offset columns, passing the
+    ``fit_offset`` column to the wrapped ``fit`` under the keyword ``fit_keyword`` (LightGBM's
+    ``init_score``), so the wrapped model learns a correction to that starting score. ``predict_proba``
+    returns ``sigmoid(predict_offset + share x raw)``: ``raw`` is the wrapped ``predict`` called with
+    ``predict_keywords`` (LightGBM's ``{"raw_score": true}``), and ``share`` is looked up per row from
+    ``shares`` by the value of the ``share_by`` column. The ``share_by`` column stays a feature of the
+    wrapped estimator unless it is one of the offsets ("every column but the two offsets"); the wrapper
+    only reads it.
+
+    A row whose share is exactly 0 gets exactly ``sigmoid(predict_offset)``: the raw score is never
+    multiplied there, so a non-finite raw score on such a row cannot reach the result. A non-finite raw
+    score on a row with a nonzero share refuses, as does a non-finite offset, a ``share_by`` value with
+    no entry in ``shares`` (there is no default share) and a column name ``fit`` was not given. The
+    offsets and the sigmoid (``scipy.special.expit``) are computed in float64 whatever the matrix dtype.
+
+    Columns are addressed by name: ``fit`` needs ``feature_names`` (which :class:`SklearnFit` and
+    ``SklearnTableFit`` pass to an estimator whose ``fit`` declares that keyword) and stores the
+    positions; ``predict_proba`` reads the same positions from a matrix of the same width.
+
+    Parameters
+    ----------
+    estimator : str
+        Dotted import path of the wrapped estimator class.
+    estimator_params : dict
+        Its constructor keyword arguments (``random_state`` goes here: this wrapper takes no seed).
+    fit_offset : str
+        The column passed to the wrapped ``fit`` as the starting score.
+    predict_offset : str
+        The column the prediction starts from; may be ``fit_offset``.
+    share_by : str
+        The column whose value selects each row's share.
+    shares : dict
+        Column value -> share (finite number). Keys are numbers or text naming a number (JSON keys are
+        text), matched exactly against the column's float64 value.
+    fit_keyword : str
+        The wrapped ``fit``'s starting-score keyword.
+    predict_keywords : dict
+        Keyword arguments that make the wrapped ``predict`` return the raw score.
+
+    Examples
+    --------
+    A LightGBM correction to a starting logit, kept for rows with ``is_a == 1`` only::
+
+        model = OffsetClassifier(
+            estimator="lightgbm.LGBMClassifier", estimator_params={"n_estimators": 50, "random_state": 0},
+            fit_offset="start_logit", predict_offset="start_logit", share_by="is_a",
+            shares={"0": 0.0, "1": 1.0}, fit_keyword="init_score", predict_keywords={"raw_score": True})
+        model.fit(matrix, labels, feature_names=["x0", "x1", "is_a", "start_logit"])
+        model.predict_proba(matrix)[:, 1]
+        # -> sigmoid(start_logit) where is_a == 0, sigmoid(start_logit + raw) where is_a == 1
+    """
+
+    #: The construction knobs, in signature order: ``get_params`` returns exactly these.
+    _PARAMS = ("estimator", "estimator_params", "fit_offset", "predict_offset", "share_by", "shares",
+               "fit_keyword", "predict_keywords")
+    _WHERE = "OffsetClassifier"
+
+    def __init__(self, estimator, estimator_params, fit_offset, predict_offset, share_by, shares, fit_keyword,
+                 predict_keywords):
         self.estimator = estimator
+        self.estimator_params = estimator_params
+        self.fit_offset = fit_offset
+        self.predict_offset = predict_offset
+        self.share_by = share_by
+        self.shares = shares
+        self.fit_keyword = fit_keyword
+        self.predict_keywords = predict_keywords
+        self._refuse(self.get_params())
+        self.estimator_ = None
 
     def get_params(self, deep=True):
-        """Skeleton."""
-        return {}
+        """Return the eight construction knobs, the objects as given."""
+        return {name: getattr(self, name) for name in self._PARAMS}
 
     def set_params(self, **params):
-        """Skeleton."""
+        """Set any of the eight knobs (all checked before any is set); returns self."""
+        unknown = sorted(set(params) - set(self._PARAMS))
+        if unknown:
+            raise ValueError(f"{self._WHERE} has no parameter {unknown[0]!r}")
+        self._refuse({**self.get_params(), **params})
+        for name, value in params.items():
+            setattr(self, name, value)
         return self
+
+    @classmethod
+    def _refuse(cls, params):
+        """Raise one ValueError listing every malformed knob in ``params``."""
+        problems = _import_path_problems("estimator", params["estimator"], example="lightgbm.LGBMClassifier")
+        problems += _kwargs_problems("estimator_params", params["estimator_params"])
+        problems += _kwargs_problems("predict_keywords", params["predict_keywords"])
+        for name in ("fit_offset", "predict_offset", "share_by", "fit_keyword"):
+            if not isinstance(params[name], str) or not params[name]:
+                problems.append(f"{name} must be a non-empty name, got {params[name]!r}")
+        problems += cls._share_problems(params["shares"])
+        if problems:
+            raise ValueError(f"{cls._WHERE}: " + "; ".join(problems))
+
+    @staticmethod
+    def _share_key(key):
+        """Return ``key`` as a finite float, or None when it names no finite number."""
+        if isinstance(key, bool):
+            return None
+        try:
+            value = float(key)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
+    @classmethod
+    def _share_problems(cls, shares):
+        """Problems with ``shares``: a non-empty mapping of distinct finite numbers to finite numbers."""
+        if not isinstance(shares, Mapping) or not shares:
+            return [f"shares must be a non-empty mapping of column value -> share, got {shares!r}"]
+        problems, seen = [], {}
+        for key, share in shares.items():
+            value = cls._share_key(key)
+            if value is None:
+                problems.append(f"shares key {key!r} names no finite number")
+            elif value in seen:
+                problems.append(f"shares keys {seen[value]!r} and {key!r} name the same value {value!r}")
+            else:
+                seen[value] = key
+            if isinstance(share, bool) or _finite_number(share) is None:
+                problems.append(f"shares[{key!r}] must be a finite number, got {share!r}")
+        return problems
+
+    def _position(self, names, knob):
+        """Return the position of the column named by ``knob`` in ``names``, or refuse naming it."""
+        name = getattr(self, knob)
+        if name not in names:
+            raise ValueError(f"{self._WHERE}: {knob} {name!r} is not in feature_names {names}")
+        return names.index(name)
+
+    def _finite_offset(self, numpy, x, position, knob, what):
+        """Return a float64 COPY of one offset column (never a view of ``x``), refusing a NaN or infinite value."""
+        offset = numpy.array(x[:, position], dtype=numpy.float64, copy=True)
+        bad = int((~numpy.isfinite(offset)).sum())
+        if bad:
+            raise ValueError(f"{self._WHERE}: {knob} {getattr(self, knob)!r} is not finite on {bad} {what}")
+        return offset
 
     def fit(self, x, y, feature_names=None):
-        """Skeleton."""
+        """Fit the wrapped estimator on every column but the offsets, started from the ``fit_offset`` column.
+
+        Parameters
+        ----------
+        x : numpy.ndarray
+            Rows x columns, in ``feature_names`` order (any float dtype).
+        y : array-like
+            Labels with exactly two classes.
+        feature_names : list of str
+            ``x``'s column names, in order; required.
+
+        Returns
+        -------
+        OffsetClassifier
+            ``self``, fitted.
+
+        Raises
+        ------
+        ValueError
+            No or malformed ``feature_names``; a named column absent from them; no column left for the
+            wrapped estimator; labels that are not two classes; a non-finite ``fit_offset`` value; a
+            wrapped ``fit`` that does not accept ``fit_keyword``; or an estimator that cannot be built.
+        """
+        import numpy
+
+        self._refuse(self.get_params())
+        x = numpy.asarray(x)
+        if feature_names is None:
+            raise ValueError(f"{self._WHERE}: fit needs feature_names — the offset and share columns are "
+                             "addressed by name")
+        names = list(feature_names)
+        problems = _feature_list_problems("feature_names", names)
+        if problems:
+            raise ValueError(f"{self._WHERE}: " + "; ".join(problems))
+        if x.ndim != 2:
+            raise ValueError(f"{self._WHERE}: fit needs a 2-D matrix, got shape {x.shape}")
+        if len(names) != int(x.shape[1]):
+            raise ValueError(f"{self._WHERE}: feature_names has {len(names)} name(s) for a design matrix of "
+                             f"{int(x.shape[1])} column(s)")
+        fit_at, predict_at, share_at = (self._position(names, knob)
+                                        for knob in ("fit_offset", "predict_offset", "share_by"))
+        columns = [i for i in range(len(names)) if i not in (fit_at, predict_at)]
+        if not columns:
+            raise ValueError(f"{self._WHERE}: no column left for the wrapped estimator once the offsets "
+                             f"{sorted({names[fit_at], names[predict_at]})} are removed")
+        classes = numpy.unique(numpy.asarray(y))
+        if len(classes) != 2:
+            raise ValueError(f"{self._WHERE}: the labels must hold exactly two classes, got {classes.tolist()}")
+        offset = self._finite_offset(numpy, x, fit_at, "fit_offset", "fitted row(s)")
+        inner = _construct(_import_estimator(self.estimator, self._WHERE), dict(self.estimator_params),
+                           self.estimator, self._WHERE, "estimator_params")
+        if not _accepts_kwarg(inner, self.fit_keyword):
+            raise ValueError(f"{self._WHERE}: {self.estimator}.fit does not accept the fit_keyword "
+                             f"{self.fit_keyword!r}")
+        inner.fit(x[:, columns], y, **{self.fit_keyword: offset})
+        self.estimator_, self.classes_ = inner, classes
+        self.columns_, self.n_features_in_ = columns, len(names)
+        self.offset_index_, self.share_index_ = predict_at, share_at
         return self
 
+    def _logit(self, x):
+        """Return ``predict_offset + share x raw`` per row in float64; a zero share never multiplies."""
+        import numpy
+
+        if self.estimator_ is None:
+            raise ValueError(f"{self._WHERE}: predict_proba before fit")
+        x = numpy.asarray(x)
+        if x.ndim != 2:
+            raise ValueError(f"{self._WHERE}: predict needs a 2-D matrix, got shape {x.shape}")
+        if int(x.shape[1]) != self.n_features_in_:
+            raise ValueError(f"{self._WHERE}: x has {int(x.shape[1])} column(s), fit saw {self.n_features_in_}")
+        logit = self._finite_offset(numpy, x, self.offset_index_, "predict_offset", "row(s)")
+        key = numpy.asarray(x[:, self.share_index_], dtype=numpy.float64)
+        table = {self._share_key(k): float(v) for k, v in self.shares.items()}
+        values, inverse = numpy.unique(key, return_inverse=True)
+        missing = [float(v) for v in values if float(v) not in table]
+        if missing:
+            raise ValueError(f"{self._WHERE}: share_by {self.share_by!r} holds value(s) {missing[:5]} with no "
+                             "entry in shares (there is no default share)")
+        share = numpy.array([table[float(v)] for v in values], dtype=numpy.float64)[inverse.reshape(-1)]
+        raw = numpy.asarray(self.estimator_.predict(x[:, self.columns_], **self.predict_keywords),
+                            dtype=numpy.float64)
+        if raw.shape != logit.shape:
+            raise ValueError(f"{self._WHERE}: the raw score has shape {raw.shape}, expected {logit.shape} "
+                             "(one per row); check predict_keywords")
+        used = share != 0.0
+        bad = int((~numpy.isfinite(raw[used])).sum())
+        if bad:
+            raise ValueError(f"{self._WHERE}: the raw score is not finite on {bad} row(s) with a nonzero share")
+        logit[used] += share[used] * raw[used]
+        return logit
+
     def predict_proba(self, x):
-        """Skeleton."""
-        return None
+        """Return ``[1 - p, p]`` per row, ``p = sigmoid(predict_offset + share x raw)``, in float64.
+
+        Parameters
+        ----------
+        x : numpy.ndarray
+            Rows x the same columns ``fit`` saw, in the same order.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(n_rows, 2)`` float64; column 1 is the probability of ``classes_[1]``.
+
+        Raises
+        ------
+        ValueError
+            Called before ``fit``; another width; a non-finite ``predict_offset``; a ``share_by`` value
+            with no share; a non-finite raw score where the share is nonzero.
+        """
+        import numpy
+        from scipy.special import expit
+
+        logit = self._logit(x)
+        return numpy.column_stack([expit(-logit), expit(logit)])
 
     def predict(self, x):
-        """Skeleton."""
-        return None
-
+        """Return ``classes_[1]`` where the probability exceeds 0.5 (the logit is above 0), else ``classes_[0]``."""
+        return self.classes_[(self._logit(x) > 0.0).astype(int)]
 
 class SklearnFit(TrainableNode):
     """Fit any sklearn-style estimator on feature rows (role ``train``).
@@ -2669,11 +2918,16 @@ class SklearnFit(TrainableNode):
         int
             How many rows the estimator was fitted on.
         """
-        matrix, targets = _fit_matrix(
-            inputs["rows"], list(self.params["features"]), self.params["label"], self.key
-        )
-        estimator.fit(matrix, targets)
+        features = list(self.params["features"])
+        matrix, targets = _fit_matrix(inputs["rows"], features, self.params["label"], self.key)
+        estimator.fit(matrix, targets, **self._fit_kwargs(estimator))
         return len(matrix)
+
+    def _fit_kwargs(self, estimator):
+        """Return ``{"feature_names": features}`` when ``estimator.fit`` declares that keyword, else ``{}``."""
+        if _accepts_kwarg(estimator, _FEATURE_NAMES_KWARG, declared=True):
+            return {_FEATURE_NAMES_KWARG: list(self.params["features"])}
+        return {}
 
     def _sidecar_extras(self):
         """Extra identity fields a subclass records in the sidecar (hashed with it); none here."""
