@@ -24,6 +24,8 @@ inside the declared ``read_bounds`` (through
 :class:`~dskit.pipeline.libs.parquet.DateBoundedParquet`), adds six columns and writes the member
 at the same relative path under ``<root>/<identity>``, built beside its destination under a file
 lock and renamed, as :class:`~dskit.pipeline.libs.table_panel.TablePanelBuild` builds its panel.
+A projected column that may hold dates (:meth:`DateBoundedParquet.unbounded_dates`) and that no bound
+covers refuses the build before any member is read, and so does a build left with no row.
 
 Every number (bracket, steps, margin, year length, chain size, spread, clip) is the caller's; the
 pack holds no default. Wiring is by import path: :data:`NODE_KINDS` is empty. numpy, scipy and
@@ -37,7 +39,7 @@ import shutil
 from dskit.pipeline.base import value_hash
 from dskit.pipeline.libs.array_panel import MANIFEST_NAME
 from dskit.pipeline.libs.parquet import DateBoundedParquet, ParquetStreamRows
-from dskit.pipeline.libs.table_panel import _names_problem
+from dskit.pipeline.libs.table_panel import names_problem
 from dskit.pipeline.node import atomic_write, check_int_param
 from dskit.pipeline.records import number_ok, price_ok
 
@@ -152,9 +154,10 @@ class Black76Columns:
 
     @staticmethod
     def _terms(np, spot, growth, strike):
-        """Return ``(F, K, discount)`` as float64 arrays."""
+        """Return ``(F, K, discount)`` as float64 arrays; a zero growth gives an infinite discount, silently."""
         growth = np.asarray(growth, dtype=np.float64)
-        return np.asarray(spot, dtype=np.float64) * growth, np.asarray(strike, dtype=np.float64), 1.0 / growth
+        with np.errstate(all="ignore"):
+            return np.asarray(spot, dtype=np.float64) * growth, np.asarray(strike, dtype=np.float64), 1.0 / growth
 
     @staticmethod
     def _price(np, ndtr, call, vol, forward, strike, years, discount):
@@ -485,7 +488,7 @@ class OptionProbabilityColumns(ParquetStreamRows):
         """
         problems = super().validate_params(params)
         problems += cls._fields_problems(params.get("fields"))
-        chain = _names_problem("chain", params.get("chain"), False)
+        chain = names_problem("chain", params.get("chain"), False)
         problems += [chain] if chain else []
         problems += cls._names_problems(params.get("names"))
         problems += Black76Columns.problems(*(params.get(knob) for knob in _PRICER_KNOBS))
@@ -559,8 +562,10 @@ class OptionProbabilityColumns(ParquetStreamRows):
         ------
         ValueError
             A source that moved since the fingerprint, a member that fails its digest, two members
-            with one relative path, a right value that is neither declared value, a non-numeric
-            input column, a null chain value, or a manifest of another identity.
+            with one relative path, a projected date column no ``read_bounds`` entry covers (refused
+            before any member is read), a right value that is neither declared value, a non-numeric
+            input column, a null or NaN chain value, no row inside the bounds, or a manifest of
+            another identity.
         """
         import fcntl
 
@@ -595,11 +600,18 @@ class OptionProbabilityColumns(ParquetStreamRows):
         twice = sorted({rel for rel in rels if rels.count(rel) > 1})
         if twice:
             raise ValueError(f"{self.key}: member path(s) {twice} occur in more than one source")
-        for _snap, rel, path, digest in members:
+        readers = []
+        for snap, rel, path, digest in members:
             if os.path.isabs(rel) or os.path.normpath(rel).startswith(os.pardir):
                 raise ValueError(f"{self.key}: member path {rel!r} leaves the output directory")
             if not self._verified_bytes_ok(path, digest):
                 raise ValueError(f"{self.key}: {rel!r} no longer matches manifest sha256 {digest}")
+            reader = DateBoundedParquet(path, list(snap["columns"]), snap["read_bounds"])
+            unbounded = reader.unbounded_dates()
+            if unbounded:
+                raise ValueError(f"{self.key}: {rel!r} projects date column(s) {unbounded} that no read_bounds "
+                                 "entry covers; bound them or leave them out of columns")
+            readers.append((snap, rel, reader))
         pricer = Black76Columns(*(self.params[knob] for knob in _PRICER_KNOBS))
         smile = SmileSlope(*(self.params[knob] for knob in _SMILE_KNOBS))
         pending = directory + ".pending"
@@ -607,12 +619,14 @@ class OptionProbabilityColumns(ParquetStreamRows):
         os.makedirs(pending)
         try:
             counts = {}
-            for snap, rel, path, _digest in members:
-                table, count = self._member(snap, rel, path, pricer, smile)
+            for snap, rel, reader in readers:
+                table, count = self._member(snap, rel, reader, pricer, smile)
                 target = os.path.join(pending, rel)
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 pq.write_table(table, target)
                 counts[rel] = dict(count, sha256=path_hash(target))
+            if not sum(count["rows"] for count in counts.values()):
+                raise ValueError(f"{self.key}: no row survives the bounds")
             manifest = {
                 "format": OUTPUT_FORMAT,
                 "identity": identity,
@@ -629,13 +643,13 @@ class OptionProbabilityColumns(ParquetStreamRows):
             shutil.rmtree(pending, ignore_errors=True)
             raise
 
-    def _member(self, snap, rel, path, pricer, smile):
-        """Return one member's bounded rows with the six columns appended, and its counts."""
+    def _member(self, snap, rel, reader, pricer, smile):
+        """Return one member's bounded rows (read through ``reader``) with the six columns appended, and its counts."""
         import numpy as np
         import pyarrow as pa
 
         columns = snap["columns"]
-        table = DateBoundedParquet(path, list(columns), snap["read_bounds"]).read()
+        table = reader.read()
         table = table.select(list(columns)).rename_columns(list(columns.values()))
         where = f"{self.key}: {rel!r}"
         fields = self.params["fields"]
@@ -697,7 +711,7 @@ class OptionProbabilityColumns(ParquetStreamRows):
         return np.where(missing, np.nan, values)
 
     def _groups(self, table, where):
-        """Return each row's chain code (0..G-1) from the ``chain`` columns; a null chain value refuses."""
+        """Return each row's chain code (0..G-1) from the ``chain`` columns (floats exactly); a null or NaN refuses."""
         import numpy as np
         import pyarrow as pa
         import pyarrow.compute as pc
@@ -711,5 +725,9 @@ class OptionProbabilityColumns(ParquetStreamRows):
                 raise ValueError(f"{where}: chain column {name!r} holds {column.null_count} null(s)")
             if pa.types.is_dictionary(column.type):
                 column = column.dictionary_decode()
+            if pa.types.is_floating(column.type):
+                nans = pc.sum(pc.is_nan(column)).as_py()
+                if nans:
+                    raise ValueError(f"{where}: chain column {name!r} holds {nans} NaN(s)")
             codes.append(pc.dictionary_encode(column).indices.to_numpy(zero_copy_only=False))
         return np.unique(np.stack(codes, axis=1), axis=0, return_inverse=True)[1].reshape(-1)

@@ -46,6 +46,7 @@ __all__ = [
     "TablePanel",
     "TablePanelBuild",
     "TableRows",
+    "names_problem",
 ]
 
 #: Wiring is by import path; this pack registers no kind.
@@ -67,8 +68,23 @@ _KEY_DTYPE = "int64"
 _SPLIT_KIND = "time"
 
 
-def _names_problem(name, value, allow_empty):
-    """Return a problem unless ``value`` is a list of distinct non-empty strings, else None."""
+def names_problem(name, value, allow_empty):
+    """Return a problem unless ``value`` is a list of distinct non-empty strings, else None.
+
+    Parameters
+    ----------
+    name : str
+        The knob's name, quoted in the problem.
+    value : object
+        The declared value.
+    allow_empty : bool
+        Whether an empty list is acceptable.
+
+    Returns
+    -------
+    str or None
+        The problem, or None when ``value`` is well formed.
+    """
     ok = (isinstance(value, (list, tuple)) and all(isinstance(v, str) and v for v in value)
           and len(set(value)) == len(value) and (allow_empty or value))
     return None if ok else f"{name} must be a list of distinct non-empty strings, got {value!r}"
@@ -142,7 +158,7 @@ class TablePanelBuild(ParquetStreamRows):
         lists = (("features", params.get("features"), False),
                  ("keys", params.get("keys", list(cls.DEFAULT_KEYS)), True),
                  ("dates", params.get("dates", list(cls.DEFAULT_DATES)), True))
-        bad = [p for p in (_names_problem(name, value, empty) for name, value, empty in lists) if p]
+        bad = [p for p in (names_problem(name, value, empty) for name, value, empty in lists) if p]
         problems += bad
         if params.get("missing", DEFAULT_MISSING) not in MISSING_RULES:
             problems.append(f"missing must be one of {MISSING_RULES}, got {params.get('missing')!r}")
