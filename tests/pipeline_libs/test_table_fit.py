@@ -7,12 +7,14 @@ restated with numpy and the per-row metric owners, never through the nodes under
 # ruff: noqa: F811  (pytest fixtures imported from the sibling module are re-bound as arguments)
 import json
 import os
-from datetime import date
+import re
+from datetime import date, timedelta
 
 import pytest
 
 np = pytest.importorskip("numpy")
 pytest.importorskip("sklearn")
+pa = pytest.importorskip("pyarrow")
 pq = pytest.importorskip("pyarrow.parquet")
 
 from sklearn.linear_model import LogisticRegression  # noqa: E402
@@ -23,7 +25,12 @@ from dskit.pipeline.base import TimeSplitConfig  # noqa: E402
 from dskit.pipeline.document import PipelineDocument  # noqa: E402
 from dskit.pipeline.driver import run_document, run_walk_forward  # noqa: E402
 from dskit.pipeline.libs.sklearn import SklearnFit, SklearnPredict, StandardizedEstimator  # noqa: E402
-from dskit.pipeline.libs.table_fit import BinaryScores, SklearnTableFit, TableBinaryScore  # noqa: E402
+from dskit.pipeline.libs.table_fit import (  # noqa: E402
+    BinaryScores,
+    PairedBinaryScore,
+    SklearnTableFit,
+    TableBinaryScore,
+)
 from dskit.pipeline.libs.table_panel import TablePanel  # noqa: E402
 from tests.pipeline_libs.test_table_panel import (  # noqa: E402,F401  (shared fixtures)
     DAY_MS,
@@ -308,7 +315,7 @@ def test_score_refusals_name_the_cause(panel_dir, fitted, tmp_path):
 
 @pytest.mark.parametrize("params, message", [
     ({}, "split must be one of"),
-    ({"split": "val", "metrics": []}, "metrics must be"),
+    ({"split": "val", "metrics": "logloss"}, "metrics must be"),
     ({"split": "val", "metrics": ["logloss", "logloss"]}, "metrics must be"),
     ({"split": "val", "metrics": ["rmse"]}, "metrics must be"),
     ({"split": "val", "purge": "e"}, "purge narrows the train split only"),
@@ -319,6 +326,101 @@ def test_score_refusals_name_the_cause(panel_dir, fitted, tmp_path):
 def test_score_params_are_default_deny(params, message):
     problems = TableBinaryScore.validate_params(params)
     assert any(message in problem for problem in problems), problems
+
+
+# -- the score: no metric, and carried feature columns (ADR-0342 amendment 1, item 4) -------------
+
+
+def test_an_empty_metric_list_writes_the_predictions_and_reports_n_only(panel_dir, panel, fitted, tmp_path):
+    _frame, out = fitted
+    assert TableBinaryScore.validate_params({"split": "val", "metrics": []}) == []
+    got = TableBinaryScore("val", {"split": "val", "metrics": [], "mask": "scored"}).run(
+        ctx(tmp_path, SPLITS), {"panel": panel_dir, "signal": out["signal"]})
+    idx = val_rows(panel, masked=True)
+    assert got["metrics"] == {"n": float(len(idx))}
+    table = pq.read_table(got["predictions_path"])
+    np.testing.assert_array_equal(table["row"].to_numpy(), idx)
+    beliefs = out["signal"].estimator.predict_proba(np.asarray(panel.features)[idx])[:, 1]
+    np.testing.assert_allclose(table["prediction"].to_numpy(), beliefs, rtol=1e-12)
+
+
+def test_carry_copies_panel_feature_columns_beside_the_predictions(panel_dir, panel, fitted, tmp_path):
+    _frame, out = fitted
+    inputs = {"panel": panel_dir, "signal": out["signal"]}
+    plain = TableBinaryScore("val", {"split": "val", "mask": "scored"}).run(
+        ctx(tmp_path / "a", SPLITS, fold_index=1), inputs)
+    carried = TableBinaryScore("val", {"split": "val", "mask": "scored", "carry": ["x1", "b"]}).run(
+        ctx(tmp_path / "b", SPLITS, fold_index=1), inputs)
+    assert carried["metrics"] == plain["metrics"]
+    before, after = pq.read_table(plain["predictions_path"]), pq.read_table(carried["predictions_path"])
+    assert after.column_names == before.column_names + ["x1", "b"]
+    assert after.select(before.column_names).equals(before)
+    idx = val_rows(panel, masked=True)
+    features = np.asarray(panel.features)
+    np.testing.assert_array_equal(after["x1"].to_numpy(), features[idx, 1])
+    np.testing.assert_array_equal(after["b"].to_numpy(), features[idx, 2])
+
+
+def test_without_carry_the_predictions_file_is_unchanged_byte_for_byte(panel_dir, fitted, tmp_path):
+    _frame, out = fitted
+    inputs = {"panel": panel_dir, "signal": out["signal"]}
+    first = TableBinaryScore("val", {"split": "val"}).run(ctx(tmp_path / "a", SPLITS), inputs)
+    second = TableBinaryScore("val", {"split": "val"}).run(ctx(tmp_path / "b", SPLITS), inputs)
+    with open(first["predictions_path"], "rb") as one, open(second["predictions_path"], "rb") as two:
+        assert one.read() == two.read()
+    assert pq.read_table(first["predictions_path"]).column_names == ["row", "d", "e", "sym", "scored", "n", "y",
+                                                                     "prediction"]
+
+
+@pytest.mark.parametrize("carry, message", [
+    (["nope"], "no feature column"),
+    (["x0", "nope"], "no feature column"),
+])
+def test_carry_of_an_unknown_column_refuses_before_writing(panel_dir, fitted, tmp_path, carry, message):
+    _frame, out = fitted
+    with pytest.raises(ValueError, match=message):
+        TableBinaryScore("val", {"split": "val", "carry": carry}).run(
+            ctx(tmp_path, SPLITS), {"panel": panel_dir, "signal": out["signal"]})
+    assert not os.path.exists(tmp_path / "run" / "artifacts" / "val" / "predictions.parquet")
+
+
+def test_carry_colliding_with_a_predictions_column_refuses(source, fitted, tmp_path):
+    from dskit.pipeline.libs.table_panel import TablePanelBuild
+
+    _frame, out = fitted
+    for name in ("prediction", "row", "fold"):
+        renamed = dict(source, columns=dict(source["columns"], junk=name))
+        built = TablePanelBuild("panel", build_params(renamed, tmp_path / name, features=["x0", "x1", "b", name])).run(
+            ctx(tmp_path), {})
+        inputs = {"panel": built["panel"], "signal": out["signal"]}
+        TableBinaryScore("val", {"split": "val", "carry": ["x1"]}).run(ctx(tmp_path / f"ok-{name}", SPLITS), inputs)
+        with pytest.raises(ValueError, match=rf"carry column\(s\) \['{name}'\] collide"):
+            TableBinaryScore("val", {"split": "val", "carry": [name]}).run(ctx(tmp_path / name, SPLITS), inputs)
+        assert not os.path.exists(tmp_path / name / "run" / "artifacts" / "val" / "predictions.parquet")
+
+
+@pytest.mark.parametrize("params, message", [
+    ({"split": "val", "carry": []}, "carry must be"),
+    ({"split": "val", "carry": "x1"}, "carry must be"),
+    ({"split": "val", "carry": ["x1", "x1"]}, "carry must be"),
+    ({"split": "val", "carry": ["x1", ""]}, "carry must be"),
+    ({"split": "val", "carry": ["x1"], "predictions": False}, "carry needs predictions"),
+])
+def test_carry_params_are_checked(params, message):
+    problems = TableBinaryScore.validate_params(params)
+    assert any(message in problem for problem in problems), problems
+    assert TableBinaryScore.validate_params({"split": "val", "carry": ["x1", "b"]}) == []
+
+
+@pytest.mark.parametrize("over", [{"metrics": []}, {"carry": ["x1"]}, {"carry": ["b"]}, {"carry": ["x1", "b"]}])
+def test_metrics_and_carry_move_the_document_identity(over):
+    def digest(params):
+        return PipelineDocument.from_obj({"name": "s", "pipeline": {"s": {
+            "uses": f"{LIB}.table_fit:TableBinaryScore", "params": params}},
+            "splits": {"kind": "time", "train_end_ms": 1, "val_end_ms": 2, "test_end_ms": 3}}).hash
+
+    assert digest(dict({"split": "val"}, **over)) != digest({"split": "val"})
+    assert digest({"split": "val", "carry": ["x1", "b"]}) != digest({"split": "val", "carry": ["b", "x1"]})
 
 
 # -- end to end: the unchanged runners ------------------------------------------------------------
@@ -580,3 +682,332 @@ def test_an_offset_classifier_fits_on_a_sample_and_scores_through_the_panel_node
     zero = share == 0.0
     assert zero.any() and (~zero).any()
     np.testing.assert_array_equal(beliefs[zero], expit(offset[zero]))
+
+
+# -- the paired score (ADR-0342 amendment 1, item 5) ----------------------------------------------
+
+PAIRED_BOUNDS = {"d": {"end_before": "2023-01-01"}, "e": {"end_before": "2024-01-01"}}
+PERIOD_SIZES = {"2021": 360, "2022": 90}             # unequal on purpose: the equal-period mean is not the pooled one
+PERIOD_WEEKS = {"2021": range(0, 12), "2022": range(9, 16)}   # weeks 9, 10, 11 hold rows of both periods
+
+
+def paired_rows(label, seed, late=0):
+    """Synthetic predictions of one period: two probabilities, a 0/1 label, a week cluster, a side and two dates."""
+    rng = np.random.default_rng(seed)
+    n, year = PERIOD_SIZES[label], int(label)
+    weeks = rng.choice(np.array(PERIOD_WEEKS[label]), n)
+    quote = [date(year, 1, 1) + timedelta(days=int(day)) for day in rng.integers(0, 365, n)]
+    score = rng.normal(size=n)
+    y = (rng.random(n) < 1.0 / (1.0 + np.exp(-score))).astype(np.int8)
+    p = 1.0 / (1.0 + np.exp(-(score + rng.normal(0.0, 0.8, n))))
+    r = 1.0 / (1.0 + np.exp(-(0.6 * score + 0.1 * weeks / 16)))
+    frame = {"d": quote, "e": [day + timedelta(days=20) for day in quote],
+             "wk": weeks.astype(np.int64), "side": rng.choice(np.array(["c", "p"]), n), "y": y.astype(float),
+             "p": p, "r": r}
+    for _ in range(late):                                                   # rows the bounds must exclude
+        for key, value in (("d", date(2023, 3, 1)), ("e", date(2023, 3, 21)), ("wk", 99), ("side", "c"),
+                           ("y", 1.0), ("p", 0.5), ("r", 0.5)):
+            frame[key] = list(frame[key]) + [value]
+    return frame
+
+
+def write_paired(folder, frames, side_type=None):
+    """Write each period's frame as one Parquet file (small row groups); return label -> path."""
+    os.makedirs(folder, exist_ok=True)
+    paths = {}
+    for label, frame in frames.items():
+        table = pa.table({key: pa.array(list(value), type=pa.date32()) if key in ("d", "e")
+                          else pa.array(list(value) if not isinstance(value, np.ndarray) else value)
+                          for key, value in frame.items()})
+        if side_type is not None:
+            table = table.set_column(table.schema.get_field_index("side"), "side", table["side"].cast(side_type))
+        paths[label] = str(folder / f"{label}.parquet")
+        pq.write_table(table, paths[label], row_group_size=64)
+    return paths
+
+
+
+
+@pytest.fixture(scope="module")
+def paired(tmp_path_factory):
+    frames = {label: paired_rows(label, seed) for seed, label in enumerate(PERIOD_SIZES)}
+    return frames, write_paired(tmp_path_factory.mktemp("paired"), frames)
+
+
+def paired_params(files, **over):
+    params = {"files": files, "prediction": "p", "reference": "r", "label": "y", "cluster": "wk",
+              "read_bounds": PAIRED_BOUNDS}
+    params.update(over)
+    return params
+
+
+def restated(frames, keep=None):
+    """The per-row deltas restated with the per-row metric owner, one pandas frame over every period."""
+    import pandas as pd
+
+    parts = []
+    for label, frame in frames.items():
+        part = pd.DataFrame({key: list(value) for key, value in frame.items()})
+        part["period"] = label
+        parts.append(part)
+    rows = pd.concat(parts, ignore_index=True)
+    rows = rows[rows["d"] < date(2023, 1, 1)]
+    if keep is not None:
+        rows = rows[keep(rows)]
+    rows["lp"] = [row_metrics.logloss(float(q), float(y)) for q, y in zip(rows["p"], rows["y"])]
+    rows["lr"] = [row_metrics.logloss(float(q), float(y)) for q, y in zip(rows["r"], rows["y"])]
+    rows["delta"] = rows["lp"] - rows["lr"]
+    return rows
+
+
+def clustered(rows, weight):
+    """Linearized clustered SE: sqrt(G/(G-1) * sum over clusters of (sum weight * (d - period mean))^2)."""
+    centred = rows["delta"] - rows.groupby("period")["delta"].transform("mean")
+    sums = (weight * centred).groupby(rows["wk"]).sum()
+    count = len(sums)
+    return float(np.sqrt(count / (count - 1) * (sums ** 2).sum())) if count > 1 else None
+
+
+def test_paired_score_equals_an_independent_recomputation(paired, tmp_path):
+    frames, files = paired
+    got = PairedBinaryScore("paired", paired_params(files)).run(ctx(tmp_path), {})
+    report = got["report"]
+    rows = restated(frames)
+    for label, part in rows.groupby("period"):
+        cell = report["all"]["periods"][label]
+        assert cell["n"] == len(part) == PERIOD_SIZES[label]
+        assert cell["clusters"] == part["wk"].nunique()
+        assert cell["logloss_prediction"] == pytest.approx(part["lp"].mean(), rel=1e-12)
+        assert cell["logloss_reference"] == pytest.approx(part["lr"].mean(), rel=1e-12)
+        assert cell["delta"] == pytest.approx(part["delta"].mean(), rel=1e-12, abs=1e-15)
+        assert cell["se"] == pytest.approx(clustered(part, 1.0 / len(part)), rel=1e-10)
+        assert cell["t"] == pytest.approx(cell["delta"] / cell["se"], rel=1e-12)
+    sizes = rows["period"].map(rows["period"].value_counts())
+    equal = rows.groupby("period")["delta"].mean().mean()
+    pooled = rows["delta"].mean()
+    mean = report["all"]["mean"]
+    assert abs(equal - pooled) > 1e-3                                        # the two means are told apart
+    assert mean["delta"] == pytest.approx(equal, rel=1e-12) and got["metrics"]["delta"] == mean["delta"]
+    assert mean["se"] == pytest.approx(clustered(rows, 1.0 / (len(PERIOD_SIZES) * sizes)), rel=1e-10)
+    assert mean["clusters"] == rows["wk"].nunique() < sum(part["wk"].nunique() for _, part in rows.groupby("period"))
+    assert mean["n"] == len(rows) and mean["periods"] == 2 and got["metrics"]["n"] == float(len(rows))
+    assert mean["logloss_prediction"] == pytest.approx(rows.groupby("period")["lp"].mean().mean(), rel=1e-12)
+    assert mean["logloss_reference"] == pytest.approx(rows.groupby("period")["lr"].mean().mean(), rel=1e-12)
+    naive = clustered(rows.assign(period="all"), 1.0 / len(rows))
+    assert mean["se"] != pytest.approx(naive, rel=1e-3)                      # not the pooled-mean error
+
+
+def test_one_period_error_is_the_cluster_bootstrap_t_owners(paired, tmp_path):
+    from dskit.pipeline.stats import cluster_bootstrap_t
+
+    frames, files = paired
+    got = PairedBinaryScore("paired", paired_params({"2021": files["2021"]})).run(ctx(tmp_path), {})
+    rows = restated({"2021": frames["2021"]})
+    scores = {str(week): list(part["delta"]) for week, part in rows.groupby("wk")}
+    owner = cluster_bootstrap_t(scores, 1, 0)
+    assert got["report"]["all"]["mean"]["se"] == pytest.approx(owner["se"], rel=1e-10)
+    assert got["report"]["all"]["periods"]["2021"]["se"] == pytest.approx(owner["se"], rel=1e-10)
+    assert got["report"]["all"]["mean"]["delta"] == pytest.approx(owner["mean"], rel=1e-12)
+
+
+@pytest.mark.parametrize("side_type", [None, pa.dictionary(pa.int32(), pa.string())])
+def test_by_repeats_every_number_per_value(paired, tmp_path, side_type):
+    frames, files = paired
+    if side_type is not None:
+        files = write_paired(tmp_path / "dict", frames, side_type)
+    report = PairedBinaryScore("paired", paired_params(files, by="side")).run(ctx(tmp_path), {})["report"]
+    assert sorted(report["by"]) == ["c", "p"]
+    for value in ("c", "p"):
+        rows = restated(frames, keep=lambda frame, value=value: frame["side"] == value)
+        sizes = rows["period"].map(rows["period"].value_counts())
+        cell = report["by"][value]
+        assert cell["mean"]["delta"] == pytest.approx(rows.groupby("period")["delta"].mean().mean(), rel=1e-12)
+        assert cell["mean"]["se"] == pytest.approx(clustered(rows, 1.0 / (2 * sizes)), rel=1e-10)
+        assert cell["mean"]["n"] == len(rows)
+        for label, part in rows.groupby("period"):
+            assert cell["periods"][label]["n"] == len(part)
+            assert cell["periods"][label]["delta"] == pytest.approx(part["delta"].mean(), rel=1e-12)
+
+
+def test_quarters_report_the_worst_and_the_count_above_zero(paired, tmp_path):
+    frames, files = paired
+    report = PairedBinaryScore("paired", paired_params(files, quarters_of="d", by="side")).run(
+        ctx(tmp_path), {})["report"]
+    for scope, keep in (("all", None), ("c", lambda frame: frame["side"] == "c")):
+        rows = restated(frames, keep=keep)
+        label = rows["d"].map(lambda day: f"{day.year}Q{(day.month - 1) // 3 + 1}")
+        means = rows.groupby(label)["delta"].mean()
+        cell = report["all"] if scope == "all" else report["by"][scope]
+        assert sorted(cell["quarters"]) == sorted(means.index) and len(means) == 8
+        for quarter, value in means.items():
+            assert cell["quarters"][quarter]["delta"] == pytest.approx(value, rel=1e-12)
+            assert cell["quarters"][quarter]["n"] == int((label == quarter).sum())
+        assert cell["worst_quarter"]["quarter"] == means.idxmax()
+        assert cell["worst_quarter"]["delta"] == pytest.approx(means.max(), rel=1e-12)
+        assert cell["quarters_above_zero"] == int((means > 0).sum()) and cell["n_quarters"] == 8
+    plain = PairedBinaryScore("paired", paired_params(files)).run(ctx(tmp_path / "q"), {})["report"]
+    assert "quarters" not in plain["all"] and "by" not in plain
+
+
+def test_rows_outside_the_read_bounds_never_count(tmp_path):
+    frames = {label: paired_rows(label, seed, late=5) for seed, label in enumerate(PERIOD_SIZES)}
+    files = write_paired(tmp_path / "late", frames)
+    report = PairedBinaryScore("paired", paired_params(files)).run(ctx(tmp_path), {})["report"]
+    assert {label: cell["n"] for label, cell in report["all"]["periods"].items()} == PERIOD_SIZES
+    unbounded = paired_params(files, read_bounds={"d": {"end_before": "2024-01-01"},
+                                                  "e": {"end_before": "2024-01-01"}})
+    wide = PairedBinaryScore("paired", unbounded).run(ctx(tmp_path / "w"), {})["report"]
+    assert wide["all"]["periods"]["2021"]["n"] == PERIOD_SIZES["2021"] + 5
+
+
+def test_a_projected_date_without_a_bound_refuses_before_any_read(paired, tmp_path, monkeypatch):
+    from dskit.pipeline.libs import parquet as parquet_pack
+
+    _frames, files = paired
+    monkeypatch.setattr(parquet_pack.DateBoundedParquet, "read",
+                        lambda self: (_ for _ in ()).throw(AssertionError("read before the refusal")))
+    for over in ({"cluster": "e", "read_bounds": {"d": {"end_before": "2023-01-01"}}},
+                 {"quarters_of": "d", "read_bounds": {"e": {"end_before": "2024-01-01"}}}):
+        with pytest.raises(ValueError, match="no read_bounds entry covers"):
+            PairedBinaryScore("paired", paired_params(files, **over)).run(ctx(tmp_path), {})
+
+
+def poisoned(tmp_path, column, at, value):
+    frames = {label: paired_rows(label, seed) for seed, label in enumerate(PERIOD_SIZES)}
+    for row in at:
+        values = list(frames["2022"][column])
+        values[row] = value
+        frames["2022"][column] = values
+    return write_paired(tmp_path / f"{column}-{len(at)}", frames)
+
+
+@pytest.mark.parametrize("column, value, message", [
+    ("p", None, "2 row(s) with a null or NaN 'p'"),
+    ("p", float("nan"), "2 row(s) with a null or NaN 'p'"),
+    ("r", None, "2 row(s) with a null or NaN 'r'"),
+    ("y", None, "2 row(s) with a null or NaN 'y'"),
+    ("wk", None, "2 row(s) with a null 'wk'"),
+    ("p", 1.5, "2 row(s) whose 'p' is outside [0, 1]"),
+    ("r", -0.1, "2 row(s) whose 'r' is outside [0, 1]"),
+    ("y", 0.5, "2 row(s) whose 'y' is not 0 or 1"),
+])
+def test_unscoreable_rows_refuse_with_a_count(tmp_path, column, value, message):
+    files = poisoned(tmp_path, column, (3, 40), value)
+    with pytest.raises(ValueError, match=re.escape(f"period '2022': {message}")):
+        PairedBinaryScore("paired", paired_params(files)).run(ctx(tmp_path), {})
+
+
+def test_null_by_or_quarter_values_refuse_with_a_count(tmp_path):
+    files = poisoned(tmp_path, "side", (1, 2, 3), None)
+    with pytest.raises(ValueError, match=r"3 row\(s\) with a null 'side'"):
+        PairedBinaryScore("paired", paired_params(files, by="side")).run(ctx(tmp_path), {})
+    assert PairedBinaryScore("paired", paired_params(files)).run(ctx(tmp_path / "ok"), {})["report"]
+
+
+def test_certain_wrong_beliefs_take_the_owners_clip_and_are_counted(tmp_path):
+    frames = {label: paired_rows(label, seed) for seed, label in enumerate(PERIOD_SIZES)}
+    frames["2022"]["p"] = np.where(frames["2022"]["y"] == 1.0, 0.0, 1.0)            # certain and always wrong
+    files = write_paired(tmp_path / "clip", frames)
+    report = PairedBinaryScore("paired", paired_params(files)).run(ctx(tmp_path), {})["report"]
+    rows = restated(frames)
+    cell = report["all"]["periods"]["2022"]
+    assert cell["delta"] == pytest.approx(rows[rows["period"] == "2022"]["delta"].mean(), rel=1e-12)
+    assert np.isfinite(cell["delta"]) and cell["clipped"] == PERIOD_SIZES["2022"]
+    assert report["all"]["periods"]["2021"]["clipped"] == 0
+    assert BinaryScores.logloss(np.array([0.0]), np.array([1.0])) == pytest.approx(-np.log(row_metrics.CLIP))
+
+
+def test_fewer_than_two_clusters_leave_the_error_null(tmp_path):
+    frames = {label: paired_rows(label, seed) for seed, label in enumerate(PERIOD_SIZES)}
+    frames["2022"]["wk"] = np.full(PERIOD_SIZES["2022"], 3, dtype=np.int64)
+    files = write_paired(tmp_path / "one", frames)
+    got = PairedBinaryScore("paired", paired_params(files)).run(ctx(tmp_path), {})
+    cell = got["report"]["all"]["periods"]["2022"]
+    assert cell["clusters"] == 1 and cell["se"] is None and cell["t"] is None
+    assert got["report"]["all"]["mean"]["se"] is not None
+    json.dumps(got["report"], allow_nan=False)
+
+
+def test_the_report_is_deterministic_and_written_beside_the_node(paired, tmp_path):
+    _frames, files = paired
+    params = paired_params(files, by="side", quarters_of="d")
+    first = PairedBinaryScore("paired", params).run(ctx(tmp_path / "a"), {})
+    second = PairedBinaryScore("paired", params).run(ctx(tmp_path / "b"), {})
+    with open(first["report_path"], "rb") as one, open(second["report_path"], "rb") as two:
+        assert one.read() == two.read()
+    with open(first["report_path"], encoding="utf-8") as handle:
+        assert json.load(handle) == first["report"]
+    from dskit.pipeline.workflow import path_hash
+
+    assert first["report"]["files"] == {label: {"path": path, "sha256": path_hash(path)}
+                                        for label, path in files.items()}
+
+
+def test_a_missing_file_or_an_empty_period_refuses(paired, tmp_path):
+    _frames, files = paired
+    with pytest.raises(ValueError, match="no predictions file"):
+        PairedBinaryScore("paired", paired_params(dict(files, x=str(tmp_path / "nope.parquet")))).run(
+            ctx(tmp_path), {})
+    with pytest.raises(ValueError, match="period '2022' holds no row inside read_bounds"):
+        PairedBinaryScore("paired", paired_params(files, read_bounds={"d": {"end_before": "2022-01-01"},
+                                                                      "e": {"end_before": "2024-01-01"}})).run(
+            ctx(tmp_path), {})
+
+
+@pytest.mark.parametrize("over, message", [
+    ({"files": {}}, "files must map"),
+    ({"files": ["a.parquet"]}, "files must map"),
+    ({"files": {"": "a.parquet"}}, "files must map"),
+    ({"files": {"x": ""}}, "files must map"),
+    ({"prediction": ""}, "prediction must be"),
+    ({"reference": None}, "reference must be"),
+    ({"label": 3}, "label must be"),
+    ({"cluster": ""}, "cluster must be"),
+    ({"by": ""}, "by must be"),
+    ({"quarters_of": 1}, "quarters_of must be"),
+    ({"reference": "p"}, "distinct"),
+    ({"cluster": "y"}, "distinct"),
+    ({"read_bounds": {}}, "read_bounds"),
+    ({"surprise": 1}, "surprise"),
+])
+def test_paired_params_are_default_deny(over, message):
+    problems = PairedBinaryScore.validate_params(dict(paired_params({"x": "a.parquet"}), **over))
+    assert any(message in problem for problem in problems), problems
+    assert PairedBinaryScore.validate_params(paired_params({"x": "a.parquet"}, by="s", quarters_of="d")) == []
+    for knob in ("files", "prediction", "reference", "label", "cluster", "read_bounds"):
+        params = paired_params({"x": "a.parquet"})
+        del params[knob]
+        assert PairedBinaryScore.validate_params(params), knob
+
+
+@pytest.mark.parametrize("over", [
+    {"files": {"x": "b.parquet"}}, {"files": {"y": "a.parquet"}}, {"files": {"x": "a.parquet", "y": "b.parquet"}},
+    {"prediction": "q"}, {"reference": "s"}, {"label": "z"}, {"cluster": "e"}, {"by": "side"},
+    {"quarters_of": "d"}, {"read_bounds": {"d": {"end_before": "2022-01-01"}}},
+])
+def test_every_paired_param_moves_the_document_identity(over):
+    def digest(params):
+        return PipelineDocument.from_obj({"name": "s", "pipeline": {"s": {
+            "uses": f"{LIB}.table_fit:PairedBinaryScore", "params": params}}}).hash
+
+    base = paired_params({"x": "a.parquet"})
+    assert digest(dict(base, **over)) != digest(base)
+    assert set(PairedBinaryScore._PARAMS) == {"files", "prediction", "reference", "label", "cluster", "by",
+                                              "quarters_of", "read_bounds"}
+
+
+def test_a_table_score_with_carried_columns_feeds_the_paired_score(panel_dir, fitted, tmp_path):
+    _frame, out = fitted
+    scored = TableBinaryScore("val", {"split": "val", "metrics": [], "carry": ["b"]}).run(
+        ctx(tmp_path, SPLITS), {"panel": panel_dir, "signal": out["signal"]})
+    bounds = {"d": {"end_before": "2023-07-01"}, "e": {"end_before": "2023-09-01"}}
+    report = PairedBinaryScore("paired", {
+        "files": {"val": scored["predictions_path"]}, "prediction": "prediction", "reference": "b", "label": "y",
+        "cluster": "e", "by": "sym", "quarters_of": "d", "read_bounds": bounds}).run(ctx(tmp_path), {})["report"]
+    table = pq.read_table(scored["predictions_path"])
+    q, b, y = (table[name].to_numpy().astype(float) for name in ("prediction", "b", "y"))
+    delta = [row_metrics.logloss(float(a), float(t)) - row_metrics.logloss(float(c), float(t))
+             for a, c, t in zip(q, b, y)]
+    assert report["all"]["mean"]["delta"] == pytest.approx(np.mean(delta), rel=1e-12)
+    assert report["all"]["periods"]["val"]["clipped"] == len(q)
+    assert sorted(report["by"]) == sorted(GROUPS)
