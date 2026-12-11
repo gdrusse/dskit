@@ -8,8 +8,9 @@ Decided by Russell on 9 December 2026, after the 2017-2021 reselection
 
 The final forecast is the market's probability plus a classifier's
 correction: the full correction for calls, one fifth of it for puts. The owner
-accepts losing some quarters to the market for a higher average. Not yet
-validated out of sample: 2023 is scored once, by the plan below.
+accepts losing some quarters to the market for a higher average. The share
+check on 2018-2022 (run 2026-12-10) beat the market on average but picked
+0.80 / 0.25, not 1.0 / 0.2, so 2023 is not scored: the owner chooses first.
 
 ## The rule
 
@@ -66,10 +67,49 @@ Log loss minus market (negative = better), from
    earlier years; by year, call/put and quarter; standard error clustered by
    expiry week.
 
+## Share check, 2018-2022 (2026-12-10)
+
+Ran steps 1 and 2 only. Frozen variant: model A, 46 features, `choice-hpo.json`
+(`sobol_03`), 15% row sample, seed 20261208; five yearly fits on the Mac. The
+2020-2022 predictions reproduce the ones the rule was chosen on (2,596,804
+rows, largest logit difference 2e-13). 4,772,455 rows scored, 17 stocks excluded.
+
+The rule (1.0 / 0.2) minus the market, log loss, negative = better:
+
+| 2018* | 2019* | 2020 | 2021 | 2022 | Year-equal 2018-2022 | Year-equal 2020-2022 |
+|---|---|---|---|---|---|---|
+| -0.0100 | -0.0085 | -0.0085 | -0.0035 | +0.0006 | -0.0060 (SE 0.0011) | -0.0038 (SE 0.0016) |
+
+Share picked by the fixed rule (smallest within one SE of the best):
+
+| Window | Calls: best / picked | Puts: best / within one SE / after the 0.25 cap |
+|---|---|---|
+| 2018-2022 (the plan's window) | 0.95 / **0.80** | 0.50 / 0.35 / **0.25** |
+| 2020-2022 only | 1.30 / 1.15 | 0.25 / 0.00 / 0.00 |
+
+- **The check does not confirm 1.0 / 0.2 exactly.** The put answer depends on
+  the two starred years. *2018 and 2019 have no cell test of their own; they
+  use the 2020 cells, flagged on 2017-2019 outcomes, which favours a larger
+  correction. Without them the put share picked is 0.
+- The difference is small: 0.80 / 0.25 scores -0.0068 on 2018-2022 and -0.0038
+  on 2020-2022, against -0.0060 and -0.0038 for the locked rule. Both lose the
+  same 4 of 20 quarters (2020 Q1, 2021 Q4, 2022 Q1 and Q2); worst +0.0217
+  against +0.0169.
+- Calls at 1.0 win every quarter of 2020-2022 but lose 2018 (+0.0023) and three
+  of the eight 2018-2019 quarters.
+- The standard errors cluster by expiry week and do not count the search over
+  features, settings and shares on 2017-2021, so they are too small.
+
+Code and table: `docs/memos/data/2026-12-08-itm-reselect-2022/`
+(`validate_fit.py`, `validate_shares.py`, `shares.csv`). Models, predictions
+and logs: `/home/russell/data/index_options/runs/itm-lgbm-reselect-w2022/v20261207/validation/`.
+
 ## Status
 
-Decision recorded; nothing new run. Path row is owner-only: proposed text
-for the owner to approve, "A00xx: ITM final forecast = logit p_mkt + a·f(x),
-f from the start-from-market LightGBM; a_call 1.0, a_put 0.2; quarters may be
-lost to the market for a higher average (owner 2026-12-09)". Blocked: C: 1.6
-GiB and D: under their reserves; the validation runs need space first.
+Locked rule unchanged (1.0 / 0.2). 2023 was not read in this check. Owner: score
+2023 with the locked shares (recommended: the check moves them little and by
+years whose cells are biased), or change them first. 2023 is not untouched:
+the older classifier was scored against the market on it on 2026-12-07. Path
+row is owner-only; proposed text: "A00xx: ITM final forecast = logit p_mkt +
+a·f(x), f from the start-from-market LightGBM; a_call 1.0, a_put 0.2; quarters
+may be lost to the market for a higher average (owner 2026-12-09)".

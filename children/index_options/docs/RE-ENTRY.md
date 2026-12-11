@@ -1,6 +1,6 @@
 # RE-ENTRY - index_options
 
-Updated 2026-12-09 by Claude Opus 5.5 ((B) carried unchanged from the 2026-12-05 note). Two workstreams share this lane: (A) option-mispricing research, now with the cell test run per scored year and the ITM classifier scored 2020-2023, and (B) the options-edge build, MIO chain and efficiency corrections (other session).
+Updated 2026-12-10 by Claude Opus 5.5 ((B) carried unchanged from the 2026-12-05 note). Two workstreams share this lane: (A) option-mispricing research, now with the cell test run per scored year and the ITM classifier scored 2020-2023, and (B) the options-edge build, MIO chain and efficiency corrections (other session).
 
 ## Now
 
@@ -39,15 +39,15 @@ Updated 2026-12-09 by Claude Opus 5.5 ((B) carried unchanged from the 2026-12-05
 ## Next (in order)
 
 1. Owner: answer the copula design's open questions (2: pre-admission history; 3: classifier probabilities on unflagged strikes, which unblocks the calibration gate; 4: validation lead). Question 1 is answered: Student t copula first, existing `julia/DskitCopulas`.
-2. **Final rule DECIDED (owner 2026-12-09, memo `docs/memos/2026-12-09-itm-final-rule-decision.md`):** logit p = logit p_mkt + a·f(x), f = start-from-market LightGBM on 46 features, a_call 1.0, a_put 0.2; quarters may be lost to the market for a higher average. Next: its validation plan (freeze variant, confirm shares on 2018-2022 by year-equal mean + one-SE rule, score 2023 once vs market and recalibrated market) once disk allows. Path row text proposed in the memo, owner to approve.
-3. Owner: D: is 2 GiB under its reserve after pulling the Mac's results to `/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2022/mac/runs` (3.8 GB of data takes 14 GB on exFAT, 10,446 small files). Proposal: tar it into one file and remove the loose copy, then delete the Mac staging (`~/Compute/itm-w2022`, already approved). Nothing deleted yet.
+2. **Owner, ITM final rule** (memo `docs/memos/2026-12-09-itm-final-rule-decision.md`): locked 2026-12-09 as logit p = logit p_mkt + a·f(x), a_call 1.0, a_put 0.2. Share check 2018-2022 (2026-12-10): rule beats the market by 0.0060 year-equal (0.0038 on 2020-2022), but the plan's pick was 0.80 / 0.25 (puts 0 without 2018-2019, whose cells are biased). 2023 NOT scored: owner says keep 1.0 / 0.2 (recommended) or change, then score 2023 once with `validate_fit.py` STAGE=2023 (Mac `~/Compute/itm-w2022/validation`). Path row text in the memo, owner to approve.
+3. Owner: tar the Mac copy on D: (`/mnt/d/survivorship-20261201/ml-plan-20261204/runs/itm-lgbm-proc/w2022/mac/runs`, 10,446 small files, frees about 10 GB), and remove the partial panel `bf2b0509….pending` (3.8 GB). Keep the Mac staging until 2023 is scored. Nothing deleted yet.
 4. ADR-0342 review backlog (Sonnet lens 2026-12-07, 0 Critical/Major, merged): refuse a `mask` on a text or date key; optional `mask` on the fit or state the asymmetry; check the time column's unit and that `read_bounds` cover it; optional `verify` on panel reuse and the train cut in the model sidecar; docstring for the once-per-process payload hash in `ParquetStreamRows`.
 5. Copula design continues in its own session (worktree `/home/russell/wt/fable-copula-design-20261207`, branch `fable/copula-design-20261207`).
 6. Deferred, unanswered: implied-volatility features proposal; vendor implied volatility recompute check; identity sources for the 33 tickers in `recon2/identity/needs-hand-entry.csv`.
 
 ## Blocked / owner decisions
 
-- Disk: C: about 11 GiB free against a 5 GiB reserve; D: about 3 GiB above its 150 GiB reserve before the purge. Holdout 2024-25 (A0003) stays sealed.
+- Disk (2026-12-10, after the owner's WSL disk compaction): C: 116 GiB free, reserve 5; D: 156 GiB free, reserve 150, shrinking. Holdout 2024-25 (A0003) stays sealed.
 - `host_reserve_gib` is 5 (owner, 2026-12-04); restore to 10 when C: has room.
 - Alarmed batches stay excluded (never cleared), except a batch whose only alarm is date coverage and that passes on trading sessions (owner).
 - `/home/russell/storage-investigation/storage_guard.py.bak-20261206-freephysical` is a leftover backup of an edit that was reverted; owner's call to delete.
