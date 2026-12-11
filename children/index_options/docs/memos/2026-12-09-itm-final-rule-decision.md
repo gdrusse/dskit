@@ -9,8 +9,10 @@ Decided by Russell on 9 December 2026, after the 2017-2021 reselection
 The final forecast is the market's probability plus a classifier's
 correction: the full correction for calls, one fifth of it for puts. The owner
 accepts losing some quarters to the market for a higher average. The share
-check on 2018-2022 (run 2026-12-10) beat the market on average but picked
-0.80 / 0.25, not 1.0 / 0.2, so 2023 is not scored: the owner chooses first.
+check on 2018-2022 picked 0.80 / 0.25; the owner left the choice to Claude, who
+kept 1.0 / 0.2. Scored once on 2023 (2026-12-10): slightly better than the
+market (-0.0026, t -1.6, not significant) and no better than the market
+recalibrated on 2020-2022 (+0.0009, t 1.3).
 
 ## The rule
 
@@ -104,12 +106,37 @@ Code and table: `docs/memos/data/2026-12-08-itm-reselect-2022/`
 (`validate_fit.py`, `validate_shares.py`, `shares.csv`). Models, predictions
 and logs: `/home/russell/data/index_options/runs/itm-lgbm-reselect-w2022/v20261207/validation/`.
 
+## The one score of 2023 (2026-12-10)
+
+Shares kept at 1.0 / 0.2. Scoring code written before the fit; fitted on
+10,085,220 rows before 2023; 587,391 flagged 2023 rows scored. Options expiring
+in 2024 are sealed, so the fourth quarter holds only those expiring by 31
+December. Log loss difference, negative = the rule is better, errors clustered
+by expiry week (51 weeks):
+
+| Rows | Rule | Market | Recalibrated market | Rule - market (t) | Rule - recalibrated (t) |
+|---|---|---|---|---|---|
+| All 587,391 | 0.1794 | 0.1820 | **0.1785** | **-0.0026 (-1.6)** | **+0.0009 (+1.3)** |
+| Calls 353,210 | 0.1922 | 0.1918 | 0.1959 | +0.0004 (+0.1) | -0.0037 (-5.4) |
+| Puts 234,181 | 0.1600 | 0.1671 | 0.1522 | -0.0071 (-13.2) | +0.0079 (+5.1) |
+
+By quarter against the market: -0.0077, +0.0003, -0.0069, +0.0065 (Q4 t +1.0,
+all calls: +0.0176, realized 11.1% against 6.1% said by the market).
+
+- **Not proven better than the market.** Puts carried 2023; calls, the part
+  that won 12 of 12 quarters in 2020-2022, came out even.
+- **The call/put pattern reversed from 2022**, as it did between 2021 and 2022.
+- The recalibrated market (two numbers per side, no features) does as well
+  overall, so the 46 features showed no gain over it in 2023.
+- Errors treat expiry weeks as independent; overlapping lives make them too
+  small. 2023 was also not untouched: the older model was scored on it.
+
+2023 is spent: no share or setting may now be chosen on it and called validated.
+Outputs: `validation/score-2023.csv` under the run folder above.
+
 ## Status
 
-Locked rule unchanged (1.0 / 0.2). 2023 was not read in this check. Owner: score
-2023 with the locked shares (recommended: the check moves them little and by
-years whose cells are biased), or change them first. 2023 is not untouched:
-the older classifier was scored against the market on it on 2026-12-07. Path
-row is owner-only; proposed text: "A00xx: ITM final forecast = logit p_mkt +
+Locked rule unchanged (1.0 / 0.2), validation plan finished. Path row
+is owner-only; proposed text: "A00xx: ITM final forecast = logit p_mkt +
 a·f(x), f from the start-from-market LightGBM; a_call 1.0, a_put 0.2; quarters
 may be lost to the market for a higher average (owner 2026-12-09)".
