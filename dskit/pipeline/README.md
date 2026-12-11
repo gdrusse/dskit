@@ -1202,6 +1202,8 @@ they register only into private registries, never the default one.
 - `libs/table_fit.py`: `SklearnTableFit` is `SklearnFit` fed from the panel's train rows (float32, no dict per row;
   `StandardizedEstimator.fit_inplace` scales on train only); `TableBinaryScore` reports log loss / Brier / AUC on one split
   and writes per-row `predictions.parquet`. Worked example: `tests/pipeline_libs/test_table_fit.py` (3 folds, then a final refit).
+- `libs/option_probability.py` (amendment 1): `OptionProbabilityColumns` adds implied vol (`Black76Columns`, declared bisection, NaN when not invertible),
+  flat and per-chain linear-smile (`SmileSlope`) exercise probabilities, a fallback flag and two clipped logits to every bounded member; no fill.
 
 ## Writing your own node
 

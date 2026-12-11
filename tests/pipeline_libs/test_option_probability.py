@@ -413,7 +413,7 @@ def test_the_array_pieces_match_the_one_off_bit_for_bit(data):
     ref = reference_smile(part)
     got = pack_pieces(part)
     for name, want, have in zip(("vol", "flat", "smile"), ref[:3], got[:3]):
-        np.testing.assert_allclose(have, want, rtol=0, atol=1e-12, equal_nan=True, err_msg=name)
+        np.testing.assert_array_equal(have, want, err_msg=name)          # bit for bit (NaN where NaN)
     defined = np.isfinite(ref[1])
     np.testing.assert_array_equal(got[3][defined], ref[3][defined])
     assert defined.sum() > 100 and (~defined).sum() >= 5
@@ -494,7 +494,7 @@ def test_a_well_formed_declaration_has_no_problem(source):
     ({"surprise": 1}, "surprise"),
 ])
 def test_default_deny_and_each_broken_knob(source, over, message):
-    problems = OptionProbabilityColumns.validate_params(node_params(source, "/nowhere", **over))
+    problems = OptionProbabilityColumns.validate_params(dict(node_params(source, "/nowhere"), **over))
     assert any(message in problem for problem in problems), problems
 
 
