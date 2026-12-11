@@ -16,7 +16,7 @@ proves profit or that quotes could fill.
 | [option-miscalibration-test.pdf](option-miscalibration-test.pdf) | The cell test: data, cells, sides, the statistic, the correction, the yearly procedure (A0012) |
 | [itm-forecast.pdf](itm-forecast.pdf) | The in-the-money forecast: features, the flat and smile market probabilities, the correction model, the rule, and how an option and a model are scored (11 December; replaces the classifier document) |
 | [joint-scenarios-design.pdf](joint-scenarios-design.pdf) | The Student t copula as designed on 7 December (A0014); what was built since is in `mio-inputs` and the memo of 10 December |
-| [mio-inputs.pdf](mio-inputs.pdf) | Sets, symbols and inputs, and the formal definition of a scenario from the in-the-money forecast and the copula as built (second edition of 11 December: option information in the superscript, stock, session and year in the subscript, one meaning per letter) |
+| [mio-inputs.pdf](mio-inputs.pdf) | Sets, symbols and inputs, and the formal definition of a scenario from the in-the-money forecast and the copula as built (third edition of 11 December: every contract symbol carries i, j, k in the superscript, stock, session and year in the subscript, one meaning and one index pattern per letter) |
 
 Each PDF sits beside its `.tex` source. `mio-inputs` owns the symbols; the
 other three still write some quantities as upright words or other letters,

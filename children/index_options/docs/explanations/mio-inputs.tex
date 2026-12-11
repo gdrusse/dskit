@@ -27,10 +27,13 @@
 \newcommand{\lbuy}{\mathrm{buy}}
 \newcommand{\lcall}{\mathrm{call}}
 \newcommand{\lput}{\mathrm{put}}
+\newcommand{\ifcall}{\text{if } j=\lcall}
+\newcommand{\ifput}{\text{if } j=\lput}
 \newcommand{\cdf}{\operatorname{cdf}}
 \newcommand{\sgn}{\operatorname{sgn}}
 \newcommand{\logit}{\operatorname{logit}}
 \newcommand{\yr}[1]{t^{\tau}_{#1}/365}
+\newcommand{\K}{^{i,j,k}}
 \pagestyle{plain}
 \raggedbottom
 \widowpenalty=10000
@@ -39,13 +42,14 @@
 {\LARGE\textbf{MIO inputs: sets, symbols, inputs and scenarios}}\par
 {\large What the cell test, the in-the-money forecast and the copula hand to a later formulation}\par
 
-Owner: Russell. Second edition of 11 December 2026, by Claude Fable 5.2.
+Owner: Russell. Third edition of 11 December 2026, by Claude Fable 5.2.
 
 \term{What changed in this edition} (owner, 11 December).
 \begin{itemize}
-\item \emph{Where an index goes.} Option information is in the superscript: side \(i\), type \(j\), option \(k\). Stock, session and year are in the subscript: \(n\), \(d\), \(u\).
-\item \emph{One letter, one meaning.} No letter stands for two things. Section~\ref{sec:symbols} lists every renamed symbol.
-\item \emph{Layout.} One definition to a line, formulas set apart, and the results of the runs gathered in section~\ref{sec:built}.
+\item \emph{A contract is always \(i\), \(j\), \(k\).} Every quantity of a contract carries all three in the superscript: the side \(i\), the type \(j\) and the option \(k\). With the stock \(n\) in the subscript they name one exact contract.
+\item \emph{A letter always carries the same indices.} No letter appears with one superscript in one place and two in another.
+\item \emph{No words in a superscript.} Where a rule differs for calls and puts, or for buying and selling, the formula has one line for each case.
+\item \emph{One letter, one meaning.} Section~\ref{sec:symbols} lists every renamed symbol.
 \item \emph{Content.} That of the first edition of 11 December: the in-the-money forecast (A0015) in place of the retired classifier (A0013), and the copula as built (ADR-0331 amendments 2 and 3). One thing is newer: the overshoot history leaves out the doubtful stocks from the next run on.
 \end{itemize}
 
@@ -87,46 +91,54 @@ It defines no objective, no constraint and no decision variable: no MIO is defin
 \subhead{Where an index goes}
 
 \begin{itemize}
-\item \textbf{Superscript: the option.} The side \(i\), the type \(j\) and the option \(k\), in that order. Where a quantity belongs to an expiry or to a cell and not to one option, the superscript carries the expiry \(\tau\), or the bucket \(g\) and the bin \(x\).
+\item \textbf{Superscript: the option contract.} The side \(i\), the type \(j\) and the option \(k\), always all three and in that order.
 \item \textbf{Subscript: the stock and the time.} The stock \(n\), the session \(d\) and the year \(u\), in that order.
-\item \textbf{In brackets: the scenario.} A quantity that differs from one scenario to the next is followed by \((\omega)\). It keeps the session \(d\) of its scenario in the subscript. The one exception is the yearly draw \(q_{n,u}(\omega)\) of section~\ref{sec:built}, which is shared by every session of year \(u\).
-\item An index that a quantity does not depend on is left off.
-\item Two kinds of subscript are not indices of a stock, a session or a year: the \(\nu\) and \(\infty\) of \(\cdf_{\nu}\) and \(\cdf_{\infty}\) name the distribution, and the 1 to 4 of \(\gamma_1\) to \(\gamma_4\) number the parts of a list.
+\item \textbf{In brackets: the scenario.} A quantity that differs from one scenario to the next is followed by \((\omega)\). It keeps the session \(d\) of its scenario in the subscript.
 \end{itemize}
 
-\term{Examples.}
+\term{A contract.} \(k\) is the index of an option of stock \(n\), for side \(i\) and type \(j\). Together \(i\), \(j\) and \(k\), with \(n\), name one exact contract: bought or sold, call or put, and which expiry and strike.
+\begin{itemize}
+\item The same \(k\) on the two sides is the same option, bought or sold.
+\item \(k\) names the same option at every session.
+\end{itemize}
 
-{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.0in} >{\raggedright\arraybackslash}p{5.9in}@{}}
+\term{Quantities that do not depend on the side.} The strike of an option is the same whether it is bought or sold, and so are most quantities of a contract. They still carry \(i\), so that every contract symbol reads the same way, and they have the same value for both sides. Only the quote \(\beta\K_{n,d}\) and the flag of a cell differ by side.
+
+\term{Quantities that belong to something other than one contract.} They carry what they belong to, and always the same indices:
+
+{\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.9in} >{\raggedright\arraybackslash}p{1.4in} >{\raggedright\arraybackslash}p{3.5in}@{}}
 \hline
-\(\beta^{i,j,k}_{n,d}\) & the quote for side \(i\) of option \(k\), of type \(j\), on stock \(n\), at session \(d\) \\
-\(s^{j,k}_{n}\) & the strike of that option: the same on both sides and at every session \\
-\(p_{n,d}\) & the price of stock \(n\) at session \(d\): no option is involved \\
-\(\kappa^{\tau}_{n,d}\) & a scale that belongs to the expiry \(\tau\) of stock \(n\), seen at session \(d\) \\
-\(\eta^{j,g,x}_{u}\) & a function that belongs to type \(j\), bucket \(g\) and bin \(x\), for year \(u\) \\
-\(\chi^{j,k}_{n,d}(\omega)\) & whether option \(k\) finishes in the money in scenario \(\omega\) of session \(d\) \\
+\textbf{Belongs to} & \textbf{Superscript} & \textbf{Example} \\
+\hline
+one contract & \(i,j,k\) & the strike \(s\K_{n}\), the forecast probability \(\pi\K_{n,d}\) \\
+one expiry of a stock & \(\tau\) & the scale \(\kappa^{\tau}_{n,d}\), the expiry price \(v^{\tau}_{n}\) \\
+one type and expiry of a stock & \(j,\tau\) & the landing price \(\lambda^{j,\tau}_{n,d}(\omega)\) \\
+one type, bucket and bin & \(j,g,x\) & the overshoot quantile function \(\eta^{j,g,x}_{u}\) \\
+a stock, a session or a year only & none & the stock price \(p_{n,d}\), the correction \(f_u\) \\
 \hline
 \end{tabular}}
 
-\term{What \(k\) is.} \(k\) is the index of an option of a stock. For stock \(n\) and type \(j\), \(k\) numbers the options, each with one expiry and one strike. So an option is named by \(j\), \(k\) and \(n\), and a side \(i\) is added where buying and selling differ.
+\term{Calls and puts, buying and selling.} The members of \(I\) and \(J\) are the words buy, sell, call and put. They are never written in a superscript. Where a rule differs between them, the formula has one line for each case, marked ``if \(j=\lcall\)'' or ``if \(j=\lput\)'', or the sentence says ``for \(i=\lsell\)''.
 
-\term{The option's own expiry, bucket and bin.} Option \(k\) of type \(j\) on stock \(n\) expires on \(\tau^{j,k}_{n}\). At session \(d\) it lies in bucket \(g^{j,k}_{n,d}\) and bin \(x^{j,k}_{n,d}\). A formula that needs one of them says so beside it, as in ``with \(\tau=\tau^{j,k}_{n}\)''.
+\term{The contract's expiry, bucket and bin.} Every contract has one expiry date. At a session it lies in one bucket and one bin. A formula that needs them says so in words beside it, as in ``\(\tau\) is the expiry date of the contract''. \(\tau\), \(g\) and \(x\) never carry indices of their own.
+
+\term{Subscripts that are not a stock, a session or a year.} The \(\nu_u\) and \(\infty\) of \(\cdf_{\nu_u}\) and \(\cdf_{\infty}\) name the distribution, and the 1 to 4 of \(\gamma_1\) to \(\gamma_4\) number the parts of a list.
 
 \subhead{One letter, one meaning}
 
 \begin{itemize}
 \item No letter stands for two things, in any case or typeface.
-\item \textbf{A capital is a set.} Where the small letter exists it is a member: \(i\in I\), \(j\in J\), \(n\in N\), \(d\in D\), \(k\in K^{j}_{n}\), \(g\in G\), \(x\in X\), \(u\in U\), \(\omega\in\Omega\). Three sets have no small letter: \(C\) (cells), \(A\) (flagged cells) and \(E\) (coordinates). A capital with indices is a part of the plain one: \(N_u\) is part of \(N\).
-\item \textbf{A small letter is a number, a label or a function.}
-\item \textbf{The same letter with other indices is the same kind of thing.} \(p_{n,d}\) is the stock's price at a session, \(p^{\tau}_{n}\) its price at an expiry, and \(p^{j,\tau}_{n,d}(\omega)\) the price a scenario lands on. \(q_{n,d}\) is the rank of a past return and \(q^{\tau}_{n,d}(\omega)\) the rank a scenario draws. \(\tau\) is any expiry date and \(\tau^{j,k}_{n}\) the expiry date of one option.
-\item \textbf{Labels are words.} \(I=\lbrace\lbuy,\lsell\rbrace\) and \(J=\lbrace\lcall,\lput\rbrace\), so \(\beta^{\lsell,\lput,k}_{n,d}\) is the price a sold put receives.
-\item \textbf{Functions with a name are words too:} \(\ln\), \(\exp\), \(\sin\), \(\logit\), \(\sgn\), \(\cdf\), \(\min\), \(\max\), \(\Pr\). ``Student \(t\)'' is the name of a distribution, not a quantity.
+\item \textbf{A letter always carries the same superscripts.} \(K\) is always \(K^{i,j}_{n,d}\), and \(p\) is always the stock price \(p_{n,d}\).
+\item \textbf{A capital is a set.} Where the small letter exists it is a member: \(i\in I\), \(j\in J\), \(n\in N\), \(d\in D\), \(k\in K^{i,j}_{n,d}\), \(g\in G\), \(x\in X\), \(u\in U\), \(\omega\in\Omega_d\). Three sets have no small letter: \(C^{i}_{u}\) (the cells tested), \(A^{i}_{u}\) (the flagged cells) and \(E_d\) (coordinates). A capital with a subscript is a part of the plain one: \(N_u\) is part of \(N\), and \(D_u\) of \(D\).
+\item \textbf{A small letter is a number or a function.}
+\item \textbf{Functions with a name are words:} \(\ln\), \(\exp\), \(\sin\), \(\logit\), \(\sgn\), \(\cdf\), \(\min\), \(\max\), \(\Pr\). ``Student \(t\)'' is the name of a distribution, not a quantity.
 \end{itemize}
 
 \term{Marks.}
 
 {\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.0in} >{\raggedright\arraybackslash}p{5.9in}@{}}
 \hline
-prime, \(n'\) & a second object of the same kind: \(n'\) a second stock, \(\tau'\) a second expiry, \(k'\) a second option, \(d'\) a second session \\
+prime, \(n'\) & a second object of the same kind: \(n'\) a second stock, \(\tau'\) a second expiry, \(k'\) a second option, \(d'\) a second session, \(i'\) a second side \\
 bar, \(\bar\theta\) & the flat version of a market probability \\
 tilde, \(\tilde\rho\) & the raw value of a correlation, before shrinkage and repair \\
 \(d-1\) & the session before \(d\) \\
@@ -142,17 +154,17 @@ tilde, \(\tilde\rho\) & the raw value of a correlation, before shrinkage and rep
 \hline
 \(:=\) & is defined as \\
 \(n\in N\), \(\lvert N\rvert\) & \(n\) is a member of the set \(N\); the number of members of \(N\). Around a number the same bars give its size without the sign \\
-\(\subseteq\), \(\cup\) & is part of; joins two sets \\
-\(\sum\), \(\min\), \(\max\) & a sum; the smaller and the larger of two numbers \\
-\(\mathbb R\), \(\mathbb R^{7}\) & the set of all numbers; the lists of 7 numbers. The double-struck letter is not the return \(r\) \\
+\(\subseteq\) & is part of \\
+\(\sum\), \(\min\), \(\max\) & a sum; the smallest and the largest of several numbers \\
+\(\mathbb R\), \(\mathbb R^{46}\) & the set of all numbers; the lists of 46 numbers. The double-struck letter is not the rank \(r_{n,d}\) \\
 \(f_u:\mathbb R^{46}\to\mathbb R\) & a rule that turns a list of 46 numbers into one number \\
 \((n,\tau)\) & a pair. Around two numbers, as in \((0,1)\), the numbers strictly between them; \([0,1]\) includes both ends \\
 \(\mathbf 1\lbrace\cdot\rbrace\) & 1 when the condition in the braces holds and 0 otherwise \\
 \(\Pr\), \(\ln\), \(\exp\) & a probability; the natural logarithm; its inverse \\
 \(\sin\) & the sine of an angle given in degrees \\
-\(\logit(a)\) & \(\ln\bigl(a/(1-a)\bigr)\), where \(a\) stands for any number, in this table only: turns a probability into log odds. Adding a number to the log odds and turning back gives a probability again \\
-\(\sgn(a)\) & \(+1\) when \(a>0\), otherwise \(-1\) \\
-\(\cdf_{\nu}(a)\) & the probability that a Student \(t\) variable with \(\nu\) degrees of freedom is at most \(a\). \(\cdf_{\infty}\) is the same for the standard normal \\
+\(\logit\) & turns a probability into log odds: the logarithm of the probability divided by one minus the probability. Adding a number to the log odds and turning back gives a probability again \\
+\(\sgn\) & \(+1\) for a number above zero, otherwise \(-1\) \\
+\(\cdf_{\nu_u}\) & for a number, the probability that a Student \(t\) variable with \(\nu_u\) degrees of freedom is at most that number. \(\cdf_{\infty}\) is the same for the standard normal \\
 \hline
 \end{tabular}}
 
@@ -168,21 +180,18 @@ tilde, \(\tilde\rho\) & the raw value of a correlation, before shrinkage and rep
 \endfoot
 \hline
 \endlastfoot
-\(i\in I\) & the side of a trade, \(I=\lbrace\lbuy,\lsell\rbrace\) & 2 & existing \\
-\(j\in J\) & the option type, \(J=\lbrace\lcall,\lput\rbrace\) & 2 & existing \\
+\(i\in I\) & the side of a trade; \(I\) holds buy and sell & 2 & existing \\
+\(j\in J\) & the option type; \(J\) holds call and put & 2 & existing \\
 \(n\in N\) & a stock; \(N\) is the stocks of the dataset & 614 & existing \\
 \(d\in D\) & a trading session & & existing \\
 \(D_u\), \(D_{<u}\) & the sessions of year \(u\); the sessions of its training period & & new \\
-\(k\in K^{j}_{n}\) & an option of stock \(n\) and type \(j\): one expiry and one strike & & existing \\
+\(k\in K^{i,j}_{n,d}\) & an option; \(K^{i,j}_{n,d}\) is the contracts of side \(i\) and type \(j\) on stock \(n\) that have a row at session \(d\) & by session & existing \\
 \(\tau\) & the calendar date of an expiry & & test \\
 \(g\in G\) & a bucket of calendar days to expiry & 4 & test \\
 \(x\in X\) & a bin of the distance of the strike from the stock price & 6 & test \\
-\(u\in U\) & a scored year, \(U=\lbrace 2020,2021,2022,2023\rbrace\) & 4 & new \\
-\(C\) & the cells: one stock with one type, one bucket and one bin, written \((n,j,g,x)\) & at most 29{,}472 & test \\
-\(C^{i}_{u}\subseteq C\) & the family of year \(u\) and side \(i\): the cells tested & by year & test \\
+\(u\in U\) & a scored year; \(U\) holds 2020, 2021, 2022 and 2023 & 4 & new \\
+\(C^{i}_{u}\) & the family of year \(u\) and side \(i\): the cells tested. A cell is one stock with one type, one bucket and one bin, written \((n,j,g,x)\) & by year & test \\
 \(A^{i}_{u}\subseteq C^{i}_{u}\) & the flagged cells of year \(u\) and side \(i\) & by year & new \\
-\(K^{j}_{n,d}\subseteq K^{j}_{n}\) & the options with a row on session \(d\) & by session & new \\
-\(K^{i,j}_{n,d}\subseteq K^{j}_{n,d}\) & those in a cell flagged on side \(i\) & by session & new \\
 \(N_u\subseteq N\) & the stocks of the correlation table of year \(u\) & by year & new \\
 \(E_d\) & the coordinates of session \(d\): pairs \((n,\tau)\) of a stock and an expiry & by session & new \\
 \(\omega\in\Omega_d\) & a scenario of session \(d\) & 10{,}000 as built & new \\
@@ -194,19 +203,20 @@ tilde, \(\tilde\rho\) & the raw value of a correlation, before shrinkage and rep
 
 17 stocks with doubtful price data, 16 of them in the dataset, are left out of every forecast fit and score and of the copula's price series. That leaves 598 (owner, 8 December). The list is one file, named by \texttt{configs/itm-ml-exclude-dubious-20261208.json} and by \texttt{excluded\_series} in the run documents.
 
-\term{Options, \(K^{j}_{n}\).} Option \(k\) has the expiry date \(\tau^{j,k}_{n}\) and the strike \(s^{j,k}_{n}\). At session \(d\) its cell is \((n,\,j,\,g^{j,k}_{n,d},\,x^{j,k}_{n,d})\), and it changes cell as it nears expiry.
-
 \term{Expiry, \(\tau\).} \(t^{\tau}_{d}\) is the calendar days from session \(d\) to \(\tau\). Only \(8\le t^{\tau}_{d}\le 60\) is used.
 
-\term{Buckets, \(G\).} \(G=\lbrace 8\text{--}14,\ 15\text{--}21,\ 22\text{--}35,\ 36\text{--}60\rbrace\) calendar days to expiry.
+\term{Buckets, \(G\).} Four buckets of calendar days to expiry: 8 to 14, 15 to 21, 22 to 35 and 36 to 60.
 
-\term{Bins, \(X\).} Bins of the distance \(z\) (section~\ref{sec:params}), of width 0.5, on the option's own side.
+\term{Bins, \(X\).} Six bins of the distance \(z\K_{n,d}\) (section~\ref{sec:params}), of width 0.5, on the option's own side.
 \begin{itemize}
-\item For a call: \(0\le z<0.5\) up to \(2.5\le z<3\).
-\item For a put: \(-0.5\le z<0\) down to \(-3\le z<-2.5\).
+\item For a call: from 0 up to 0.5, and so on up to from 2.5 up to 3.
+\item For a put: from \(-0.5\) up to 0, and so on down to from \(-3\) up to \(-2.5\).
+\item A bin includes its lower end and not its upper end.
 \end{itemize}
 
-\term{Cells, \(C\)} (A0006). At most \(\lvert N\rvert\,\lvert J\rvert\,\lvert G\rvert\,\lvert X\rvert=614\times 2\times 4\times 6=29{,}472\) cells.
+\term{Cells} (A0006). A cell is written \((n,j,g,x)\). There are at most \(\lvert N\rvert\,\lvert J\rvert\,\lvert G\rvert\,\lvert X\rvert=614\times 2\times 4\times 6=29{,}472\) cells.
+
+The cell of a contract at a session is its stock, its type, the bucket that holds its calendar days to expiry and the bin that holds its distance. A contract changes cell as it nears expiry.
 
 \term{Scored years, \(U\), and sessions.} \(D_u\) is the sessions of year \(u\). The \emph{training period} of \(u\) is every session and expiry from 2017-01-01 to 31 December of year \(u-1\), and \(D_{<u}\) is its sessions.
 \begin{itemize}
@@ -220,36 +230,32 @@ tilde, \(\tilde\rho\) & the raw value of a correlation, before shrinkage and rep
 \item 15{,}480, 18{,}774, 22{,}274 and 24{,}996 cells for \(u=2020\) to 2023.
 \end{itemize}
 
-\term{Flagged cells, \(A^{i}_{u}\).} The cells of \(C^{i}_{u}\) flagged by the cell test at the false discovery level 0.10. \(A_u:=A^{\lsell}_{u}\cup A^{\lbuy}_{u}\) is the cells scored in year \(u\).
+\term{Flagged cells, \(A^{i}_{u}\).} The cells of \(C^{i}_{u}\) flagged by the cell test at the false discovery level 0.10. The cells scored in year \(u\) are those flagged on either side.
 \begin{itemize}
 \item At most one side of a cell can be flagged.
-\item \(\lvert A_u\rvert\) is 2{,}477, 1{,}053, 1{,}680 and 2{,}259 for \(u=2020\) to 2023, in 345, 270, 365 and 457 stocks (the test document, section~15).
-\item All of them are on the sell side, so \(A^{\lbuy}_{u}\) is empty in every year.
+\item For \(i=\lsell\), \(\lvert A^{i}_{u}\rvert\) is 2{,}477, 1{,}053, 1{,}680 and 2{,}259 for \(u=2020\) to 2023, in 345, 270, 365 and 457 stocks (the test document, section~15).
+\item For \(i=\lbuy\), \(A^{i}_{u}\) is empty in every year: all flagged cells are on the sell side.
 \item With one family for both sides, the window of scored year 2020 (expiries 2017 to 2019) flagged 2{,}177 of its 30{,}960 pairs of a cell and a side.
 \item The test's statistic and p-value (one for every cell, side and year) are in the test document. They have no letter here, because nothing after the flag reads them.
 \end{itemize}
 
-\term{Rows, \(K^{j}_{n,d}\).} A \emph{row} is one option on one session. Option \(k\) is in \(K^{j}_{n,d}\) when all of the following hold, with \(\tau=\tau^{j,k}_{n}\):
+\term{Contracts with a row, \(K^{i,j}_{n,d}\).} A \emph{row} is one option on one session. Option \(k\) is in \(K^{i,j}_{n,d}\) when all of the following hold, with \(\tau\) the expiry date of the contract:
 \begin{itemize}
 \item \(8\le t^{\tau}_{d}\le 60\);
-\item the option is out of the money, as in the cell test (\(z^{j,k}_{n,d}<0\) for a put, \(z^{j,k}_{n,d}\ge 0\) for a call), with \(\lvert z^{j,k}_{n,d}\rvert<3\);
+\item the option is out of the money, as in the cell test (\(z\K_{n,d}\ge 0\) if \(j=\lcall\), \(z\K_{n,d}<0\) if \(j=\lput\)), with \(\lvert z\K_{n,d}\rvert<3\);
 \item the expiry is before 2024-01-01;
 \item every feature is present;
-\item it has an implied volatility \(\sigma^{j,k}_{n,d}\);
+\item it has an implied volatility \(\sigma\K_{n,d}\);
 \item its expiry price is not more than 4 days stale.
 \end{itemize}
-A row that fails is dropped, never filled.
+A row that fails is dropped, never filled. None of the conditions depends on the side, so the set is the same for \(i=\lbuy\) and \(i=\lsell\).
 \begin{itemize}
 \item The \emph{rows of year \(u\)} are those with \(d\in D_u\).
 \item The \emph{training rows of year \(u\)} are those with \(d\in D_{<u}\) and the expiry inside the training period too.
 \item For \(u=2023\) a contract that expires in 2024 has no row. So the flagged contracts of a session thin from early November 2023, and there are none from 22 December 2023.
 \end{itemize}
 
-\term{Flagged options, \(K^{i,j}_{n,d}\).} For \(d\in D_u\),
-\[
-K^{i,j}_{n,d}:=\bigl\lbrace k\in K^{j}_{n,d}:\ \bigl(n,\,j,\,g^{j,k}_{n,d},\,x^{j,k}_{n,d}\bigr)\in A^{i}_{u}\bigr\rbrace .
-\]
-A \emph{contract} of session \(d\) is a flagged option of a stock of the correlation table: \(k\in K^{i,j}_{n,d}\) with \(n\in N_u\).
+\term{Flagged contracts.} For \(d\in D_u\), a contract \(k\in K^{i,j}_{n,d}\) is \emph{flagged} when its cell at session \(d\) is in \(A^{i}_{u}\). A \emph{contract of session \(d\)} is a flagged contract of a stock of the correlation table, \(n\in N_u\).
 
 \term{Scenario sets, \(N_u\), \(E_d\), \(\Omega_d\).} Defined in sections~\ref{sec:copula} and~\ref{sec:scenario}.
 
@@ -266,104 +272,116 @@ A \emph{contract} of session \(d\) is a flagged option of a stock of the correla
 \hline
 \endlastfoot
 \(p_{n,d}\) & stock price, dollars per share & stock and session & 1 number & test \\
-\(p^{\tau}_{n}\) & expiry price, dollars per share & stock and expiry & 1 number & test \\
-\(\tau^{j,k}_{n}\), \(s^{j,k}_{n}\) & expiry date and strike of an option & option & 1 each & test \\
+\(v^{\tau}_{n}\) & expiry price, dollars per share & stock and expiry & 1 number & test \\
+\(s\K_{n}\) & strike & option & 1 number & test \\
 \(t^{\tau}_{d}\) & calendar days from \(d\) to \(\tau\) & expiry and session & 1 whole number & test \\
 \(\kappa^{\tau}_{n,d}\) & scale & stock, expiry and session & 1 number & test \\
-\(z^{j,k}_{n,d}\) & distance of the strike from the stock price & row & 1 number & test \\
-\(g^{j,k}_{n,d}\), \(x^{j,k}_{n,d}\) & bucket and bin of a row & row & 1 label each & test \\
-\(y^{j,k}_{n}\in\lbrace 0,1\rbrace\) & outcome: 1 if the option expired in the money & option & 1 number & new \\
-\(\beta^{i,j,k}_{n,d}\) & end-of-day quote for side \(i\), dollars per share & row and side & 1 number & test \\
+\(z\K_{n,d}\) & distance of the strike from the stock price & row & 1 number & test \\
+\(y\K_{n}\) & outcome: 1 if the option expired in the money, otherwise 0 & option & 1 number & new \\
+\(\beta\K_{n,d}\) & end-of-day quote for side \(i\), dollars per share & row and side & 1 number & test \\
 \(w^{\tau}_{d}\) & growth factor to expiry & expiry and session & 1 number & forecast \\
-\(\sigma^{j,k}_{n,d}\) & implied volatility & row & 1 number & forecast \\
-\(m^{j,k}_{n,d}\) & standardized distance of the forward from the strike & row & 1 number & forecast \\
-\(\bar\theta^{j,k}_{n,d}\in(0,1)\) & flat market probability & row & 1 number & forecast \\
+\(\sigma\K_{n,d}\) & implied volatility & row & 1 number & forecast \\
+\(m\K_{n,d}\) & standardized distance of the forward from the strike & row & 1 number & forecast \\
+\(\bar\theta\K_{n,d}\) & flat market probability, in \((0,1)\) & row & 1 number & forecast \\
 \(b^{\tau}_{n,d}\) & slope of the chain's smile & stock, expiry and session & 1 number & forecast \\
-\(\theta^{j,k}_{n,d}\in(0,1)\) & smile market probability & row & 1 number & forecast \\
-\(\xi^{j,k}_{n,d}\in\mathbb R^{46}\) & feature values & row & 46 numbers & new \\
-\(\lambda\in\mathbb R^{7}\) & frozen model setting & procedure & 7 numbers & new \\
+\(\theta\K_{n,d}\) & smile market probability, in \((0,1)\) & row & 1 number & forecast \\
+\(\xi\K_{n,d}\) & feature values, in \(\mathbb R^{46}\) & row & 46 numbers & new \\
 \(f_{u}:\mathbb R^{46}\to\mathbb R\) & correction, in log odds & year & 671 trees of 7 leaves & new \\
-\(\pi^{j,k}_{n,d}\in(0,1)\) & forecast probability (A0015) & row & 1 number & new \\
+\(\pi\K_{n,d}\) & forecast probability (A0015), in \((0,1)\) & row & 1 number & new \\
 \end{longtable}}
 
-\subhead{Definitions: prices and the terms of an option}
+Every symbol with \(i,j,k\) has the same value for \(i=\lbuy\) and \(i=\lsell\), except the quote \(\beta\K_{n,d}\). The same holds for the scenario quantities of section~\ref{sec:steps}; so far no contract is flagged for \(i=\lbuy\).
 
-In every formula of this section, \(\tau\) written alone is the expiry of the option named in it, \(\tau=\tau^{j,k}_{n}\).
+\subhead{Definitions: prices and the terms of a contract}
+
+In every formula of this section, \(\tau\) is the expiry date of the contract named in it.
 
 \term{Stock price, \(p_{n,d}\).} The split-adjusted close of stock \(n\) at session \(d\).
 
-\term{Expiry price, \(p^{\tau}_{n}\).} The split-adjusted close of stock \(n\) on the expiry date \(\tau\), or its last close before it.
+\term{Expiry price, \(v^{\tau}_{n}\).} The split-adjusted close of stock \(n\) on the expiry date \(\tau\), or its last close before it.
+
+\term{Strike, \(s\K_{n}\).} The strike of the option, in dollars per share.
 
 \term{Scale, \(\kappa^{\tau}_{n,d}\).} The at-the-money implied volatility of stock \(n\) and expiry \(\tau\) at session \(d\), times \(\sqrt{\yr{d}}\).
 
-\term{Distance, \(z^{j,k}_{n,d}\).} How far the strike is from the stock price, in units of the scale:
+\term{Distance, \(z\K_{n,d}\).} How far the strike is from the stock price, in units of the scale:
 \[
-z^{j,k}_{n,d}:=\frac{\ln\bigl(s^{j,k}_{n}/p_{n,d}\bigr)}{\kappa^{\tau}_{n,d}} .
+z\K_{n,d}:=\frac{\ln\bigl(s\K_{n}/p_{n,d}\bigr)}{\kappa^{\tau}_{n,d}} .
 \]
 
-\term{Bucket and bin, \(g^{j,k}_{n,d}\) and \(x^{j,k}_{n,d}\).} The bucket of \(G\) that holds \(t^{\tau}_{d}\), and the bin of \(X\) that holds \(z^{j,k}_{n,d}\).
-
-\term{Outcome, \(y^{j,k}_{n}\).}
+\term{Outcome, \(y\K_{n}\).} 1 if the option expired in the money, otherwise 0:
 \[
-y^{\lput,k}_{n}:=\mathbf 1\bigl\lbrace p^{\tau}_{n}<s^{\lput,k}_{n}\bigr\rbrace,\qquad
-y^{\lcall,k}_{n}:=\mathbf 1\bigl\lbrace p^{\tau}_{n}>s^{\lcall,k}_{n}\bigr\rbrace .
+y\K_{n}:=
+\begin{cases}
+\mathbf 1\bigl\lbrace v^{\tau}_{n}>s\K_{n}\bigr\rbrace & \ifcall,\\[3pt]
+\mathbf 1\bigl\lbrace v^{\tau}_{n}<s\K_{n}\bigr\rbrace & \ifput .
+\end{cases}
 \]
 
-\term{Quote, \(\beta^{i,j,k}_{n,d}\).} The end-of-day quote at which side \(i\) trades:
+\term{Quote, \(\beta\K_{n,d}\).} The end-of-day quote at which side \(i\) trades:
 \begin{itemize}
-\item \(\beta^{\lsell,j,k}_{n,d}\) is the bid, which a sale receives;
-\item \(\beta^{\lbuy,j,k}_{n,d}\) is the ask, which a purchase pays.
+\item for \(i=\lsell\) it is the bid, which a sale receives;
+\item for \(i=\lbuy\) it is the ask, which a purchase pays.
 \end{itemize}
 
 \subhead{Definitions: the two market probabilities}
 
 \term{Growth factor, \(w^{\tau}_{d}\).} The growth of one dollar from session \(d\) to expiry \(\tau\) at the interest rate. \(p_{n,d}\,w^{\tau}_{d}\) is the forward price.
 
-\term{Implied volatility, \(\sigma^{j,k}_{n,d}\).} The volatility at which the Black-76 price of the option equals its mid quote \(\bigl(\beta^{\lsell,j,k}_{n,d}+\beta^{\lbuy,j,k}_{n,d}\bigr)/2\).
+\term{Implied volatility, \(\sigma\K_{n,d}\).} The volatility at which the Black-76 price of the option equals its mid quote. The mid quote is the average of the bid and the ask:
+\[
+\frac{1}{2}\sum_{i'\in I}\beta^{i',j,k}_{n,d} .
+\]
 \begin{itemize}
 \item The price is taken at the forward price \(p_{n,d}\,w^{\tau}_{d}\) and \(\yr{d}\) years, and is discounted by \(1/w^{\tau}_{d}\).
 \item The forward price ignores dividends.
-\item It is searched between 0.0001 and 10. A row without one is not in \(K^{j}_{n,d}\).
+\item It is searched between 0.0001 and 10. A row without one is not in \(K^{i,j}_{n,d}\).
 \end{itemize}
 
-\term{Standardized distance, \(m^{j,k}_{n,d}\).} How far the forward price is above the strike, in units of the option's own volatility:
+\term{Standardized distance, \(m\K_{n,d}\).} How far the forward price is above the strike, in units of the option's own volatility:
 \[
-m^{j,k}_{n,d}:=\frac{\ln\bigl(p_{n,d}\,w^{\tau}_{d}/s^{j,k}_{n}\bigr)}{\sigma^{j,k}_{n,d}\sqrt{\yr{d}}}-\frac{\sigma^{j,k}_{n,d}\sqrt{\yr{d}}}{2} .
+m\K_{n,d}:=\frac{\ln\bigl(p_{n,d}\,w^{\tau}_{d}/s\K_{n}\bigr)}{\sigma\K_{n,d}\sqrt{\yr{d}}}-\frac{\sigma\K_{n,d}\sqrt{\yr{d}}}{2} .
 \]
 
-\term{Flat market probability, \(\bar\theta^{j,k}_{n,d}\).} The market's probability that \(y^{j,k}_{n}=1\), read from the option's own implied volatility:
+\term{Flat market probability, \(\bar\theta\K_{n,d}\).} The market's probability that \(y\K_{n}=1\), read from the option's own implied volatility:
 \[
-\bar\theta^{\lcall,k}_{n,d}:=\cdf_{\infty}\bigl(m^{\lcall,k}_{n,d}\bigr),\qquad
-\bar\theta^{\lput,k}_{n,d}:=\cdf_{\infty}\bigl(-m^{\lput,k}_{n,d}\bigr).
+\bar\theta\K_{n,d}:=
+\begin{cases}
+\cdf_{\infty}\bigl(m\K_{n,d}\bigr) & \ifcall,\\[3pt]
+\cdf_{\infty}\bigl(-m\K_{n,d}\bigr) & \ifput .
+\end{cases}
 \]
 ``Flat'' because it treats the volatility as the same at every strike.
 
-\term{Smile slope, \(b^{\tau}_{n,d}\).} The least-squares slope of \(\sigma^{j,k}_{n,d}\) against \(\ln\bigl(s^{j,k}_{n}/(p_{n,d}\,w^{\tau}_{d})\bigr)\), over the options of stock \(n\) that expire at \(\tau\).
+\term{Smile slope, \(b^{\tau}_{n,d}\).} The least-squares slope of the implied volatility \(\sigma\K_{n,d}\) against \(\ln\bigl(s\K_{n}/(p_{n,d}\,w^{\tau}_{d})\bigr)\), over the options of stock \(n\) that expire at \(\tau\).
 \begin{itemize}
-\item The options are the dataset's contracts on session \(d\) (out of the money, \(\lvert z\rvert<3\)) that have an implied volatility, calls and puts together.
+\item The options are the dataset's contracts on session \(d\) (out of the money, distance under 3 in size) that have an implied volatility, calls and puts together, each option counted once.
 \item It needs at least 3 of them, not all at one strike. Otherwise it is not defined.
 \end{itemize}
 
-\term{Smile market probability, \(\theta^{j,k}_{n,d}\).} The flat probability moved by the slope of the smile:
-\begin{align*}
-\theta^{\lcall,k}_{n,d}&:=\cdf_{\infty}\bigl(m^{\lcall,k}_{n,d}\bigr)-b^{\tau}_{n,d}\,\sqrt{\yr{d}}\;\frac{\exp\bigl(-(m^{\lcall,k}_{n,d})^{2}/2\bigr)}{\sqrt{2\cdot 3.14159\ldots}},\\[4pt]
-\theta^{\lput,k}_{n,d}&:=\cdf_{\infty}\bigl(-m^{\lput,k}_{n,d}\bigr)+b^{\tau}_{n,d}\,\sqrt{\yr{d}}\;\frac{\exp\bigl(-(m^{\lput,k}_{n,d})^{2}/2\bigr)}{\sqrt{2\cdot 3.14159\ldots}} .
-\end{align*}
+\term{Smile market probability, \(\theta\K_{n,d}\).} The flat probability moved by the slope of the smile:
+\[
+\theta\K_{n,d}:=
+\begin{cases}
+\cdf_{\infty}\bigl(m\K_{n,d}\bigr)-b^{\tau}_{n,d}\,\sqrt{\yr{d}}\;\dfrac{\exp\bigl(-(m\K_{n,d})^{2}/2\bigr)}{\sqrt{2\cdot 3.14159\ldots}} & \ifcall,\\[12pt]
+\cdf_{\infty}\bigl(-m\K_{n,d}\bigr)+b^{\tau}_{n,d}\,\sqrt{\yr{d}}\;\dfrac{\exp\bigl(-(m\K_{n,d})^{2}/2\bigr)}{\sqrt{2\cdot 3.14159\ldots}} & \ifput .
+\end{cases}
+\]
 \begin{itemize}
-\item The last factor is the height of the standard normal curve at \(m^{j,k}_{n,d}\).
-\item Where \(b^{\tau}_{n,d}\) is not defined, or the value leaves \((10^{-6},\,1-10^{-6})\), \(\theta^{j,k}_{n,d}:=\bar\theta^{j,k}_{n,d}\). This is 0.08 percent of scored rows, 2018 to 2022.
+\item The last factor is the height of the standard normal curve at \(m\K_{n,d}\).
+\item Where \(b^{\tau}_{n,d}\) is not defined, or the value leaves \((10^{-6},\,1-10^{-6})\), \(\theta\K_{n,d}:=\bar\theta\K_{n,d}\). This is 0.08 percent of scored rows, 2018 to 2022.
 \item Nothing in it is fitted on outcomes.
 \end{itemize}
 
 \subhead{Definitions: the forecast}
 
-\term{Features, \(\xi^{j,k}_{n,d}\).} The 46 selected feature values of a row. Each is defined in \emph{The in-the-money forecast}, section~3.
+\term{Features, \(\xi\K_{n,d}\).} The 46 selected feature values of a row. Each is defined in \emph{The in-the-money forecast}, section~3.
 
 {\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{5.6in} >{\raggedleft\arraybackslash}p{0.6in}@{}}
 \hline
 \textbf{Features} & \textbf{Count} \\
 \hline
-option type, distance \(z\), calendar days to expiry & 3 \\
+option type, distance, calendar days to expiry & 3 \\
 tenor features & 3 \\
 the last 22 daily returns & 22 \\
 momentum over 5 and 22 sessions & 2 \\
@@ -377,7 +395,7 @@ Total & 46 \\
 \hline
 \end{tabular}}
 
-\term{Model setting, \(\lambda\)} (\texttt{sobol\_03}). The same for every \(u\):
+\term{The frozen model setting} (\texttt{sobol\_03}). Seven numbers, the same for every \(u\). It has no letter.
 \begin{itemize}
 \item learning rate 0.0334, 671 trees, 7 leaves, at least 248 rows per leaf;
 \item column sample 0.8, row sample 0.36 (drawn again for every tree), L2 penalty 2.72.
@@ -385,28 +403,28 @@ Total & 46 \\
 
 \term{Correction, \(f_u\).} The sum of the trees of a LightGBM model. It is in log odds and says how far to move the market's probability.
 \begin{itemize}
-\item Fitted once at \(\lambda\), with log loss, on a seeded 15 percent sample of the training rows of \(u\).
-\item Each row starts from \(\logit\bar\theta^{j,k}_{n,d}\), with \(\bar\theta^{j,k}_{n,d}\) held inside \([10^{-6},\,1-10^{-6}]\).
+\item Fitted once at the frozen model setting, with log loss, on a seeded 15 percent sample of the training rows of \(u\).
+\item Each row starts from \(\logit\bar\theta\K_{n,d}\), with \(\bar\theta\K_{n,d}\) held inside \([10^{-6},\,1-10^{-6}]\).
 \end{itemize}
 
-\term{Forecast probability, \(\pi^{j,k}_{n,d}\)} (A0015). The forecast's probability that \(y^{j,k}_{n}=1\). For a session \(d\in D_u\):
+\term{Forecast probability, \(\pi\K_{n,d}\)} (A0015). The forecast's probability that \(y\K_{n}=1\). For a session \(d\in D_u\):
 \begin{align*}
-\pi^{\lput,k}_{n,d}&:=\theta^{\lput,k}_{n,d},\\[2pt]
-\logit\pi^{\lcall,k}_{n,d}&:=\logit\theta^{\lcall,k}_{n,d}+f_u\bigl(\xi^{\lcall,k}_{n,d}\bigr).
+\logit\pi\K_{n,d}&:=\logit\theta\K_{n,d}+f_u\bigl(\xi\K_{n,d}\bigr) &&\ifcall,\\[3pt]
+\pi\K_{n,d}&:=\theta\K_{n,d} &&\ifput .
 \end{align*}
 No share or weight is fitted.
 
 \head{What a later formulation may read}\label{sec:read}
 
-At session \(d\) of year \(u\), for each flagged option \(k\in K^{i,j}_{n,d}\) (a contract in a flagged cell, with every feature present):
+At session \(d\) of year \(u\), for each flagged contract \(k\in K^{i,j}_{n,d}\) (a contract in a flagged cell, with every feature present):
 \begin{itemize}
-\item its cell \((n,\,j,\,g^{j,k}_{n,d},\,x^{j,k}_{n,d})\) and the flagged side \(i\);
-\item its forecast probability \(\pi^{j,k}_{n,d}\), with the two market probabilities \(\bar\theta^{j,k}_{n,d}\) and \(\theta^{j,k}_{n,d}\) behind it;
-\item its quotes \(\beta^{\lsell,j,k}_{n,d}\) and \(\beta^{\lbuy,j,k}_{n,d}\);
+\item its cell and the side \(i\) on which the cell is flagged;
+\item its forecast probability \(\pi\K_{n,d}\), with the two market probabilities \(\bar\theta\K_{n,d}\) and \(\theta\K_{n,d}\) behind it;
+\item its quotes on both sides: \(\beta^{i',j,k}_{n,d}\) for \(i'=\lsell\) and for \(i'=\lbuy\);
 \item the scenarios defined in sections~\ref{sec:scenario} and~\ref{sec:steps}.
 \end{itemize}
 
-All of them use information dated on or before \(d\). The cell set, the correction \(f_u\) and the copula's settings use nothing after year \(u-1\).
+All of them use information dated on or before \(d\). The flagged cells, the correction \(f_u\) and the copula's settings use nothing after year \(u-1\).
 
 How these enter a solve is not defined.
 
@@ -418,7 +436,7 @@ Decided in A0014; built, and scored on 2020 and 2021.
 
 \term{Fit window.} The set of days a correlation table is computed on.
 \begin{itemize}
-\item For the table that is used: all days before year \(u\), which is \(D_{<u}\). A symbol of this section with the subscript \(u\) is the one from that window, and so is one written without a window (\(r_{n,d}\), \(q_{n,d}\), \(D_{n,n'}\), \(\tilde\rho_{n,n'}\)) unless a fold is named.
+\item For the table that is used: all days before year \(u\), which is \(D_{<u}\). A symbol of this section with the subscript \(u\) is the one from that window, and so is one written without a window (\(r_{n,d}\), \(D_{n,n'}\), \(\tilde\rho_{n,n'}\)) unless a fold is named.
 \item Inside the holdout that chooses \(\delta_u\) and \(\nu_u\): the training days of a fold. The same formulas are applied to those days.
 \end{itemize}
 
@@ -433,11 +451,10 @@ Decided in A0014; built, and scored on 2020 and 2021.
 \hline
 \endlastfoot
 \(N_u\subseteq N\) & stocks of the correlation table & year & 1 set & new \\
-\(r_{n,d}\) & daily log return & stock and session & 1 number & copula \\
-\(q_{n,d}\in(0,1)\) & rank of a past return & stock, session and fit window & 1 number & copula \\
+\(r_{n,d}\) & rank of the day's return, in \((0,1)\) & stock, session and fit window & 1 number & copula \\
 \(D_{n,n'}\) & shared sessions of two stocks & pair of stocks and fit window & 1 set & copula \\
-\(\gamma=(\gamma_1,\gamma_2,\gamma_3,\gamma_4)\) & settings of the package & procedure & 4 numbers & copula \\
-\(\delta_u\in[0,1]\) & shrinkage & year & 1 number & copula \\
+\(\gamma_1\), \(\gamma_2\), \(\gamma_3\), \(\gamma_4\) & settings of the package & procedure & 4 numbers & copula \\
+\(\delta_u\) & shrinkage, in \([0,1]\) & year & 1 number & copula \\
 \(\tilde\rho_{n,n'}\) & raw correlation & pair of stocks and fit window & 1 number & copula \\
 \(\mu_u\) & smallest eigenvalue of the shrunk table & fit window & 1 number & copula \\
 \(\rho_{n,n',u}\) & stock correlation & pair of stocks of \(N_u\), and year & 1 number & copula \\
@@ -450,20 +467,17 @@ Decided in A0014; built, and scored on 2020 and 2021.
 
 \term{Stocks of the table, \(N_u\).} Only these can appear in a scenario. Decided: a stock with fewer than 125 daily returns before year \(u\) is left out. Section~\ref{sec:built} gives the set as built.
 
-\term{Return, \(r_{n,d}\).}
-\[
-r_{n,d}:=\ln\bigl(p_{n,d}/p_{n,d-1}\bigr).
-\]
+\term{The daily return.} The close-to-close log return of stock \(n\) at session \(d\) is \(\ln\bigl(p_{n,d}/p_{n,d-1}\bigr)\). It has no letter.
 \begin{itemize}
 \item From 2017-01-01, or the stock's first listed day, to the end of \(u-1\).
 \item Every session of the stock counts, also those before its admission year (A0014, for dependence only).
 \end{itemize}
 
-\term{Rank, \(q_{n,d}\).} The rank of \(r_{n,d}\) among the stock's own returns of the fit window, scaled into \((0,1)\). In a fold, a held-out day is ranked against the fold's training days, which stay fixed (a default of the build).
+\term{Rank, \(r_{n,d}\).} The rank of the day's return among the stock's own returns of the fit window, scaled into \((0,1)\). In a fold, a held-out day is ranked against the fold's training days, which stay fixed (a default of the build).
 
 \term{Shared sessions, \(D_{n,n'}\).} The sessions of the fit window on which both stocks have a rank.
 
-\term{Settings, \(\gamma\).} Declared: \(\gamma=(125,\ 0,\ 0.01,\ 10^{-6})\).
+\term{Settings, \(\gamma_1\) to \(\gamma_4\).} Declared: 125, 0, 0.01 and \(10^{-6}\).
 
 {\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.5in} >{\raggedright\arraybackslash}p{4.6in} >{\raggedright\arraybackslash}p{1.6in}@{}}
 \hline
@@ -474,11 +488,11 @@ r_{n,d}:=\ln\bigl(p_{n,d}/p_{n,d-1}\bigr).
 \hline
 \end{tabular}}
 
-\term{Shrinkage, \(\delta_u\).} Declared to the package, and chosen by forward quarterly holdout from the declared grid \(\lbrace 0,\ 0.05,\ 0.1,\ 0.2,\ 0.3\rbrace\).
+\term{Shrinkage, \(\delta_u\).} Declared to the package, and chosen by forward quarterly holdout from the declared grid: 0, 0.05, 0.1, 0.2 and 0.3.
 
 \term{Raw correlation, \(\tilde\rho_{n,n'}\).} For a pair with \(\lvert D_{n,n'}\rvert\ge\gamma_1\):
 \[
-\tilde\rho_{n,n'}:=\sin\!\Biggl(90^{\circ}\cdot\frac{\sum_{d\in D_{n,n'}}\sgn\bigl(q_{n,d}-0.5\bigr)\,\sgn\bigl(q_{n',d}-0.5\bigr)}{\lvert D_{n,n'}\rvert}\Biggr)\cdot\frac{\lvert D_{n,n'}\rvert}{\lvert D_{n,n'}\rvert+\gamma_2} .
+\tilde\rho_{n,n'}:=\sin\!\Biggl(90^{\circ}\cdot\frac{\sum_{d\in D_{n,n'}}\sgn\bigl(r_{n,d}-0.5\bigr)\,\sgn\bigl(r_{n',d}-0.5\bigr)}{\lvert D_{n,n'}\rvert}\Biggr)\cdot\frac{\lvert D_{n,n'}\rvert}{\lvert D_{n,n'}\rvert+\gamma_2} .
 \]
 \begin{itemize}
 \item The sum counts the days on which the two ranks are on the same side of 0.5, minus the days on which they are on opposite sides.
@@ -493,7 +507,7 @@ r_{n,d}:=\ln\bigl(p_{n,d}/p_{n,d-1}\bigr).
 \item When \(\mu_u<\gamma_3\): the table \(\rho_{n,n',u}\) is the nearest one to the shrunk table (smallest sum of squared entry differences) that has 1 on the diagonal and smallest eigenvalue at least \(\gamma_3\), found by Higham's method.
 \end{itemize}
 
-\term{Degrees of freedom, \(\nu_u\).} One for all stocks, from \(\lbrace 3,4,5,6,8,10,15,20,30,\infty\rbrace\), chosen by the same holdout. \(\infty\) is the Gaussian. The lower \(\nu_u\), the more often many coordinates are extreme together.
+\term{Degrees of freedom, \(\nu_u\).} One for all stocks, chosen by the same holdout from 3, 4, 5, 6, 8, 10, 15, 20, 30 and \(\infty\). \(\infty\) is the Gaussian. The lower \(\nu_u\), the more often many coordinates are extreme together.
 
 \term{Trading days, \(h^{\tau}_{d}\).} The trading days from session \(d\) to expiry \(\tau\).
 
@@ -502,7 +516,7 @@ r_{n,d}:=\ln\bigl(p_{n,d}/p_{n,d-1}\bigr).
 \subhead{Notes on the correlation rule}
 
 \begin{itemize}
-\item The rule is the package's (\texttt{julia/DskitCopulas}, read from its source). With \(\gamma_2=0\) and \(\mu_u\ge\gamma_3\) it is the design's \((1-\delta)\) times the sine above, which the design writes with the angle in radians.
+\item The rule is the package's (\texttt{julia/DskitCopulas}, read from its source). With \(\gamma_2=0\) and \(\mu_u\ge\gamma_3\) it is the design's: one minus the shrinkage, times the sine above, which the design writes with the angle in radians.
 \item A pair is \emph{scored} when it enters the score that chooses \(\nu_u\) and \(\delta_u\).
 \item Below \(\gamma_1\) shared days the package gives a pair that is not scored the raw value 0. It refuses the fit when the pair is scored, or when one stock alone has fewer than \(\gamma_1\) days.
 \item The smallest eigenvalue of a table is one number. It is zero or more exactly when the table is a possible set of correlations, and above zero when the table can be drawn from.
@@ -521,9 +535,9 @@ r_{n,d}:=\ln\bigl(p_{n,d}/p_{n,d-1}\bigr).
 \subhead{Why the repair changed}
 
 \begin{itemize}
-\item The package's first rule, and the 8 December version of this document, raised the shrinkage itself until the smallest eigenvalue reached \(\gamma_3\). That raised value was written \(\delta^{+}\) there.
+\item The package's first rule, and the 8 December version of this document, raised the shrinkage itself until the smallest eigenvalue reached \(\gamma_3\).
 \item In the one-fold pilot on the fold of the fourth quarter of 2022 the raw table's smallest eigenvalue was \(-4.93\). Every candidate was shrunk by about 0.83, all fits were nearly independent, and the grid for \(\delta_u\) had no effect.
-\item The nearest-table repair keeps the declared \(\delta_u\) and moves the table as little as possible. \(\delta^{+}\) is no longer a quantity of this document.
+\item The nearest-table repair keeps the declared \(\delta_u\) and moves the table as little as possible. The raised shrinkage is no longer a quantity of this document.
 \item After the repair's last rescaling the smallest eigenvalue can sit below \(\gamma_3\) by about \(10^{-9}\). It stays above zero.
 \end{itemize}
 
@@ -533,26 +547,26 @@ Fix a scored year \(u\) and a prediction session \(d\in D_u\).
 
 \subhead{What is random}
 
-The only unknown is the expiry prices \(p^{\tau}_{n}\), one for each stock \(n\) and expiry \(\tau\) still ahead of \(d\).
+The only unknown is the expiry prices \(v^{\tau}_{n}\), one for each stock \(n\) and expiry \(\tau\) still ahead of \(d\).
 
 Two sets are known at \(d\) before any probability is computed:
 \begin{itemize}
-\item the \emph{contracts} of the session: every \(k\in K^{i,j}_{n,d}\) with \(n\in N_u\), for every side \(i\) and type \(j\);
-\item their \emph{coordinates}, the stock and expiry of each:
-\[
-E_d:=\bigl\lbrace (n,\tau):\ n\in N_u\ \text{and}\ \tau=\tau^{j,k}_{n}\ \text{for some side}\ i,\ \text{type}\ j\ \text{and}\ k\in K^{i,j}_{n,d}\bigr\rbrace .
-\]
+\item the \emph{contracts} of the session: every flagged contract \(k\in K^{i,j}_{n,d}\) with \(n\in N_u\), for every side \(i\) and type \(j\);
+\item their \emph{coordinates} \(E_d\): the pairs \((n,\tau)\) of a stock \(n\in N_u\) and an expiry date \(\tau\) for which the session has a contract of stock \(n\) that expires at \(\tau\).
 \end{itemize}
 
 \subhead{What the forecast defines: one contract at a time}
 
-For a contract, \(\pi^{j,k}_{n,d}\) is the forecast's estimate, made at session \(d\), of the probability that \(y^{j,k}_{n}=1\). In terms of the expiry price it estimates one point of that price's distribution. With \(\tau\) the contract's expiry:
+For a contract, \(\pi\K_{n,d}\) is the forecast's estimate, made at session \(d\), of the probability that \(y\K_{n}=1\). In terms of the expiry price it estimates one point of that price's distribution. With \(\tau\) the expiry date of the contract:
 \[
-\pi^{\lput,k}_{n,d}\ \text{estimates}\ \Pr\bigl(p^{\tau}_{n}<s^{\lput,k}_{n}\bigr),\qquad
-\pi^{\lcall,k}_{n,d}\ \text{estimates}\ \Pr\bigl(p^{\tau}_{n}>s^{\lcall,k}_{n}\bigr).
+\pi\K_{n,d}\ \text{estimates}\quad
+\begin{cases}
+\Pr\bigl(v^{\tau}_{n}>s\K_{n}\bigr) & \ifcall,\\[3pt]
+\Pr\bigl(v^{\tau}_{n}<s\K_{n}\bigr) & \ifput .
+\end{cases}
 \]
 
-A \emph{forecast scenario} of a contract is a value of \(y^{j,k}_{n}\): 1 (in the money) with probability \(\pi^{j,k}_{n,d}\), and 0 with probability \(1-\pi^{j,k}_{n,d}\).
+A \emph{forecast scenario} of a contract is a value of \(y\K_{n}\): 1 (in the money) with probability \(\pi\K_{n,d}\), and 0 with probability \(1-\pi\K_{n,d}\).
 
 It is defined for one contract only.
 \begin{itemize}
@@ -562,25 +576,23 @@ It is defined for one contract only.
 
 \subhead{What the copula defines: all coordinates at once}
 
-A \emph{copula scenario} \(\omega\) is one draw of a vector of ranks, one for each coordinate:
-\[
-q_d(\omega)=\bigl(q^{\tau}_{n,d}(\omega)\bigr)_{(n,\tau)\in E_d}\in(0,1)^{\lvert E_d\rvert} .
-\]
+A \emph{copula scenario} \(\omega\) is one draw of a list of ranks, one rank \(q^{\tau}_{n,d}(\omega)\) for each coordinate \((n,\tau)\) of \(E_d\). Each rank is a number in \((0,1)\), and the list has \(\lvert E_d\rvert\) of them.
+
 It is drawn from the Student \(t\) copula with the correlations of step~5 and \(\nu_u\) degrees of freedom. Step~6 is the draw.
 
 \begin{itemize}
-\item \(q^{\tau}_{n,d}(\omega)\) is the position of \(p^{\tau}_{n}\) within its own distribution: near 0 the stock fell far, near 1 it rose far.
+\item \(q^{\tau}_{n,d}(\omega)\) is the position of \(v^{\tau}_{n}\) within its own distribution: near 0 the stock fell far, near 1 it rose far.
 \item Each \(q^{\tau}_{n,d}(\omega)\) alone is uniform on \((0,1)\): every value is equally likely.
 \item The copula fixes only which coordinates are low or high together. It says nothing about any one stock's probabilities.
 \end{itemize}
 
 \subhead{The scenario}
 
-A \emph{scenario} of session \(d\) is one copula draw \(\omega\) read through the forecast. It holds the rank vector \(q_d(\omega)\) and, from steps~7 and~8:
+A \emph{scenario} of session \(d\) is one copula draw \(\omega\) read through the forecast. It holds the ranks \(q^{\tau}_{n,d}(\omega)\) and, from steps~7 and~8:
 \begin{itemize}
-\item for every contract, the \emph{crossing} \(\chi^{j,k}_{n,d}(\omega)\): 1 if the scenario puts the contract in the money, otherwise 0;
-\item for each stock, expiry and type with a contract that crosses, the \emph{landing price} \(p^{j,\tau}_{n,d}(\omega)\);
-\item for every contract, the \emph{payoff} \(\varphi^{j,k}_{n,d}(\omega)\).
+\item for every contract, the \emph{crossing} \(\chi\K_{n,d}(\omega)\): 1 if the scenario puts the contract in the money, otherwise 0;
+\item for each stock, expiry and type with a contract that crosses, the \emph{landing price} \(\lambda^{j,\tau}_{n,d}(\omega)\);
+\item for every contract, the \emph{payoff} \(\varphi\K_{n,d}(\omega)\).
 \end{itemize}
 
 The scenario set \(\Omega_d\) holds independent draws, each with probability \(1/\lvert\Omega_d\rvert\).
@@ -589,16 +601,16 @@ The scenario set \(\Omega_d\) holds independent draws, each with probability \(1
 
 Steps 1 to 3 are done once per scored year \(u\), on data dated before \(u\). Steps 4 to 8 are done at each prediction session \(d\in D_u\).
 
-Where a step names a contract, \(\tau\) is its expiry \(\tau^{j,k}_{n}\), and \(g\) and \(x\) are its bucket \(g^{j,k}_{n,d}\) and bin \(x^{j,k}_{n,d}\).
+Where a step names a contract, \(\tau\) is its expiry date, and \(g\) and \(x\) are its bucket and bin at session \(d\).
 
 \begin{enumerate}
-\item \textbf{Cells.} The cell test on the training period of \(u\) gives \(A^{\lsell}_{u}\) and \(A^{\lbuy}_{u}\).
+\item \textbf{Cells.} The cell test on the training period of \(u\) gives the flagged cells \(A^{i}_{u}\) of each side \(i\).
 
-\item \textbf{Correction.} LightGBM at \(\lambda\) is fitted on the seeded sample of the training rows of \(u\), each row starting from \(\logit\bar\theta^{j,k}_{n,d}\). This gives \(f_u\).
+\item \textbf{Correction.} LightGBM at the frozen model setting is fitted on the seeded sample of the training rows of \(u\), each row starting from \(\logit\bar\theta\K_{n,d}\). This gives \(f_u\).
 
-\item \textbf{Dependence.} From the returns \(r_{n,d}\) up to the end of \(u-1\):
+\item \textbf{Dependence.} From the daily returns up to the end of \(u-1\):
 \begin{itemize}
-\item the ranks \(q_{n,d}\) and the raw correlations \(\tilde\rho_{n,n'}\);
+\item the ranks \(r_{n,d}\) and the raw correlations \(\tilde\rho_{n,n'}\);
 \item \(\delta_u\) and \(\nu_u\) by forward quarterly holdout, in which every fold recomputes the ranks and its table from its own training days (\emph{Joint scenarios}, section~6);
 \item \(\rho_{n,n',u}\) on all days before \(u\), repaired if \(\mu_u<\gamma_3\);
 \item separately, the overshoot quantile functions \(\eta^{j,g,x}_{u}\).
@@ -606,15 +618,16 @@ Where a step names a contract, \(\tau\) is its expiry \(\tau^{j,k}_{n}\), and \(
 
 \item \textbf{Probabilities at \(d\).} Read the contracts and \(E_d\) off the session. For every contract compute, in order:
 \begin{itemize}
-\item the implied volatility \(\sigma^{j,k}_{n,d}\) and the flat probability \(\bar\theta^{j,k}_{n,d}\);
-\item the chain slope \(b^{\tau}_{n,d}\) and the smile probability \(\theta^{j,k}_{n,d}\);
-\item the forecast: \(\pi^{\lput,k}_{n,d}:=\theta^{\lput,k}_{n,d}\) for a put, and \(\logit\pi^{\lcall,k}_{n,d}:=\logit\theta^{\lcall,k}_{n,d}+f_u\bigl(\xi^{\lcall,k}_{n,d}\bigr)\) for a call.
+\item the implied volatility \(\sigma\K_{n,d}\) and the flat probability \(\bar\theta\K_{n,d}\);
+\item the chain slope \(b^{\tau}_{n,d}\) and the smile probability \(\theta\K_{n,d}\);
+\item the forecast \(\pi\K_{n,d}\): the smile probability for a put, and the smile probability moved by \(f_u\bigl(\xi\K_{n,d}\bigr)\) in log odds for a call (section~\ref{sec:params}).
 \end{itemize}
 
-\item \textbf{Correlations at \(d\).} For two coordinates \((n,\tau)\) and \((n',\tau')\) of \(E_d\),
+\item \textbf{Correlations at \(d\).} For two coordinates \((n,\tau)\) and \((n',\tau')\) of \(E_d\), the correlation the copula uses is
 \[
-\rho^{\tau,\tau'}_{n,n',d}:=\rho_{n,n',u}\,\sqrt{\frac{\min\bigl(h^{\tau}_{d},\,h^{\tau'}_{d}\bigr)}{\max\bigl(h^{\tau}_{d},\,h^{\tau'}_{d}\bigr)}} .
+\rho_{n,n',u}\,\sqrt{\frac{\min\bigl(h^{\tau}_{d},\,h^{\tau'}_{d}\bigr)}{\max\bigl(h^{\tau}_{d},\,h^{\tau'}_{d}\bigr)}} .
 \]
+It has no letter of its own.
 \begin{itemize}
 \item A coordinate with itself gives 1, and one stock at two expiries is linked by the square root alone.
 \item \emph{It is a valid correlation table.} Written over the coordinates of \(E_d\), the stock table is one, and the table of square roots is one (it is the correlation of a random walk read at two horizons). The entry-by-entry product of two valid correlation tables is valid.
@@ -624,7 +637,7 @@ Where a step names a contract, \(\tau\) is its expiry \(\tau^{j,k}_{n}\), and \(
 
 \item \textbf{Draw.}
 \begin{itemize}
-\item Draw \(\varepsilon_d(\omega)\), one number \(\varepsilon^{\tau}_{n,d}(\omega)\) per coordinate, from the normal distribution in which every coordinate has mean zero and variance 1 and the correlations are those of step~5.
+\item Draw one number \(\varepsilon^{\tau}_{n,d}(\omega)\) per coordinate, from the normal distribution in which every coordinate has mean zero and variance 1 and the correlations are those of step~5.
 \item For a finite \(\nu_u\) draw, independently, a chi-square variable with \(\nu_u\) degrees of freedom and divide it by \(\nu_u\). This is \(\psi_d(\omega)>0\). For \(\nu_u=\infty\) set \(\psi_d(\omega):=1\).
 \item Then
 \[
@@ -634,49 +647,64 @@ q^{\tau}_{n,d}(\omega):=\cdf_{\nu_u}\!\Bigl(\varepsilon^{\tau}_{n,d}(\omega)\big
 \item The design's ``shared random scale'' is \(1/\sqrt{\psi_d(\omega)}\).
 \end{itemize}
 
-\item \textbf{Crossing.} A contract \emph{crosses} in scenario \(\omega\) when the scenario puts it in the money. \(\chi^{j,k}_{n,d}(\omega)\) is the scenario's value of \(y^{j,k}_{n}\):
+\item \textbf{Crossing.} A contract \emph{crosses} in scenario \(\omega\) when the scenario puts it in the money. \(\chi\K_{n,d}(\omega)\) is the scenario's value of \(y\K_{n}\):
 \[
-\chi^{\lput,k}_{n,d}(\omega):=\mathbf 1\bigl\lbrace q^{\tau}_{n,d}(\omega)<\pi^{\lput,k}_{n,d}\bigr\rbrace,\qquad
-\chi^{\lcall,k}_{n,d}(\omega):=\mathbf 1\bigl\lbrace q^{\tau}_{n,d}(\omega)>1-\pi^{\lcall,k}_{n,d}\bigr\rbrace .
+\chi\K_{n,d}(\omega):=
+\begin{cases}
+\mathbf 1\bigl\lbrace q^{\tau}_{n,d}(\omega)>1-\pi\K_{n,d}\bigr\rbrace & \ifcall,\\[3pt]
+\mathbf 1\bigl\lbrace q^{\tau}_{n,d}(\omega)<\pi\K_{n,d}\bigr\rbrace & \ifput .
+\end{cases}
 \]
 \begin{itemize}
-\item Because \(q^{\tau}_{n,d}(\omega)\) is uniform, \(\Pr\bigl(\chi^{j,k}_{n,d}=1\bigr)=\pi^{j,k}_{n,d}\): under the copula every contract crosses with exactly the forecast's probability.
-\item In a finite set the share of scenarios in which a contract crosses is that probability only on average. From one set to the next it varies by about \(\sqrt{\pi^{j,k}_{n,d}\bigl(1-\pi^{j,k}_{n,d}\bigr)/\lvert\Omega_d\rvert}\): for example 0.002 around 0.04 with the 10{,}000 scenarios of the build.
+\item Because \(q^{\tau}_{n,d}(\omega)\) is uniform, the probability that \(\chi\K_{n,d}(\omega)=1\) is \(\pi\K_{n,d}\): under the copula every contract crosses with exactly the forecast's probability.
+\item In a finite set the share of scenarios in which a contract crosses is that probability only on average. From one set to the next it varies by about \(\sqrt{\pi\K_{n,d}\bigl(1-\pi\K_{n,d}\bigr)/\lvert\Omega_d\rvert}\): for example 0.002 around 0.04 with the 10{,}000 scenarios of the build.
 \end{itemize}
 
 \item \textbf{Depth and payoff.} For a contract that crosses:
 
-\emph{(a) Position.} Its position inside the crossing region is \(q^{\tau}_{n,d}(\omega)/\pi^{\lput,k}_{n,d}\) for a put and \(\bigl(1-q^{\tau}_{n,d}(\omega)\bigr)/\pi^{\lcall,k}_{n,d}\) for a call. It is a number in \((0,1)\), and a small one is an extreme rank.
+\emph{(a) Position.} Its position inside the crossing region is \(\bigl(1-q^{\tau}_{n,d}(\omega)\bigr)/\pi\K_{n,d}\) for a call and \(q^{\tau}_{n,d}(\omega)/\pi\K_{n,d}\) for a put. It is a number in \((0,1)\), and a small one is an extreme rank. It has no letter.
 
-\emph{(b) Overshoot.} The overshoot \(\zeta^{j,k}_{n,d}(\omega)\ge 0\), in units of \(z\), is the history's quantile at one minus the position:
+\emph{(b) Overshoot.} The overshoot \(\zeta\K_{n,d}(\omega)\ge 0\), in units of the distance, is the history's quantile at one minus the position:
 \[
-\zeta^{\lput,k}_{n,d}(\omega):=\eta^{\lput,g,x}_{u}\!\Biggl(1-\frac{q^{\tau}_{n,d}(\omega)}{\pi^{\lput,k}_{n,d}}\Biggr),\qquad
-\zeta^{\lcall,k}_{n,d}(\omega):=\eta^{\lcall,g,x}_{u}\!\Biggl(1-\frac{1-q^{\tau}_{n,d}(\omega)}{\pi^{\lcall,k}_{n,d}}\Biggr).
+\zeta\K_{n,d}(\omega):=
+\begin{cases}
+\eta^{j,g,x}_{u}\!\Biggl(1-\dfrac{1-q^{\tau}_{n,d}(\omega)}{\pi\K_{n,d}}\Biggr) & \ifcall,\\[14pt]
+\eta^{j,g,x}_{u}\!\Biggl(1-\dfrac{q^{\tau}_{n,d}(\omega)}{\pi\K_{n,d}}\Biggr) & \ifput .
+\end{cases}
 \]
 
 \emph{(c) Implied landing.} The landing price this contract alone implies is
 \[
-\ell^{\lput,k}_{n,d}(\omega):=s^{\lput,k}_{n}\exp\bigl(-\zeta^{\lput,k}_{n,d}(\omega)\,\kappa^{\tau}_{n,d}\bigr),\qquad
-\ell^{\lcall,k}_{n,d}(\omega):=s^{\lcall,k}_{n}\exp\bigl(+\zeta^{\lcall,k}_{n,d}(\omega)\,\kappa^{\tau}_{n,d}\bigr).
+\ell\K_{n,d}(\omega):=
+\begin{cases}
+s\K_{n}\exp\bigl(+\zeta\K_{n,d}(\omega)\,\kappa^{\tau}_{n,d}\bigr) & \ifcall,\\[3pt]
+s\K_{n}\exp\bigl(-\zeta\K_{n,d}(\omega)\,\kappa^{\tau}_{n,d}\bigr) & \ifput .
+\end{cases}
 \]
 
 \emph{(d) One landing price.} One landing price serves all contracts of one stock, expiry and type (owner, 7 to 8 December). It is the deepest of those implied by the contracts that cross:
 \[
-p^{\lput,\tau}_{n,d}(\omega):=\min_{k:\ \chi^{\lput,k}_{n,d}(\omega)=1}\ell^{\lput,k}_{n,d}(\omega),\qquad
-p^{\lcall,\tau}_{n,d}(\omega):=\max_{k:\ \chi^{\lcall,k}_{n,d}(\omega)=1}\ell^{\lcall,k}_{n,d}(\omega),
+\lambda^{j,\tau}_{n,d}(\omega):=
+\begin{cases}
+\max\ \ell\K_{n,d}(\omega) & \ifcall,\\[3pt]
+\min\ \ell\K_{n,d}(\omega) & \ifput ,
+\end{cases}
 \]
-each taken over the contracts of stock \(n\) and that type that expire at \(\tau\). It is not defined when no contract of that stock, expiry and type crosses.
+where the largest and the smallest are taken over the contracts of the session, of any side \(i\) and option \(k\), that are of type \(j\) on stock \(n\), expire at \(\tau\) and cross, \(\chi\K_{n,d}(\omega)=1\). It is not defined when no contract of that stock, expiry and type crosses.
 
 \emph{(e) Payoff.} The payoff per share of every contract of that stock, expiry and type is
 \[
-\varphi^{\lput,k}_{n,d}(\omega):=\max\bigl(s^{\lput,k}_{n}-p^{\lput,\tau}_{n,d}(\omega),\,0\bigr),\qquad
-\varphi^{\lcall,k}_{n,d}(\omega):=\max\bigl(p^{\lcall,\tau}_{n,d}(\omega)-s^{\lcall,k}_{n},\,0\bigr),
+\varphi\K_{n,d}(\omega):=
+\begin{cases}
+\max\bigl(\lambda^{j,\tau}_{n,d}(\omega)-s\K_{n},\,0\bigr) & \ifcall,\\[3pt]
+\max\bigl(s\K_{n}-\lambda^{j,\tau}_{n,d}(\omega),\,0\bigr) & \ifput ,
+\end{cases}
 \]
-and \(\varphi^{j,k}_{n,d}(\omega):=0\) where the landing price is not defined. It is what the seller owes the buyer at expiry.
+and \(\varphi\K_{n,d}(\omega):=0\) where the landing price is not defined. It is what the seller owes the buyer at expiry.
 
-\emph{(f) Loss.} The seller's loss on one sold share is the payoff less the bid grown to expiry:
+\emph{(f) Loss.} For \(i=\lsell\), the seller's loss on one sold share is the payoff less the bid grown to expiry:
 \[
-\varphi^{j,k}_{n,d}(\omega)-\beta^{\lsell,j,k}_{n,d}\,w^{\tau}_{d} .
+\varphi\K_{n,d}(\omega)-\beta\K_{n,d}\,w^{\tau}_{d} .
 \]
 
 \begin{itemize}
@@ -687,15 +715,15 @@ and \(\varphi^{j,k}_{n,d}(\omega):=0\) where the landing price is not defined. I
 
 \head{Check against the design's example}\label{sec:example}
 
-Invented numbers. A put with \(p_{n,d}=100\), \(\kappa^{\tau}_{n,d}=0.08\) and \(z^{\lput,k}_{n,d}=-2.0\), so \(s^{\lput,k}_{n}=85.21\), and with \(\pi^{\lput,k}_{n,d}=0.04\). \(\tau\), \(g\) and \(x\) are the expiry, bucket and bin of this put.
+Invented numbers. One put (\(j=\lput\), on either side \(i\)) with \(p_{n,d}=100\), \(\kappa^{\tau}_{n,d}=0.08\) and \(z\K_{n,d}=-2.0\), so \(s\K_{n}=85.21\), and with \(\pi\K_{n,d}=0.04\). \(\tau\), \(g\) and \(x\) are the expiry date, bucket and bin of this put.
 
 {\small\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.0in} >{\raggedright\arraybackslash}p{5.9in}@{}}
 \hline
 \textbf{Rank \(q^{\tau}_{n,d}(\omega)\)} & \textbf{Result} \\
 \hline
-0.30 & no crossing: \(\chi^{\lput,k}_{n,d}=0\) and \(\varphi^{\lput,k}_{n,d}=0\) \\
-0.01 & crossing, \(\chi^{\lput,k}_{n,d}=1\). Position 0.25, so \(\zeta^{\lput,k}_{n,d}=\eta^{\lput,g,x}_{u}(0.75)=0.6\) and \(\ell^{\lput,k}_{n,d}=85.21\exp(-0.048)=81.22\). If no other put of that stock and expiry crosses deeper, \(p^{\lput,\tau}_{n,d}=81.22\) and \(\varphi^{\lput,k}_{n,d}=3.99\) \\
-0.02 & crossing. Position 0.5, so \(\zeta^{\lput,k}_{n,d}=\eta^{\lput,g,x}_{u}(0.5)=0.3\) \\
+0.30 & no crossing: \(\chi\K_{n,d}(\omega)=0\) and \(\varphi\K_{n,d}(\omega)=0\) \\
+0.01 & crossing, \(\chi\K_{n,d}(\omega)=1\). The position is 0.25, so \(\zeta\K_{n,d}(\omega)\) is \(\eta^{j,g,x}_{u}\) at 0.75, which is 0.6 here, and \(\ell\K_{n,d}(\omega)=85.21\exp(-0.048)=81.22\). If no other put of that stock and expiry crosses deeper, \(\lambda^{j,\tau}_{n,d}(\omega)=81.22\) and \(\varphi\K_{n,d}(\omega)=3.99\) \\
+0.02 & crossing. The position is 0.5, so \(\zeta\K_{n,d}(\omega)\) is \(\eta^{j,g,x}_{u}\) at 0.5, which is 0.3 here \\
 \hline
 \end{tabular}}
 
@@ -704,11 +732,11 @@ Invented numbers. A put with \(p_{n,d}=100\), \(\kappa^{\tau}_{n,d}=0.08\) and \
 \subhead{What the build draws (ADR-0331 amendment 2)}
 
 \begin{itemize}
-\item \textbf{One draw per year, not per session.} 10{,}000 draws (declared) of one rank per stock, \(q_{n,u}(\omega)\) for \(n\in N_u\), from the copula with the correlations \(\rho_{n,n',u}\) and \(\nu_u\), with seed 20261208. Here \(\omega\) is one of the year's draws and belongs to no single \(\Omega_d\). \(q_{n,u}(\omega)\) is a drawn rank, not the rank \(q_{n,d}\) of a past return.
+\item \textbf{One draw per year, not per session.} 10{,}000 draws (declared) of one rank per stock of \(N_u\), from the copula with the correlations \(\rho_{n,n',u}\) and \(\nu_u\), with seed 20261208.
 \item \textbf{Three arms.} Student \(t\), Gaussian and independence, each drawn in this way.
 \item \textbf{Read one snapshot at a time.} A \emph{snapshot} is one expiry \(\tau\) seen from the first session \(d\) at which \(t^{\tau}_{d}\) lies in one bucket \(g\). It is kept when that session is in year \(u\), and it holds the flagged contracts quoted on it.
-\item \textbf{One expiry per snapshot.} Inside a snapshot every coordinate has the same expiry, so \(q^{\tau}_{n,d}(\omega):=q_{n,u}(\omega)\), and the same 10{,}000 draws serve every snapshot of the year.
-\item \textbf{Left out and counted.} A flagged contract exactly at the money (\(z^{j,k}_{n,d}=0\)), one of an overshoot pool that is too small, and one of a stock outside \(N_u\).
+\item \textbf{One expiry per snapshot.} Inside a snapshot every coordinate has the same expiry. The stock's one rank of the draw is used as \(q^{\tau}_{n,d}(\omega)\), so in the build \(q^{\tau}_{n,d}(\omega)\) is the same for every \(\tau\) and every \(d\) of the year, and the same 10{,}000 draws serve every snapshot.
+\item \textbf{Left out and counted.} A flagged contract exactly at the money (\(z\K_{n,d}=0\)), one of an overshoot pool that is too small, and one of a stock outside \(N_u\).
 \item \textbf{Relation to section~\ref{sec:scenario}.} This is the scenario defined there with \(E_d\) limited to one expiry, where the square root of step~5 is 1. Correlations over several expiries at once (step~5 in full) have not been drawn from: the square-root rule is A0014's decision and is so far only measured, not applied (see \emph{Open}).
 \end{itemize}
 
@@ -734,9 +762,9 @@ Degrees of freedom chosen, \(\nu_u\) & 8 & 6 \\
 
 \subhead{The overshoot history}
 
-\term{The overshoot of a past row.} Take a past row of type \(j\), bucket \(g\) and bin \(x\): option \(k'\) of stock \(n\) on session \(d'\), whose option expired in the money, with session and expiry from 2017-01-01 to the end of \(u-1\). With \(\tau=\tau^{j,k'}_{n}\), its overshoot is
+\term{The overshoot of a past row.} Take a past row of type \(j\), bucket \(g\) and bin \(x\): option \(k'\) of stock \(n\) on session \(d'\), on either side \(i\) (the strike is the same on both), whose option expired in the money, with session and expiry from 2017-01-01 to the end of \(u-1\). With \(\tau\) the expiry date of that option, its overshoot is
 \[
-\frac{\bigl\lvert\ln\bigl(p^{\tau}_{n}/s^{j,k'}_{n}\bigr)\bigr\rvert}{\kappa^{\tau}_{n,d'}} .
+\frac{\bigl\lvert\ln\bigl(v^{\tau}_{n}/s^{i,j,k'}_{n}\bigr)\bigr\rvert}{\kappa^{\tau}_{n,d'}} .
 \]
 \(\eta^{j,g,x}_{u}\) is the quantile function of these numbers, read by straight lines between neighbouring sorted values.
 
@@ -771,10 +799,10 @@ The largest change in any pool's 99th percentile is \(-5.0\%\). The effect on th
 \hline
 \textbf{Piece of a scenario} & \textbf{Comes from} \\
 \hline
-Which contracts are in it, \(K^{i,j}_{n,d}\) & the cell test, \(A^{i}_{u}\) (A0012), on complete rows and stocks of \(N_u\) \\
-How often each contract crosses, \(\pi^{j,k}_{n,d}\) & the in-the-money forecast: the smile market probability \(\theta^{j,k}_{n,d}\), with the correction \(f_u\) for calls (A0015) \\
-Which contracts cross together, \(q_d(\omega)\) & the copula: \(\rho_{n,n',u}\), \(\nu_u\) and, across expiries, the square-root rule of step~5 (A0014) \\
-How deep a crossing goes, \(\zeta^{j,k}_{n,d}(\omega)\) and \(p^{j,\tau}_{n,d}(\omega)\) & the overshoot history \(\eta^{j,g,x}_{u}\), read at the copula's rank, and the one-landing rule (A0014) \\
+Which contracts are in it: the flagged contracts of \(K^{i,j}_{n,d}\) & the cell test, \(A^{i}_{u}\) (A0012), on complete rows and stocks of \(N_u\) \\
+How often each contract crosses, \(\pi\K_{n,d}\) & the in-the-money forecast: the smile market probability \(\theta\K_{n,d}\), with the correction \(f_u\) for calls (A0015) \\
+Which contracts cross together, \(q^{\tau}_{n,d}(\omega)\) & the copula: \(\rho_{n,n',u}\), \(\nu_u\) and, across expiries, the square-root rule of step~5 (A0014) \\
+How deep a crossing goes, \(\zeta\K_{n,d}(\omega)\) and \(\lambda^{j,\tau}_{n,d}(\omega)\) & the overshoot history \(\eta^{j,g,x}_{u}\), read at the copula's rank, and the one-landing rule (A0014) \\
 \hline
 \end{tabular}}
 
@@ -786,15 +814,15 @@ Each item below changes the numbers.
 \begin{itemize}
 \item The runs of 2020 and 2021 read the retired classifier's probabilities (9 features, A0013).
 \item To do (A0014): register the forecast's predictions as a source, point the four run documents at them, and run 2020 to 2023 again. 2022 and 2023 have not run with either.
-\item For 2023 no prediction of the forecast exists: the smile probability \(\theta^{j,k}_{n,d}\) and the rule in force have never been computed on 2023 quotes.
-\item The correction \(f_{2023}\) was fitted and scored once, under the earlier rule, as a one-off output (the memo of 9 December). It is not a registered output.
-\item 2023 is spent, so its \(\theta^{j,k}_{n,d}\) and \(\pi^{j,k}_{n,d}\) are made as inputs only. A0015 allows no further tuning on 2018 to 2023.
+\item For 2023 no prediction of the forecast exists: the smile probability \(\theta\K_{n,d}\) and the rule in force have never been computed on 2023 quotes.
+\item The correction \(f_u\) for \(u=2023\) was fitted and scored once, under the earlier rule, as a one-off output (the memo of 9 December). It is not a registered output.
+\item 2023 is spent, so its \(\theta\K_{n,d}\) and \(\pi\K_{n,d}\) are made as inputs only. A0015 allows no further tuning on 2018 to 2023.
 \end{itemize}
 
 \term{2. The forecast's level does not follow the quarter.}
 \begin{itemize}
 \item Over the 12 quarters of 2020 to 2022 the share of flagged contracts that finished in the money ran from 3 to 27 percent.
-\item The mean of \(\pi^{j,k}_{n,d}\) and of \(\bar\theta^{j,k}_{n,d}\) each stayed between 11 and 17 percent, uncorrelated with the outcome (the forecast memo of 11 December).
+\item The mean of \(\pi\K_{n,d}\) and of \(\bar\theta\K_{n,d}\) each stayed between 11 and 17 percent, uncorrelated with the outcome (the forecast memo of 11 December).
 \item In a scenario those swings can come only from the copula: \(\rho_{n,n',u}\), \(\nu_u\), or a dependence model with fatter joint tails or more recent data, chosen on earlier years only.
 \end{itemize}
 
@@ -802,7 +830,7 @@ Each item below changes the numbers.
 \begin{itemize}
 \item Whether the unit of comparison is the month or the quarter.
 \item Whether one landing price per stock, expiry and type (the owner's decision of 7 to 8 December, as built) stays, or one serves both types.
-\item Contracts that pay without crossing. With one landing price a contract can have \(\varphi^{j,k}_{n,d}(\omega)>0\) while \(\chi^{j,k}_{n,d}(\omega)=0\) (5.3 million contract-scenarios in 2020). The count uses the crossing, the loss uses the payoff.
+\item Contracts that pay without crossing. With one landing price a contract can have \(\varphi\K_{n,d}(\omega)>0\) while \(\chi\K_{n,d}(\omega)=0\) (5.3 million contract-scenarios in 2020). The count uses the crossing, the loss uses the payoff.
 \item The 125-return rule and its use inside a fold.
 \item Whether the overshoot history takes every cell or flagged cells only.
 \item The trading-day horizon of each bucket.
@@ -842,7 +870,7 @@ Measured on 2018 to 2022 over 318 stocks, with 95\% intervals from a 63-session 
 
 \term{6. Crossing across strikes.}
 \begin{itemize}
-\item Two puts \(k\) and \(k'\) on one stock and expiry with \(s^{\lput,k}_{n}<s^{\lput,k'}_{n}\) cross consistently in every scenario only if \(\pi^{\lput,k}_{n,d}\le\pi^{\lput,k'}_{n,d}\).
+\item Take two puts \(k\) and \(k'\) of one side \(i\), on one stock and expiry, with \(s\K_{n}<s^{i,j,k'}_{n}\). They cross consistently in every scenario only if \(\pi\K_{n,d}\le\pi^{i,j,k'}_{n,d}\).
 \item Neither the smile probability nor the correction \(f_u\) is constrained to be monotone in the strike, so this is not guaranteed. Calls mirror it.
 \item A put and a call of one stock and expiry can both cross when their probabilities sum to more than 1 (counted by the build).
 \item The one-landing rule makes the payoffs consistent, not the crossings.
@@ -855,97 +883,96 @@ Measured on 2018 to 2022 over 318 stocks, with 95\% intervals from a 63-session 
 \item whether \(h^{\tau}_{d}\) counts \(d\) or \(\tau\);
 \item the order of the coordinates in a draw.
 \end{itemize}
-Declared and read: the price series behind \(r_{n,d}\) is the registered daily closes \texttt{v20261208}, split-adjusted and not dividend-adjusted. A one-day move of more than \(\ln 2\) refuses the build unless the owner cleared it (42 cleared on 8 December).
+Declared and read: the price series behind the daily returns is the registered daily closes \texttt{v20261208}, split-adjusted and not dividend-adjusted. A one-day move of more than \(\ln 2\) refuses the build unless the owner cleared it (42 cleared on 8 December).
 
 \head{Symbols: what changed and what the other documents write}\label{sec:symbols}
 
-\term{How to read the table.} \emph{Here} is this edition. \emph{Earlier} is the first edition of 11 December and that of 8 December. \emph{Other documents} gives the spelling elsewhere and, in brackets, where: the test document, \emph{The in-the-money forecast}, \emph{Joint scenarios}, the build, or the edition of 7 December of this document.
+\term{How to read the table.} \emph{Here} is this edition. \emph{Second edition} is the one of earlier on 11 December. \emph{First edition} is the first of 11 December and that of 8 December. \emph{Other documents} gives the spelling elsewhere and, in brackets, where: the test document, \emph{The in-the-money forecast}, \emph{Joint scenarios}, the build, or the edition of 7 December of this document. ``Same'' means the same as the column to its left.
 
-{\small\begin{longtable}{@{}>{\raggedright\arraybackslash}p{2.1in} >{\raggedright\arraybackslash}p{2.1in} >{\raggedright\arraybackslash}p{2.6in}@{}}
+{\small\begin{longtable}{@{}>{\raggedright\arraybackslash}p{1.95in} >{\raggedright\arraybackslash}p{1.75in} >{\raggedright\arraybackslash}p{1.55in} >{\raggedright\arraybackslash}p{1.55in}@{}}
 \hline
-\textbf{Here} & \textbf{Earlier} & \textbf{Other documents} \\
+\textbf{Here} & \textbf{Second edition} & \textbf{First edition} & \textbf{Other documents} \\
 \hline
 \endhead
 \hline
-\multicolumn{3}{@{}r@{}}{\footnotesize continued on the next page} \\
+\multicolumn{4}{@{}r@{}}{\footnotesize continued on the next page} \\
 \endfoot
 \hline
 \endlastfoot
-\multicolumn{3}{@{}l}{\emph{Indices and sets}} \\
-\(k\): an option of stock \(n\) and type \(j\) & \(k\): a whole contract, which fixed \(n\), \(\tau\) and \(j\) silently & \\
-\(I=\lbrace\lbuy,\lsell\rbrace\), \(J=\lbrace\lcall,\lput\rbrace\) & \(\lbrace b,s\rbrace\), \(\lbrace c,p\rbrace\) & \\
-\(n'\) & \(m\) & \\
-\(d-1\) & \(d^-\) & \\
-\(u\) & \(u\) & \(Y\) [test, forecast] \\
-\(G\), \(X\), \(U\) & \(\mathcal G\), \(\mathcal X\), \(\mathcal U\) & \\
-\(C\); a cell \((n,j,g,x)\) & \(\mathcal C\); \(c=(n,g,x,j)\) & \(\mathcal C^{\text{test}}\) [test, 7 Dec.] \\
-\(g^{j,k}_{n,d}\), \(x^{j,k}_{n,d}\) & \(c(k,d)\) & \\
-\(C^{i}_{u}\) & \(\mathcal F^{i}_{u}\) & \(\text{Fam}^{s}\), \(\text{Fam}^{b}\) [test] \\
-\(A^{i}_{u}\), \(A_u\) & \(\mathcal A^{i}_{u}\), \(\mathcal A_u\) & \\
-the side \(i\) of \(A^{i}_{u}\) & \(i^{u}_{c}\) & dir [7 Dec.] \\
-no letter: the test's statistic and p-value & \(T^{i,u}_{c}\), \(P^{i,u}_{c}\) & tstat, pval [test, 7 Dec.] \\
-\(K^{j}_{n,d}\) with \(d\in D_u\) & \(\mathcal S_u\) & \\
-the training rows of \(u\) & \(\mathcal S^{-}_{u}\) & \(\mathcal S^{\text{train}}_{u}\) [7 Dec.] \\
-\(K^{i,j}_{n,d}\) & \(\mathcal S^{\mathcal A}_{u}\), \(K_d\) & \(\mathcal S^{\text{score}}_{u}\) [7 Dec.] \\
-no letter: the 46 features & \(\mathcal V\) & \\
-\multicolumn{3}{@{}l}{\emph{Prices and the terms of an option}} \\
-\(p_{n,d}\) & \(S_{n,d}\) & \(S\) [forecast] \\
-\(p^{\tau}_{n}\) & \(p_{n\tau}\) & \\
-\(s^{j,k}_{n}\) & \(s_k\) & \(K\) [forecast] \\
-\(\tau^{j,k}_{n}\) & the \(\tau\) of \(k\) & \\
-\(t^{\tau}_{d}\), \(\yr{d}\) & \(t_{\tau,d}\), \(t_{\tau,d}/365\) & \(t\), \(T\) [forecast] \\
-\(\kappa^{\tau}_{n,d}\) & \(\kappa^{\text{iv}}_{n\tau,d}\) & \(\kappa^{\text{iv}}\) [test]; \(\kappa\) [joint] \\
-\(z^{j,k}_{n,d}\) & \(z_{k,d}\) & \\
-\(y^{j,k}_{n}\) & \(y_k\) & itm [forecast, 7 Dec.] \\
-\(\beta^{\lsell,j,k}_{n,d}\), \(\beta^{\lbuy,j,k}_{n,d}\) & \(\beta_{k,d}\), \(\alpha_{k,d}\) & bid, ask [test, 7 Dec.] \\
-\multicolumn{3}{@{}l}{\emph{The forecast}} \\
-\(w^{\tau}_{d}\) & \(W_{\tau,d}\) & \(g\) [forecast] \\
-\(\sigma^{j,k}_{n,d}\) & \(v_{k,d}\) & \(v\) [forecast] \\
-\(m^{j,k}_{n,d}\) & \(e_{k,d}\) & \(d_2\) [forecast] \\
-\(\bar\theta^{j,k}_{n,d}\) & \(\theta_{k,d}\) & \(p^{\text{flat}}\) [forecast] \\
-\(\theta^{j,k}_{n,d}\) & \(\Theta_{k,d}\) & \(p^{\text{s}}\) [forecast] \\
-\(b^{\tau}_{n,d}\) & \(B_{n\tau,d}\) & \(b\) [forecast] \\
-\(\cdf_{\infty}\) & \(F_\infty\) & \(\Phi\) [forecast] \\
-no letter: the height of the normal curve & \(\Lambda\) & \(\varphi\) [forecast] \\
-\(\xi^{j,k}_{n,d}\) & \(\xi_{k,d}\) & \(x\) [forecast]; feat [7 Dec.] \\
-\(f_u\) & \(f_u\) & \(f\) [forecast]; clf [7 Dec.] \\
-\(\pi^{j,k}_{n,d}\) & \(\pi^{u}_{k,d}\) & \(\hat p\) [forecast]; prob [joint, 7 Dec.] \\
-\multicolumn{3}{@{}l}{\emph{The copula}} \\
-\(r_{n,d}\) & \(r_{n,d}\) & ret [joint] \\
-\(q_{n,d}\) & \(\hat q_{n,d}\) & rank [joint] \\
-\(\sgn\bigl(q_{n,d}-0.5\bigr)\) & \(\sigma_{n,d}\) & sign [joint] \\
-no letter: the sum inside \(\tilde\rho_{n,n'}\) & \(a_{nm}\) & \(c\) [joint] \\
-\(\lvert D_{n,n'}\rvert\) & \(\lvert D_{nm}\rvert\) & N, \(n\) [joint] \\
-\(\tilde\rho_{n,n'}\) & \(\tilde\rho_{nm}\) & \(\rho^{\text{raw}}\) [joint] \\
-\(\delta_u\), \(\nu_u\), \(\mu_u\) & \(\delta\), \(\nu\), \(\mu\) & shr [joint] for \(\delta_u\) \\
-\(\rho_{n,n',u}\) & \(\rho^{u}_{nm}\) & \\
-\(\rho^{\tau,\tau'}_{n,n',d}\) & \(R_d\bigl[(n,\tau),(m,\tau')\bigr]\) & \\
-\(h^{\tau}_{d}\) & \(h_{\tau,d}\) & \\
-\(\eta^{j,g,x}_{u}\) & \(Q^{u}_{j,g,x}\) & \\
-\(\cdf_{\nu}\) & \(F_\nu\) & \\
-\multicolumn{3}{@{}l}{\emph{A scenario}} \\
-\(q^{\tau}_{n,d}(\omega)\) & \(q_{n\tau}(\omega)\) & unif [joint] \\
-\(q_d(\omega)\), \(\varepsilon_d(\omega)\), \(\psi_d(\omega)\) & \(q(\omega)\), \(\varepsilon(\omega)\), \(\psi(\omega)\) & \\
-\(q_{n,u}(\omega)\) & \(q_n(\omega)\) & \\
-\(\varepsilon^{\tau}_{n,d}(\omega)\) & \(\varepsilon_{n\tau}(\omega)\) & \\
-\(\chi^{j,k}_{n,d}(\omega)\) & \(\chi_k(\omega)\) & \\
-no letter: the position & \(\eta_k(\omega)\) & \\
-\(\zeta^{j,k}_{n,d}(\omega)\) & \(\zeta_k(\omega)\) & \\
-\(\ell^{j,k}_{n,d}(\omega)\) & \(\ell_k(\omega)\) & implied landing [build] \\
-\(p^{j,\tau}_{n,d}(\omega)\) & \(p^{j}_{n\tau}(\omega)\) & L [build] \\
-\(\varphi^{j,k}_{n,d}(\omega)\) & \(\varphi_k(\omega)\) & pay [test] \\
+\multicolumn{4}{@{}l}{\emph{Indices and sets}} \\
+\(k\in K^{i,j}_{n,d}\): one form only & \(K^{j}_{n}\), \(K^{j}_{n,d}\), \(K^{i,j}_{n,d}\) & \(k\) a whole contract; \(\mathcal S_u\), \(\mathcal S^{\mathcal A}_{u}\), \(K_d\) & \(\mathcal S^{\text{score}}_{u}\) [7 Dec.] \\
+buy, sell, call, put: in conditions only & words in the superscript & the letters \(b\), \(s\), \(c\), \(p\) & \\
+\(n'\) & same & \(m\) & \\
+\(d-1\) & same & \(d^-\) & \\
+\(u\) & same & same & \(Y\) [test, forecast] \\
+\(G\), \(X\), \(U\) & same & \(\mathcal G\), \(\mathcal X\), \(\mathcal U\) & \\
+a cell \((n,j,g,x)\); no letter for all cells & \(C\) & \(\mathcal C\); \(c=(n,g,x,j)\) & \(\mathcal C^{\text{test}}\) [test, 7 Dec.] \\
+in words: the contract's bucket and bin & \(g^{j,k}_{n,d}\), \(x^{j,k}_{n,d}\) & \(c(k,d)\) & \\
+\(C^{i}_{u}\) & same & \(\mathcal F^{i}_{u}\) & \(\text{Fam}^{s}\), \(\text{Fam}^{b}\) [test] \\
+\(A^{i}_{u}\); no letter for both sides together & \(A^{i}_{u}\), \(A_u\) & \(\mathcal A^{i}_{u}\), \(\mathcal A_u\) & \\
+the side \(i\) of \(A^{i}_{u}\) & same & \(i^{u}_{c}\) & dir [7 Dec.] \\
+no letter: the test's statistic and p-value & same & \(T^{i,u}_{c}\), \(P^{i,u}_{c}\) & tstat, pval [test, 7 Dec.] \\
+in words: the training rows of \(u\) & same & \(\mathcal S^{-}_{u}\) & \(\mathcal S^{\text{train}}_{u}\) [7 Dec.] \\
+no letter: the 46 features & same & \(\mathcal V\) & \\
+\multicolumn{4}{@{}l}{\emph{Prices and the terms of a contract}} \\
+\(p_{n,d}\) & same & \(S_{n,d}\) & \(S\) [forecast] \\
+\(v^{\tau}_{n}\) & \(p^{\tau}_{n}\) & \(p_{n\tau}\) & \\
+\(s\K_{n}\) & \(s^{j,k}_{n}\) & \(s_k\) & \(K\) [forecast] \\
+in words: the contract's expiry date & \(\tau^{j,k}_{n}\) & the \(\tau\) of \(k\) & \\
+\(t^{\tau}_{d}\) & same & \(t_{\tau,d}\) & \(t\); \(T\), a time in years [forecast] \\
+\(\kappa^{\tau}_{n,d}\) & same & \(\kappa^{\text{iv}}_{n\tau,d}\) & \(\kappa^{\text{iv}}\) [test]; \(\kappa\) [joint] \\
+\(z\K_{n,d}\) & \(z^{j,k}_{n,d}\) & \(z_{k,d}\) & \\
+\(y\K_{n}\) & \(y^{j,k}_{n}\) & \(y_k\) & itm [forecast, 7 Dec.] \\
+\(\beta\K_{n,d}\): the bid for \(i=\lsell\), the ask for \(i=\lbuy\) & the same letter with the word in the superscript & \(\beta_{k,d}\), \(\alpha_{k,d}\) & bid, ask [test, 7 Dec.] \\
+\multicolumn{4}{@{}l}{\emph{The forecast}} \\
+\(w^{\tau}_{d}\) & same & \(W_{\tau,d}\) & \(g\) [forecast] \\
+\(\sigma\K_{n,d}\) & \(\sigma^{j,k}_{n,d}\) & \(v_{k,d}\) & \(v\) [forecast] \\
+\(m\K_{n,d}\) & \(m^{j,k}_{n,d}\) & \(e_{k,d}\) & \(d_2\) [forecast] \\
+\(\bar\theta\K_{n,d}\) & \(\bar\theta^{j,k}_{n,d}\) & \(\theta_{k,d}\) & \(p^{\text{flat}}\) [forecast] \\
+\(\theta\K_{n,d}\) & \(\theta^{j,k}_{n,d}\) & \(\Theta_{k,d}\) & \(p^{\text{s}}\) [forecast] \\
+\(b^{\tau}_{n,d}\) & same & \(B_{n\tau,d}\) & \(b\) [forecast] \\
+\(\cdf_{\infty}\) & same & \(F_\infty\) & \(\Phi\) [forecast] \\
+no letter: the height of the normal curve & same & \(\Lambda\) & \(\varphi\) [forecast] \\
+\(\xi\K_{n,d}\) & \(\xi^{j,k}_{n,d}\) & \(\xi_{k,d}\) & \(x\) [forecast]; feat [7 Dec.] \\
+no letter: the frozen model setting & \(\lambda\) & same & \\
+\(f_u\) & same & same & \(f\) [forecast]; clf [7 Dec.] \\
+\(\pi\K_{n,d}\) & \(\pi^{j,k}_{n,d}\) & \(\pi^{u}_{k,d}\) & \(\hat p\) [forecast]; prob [joint, 7 Dec.] \\
+\multicolumn{4}{@{}l}{\emph{The copula}} \\
+no letter: the daily return & \(r_{n,d}\) & same & ret [joint] \\
+\(r_{n,d}\): the rank & \(q_{n,d}\) & \(\hat q_{n,d}\) & rank [joint] \\
+\(\sgn\bigl(r_{n,d}-0.5\bigr)\) & \(\sgn\bigl(q_{n,d}-0.5\bigr)\) & \(\sigma_{n,d}\) & sign [joint] \\
+no letter: the sum inside \(\tilde\rho_{n,n'}\) & same & \(a_{nm}\) & \(c\) [joint] \\
+\(\lvert D_{n,n'}\rvert\) & same & \(\lvert D_{nm}\rvert\) & N, \(n\) [joint] \\
+\(\gamma_1\) to \(\gamma_4\) & same, and \(\gamma\) for the list & same & \\
+\(\tilde\rho_{n,n'}\) & same & \(\tilde\rho_{nm}\) & \(\rho^{\text{raw}}\) [joint] \\
+\(\delta_u\), \(\nu_u\), \(\mu_u\) & same & \(\delta\), \(\nu\), \(\mu\) & shr [joint] for \(\delta_u\) \\
+\(\rho_{n,n',u}\) & same & \(\rho^{u}_{nm}\) & \\
+no letter: the correlation of two coordinates, step~5 & \(\rho^{\tau,\tau'}_{n,n',d}\) & \(R_d\) & \\
+\(h^{\tau}_{d}\) & same & \(h_{\tau,d}\) & \\
+\(\eta^{j,g,x}_{u}\) & same & \(Q^{u}_{j,g,x}\) & \\
+\(\cdf_{\nu_u}\) & \(\cdf_{\nu}\) & \(F_\nu\) & \\
+\multicolumn{4}{@{}l}{\emph{A scenario}} \\
+\(q^{\tau}_{n,d}(\omega)\) & same & \(q_{n\tau}(\omega)\) & unif [joint] \\
+no letter: the list of ranks; the yearly draw & \(q_d(\omega)\); \(q_{n,u}(\omega)\) & \(q(\omega)\); \(q_n(\omega)\) & \\
+\(\varepsilon^{\tau}_{n,d}(\omega)\), \(\psi_d(\omega)\) & same, and \(\varepsilon_d(\omega)\) for the list & \(\varepsilon_{n\tau}(\omega)\), \(\psi(\omega)\) & \\
+\(\chi\K_{n,d}(\omega)\) & \(\chi^{j,k}_{n,d}(\omega)\) & \(\chi_k(\omega)\) & \\
+no letter: the position & same & \(\eta_k(\omega)\) & \\
+\(\zeta\K_{n,d}(\omega)\) & \(\zeta^{j,k}_{n,d}(\omega)\) & \(\zeta_k(\omega)\) & \\
+\(\ell\K_{n,d}(\omega)\) & \(\ell^{j,k}_{n,d}(\omega)\) & \(\ell_k(\omega)\) & implied landing [build] \\
+\(\lambda^{j,\tau}_{n,d}(\omega)\) & \(p^{j,\tau}_{n,d}(\omega)\) & \(p^{j}_{n\tau}(\omega)\) & L [build] \\
+\(\varphi\K_{n,d}(\omega)\) & \(\varphi^{j,k}_{n,d}(\omega)\) & \(\varphi_k(\omega)\) & pay [test] \\
 \end{longtable}}
 
 \subhead{Notes on the table}
 
 \begin{itemize}
+\item These letters changed meaning since the first edition, and the table gives each: \(\theta\), \(\lambda\), \(r\), \(v\), \(\sigma\), \(\eta\), \(p\), \(b\), \(k\) and \(K\). \(\theta\) was the flat probability and is the smile one since the second edition. \(\lambda\) was the model setting and is now the landing price. \(r\) was the daily return and is now its rank. \(v\) was the implied volatility and is now the expiry price. \(\sigma\) was a sign and is now the implied volatility. \(\eta\) was the position and is now the overshoot quantile function. \(p\) was the expiry and landing prices and the put label, and is now the stock price. \(b\) was the buy label and is now the smile slope. \(k\) was a whole contract and is now the option within a side, a type and a stock. \(K\) was the flagged contracts of a session and is now the contracts with a row.
 \item The edition of 7 December also wrote itm, prob, tstat, pval, bid, ask and \(\mathcal C^{\text{test}}\).
-\item In the test document, pay is the payoff at the realized expiry price, and its ``rank'' is a position among sorted p-values, not \(q_{n,d}\).
-\item \(\theta\) changed meaning. In the earlier editions \(\theta\) was the flat probability and \(\Theta\) the smile one. Here \(\bar\theta\) is the flat one and \(\theta\) the smile one.
+\item In the test document, pay is the payoff at the realized expiry price, and its ``rank'' is a position among sorted p-values, not \(r_{n,d}\).
 \item \(\kappa\) here is always the scale built from implied volatility. The \(\kappa\) of the earlier chain, built from past returns, is not used.
 \item ``Forecast'' is \emph{The in-the-money forecast} of 11 December. The classifier document it replaced is archived and is not a source.
 \item The package names \(\gamma_1\) to \(\gamma_4\) \texttt{min\_overlap}, \texttt{overlap\_pseudocount}, \texttt{eigen\_floor} and \texttt{epsilon}, and \(\delta_u\) and \(\nu_u\) \texttt{shrinkage} and \texttt{df}.
-\item The package's \texttt{effective\_shrinkage} is the \(\delta^{+}\) of the 8 December version. For the Student \(t\) and the Gaussian it equals \(\delta_u\) under the repair in use.
+\item The package's \texttt{effective\_shrinkage} is the raised shrinkage of the 8 December version, written with a plus sign there. For the Student \(t\) and the Gaussian it equals \(\delta_u\) under the repair in use.
 \end{itemize}
 
 \subhead{Letters that mean something else in another document}
@@ -959,8 +986,8 @@ This document uses each letter once. The other documents keep their own letters,
 \endhead
 \hline
 \endlastfoot
-The test document & \(h\) is a week (here \(h^{\tau}_{d}\) is a number of trading days, as in \emph{Joint scenarios}). \(P\) with a week index is a weekly sum. \(K_{c,\tau,d}\) is the contracts of one cell and expiry, and \(\mathcal D_{c,\tau}\) its entry sessions. \\
-The in-the-money forecast & \(p\) with a superscript is a probability (here \(p\) is a price). \(S\) is the stock price and \(K\) the strike. \(\sigma\) is the rule that turns log odds back into a probability, with \(u\) its argument (here \(\sigma\) is an implied volatility, which it writes \(v\)). \(\kappa\) is the log of the strike over the forward price. \(\varphi\) is the normal density. \(g\) is the growth factor and \(x\) the features. \(T\) is a time in years. \(a_j\) are the two shares of its earlier rule. \(F\) is the forward price. \(\delta\) is a difference of two log losses and \(\ell\) a log loss. \(t\) alone is calendar days to expiry and, in its results, the ratio of a mean difference to its standard error \\
+The test document & \(h\) is a week (here \(h^{\tau}_{d}\) is a number of trading days, as in \emph{Joint scenarios}). \(P\) with a week index is a weekly sum. \(K_{c,\tau,d}\) is the contracts of one cell and expiry, and \(\mathcal D_{c,\tau}\) its entry sessions \\
+The in-the-money forecast & \(v\) is the implied volatility (here \(v\) is the expiry price, and the implied volatility is \(\sigma\)). \(p\) with a superscript is a probability (here \(p\) is the stock price). \(S\) is the stock price and \(K\) the strike. \(\sigma\) is the rule that turns log odds back into a probability, with \(u\) its argument. \(\kappa\) is the log of the strike over the forward price. \(\varphi\) is the normal density. \(g\) is the growth factor and \(x\) the features. \(T\) is a time in years. \(a_j\) are the two shares of its earlier rule. \(F\) is the forward price. \(\delta\) is a difference of two log losses and \(\ell\) a log loss. \(t\) alone is calendar days to expiry and, in its results, the ratio of a mean difference to its standard error \\
 \emph{Joint scenarios} & \(\sigma\) with a stock letter is a volatility. \(c\) is the count of agreeing less differing days. \(\pi\) is the number 3.14159. In its section~1, \(n\) under \(c\) is the number of shared days \\
 The run memos & \(p\) is a probability \\
 The package source & \texttt{kappa} is \(\gamma_2\) and \texttt{epsilon} is \(\gamma_4\) \\
