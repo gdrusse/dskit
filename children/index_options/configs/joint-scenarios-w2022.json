@@ -487,7 +487,7 @@
   "depth": {
     "history_start": "2017-01-01",
     "min_depth_rows": 30,
-    "notes": "OvershootTable params less history_before (year.start). All crossed contract-day rows of the dataset, every cell, with expiry before the year (an open owner item: flagged cells only is the alternative). A cell under min_depth_rows is excluded on both sides and counted."
+    "notes": "OvershootTable params less history_before (year.start). All crossed contract-day rows of every dataset member except the series of closes.excluded_series (owner rule of 2026-12-08), every cell, with expiry before the year (an open owner item: flagged cells only is the alternative); the report names the members left out in history_excluded_series. A cell under min_depth_rows is excluded on both sides and counted."
   },
   "scores": {
     "arms": [
