@@ -120,7 +120,7 @@ owner-only. Proposed text if accepted: "A00xx: ITM forecast: puts = smile
 market probability (linear implied-volatility fit per chain); calls = that
 plus the start-from-market LightGBM correction; chosen on 2018-2022, not
 proven; no further tuning on 2018-2023; risk handled in the portfolio; scored
-once on 2024-2025 when unsealed (owner 2026-12-11)". Code, tables and logs:
+once on 2024-2025 when unsealed (owner 2026-12-11)". Path A0013 (the 9-feature `r2_60` classifier) is outdated and its document is archived; proposed replacement text for A0013: "Retired 2026-12-11: the 2026-12-07 classifier (setting r2_60, 9 features) is superseded by the ITM forecast row; its document is in docs/explanations/archive/itm-classifier-20261207/", locked N. Method document: `../explanations/itm-forecast.pdf`. Code, tables and logs:
 `data/2026-12-08-itm-reselect-2022/`, `data/2026-12-10-itm-methods-2018-2022/`
 (`skew.py`, `score_skew.py`, `score-skew-detail.log`, `monitor_power.py`,
 `demand_fit.py`). Predictions: `/home/russell/data/index_options/runs/itm-lgbm-reselect-w2022/v20261207/methods/`.

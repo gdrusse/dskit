@@ -1,0 +1,206 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=0.65in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{needspace}
+\usepackage{longtable}
+\usepackage[hidelinks,pdftitle={The in-the-money forecast: features, transformations and scoring}]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlength{\LTleft}{0pt}
+\setlength{\LTright}{0pt plus 1fill}
+\setlength{\LTpre}{4pt}
+\setlength{\LTpost}{2pt}
+\newcommand{\head}[1]{\Needspace{6\baselineskip}\vspace{5pt}{\large\textbf{#1}}\par\nopagebreak}
+\newcommand{\plain}[1]{\textbf{In plain words.} #1}
+\newcommand{\file}[1]{\texttt{\detokenize{#1}}}
+\pagestyle{plain}
+\raggedbottom
+\widowpenalty=10000
+\clubpenalty=10000
+\begin{document}
+{\LARGE\textbf{The in-the-money forecast}}\par
+{\large From the features to the transformations and the rules by which an option and a model are scored}\par
+
+Owner: Russell. Version of 11 December 2026 by Claude Fable 5.2. It replaces \emph{The in-the-money classifier} of 7 December (9 features, setting \texttt{r2\_60}), now in \file{archive/itm-classifier-20261207/}. The cells come from \emph{The option miscalibration test}, which defines a cell and the test; neither is restated here. Status: section 7 is the proposal of 11 December and awaits the owner; until it is accepted the rule in force is the locked rule of 9 December, also given in section 7.
+
+\head{Summary}
+
+For one option on one day the forecast is a probability that the option expires in the money. It is built in three steps. First, the market's own probability is read from that day's option prices, allowing for the volatility smile; nothing is fitted. Second, a tree model (LightGBM) started from the market's probability learns a correction from 46 features on earlier years. Third, a fixed rule combines them: puts keep the smile market probability, calls add the model's correction. Every year is fitted on earlier data only and scored by log loss against the market on the options of flagged cells. On 2018 to 2022 the forecast beats the flat market probability in every year (mean \(-0.0058\) on 2020 to 2022). Largest caveat: the rule was chosen after seeing those years, among about 35 variants, and has no clean test; 2023 is spent and 2024 to 2025 are sealed.
+
+\head{Reading the notation}
+
+\(:=\) means ``is defined as''. \(\ln\) is the natural logarithm. \(\Phi\) is the standard normal distribution function and \(\varphi\) its density. \(\operatorname{logit}(p):=\ln\bigl(p/(1-p)\bigr)\) and its inverse is \(\sigma(u):=1/(1+e^{-u})\). A hat marks an estimate. One \emph{row} is one option contract \(k\) of stock \(n\) on one trading day \(d\), with expiry \(\tau\) and type \(j\) (call or put).
+
+\head{1. What is forecast}
+
+\plain{An option finishes in the money when the stock ends beyond the strike on the option's side. The forecast is the chance of that.}
+
+The label of a row is \(y\in\{0,1\}\): for a call \(y=1\) when the stock's close at expiry is above the strike \(K\); for a put, when it is below. The forecast is \(\hat p\in(0,1)\).
+
+\head{2. Data and rows}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Dataset.} \file{ml-dataset-itm v20261207}: one row per out-of-the-money option contract per trading day, 614 stocks, 2017 to 2023, 8 to 60 calendar days to expiry. Every read carries its date bound; nothing dated 2024 or later is read.
+\item \textbf{Excluded stocks.} 17 stocks with doubtful price data are out of every fit and score (owner, 8 December 2026; list in \file{configs/itm-ml-exclude-dubious-20261208.json}).
+\item \textbf{Admission.} A stock's rows start in its admission year. A row needs 67 earlier closes. Expiries whose closing price is more than 4 days stale are removed.
+\item \textbf{No filled inputs.} A row with any missing feature, or whose mid price cannot be turned into an implied volatility, is dropped, never filled.
+\item \textbf{Fitted rows.} A seeded 15 percent sample of all complete rows of the training period, flagged or not.
+\item \textbf{Scored rows.} Rows of the scored year whose cell was flagged by the miscalibration test on earlier years (section 8).
+\end{itemize}
+
+\head{3. Features}
+
+\plain{Each feature is something known at the close of day \(d\): where the strike sits, how long the option has to run, how the stock has moved and traded lately, and how wide the option quotes are.}
+
+All use data dated on or before \(d\). \(r_{d}:=\ln(C_d/C_{d-1})\) is the stock's daily log return from adjusted closes \(C\); a return across a gap of more than 7 calendar days is missing. \(t\) is calendar days to expiry.
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.31\textwidth}p{0.65\textwidth}@{}}
+\toprule
+Feature (count) & Definition \\
+\midrule
+\endhead
+\texttt{is\_call} (1) & 1 for a call, 0 for a put. \\
+\texttt{z} (1) & Distance of the strike from the stock price \(S\) in units of the move the at-the-money options imply: \(\ln(K/S)\big/\bigl(\text{at-the-money implied volatility}\cdot\sqrt{t/365}\bigr)\). \\
+\texttt{calendar\_dte} (1) & \(t\), calendar days to expiry. \\
+\texttt{series\_total\_tenor\_calendar}, \texttt{life\_fraction\_calendar}, \texttt{calendar\_days\_per\_session} (3) & Days since the expiry was first listed plus \(t\); the share of that life already elapsed; \(t\) divided by trading sessions to expiry. \\
+\texttt{ret\_lag\_0} to \texttt{ret\_lag\_21} (22) & The last 22 daily returns: \(r_d, r_{d-1},\dots,r_{d-21}\). \\
+\texttt{momentum\_5}, \texttt{momentum\_22} (2) & Sum of the last 5 and 22 daily returns. \\
+\texttt{rv\_1}, \texttt{rv\_5}, \texttt{rv\_22}, \texttt{rv\_66} (4) & Realized volatility per day: \(\sqrt{\text{mean of } r^2}\) over the last 1, 5, 22 and 66 sessions (not annualized). \\
+\texttt{down\_rv\_5}, \texttt{up\_rv\_5}, \texttt{down\_rv\_22}, \texttt{up\_rv\_22} (4) & The same with only the negative part \(\min(r,0)\), or only the positive part \(\max(r,0)\), of each return. \\
+\texttt{vl\_log\_volume\_ratio}, \texttt{vl\_log\_volume\_ratio\_66} (2) & \(\ln\) of the day's share volume over its mean of the last 22, and 66, sessions (the day included). \\
+\texttt{vl\_log\_dollar\_volume} (1) & \(\ln(\text{close}\times\text{volume})\). \\
+\texttt{vl\_amihud} (1) & Mean over 22 sessions of \(\lvert r\rvert\) divided by dollar volume: price move per dollar traded. \\
+\texttt{opt\_rel\_spread} (1) & The option's own \((\text{ask}-\text{bid})/\text{mid}\). \\
+\texttt{chain\_rel\_spread}, \texttt{chain\_log\_contracts} (2) & Mean \((\text{ask}-\text{bid})/\text{mid}\) over the quoted contracts of the expiry; \(\ln(1+\text{number of listed contracts of the expiry})\). \\
+\texttt{div\_count\_trailing\_12m} (1) & Number of distinct ex-dividend dates in the 365 days up to \(d\). \\
+\bottomrule
+\end{longtable}
+
+\textbf{How the 46 were chosen.} On 2017 to 2021, with 9 expanding folds scored on the cells flagged for 2022: 17 tuning settings on 49 candidate features, then leave-one-group-out and nested drops. The best arm dropped two groups, the chain's mean implied volatility (2 features) and the stock's own in-the-money history (1). Decisions: \file{configs/decisions/itm-w2022/}.
+
+\head{4. The flat market probability}
+
+\plain{An option price implies a volatility. With that volatility, the textbook formula gives the chance that the option finishes in the money. This is the benchmark every model is compared with.}
+
+With forward price \(F:=S\cdot g\) (\(g\) the growth factor to expiry from the interest rate), \(T:=t/365\), and \(v\) the implied volatility that makes the Black-76 price equal the option's mid price (found by bisection on \([10^{-4},10]\)):
+\[
+d_2:=\frac{\ln(F/K)}{v\sqrt T}-\frac{v\sqrt T}{2},\qquad
+p^{\mathrm{flat}}:=\Phi(d_2)\ \text{for a call},\qquad p^{\mathrm{flat}}:=\Phi(-d_2)\ \text{for a put}.
+\]
+It is a risk-neutral probability and it treats the volatility as the same at every strike, which is why it is called flat.
+
+\head{5. The smile market probability}
+
+\plain{Options at different strikes imply different volatilities: the smile. The exact market probability must allow for how the implied volatility changes from strike to strike. For puts this lowers the probability, because a put's own implied volatility is already raised by the smile.}
+
+For each chain (one stock, one day, one expiry; calls and puts together) with at least 3 contracts that have an implied volatility, fit a straight line by least squares to the implied volatilities against log strike \(\kappa:=\ln(K/F)\), and call its slope \(b\). Then
+\[
+p^{\mathrm{s}}:=\Phi(d_2)-\sqrt T\,\varphi(d_2)\,b\ \text{for a call},\qquad
+p^{\mathrm{s}}:=\Phi(-d_2)+\sqrt T\,\varphi(d_2)\,b\ \text{for a put},
+\]
+with \(d_2\) from the row's own implied volatility. A row whose chain has fewer than 3 such contracts, or whose \(p^{\mathrm{s}}\) falls outside \((10^{-6},1-10^{-6})\), keeps \(p^{\mathrm{flat}}\); that was 0.08 percent of scored rows. Nothing is fitted on outcomes. On the scored rows of 2018 to 2022 the mean put probability falls from 16.0 percent (flat) to 13.8 percent; 9.9 percent finished in the money.
+
+\head{6. The correction model}
+
+\plain{The model does not predict from scratch. It starts from the market's probability and learns only how to move it, using the features. What it learns is the correction.}
+
+A LightGBM classifier with log loss is fitted with its starting score set to \(\operatorname{logit}(p^{\mathrm{flat}})\) for every row, so the trees add
+\[
+f(x):=\text{sum of the trees at features }x,\qquad \operatorname{logit}\hat p^{\mathrm{model}}=\operatorname{logit}p^{\mathrm{flat}}+f(x).
+\]
+Frozen before the validation fits: the 46 features; setting \texttt{sobol\_03} (learning rate 0.0334, 671 trees, 7 leaves per tree, at least 248 rows per leaf, column sample 0.8, row sample 0.36 at every tree, L2 penalty 2.72); the 15 percent row sample with seed 20261208. Five models with other seeds agree with it within 0.0002 in the scores of section 10.
+
+\head{7. The forecast rule}
+
+\plain{Puts take the market's probability once the smile is allowed for. Calls take the same and add the model's correction, because calls are where the model has shown skill.}
+
+\textbf{Proposed (11 December 2026, awaiting the owner).}
+\[
+\operatorname{logit}\hat p:=\operatorname{logit}p^{\mathrm{s}}+a_j\,f(x),\qquad a_{\mathrm{call}}=1,\quad a_{\mathrm{put}}=0.
+\]
+\textbf{Locked (owner, 9 December 2026), in force until the proposal is accepted.}
+\[
+\operatorname{logit}\hat p:=\operatorname{logit}p^{\mathrm{flat}}+a_j\,f(x),\qquad a_{\mathrm{call}}=1,\quad a_{\mathrm{put}}=0.2.
+\]
+The shares \(a_j\) are fixed numbers; nothing is trained for them. \(f\) is the same model in both rules and is not refitted for the proposed one.
+
+\head{8. The yearly procedure}
+
+For a scored year \(Y\):
+\begin{enumerate}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Cells.} The miscalibration test is run on bets that expired from 2017-01-01 to the last day of \(Y-1\) (Path A0012). Its flagged cells are the cells scored in \(Y\). For 2018 and 2019 no such run exists and the cells of 2020 are used; those were flagged on 2017 to 2019 outcomes, so the two years favour any downward correction and are reported apart.
+\item \textbf{Fit.} One fit of \(f\) on the sampled complete rows whose quote day and expiry are both before 1 January of \(Y\).
+\item \textbf{Forecast.} \(p^{\mathrm{flat}}\), \(p^{\mathrm{s}}\) and \(f(x)\) for every row quoted in \(Y\) in the cells of step 1, combined by the rule of section 7.
+\end{enumerate}
+Features, setting, sample and shares are not re-chosen per year.
+
+\head{9. How an option and a model are scored}
+
+\plain{Each forecast is charged a penalty that is small when it was confident and right and large when it was confident and wrong. A model is judged by its average penalty next to the market's on the same options.}
+
+\textbf{One option.} The log loss of a row is \(\ell(\hat p):=-\bigl(y\ln\hat p+(1-y)\ln(1-\hat p)\bigr)\). Lower is better.
+
+\textbf{One model against the market.} On the same rows, \(\delta:=\ell(\hat p)-\ell(p^{\mathrm{flat}})\) per row; negative means the model was better. The flat market is the reference in every table, so results stay comparable; the smile market is scored as a model.
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{A year or a quarter:} the mean of \(\delta\) over its rows (quarter of the quote day).
+\item \textbf{Several years:} the mean of the yearly means, each year counting equally whatever its number of rows.
+\item \textbf{Standard error:} clustered by expiry week, because options expiring in the same week share one market outcome. For a single period with weekly sums \(s_w\) and counts \(m_w\) over \(G\) weeks, mean \(\bar\delta\) and \(M\) rows: \(\mathrm{se}=\sqrt{\tfrac{G}{G-1}\sum_w (s_w-\bar\delta m_w)^2}\big/M\). The \(t\) quoted is \(\bar\delta/\mathrm{se}\).
+\item \textbf{Also reported:} calls and puts apart, the worst quarter, and the number of quarters with \(\delta>0\).
+\end{itemize}
+A model may lose quarters to the market if its average is better (owner, 9 December 2026). The errors treat weeks as independent and ignore the search over variants, so they are too small.
+
+\head{10. Results on 2018 to 2022}
+
+Mean \(\delta\) against the flat market. Each year fitted on earlier years only. 4,772,455 scored rows.
+
+\begin{center}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Forecast & 2018* & 2019* & 2020 & 2021 & 2022 & 2020--2022 & Worst quarter \\
+\midrule
+Smile market alone & \(-0.0089\) & \(-0.0180\) & \(-0.0108\) & \(-0.0034\) & \(+0.0014\) & \(-0.0043\) & \(+0.0289\) \\
+Locked rule & \(-0.0100\) & \(-0.0084\) & \(-0.0085\) & \(-0.0035\) & \(+0.0006\) & \(-0.0038\) & \(+0.0169\) \\
+Proposed rule & \(-0.0084\) & \(-0.0185\) & \(-0.0117\) & \(-0.0053\) & \(-0.0005\) & \(-0.0058\) & \(+0.0283\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+*Cells flagged on 2017 to 2019 outcomes. Worst quarter is over 2020 to 2022 (2020 Q1 in each row).
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item On top of the smile market the correction adds \(-0.0076\) for calls (standard error 0.0007) and \(+0.0001\) for puts (0.0020) on 2020 to 2022. That is the reason for \(a_{\mathrm{put}}=0\).
+\item Proposed against locked: \(-0.0021\) on 2020 to 2022 (standard error 0.0011). The proposed rule loses 5 of 12 quarters, the locked rule 4.
+\item The locked rule was scored once on 2023: \(-0.0026\) (\(t=-1.6\)), not significant. The proposed rule has never been scored on 2023.
+\end{itemize}
+
+\head{11. Limits}
+
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item The features and the setting were chosen on 2017 to 2021 and the rule after seeing 2018 to 2022; about 35 variants were scored on those years. No untouched year remains before 2024.
+\item A few expiry weeks carry most of the losses (2020 Q1 above all). Three fair years cannot separate a small edge from luck.
+\item Log loss is not profit: no costs, sizes or dependence between options enter it.
+\item The smile fit needs 3 contracts per chain and has only been checked on flagged cells.
+\end{itemize}
+
+\head{12. Where things live}
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.66\textwidth}@{}}
+\toprule
+Purpose & Location \\
+\midrule
+\endhead
+Proposal and evidence & \file{docs/memos/2026-12-11-itm-forecast-final-proposal.md} \\
+Locked rule, share check, 2023 score, 20 methods & \file{docs/memos/2026-12-09-itm-final-rule-decision.md} \\
+Literature check & \file{docs/research/stock-options/} \file{2026-12-11-itm-premium-instability-literature.md} \\
+Features and setting & \file{configs/decisions/itm-w2022/choice-features.json}, \file{choice-hpo.json} \\
+Fit of \(f\) per year & \file{docs/memos/data/2026-12-08-itm-reselect-2022/validate_fit.py} \\
+Smile probability and its scores & \file{docs/memos/data/2026-12-10-itm-methods-2018-2022/}: \file{skew.py}, \file{score_skew.py} \\
+Predictions and models & \file{/home/russell/data/index_options/runs/} \file{itm-lgbm-reselect-w2022/v20261207/} \\
+\bottomrule
+\end{longtable}
+Paths without a leading slash are under \file{children/index_options/}. The fits are one-off scripts kept with the memos; they are not yet run documents of the pipeline.
+
+\end{document}

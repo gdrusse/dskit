@@ -3,7 +3,8 @@
 Run of 7 December 2026 by Claude Fable 5.2 for Russell. Procedure: Path A0012
 (cells per year) and A0013 (classifier). Method documents:
 `docs/explanations/option-miscalibration-test.pdf` (section 15) and
-`docs/explanations/itm-classifier-training.pdf` (section 9).
+`docs/explanations/archive/itm-classifier-20261207/itm-classifier-training.pdf`
+(section 9; archived 2026-12-11, replaced by `docs/explanations/itm-forecast.pdf`).
 
 ## TL;DR
 

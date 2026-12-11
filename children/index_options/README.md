@@ -822,7 +822,7 @@ configs/grid/              # ADR-0187, generated: 21 cell documents <symbol>-<bu
 fixtures/                  # contracts.jsonl, quotes.jsonl, settlements.jsonl
 docs/decisioning/           # actions.csv, owner path.csv, generated README.md; technical-design.json + .html (TDD)
 docs/explanations/README.md # index of the explanations; the synthetic condor payoff example
-                            # mio-inputs, itm-classifier-training, option-miscalibration-test, joint-scenarios-design (.tex + .pdf): the current documents
+                            # mio-inputs, itm-forecast, option-miscalibration-test, joint-scenarios-design (.tex + .pdf): the current documents
                             # archive/mio-chain-20261130/: the retired chain document and its generated LaTeX fragments (never hand-edit)
                             # archive/t-copula-20261127/: the 27 November t copula implementation write-up and its evidence
                             # robust-condor-selection.md (+ .svg): robust selection by hand

@@ -3,8 +3,8 @@
 ## TL;DR
 
 The current work is option mispricing (Path A0011): a statistical test flags
-cells of single options, a classifier gives each flagged option a probability
-of finishing in the money, and a copula, decided but not built, joins them
+cells of single options, a forecast (market probability plus a classifier's correction) gives each
+flagged option a probability of finishing in the money, and a copula, decided but not built, joins them
 into scenarios (A0012, A0013, A0014). The iron condor is no longer the only
 structure: it remains below as the synthetic S0 payoff example. Nothing here
 proves profit or that quotes could fill.
@@ -14,7 +14,7 @@ proves profit or that quotes could fill.
 | Document | What it defines |
 |---|---|
 | [option-miscalibration-test.pdf](option-miscalibration-test.pdf) | The cell test: data, cells, sides, the statistic, the correction, the yearly procedure (A0012) |
-| [itm-classifier-training.pdf](itm-classifier-training.pdf) | The in-the-money classifier: features, tuning, yearly refit (A0013) |
+| [itm-forecast.pdf](itm-forecast.pdf) | The in-the-money forecast: features, the flat and smile market probabilities, the correction model, the rule, and how an option and a model are scored (11 December; replaces the classifier document) |
 | [joint-scenarios-design.pdf](joint-scenarios-design.pdf) | The decided Student t copula and its checks; nothing built (A0014) |
 | [mio-inputs.pdf](mio-inputs.pdf) | Sets, symbols and inputs, and the formal definition of a scenario from the classifier and the copula |
 
@@ -27,6 +27,10 @@ mapped in its section "Symbols and what the other documents write".
 - [mio-glossary.md](mio-glossary.md): terms of the earlier MIO run reports (ADR-0283).
 - [robust-condor-selection.md](robust-condor-selection.md): robust condor selection by hand.
 - [archive/mio-chain-20261130/](archive/mio-chain-20261130/): the retired forecast-to-scenario chain.
+- [archive/itm-classifier-20261207/](archive/itm-classifier-20261207/): the
+  classifier document of 7 December (9 features, setting `r2_60`, Path A0013),
+  replaced on 11 December by `itm-forecast`; `mio-inputs` and
+  `joint-scenarios-design` still cite it by its title.
 - [archive/t-copula-20261127/](archive/t-copula-20261127/): the t copula
   implementation write-up of `julia/DskitCopulas`, its evidence and the draft
   excerpt it builds on (written 27 November, archived 8 December; its
