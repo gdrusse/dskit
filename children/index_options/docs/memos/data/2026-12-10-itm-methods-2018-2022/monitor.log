@@ -1,0 +1,11 @@
+switched off: [('M12', 2018, 2, 'call'), ('Mall', 2018, 2, 'call'), ('M12', 2018, 3, 'call'), ('Mall', 2018, 3, 'call'), ('M12', 2018, 4, 'call'), ('Mall', 2018, 4, 'call'), ('M12', 2019, 1, 'call'), ('Mall', 2019, 1, 'call'), ('Mall', 2019, 2, 'call'), ('M12', 2022, 2, 'put'), ('M12', 2022, 3, 'put'), ('M12', 2022, 4, 'put')]
+method    2018    2019    2020    2021    2022  m18_22     se5  m20_22     se3  vs_rule   se_vr  worstq  lost12
+  rule -0.0100 -0.0084 -0.0085 -0.0035 +0.0006 -0.0060 +0.0011 -0.0038 +0.0016  +0.0000 +0.0000 +0.0169       4
+   M12 -0.0100 -0.0082 -0.0085 -0.0035 +0.0003 -0.0060 +0.0010 -0.0039 +0.0015  -0.0001 +0.0006 +0.0169       3
+  Mall -0.0100 -0.0080 -0.0085 -0.0035 +0.0006 -0.0059 +0.0010 -0.0038 +0.0016  +0.0000 +0.0000 +0.0169       4
+all   2018-2022 mean -0.0060 sd between years 0.0044 ->    2.2 years; sd from 52 weeks 0.0025 ->    0.7 years; weeks 267
+all   2020-2022 mean -0.0038 sd between years 0.0045 ->    5.8 years; sd from 52 weeks 0.0034 ->    3.2 years; weeks 163
+calls 2018-2022 mean -0.0046 sd between years 0.0044 ->    3.6 years; sd from 52 weeks 0.0014 ->    0.4 years; weeks 267
+calls 2020-2022 mean -0.0073 sd between years 0.0020 ->    0.3 years; sd from 52 weeks 0.0014 ->    0.1 years; weeks 163
+puts  2018-2022 mean -0.0057 sd between years 0.0064 ->    5.0 years; sd from 52 weeks 0.0029 ->    1.1 years; weeks 267
+puts  2020-2022 mean -0.0024 sd between years 0.0061 ->   26.2 years; sd from 52 weeks 0.0040 ->   11.1 years; weeks 163

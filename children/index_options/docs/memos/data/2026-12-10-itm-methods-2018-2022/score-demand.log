@@ -1,0 +1,4 @@
+rows dev 4772455 demand 4772455 common 4772455
+rule (same rows)       [-0.01   -0.0084 -0.0085 -0.0035  0.0006] m18-22 -0.0060 m20-22 -0.0038 (se 0.0016) vs rule +0.0000 (se 0.0000) worstq +0.0169 lost 4 call/put 20-22 [np.float64(-0.0073), np.float64(-0.0024)]
+demand, rule shares    [-0.0102 -0.0083 -0.0072 -0.0033  0.0004] m18-22 -0.0057 m20-22 -0.0034 (se 0.0016) vs rule +0.0004 (se 0.0001) worstq +0.0157 lost 4 call/put 20-22 [np.float64(-0.0075), np.float64(-0.0019)]
+demand, full           [-0.0196 -0.0285 -0.0136  0.0082  0.0275] m18-22 -0.0052 m20-22 +0.0073 (se 0.0077) vs rule +0.0111 (se 0.0061) worstq +0.0992 lost 5 call/put 20-22 [np.float64(-0.0075), np.float64(0.0135)]
