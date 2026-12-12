@@ -1945,10 +1945,12 @@ class ColumnSubsetEstimator:
     This class expects its CALLER to forward ``feature_names`` (and,
     where one exists, ``categorical_feature``) into ``fit`` — it is a
     plain estimator, not a node, and arranges no forwarding of its own.
-    This pack's own :class:`SklearnFit` forwards ``feature_names`` (this
-    class's ``fit`` declares it; ADR-0342 amendment 1) but never
-    ``categorical_feature``, so a mask works there and a native
-    categorical is not declared. The path that forwards both — by the
+    It does NOT work through this pack's :class:`SklearnFit`: that node
+    hands ``fit`` a list of rows, and ``fit`` reads ``x.shape``, so it
+    fails with ``AttributeError``. :class:`~dskit.pipeline.libs.table_fit.SklearnTableFit`
+    hands ``fit`` a NumPy matrix and forwards ``feature_names`` (never
+    ``categorical_feature``); the class has no ``predict_proba``, so a
+    binary score cannot read it. The path that forwards both — by the
     same signature inspection this class itself uses — is
     ``intraday_equities``'s ``NoInformationScan``/``_fit_estimator``
     (``children/intraday_equities/intraday_equities/nodes.py:3160-3193``),
