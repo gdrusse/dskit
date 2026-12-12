@@ -3778,34 +3778,297 @@ def test_synthetic_dispersion_cost_config_validates_and_runs(child_root, tmp_pat
 # -- ADR-0342 amendment 1: the ITM forecast documents copy frozen values; each copy is pinned here --
 
 
-def test_itm_forecast_documents_copy_their_sources(child_root):
-    def load(name):
-        return json.loads((child_root / "configs" / name).read_text())
+#: The scored years (2018-2022) and the forecast-only year (2023) of Path A0015.
+_ITM_SCORED_YEARS = tuple(range(2018, 2023))
+_ITM_YEARS = _ITM_SCORED_YEARS + (2023,)
+#: The first year with its own cell test (A0012); 2018 and 2019 borrow its cells.
+_ITM_FIRST_CELL_YEAR = 2020
+#: The owner's hard limit: nothing quoted or expired from 2024 on is read.
+_ITM_SEAL = "2024-01-01"
+_ITM_CLASS = {
+    "panel": "dskit.pipeline.libs.table_panel:TablePanelBuild",
+    "fit": "dskit.pipeline.libs.table_fit:SklearnTableFit",
+    "forecast": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+    "paired": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
+    "columns": "dskit.pipeline.libs.option_probability:OptionProbabilityColumns",
+}
+#: Words that would name a search or a selection; none may appear in a key or a class path.
+_ITM_SEARCH_WORDS = ("grid", "search", "select", "candidate", "hpo", "optuna", "trial", "tune")
 
-    probs = load("option-probability-itm-v20261211.json")["pipeline"]["probabilities"]["params"]
-    source, names = probs["sources"][0], probs["names"]
-    args = load("itm-forecast-args.json")
-    selected = load("decisions/itm-w2022/choice-features.json")["features_selected"]
-    tuned = load("decisions/itm-w2022/choice-hpo.json")["lgbm_tuned"]
-    # the 16 dubious members stay out (owner 2026-12-08)
-    assert source["include"] == load("itm-ml-exclude-dubious-20261208.json")["data"]["dataset"]["include"]
-    # the panel reads only columns the dataset version writes
-    assert set(args["data"]["columns"]) <= set(source["columns"].values()) | set(names.values())
+
+def _itm(child_root, name):
+    """One ITM forecast document of the child's configs folder, parsed."""
+    return json.loads((child_root / "configs" / name).read_text())
+
+
+def _itm_ms(year, month, day):
+    """Midnight UTC of a date in epoch milliseconds, as the window splits encode it."""
+    return int(datetime(year, month, day, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def _itm_nodes(doc):
+    """Node name -> class path, compared whole so an unexpected node fails as an assertion."""
+    return {name: node.get("uses") for name, node in doc["pipeline"].items()}
+
+
+def _itm_rendered(child_root, year):
+    """The run document workflow-itm-forecast.json renders for one year (as `workflow` would)."""
+    from dskit.pipeline.workflow import Workflow, WorkflowError, load_json, load_overlays
+    configs = child_root / "configs"
+    try:
+        flow = Workflow(load_json(str(configs / "workflow-itm-forecast.json"), "manifest"), str(configs),
+                        load_overlays([str(configs / "itm-forecast-args.json"),
+                                       str(configs / f"itm-forecast-window-{year}.json")]))
+        unfilled = flow.unfilled()
+        doc = flow.expanded("forecast", True, 0)
+    except (WorkflowError, KeyError, TypeError, ValueError) as err:
+        raise AssertionError(f"w{year} does not render: {err}") from err
+    assert unfilled == [], year
+    assert isinstance(doc, dict), f"w{year} does not render: {doc}"
+    return doc
+
+
+def _itm_probabilities(child_root):
+    """The dataset build node's params, after its node set is pinned."""
+    doc = _itm(child_root, "option-probability-itm-v20261211.json")
+    assert _itm_nodes(doc) == {"probabilities": _ITM_CLASS["columns"]}
+    return doc["pipeline"]["probabilities"]["params"]
+
+
+def _itm_window_dir(child_root, year):
+    """Every forecast folder sits beside the score's folder, named w<Y>."""
+    root = _itm(child_root, "itm-forecast-score-2018-2022.json")["outputs"]["run_root"]
+    return f"{os.path.dirname(root)}/w{year}"
+
+
+def test_itm_forecast_model_is_the_locked_rule(child_root):
+    """Path A0015: sample 15% seed 20261208, shares call 1 / put 0, lgbm_tuned + random_state 0, n_jobs 8."""
+    args = _itm(child_root, "itm-forecast-args.json")
+    names = _itm_probabilities(child_root)["names"]
+    selected = _itm(child_root, "decisions/itm-w2022/choice-features.json")["features_selected"]
+    hpo = _itm(child_root, "decisions/itm-w2022/choice-hpo.json")
+    tuned = hpo["lgbm_tuned"]
+    assert set(args) == {"notes", "data", "model", "score"}
+    model = args["model"]
+    assert set(model) == {"notes", "features", "features_notes", "estimator_params", "estimator_params_notes",
+                          "sample", "sample_notes"}
+    assert model["sample"] == {"fraction": 0.15, "seed": 20261208}
+    inner = model["estimator_params"]
+    assert set(inner) == {"estimator", "estimator_params", "fit_offset", "predict_offset", "share_by", "shares",
+                          "fit_keyword", "predict_keywords"}
+    assert inner["estimator"] == "lightgbm.LGBMClassifier"
+    assert hpo["round1_best"] == "sobol_03" and tuned["n_estimators"] == 671
+    assert inner["estimator_params"] == {**tuned, "random_state": 0, "n_jobs": 8, "verbose": -1}
+    assert (inner["fit_offset"], inner["predict_offset"]) == (names["flat_logit"], names["smile_logit"])
+    assert inner["share_by"] == "is_call" and inner["share_by"] in selected
+    assert inner["shares"] == {"1": 1.0, "0": 0.0}
+    assert inner["fit_keyword"] == "init_score" and inner["predict_keywords"] == {"raw_score": True}
+    assert model["features"] == selected + [inner["fit_offset"], inner["predict_offset"]]
     probabilities = [names[k] for k in ("flat_probability", "smile_probability", "flat_logit", "smile_logit")]
     assert args["data"]["features"] == selected + probabilities
-    inner = args["model"]["estimator_params"]
-    assert args["model"]["features"] == selected + [inner["fit_offset"], inner["predict_offset"]]
-    assert (inner["fit_offset"], inner["predict_offset"]) == (names["flat_logit"], names["smile_logit"])
-    assert {k: inner["estimator_params"][k] for k in tuned} == tuned
-    assert set(args["score"]["carry"]) <= set(args["data"]["features"])
-    # 2023 is forecast, never scored
-    assert load("itm-forecast-window-2023.json")["score"]["metrics"] == []
-    score = load("itm-forecast-score-2018-2022.json")["pipeline"]
-    for node in score.values():
-        assert "2023" not in node["params"]["files"]
-        assert node["params"]["reference"] == names["flat_probability"]
-    # every read ends at or before the seal
-    bounds = [source["read_bounds"], args["data"]["bounds"]] + [n["params"]["read_bounds"] for n in score.values()]
-    for bound in bounds:
-        assert {"quote_date", "expiry"} <= set(bound)
-        assert all(limits["end_before"] <= "2024-01-01" for limits in bound.values())
+
+
+def test_itm_forecast_panel_declaration_is_pinned(child_root):
+    """One panel for every year: its label, missing policy, purge, columns, bounds and carried columns."""
+    args = _itm(child_root, "itm-forecast-args.json")
+    probs = _itm_probabilities(child_root)
+    names = probs["names"]
+    registration = _itm(child_root, "source-store-itm-dataset-v20261211.json")
+    data = args["data"]
+    assert set(data) == {"notes", "dataset", "columns", "bounds", "bounds_notes", "features", "features_notes",
+                         "label", "time", "purge", "keys", "keys_notes", "dates", "missing", "panel_root"}
+    assert (data["label"], data["time"], data["purge"], data["missing"]) == ("itm", "quote_date", "expiry", "drop")
+    assert data["dates"] == ["quote_date", "expiry"]
+    cells = [f"in_cells_{y}" for y in range(_ITM_FIRST_CELL_YEAR, _ITM_YEARS[-1] + 1)]
+    assert data["keys"] == ["expiry", "symbol", "type", "db", "expiry_week"] + cells
+    expected = data["features"] + [data["label"], data["time"]] + data["keys"]
+    assert list(data["columns"].items()) == [(c, c) for c in expected]
+    assert set(data["columns"]) <= set(probs["sources"][0]["columns"].values()) | set(names.values())
+    assert data["bounds"] == {"quote_date": {"start": "2017-01-01", "end_before": _ITM_SEAL},
+                              "expiry": {"end_before": _ITM_SEAL}}
+    assert data["panel_root"] == "/home/russell/data/index_options/cache/itm-table-panel/v20261211"
+    dataset = data["dataset"]
+    assert set(dataset) == {"root", "source", "stream", "snapshot", "include", "notes"}
+    assert dataset["root"] == probs["root"] + "/ob"
+    assert registration["path"].startswith(probs["root"] + "/")
+    assert (dataset["source"], dataset["stream"]) == (probs["sources"][0]["source"], registration["stream"])
+    assert dataset["include"] == registration["include"] == ["symbol=*/part-0.parquet"]
+    assert set(args["score"]) == {"carry", "carry_notes"}
+    assert args["score"]["carry"] == [names[k] for k in ("flat_probability", "smile_probability",
+                                                         "flat_logit", "smile_logit")]
+
+
+def test_itm_forecast_dataset_snapshot_is_registered(child_root):
+    """The panel's pin is a manifest sha256 the v20261211 onboarding root registered as a snapshot."""
+    dataset = _itm(child_root, "itm-forecast-args.json")["data"]["dataset"]
+    assert re.fullmatch(r"[0-9a-f]{64}", dataset["snapshot"])
+    records = os.path.join(dataset["root"], "store", "records", "snapshot")
+    if not os.path.isdir(records):
+        pytest.skip(f"onboarding root not on this host: {records}")
+    hashes = set()
+    for entry in os.listdir(records):
+        with open(os.path.join(records, entry)) as handle:
+            hashes.add(json.load(handle)["payload"]["manifest_hash"])
+    assert dataset["snapshot"] in hashes
+
+
+def test_itm_forecast_windows_differ_only_by_year(child_root):
+    """Per year Y: fit through 31 Dec Y-1, forecast quote days of Y, mask in_cells_max(Y, 2020), 2023 unscored."""
+    args = _itm(child_root, "itm-forecast-args.json")
+    seal_ms = _itm_ms(int(_ITM_SEAL[:4]), 1, 1)
+    shared = None
+    for year in _ITM_YEARS:
+        window = _itm(child_root, f"itm-forecast-window-{year}.json")
+        assert set(window) == {"notes", "year", "window_dir", "asof", "score", "final"}, year
+        assert window["year"] == str(year)
+        assert window["window_dir"] == _itm_window_dir(child_root, year)
+        assert window["asof"] == f"{year - 1}-12-31"
+        assert set(window["score"]) == {"mask", "metrics", "mask_notes", "metrics_notes"}, year
+        assert window["score"]["mask"] == f"in_cells_{max(year, _ITM_FIRST_CELL_YEAR)}"
+        assert window["score"]["metrics"] == (["logloss"] if year in _ITM_SCORED_YEARS else [])
+        assert set(window["final"]) == {"notes", "splits"}, year
+        splits = window["final"]["splits"]
+        assert splits == {"kind": "time", "train_end_ms": _itm_ms(year - 1, 12, 31),
+                          "val_end_ms": _itm_ms(year, 12, 31), "test_end_ms": _itm_ms(year, 12, 31) + 1}
+        assert all(v < seal_ms for k, v in splits.items() if k != "kind")
+        doc = _itm_rendered(child_root, year)
+        assert set(doc) == {"name", "notes", "pipeline", "splits", "outputs"}, year
+        assert _itm_nodes(doc) == {"data": _ITM_CLASS["panel"], "model": _ITM_CLASS["fit"],
+                                   "forecast": _ITM_CLASS["forecast"]}
+        assert doc["name"] == f"index-options-itm-forecast-{year}"
+        assert doc["outputs"]["run_root"] == window["window_dir"] + "/runs"
+        assert doc["splits"] == splits
+        forecast = doc["pipeline"]["forecast"]
+        assert forecast["inputs"] == {"panel": "$data.panel", "signal": "$model.signal"}
+        assert forecast["params"] == {"split": "val", "metrics": window["score"]["metrics"],
+                                      "mask": window["score"]["mask"], "carry": args["score"]["carry"]}
+        assert doc["pipeline"]["model"]["params"] == {
+            "estimator": "dskit.pipeline.libs.sklearn.OffsetClassifier",
+            "estimator_params": args["model"]["estimator_params"], "features": args["model"]["features"],
+            "label": args["data"]["label"], "predict_method": "predict_proba", "purge": args["data"]["purge"],
+            "sample": args["model"]["sample"]}
+        assert doc["pipeline"]["model"]["inputs"] == {"panel": "$data.panel"}
+        assert doc["pipeline"]["model"]["mode"] == "train"
+        data = args["data"]
+        assert doc["pipeline"]["data"]["params"] == {
+            "sources": [{**{k: v for k, v in data["dataset"].items() if k != "notes"},
+                         "columns": data["columns"], "read_bounds": data["bounds"]}],
+            **{k: data[k] for k in ("features", "label", "time", "keys", "dates", "missing")},
+            "root": data["panel_root"]}
+        same = {k: doc["pipeline"][k] for k in ("data", "model")}
+        shared = same if shared is None else shared
+        assert same == shared, f"w{year} data/model differ from w{_ITM_YEARS[0]}"
+
+
+def test_itm_forecast_score_reads_2018_2022_only(child_root):
+    """Four paired scores (rule and smile alone, 2018-2022 and 2020-2022); 2023 is never read."""
+    names = _itm_probabilities(child_root)["names"]
+    data = _itm(child_root, "itm-forecast-args.json")["data"]
+    nodes = _itm(child_root, "itm-forecast-score-2018-2022.json")
+    firsts = (_ITM_SCORED_YEARS[0], _ITM_FIRST_CELL_YEAR)
+    last = _ITM_SCORED_YEARS[-1]
+    arms = {"rule": "prediction", "smile": names["smile_probability"]}
+    expected = {f"{arm}_{first}_{last}": (column, first) for arm, column in arms.items() for first in firsts}
+    assert _itm_nodes(nodes) == {k: _ITM_CLASS["paired"] for k in expected}
+    paths = {}
+    for name, (column, first) in expected.items():
+        params = nodes["pipeline"][name]["params"]
+        assert set(params) == {"files", "prediction", "reference", "label", "cluster", "by", "quarters_of",
+                               "read_bounds"}, name
+        assert (params["prediction"], params["reference"]) == (column, names["flat_probability"]), name
+        assert (params["label"], params["quarters_of"]) == (data["label"], data["time"]), name
+        assert (params["cluster"], params["by"]) == ("expiry_week", "type"), name
+        assert list(params["files"]) == [str(y) for y in range(first, last + 1)], name
+        assert params["read_bounds"] == {
+            "quote_date": {"start": f"{first}-01-01", "end_before": f"{last + 1}-01-01"},
+            "expiry": {"end_before": _ITM_SEAL}}, name
+        for label, path in params["files"].items():
+            year = int(label)
+            prefix = f"{_itm_window_dir(child_root, year)}/runs/index-options-itm-forecast-{year}-{year - 1}-12-31-"
+            assert path.startswith(prefix) and path.endswith("/artifacts/forecast/predictions.parquet"), path
+            assert paths.setdefault(label, path) == path, f"{label} differs between nodes"
+    assert sorted(paths) == [str(y) for y in _ITM_SCORED_YEARS]
+    assert not any("w2023" in p or "forecast-2023" in p for p in paths.values())
+
+
+def test_itm_dataset_build_reproduces_the_accepted_one_off(child_root):
+    """The dataset build's knobs as they stand in the file: they reproduced the accepted one-off (ADR-0342
+    amendment 1 acceptance (b): logits within 1e-9 of dev-preds / skew-preds), so a change is a new version."""
+    probs = _itm_probabilities(child_root)
+    source = probs["sources"][0]
+    pinned = _itm(child_root, "itm-ml-reselect-w2022-args.json")["data"]["dataset"]
+    selected = _itm(child_root, "decisions/itm-w2022/choice-features.json")["features_selected"]
+    assert set(probs) == {"sources", "fields", "chain", "year_days", "vol_bounds", "steps", "price_margin",
+                          "min_chain", "min_spread", "clip", "names", "root"}
+    assert len(probs["sources"]) == 1
+    assert set(source) == {"root", "source", "stream", "snapshot", "include", "columns", "read_bounds"}
+    assert (source["root"], source["snapshot"]) == (pinned["root"], pinned["snapshot"])
+    assert (source["source"], source["stream"]) == ("itm-dataset", "files")
+    assert source["read_bounds"] == {"quote_date": {"start": "2017-01-01", "end_before": _ITM_SEAL},
+                                     "expiry": {"end_before": _ITM_SEAL}}
+    knobs = {k: probs[k] for k in ("year_days", "vol_bounds", "steps", "price_margin", "min_chain",
+                                    "min_spread", "clip")}
+    assert knobs == {"year_days": 365, "vol_bounds": [0.0001, 10.0], "steps": 80, "price_margin": 1e-12,
+                     "min_chain": 3, "min_spread": 1e-12, "clip": 1e-06}
+    assert probs["fields"] == {"right": "type", "strike": "strike", "spot": "spot", "growth": "growth",
+                               "price": "mid", "days": "actual_calendar_dte", "call": "call", "put": "put"}
+    assert probs["chain"] == ["symbol", "quote_date", "expiry"]
+    assert probs["names"] == {"implied_vol": "b76_iv", "flat_probability": "p_flat",
+                              "smile_probability": "p_smile", "fallback": "smile_fallback",
+                              "flat_logit": "logit_flat", "smile_logit": "logit_smile"}
+    assert probs["root"] == "/home/russell/data/index_options/derived/ml-dataset-itm/v20261211"
+    others = ["symbol", "quote_date", "expiry", "type", "strike", "spot", "mid", "growth", "actual_calendar_dte",
+              "itm", "expiry_week", "db", "zb", "ST", "bid", "seller_loss"]
+    others += [f"in_cells_{y}" for y in range(_ITM_FIRST_CELL_YEAR, _ITM_YEARS[-1] + 1)]
+    assert list(source["columns"].items()) == [(c, c) for c in others + selected]
+
+
+def test_itm_dataset_members_leave_out_the_excluded_series(child_root):
+    """598 members, sorted, unique, CHK.2 kept, no name of the owner's excluded-series list (2026-12-08)."""
+    import csv
+    include = _itm_probabilities(child_root)["sources"][0]["include"]
+    assert include == _itm(child_root, "itm-ml-exclude-dubious-20261208.json")["data"]["dataset"]["include"]
+    members = [re.fullmatch(r"symbol=(.+)/part-0\.parquet", e) for e in include]
+    assert all(members)
+    symbols = [m.group(1) for m in members]
+    assert len(symbols) == 598 and symbols == sorted(symbols) and len(set(symbols)) == len(symbols)
+    assert "CHK.2" in symbols
+    listed = _itm(child_root, "joint-scenarios-w2020.json")["closes"]["excluded_series"]
+    if not os.path.isfile(listed["path"]):
+        pytest.skip(f"excluded-series list not on this host: {listed['path']}")
+    with open(listed["path"], "rb") as handle:
+        assert hashlib.sha256(handle.read()).hexdigest() == listed["sha256"]
+    with open(listed["path"], newline="") as handle:
+        excluded = {row[listed["name_column"]] for row in csv.DictReader(handle)}
+    assert excluded and not excluded & set(symbols)
+
+
+def test_itm_forecast_documents_hold_no_search(child_root):
+    """Nothing is chosen in these runs (Path A0015: no tuning on 2018-2023): one step, fixed nodes, no search."""
+    manifest = _itm(child_root, "workflow-itm-forecast.json")
+    assert set(manifest) == {"notes", "args", "layout", "registry", "steps"}
+    assert set(manifest["steps"]) == set(manifest["registry"]) == set(manifest["layout"]) == {"forecast"}
+    step, entry = manifest["steps"]["forecast"], manifest["registry"]["forecast"]
+    assert set(step) == {"notes", "registry", "in", "out"} and step["registry"] == "forecast"
+    assert set(entry) == {"notes", "template", "extends", "command"}
+    assert (entry["template"], entry["extends"]) == ("itm-forecast-template.json", None)
+    assert _itm_nodes(_itm(child_root, "itm-forecast-template.json")) == {
+        "data": _ITM_CLASS["panel"], "model": _ITM_CLASS["fit"], "forecast": _ITM_CLASS["forecast"]}
+    names = ["workflow-itm-forecast.json", "itm-forecast-template.json", "itm-forecast-args.json",
+             "itm-forecast-score-2018-2022.json", "option-probability-itm-v20261211.json",
+             "source-store-itm-dataset-v20261211.json"] + [f"itm-forecast-window-{y}.json" for y in _ITM_YEARS]
+
+    def words(value):
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                if not key.endswith("notes"):
+                    yield key
+                    yield from words(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                yield from words(inner)
+        elif isinstance(value, str) and re.fullmatch(r"[\w.]+:\w+", value):
+            yield value                                      # a class path
+    for name in names:
+        found = [w for w in words(_itm(child_root, name)) if any(s in w.lower() for s in _ITM_SEARCH_WORDS)]
+        assert found == [], name
