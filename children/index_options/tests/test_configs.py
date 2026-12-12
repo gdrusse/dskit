@@ -4072,3 +4072,180 @@ def test_itm_forecast_documents_hold_no_search(child_root):
     for name in names:
         found = [w for w in words(_itm(child_root, name)) if any(s in w.lower() for s in _ITM_SEARCH_WORDS)]
         assert found == [], name
+
+
+# -- ADR-0342 amendment 2, decision 2: the three-parameter calibration check (JSON only) --
+
+#: The four calibration documents; nothing else is new.
+_CAL_FILES = ("itm-calibration-template.json", "workflow-itm-calibration.json", "itm-calibration-args.json",
+              "itm-calibration-score-2018-2022.json")
+#: The A0015 forecast documents the calibration layers on; their bytes as they stood when it was built.
+_CAL_FORECAST_SHA256 = {
+    "itm-forecast-template.json": "1f6139f52e78916f84e6a97b0dcffcd5854b433f54d6c6cdcc5859a81c7e4707",
+    "workflow-itm-forecast.json": "f590f374b84cf973e586f47a434e00bf5403f15739f3d896f62202ee4d013295",
+    "itm-forecast-args.json": "4fb3bdcdbb24e967755f2feb1d5dd9c0482b7817cedffd8667514a24f1e74f3d",
+    "itm-forecast-window-2018.json": "7603bfc4f4ae518a43ed34afd866d874678211cf28205308a9fa0c2059b06c7d",
+    "itm-forecast-window-2019.json": "08070155080501d4ee9b054d3e76f37527120c8bb3c9c0842565435d67378c76",
+    "itm-forecast-window-2020.json": "a6b1613f790827d8b489729e49b172c015bbf4ec05f5a90ff01611c591547e8f",
+    "itm-forecast-window-2021.json": "346174008b0b0df0cf1897280c8c65d9685ed4096b38016a79386d8ce5935f3e",
+    "itm-forecast-window-2022.json": "877fa1064ad639a37bc98de5448a1f44e4fa033459567384184072f96cd70347",
+    "itm-forecast-score-2018-2022.json": "2c93c7b2faf417c93049cb35f9c520b00a8f5630b28f921929fec1f1c9280ed2",
+}
+_CAL_ROOT = "/home/russell/data/index_options/runs/itm-calibration/v20261212"
+_CAL_PLACEHOLDER = "<FILL AFTER RUN: forecast.predictions_path from {root}/w{year}/runs/*/carry.json>"
+
+
+def _cal_rendered(child_root, year):
+    """The calibration run document of one year and its workflow: forecast args, the forecast window, the overlay."""
+    from dskit.pipeline.workflow import Workflow, WorkflowError, load_json, load_overlays
+    configs = child_root / "configs"
+    try:
+        flow = Workflow(load_json(str(configs / "workflow-itm-calibration.json"), "manifest"), str(configs),
+                        load_overlays([str(configs / "itm-forecast-args.json"),
+                                       str(configs / f"itm-forecast-window-{year}.json"),
+                                       str(configs / "itm-calibration-args.json")]))
+        unfilled = flow.unfilled()
+        doc = flow.expanded("forecast", True, 0)
+    except (WorkflowError, KeyError, TypeError, ValueError, OSError) as err:
+        raise AssertionError(f"calibration w{year} does not render: {err}") from err
+    assert unfilled == [], year
+    assert isinstance(doc, dict), f"calibration w{year} does not render: {doc}"
+    return flow, doc
+
+
+def test_itm_calibration_leaves_the_forecast_documents_unchanged(child_root):
+    """Path A0015 is locked: the calibration adds four files and changes no byte of the forecast's."""
+    for name, digest in _CAL_FORECAST_SHA256.items():
+        assert hashlib.sha256((child_root / "configs" / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_itm_calibration_template_keeps_the_forecast_panel_and_forecast_nodes(child_root):
+    """Same data node (so the same panel identity: no rebuild), same forecast node; only the model differs."""
+    forecast = _itm(child_root, "itm-forecast-template.json")
+    template = _itm(child_root, "itm-calibration-template.json")
+    assert set(template) == set(forecast) == {"name", "notes", "pipeline", "splits", "outputs"}
+    assert template["name"] == "index-options-itm-calibration-${Y}"
+    assert _itm_nodes(template) == _itm_nodes(forecast)
+    assert template["pipeline"]["data"] == forecast["pipeline"]["data"]
+    # the forecast node's own notes name the forecast-only year, so they are reworded; nothing else moves
+    assert {k: v for k, v in template["pipeline"]["forecast"].items() if k != "notes"} == {
+        k: v for k, v in forecast["pipeline"]["forecast"].items() if k != "notes"}
+    assert (template["splits"], template["outputs"]) == (forecast["splits"], forecast["outputs"])
+    model = template["pipeline"]["model"]
+    assert set(model) == {"uses", "mode", "inputs", "params", "notes"}
+    assert (model["mode"], model["inputs"]) == ("train", {"panel": "$data.panel"})
+    assert model["params"] == {
+        "estimator": "${calibration.estimator}", "estimator_params": "${calibration.estimator_params}",
+        "features": "${calibration.features}", "label": "${data.label}", "predict_method": "predict_proba",
+        "purge": "${data.purge}", "sample": "${model.sample}"}
+
+
+def test_itm_calibration_model_is_a_three_parameter_logistic_regression(child_root):
+    """logit p = a + b logit_smile + c is_call; L2 at C = 1e6 (negligible), lbfgs, 1000 iterations, no scaler."""
+    from sklearn.linear_model import LogisticRegression
+    args = _itm(child_root, "itm-calibration-args.json")
+    names = _itm_probabilities(child_root)["names"]
+    forecast = _itm(child_root, "itm-forecast-args.json")
+    assert set(args) == {"notes", "calibration"}
+    cal = args["calibration"]
+    assert set(cal) == {"notes", "root", "estimator", "estimator_params", "estimator_params_notes", "features",
+                        "features_notes"}
+    assert cal["root"] == _CAL_ROOT
+    assert cal["estimator"] == "sklearn.linear_model.LogisticRegression"
+    assert cal["estimator_params"] == {"C": 1e6, "solver": "lbfgs", "max_iter": 1000, "fit_intercept": True}
+    assert cal["features"] == [names["smile_logit"], "is_call"]
+    assert set(cal["features"]) <= set(forecast["data"]["features"])
+    built = LogisticRegression(**cal["estimator_params"]).get_params()
+    assert built["l1_ratio"] == 0.0 and built["class_weight"] is None and built["random_state"] is None
+    assert not set(args) & set(forecast), "the overlay must not merge into the forecast's own keys"
+
+
+def test_itm_calibration_renders_each_year_on_the_forecast_rows(child_root):
+    """Per year 2018-2022: the forecast's panel, splits, sample, mask, metrics and carry; outputs under w<Y>."""
+    forecast_args = _itm(child_root, "itm-forecast-args.json")
+    cal = _itm(child_root, "itm-calibration-args.json")["calibration"]
+    for year in _ITM_SCORED_YEARS:
+        window = _itm(child_root, f"itm-forecast-window-{year}.json")
+        flow, doc = _cal_rendered(child_root, year)
+        reference = _itm_rendered(child_root, year)
+        assert doc["name"] == f"index-options-itm-calibration-{year}"
+        assert doc["pipeline"]["data"] == reference["pipeline"]["data"], year
+        assert doc["pipeline"]["forecast"] == reference["pipeline"]["forecast"], year
+        assert doc["splits"] == reference["splits"] == window["final"]["splits"]
+        params = doc["pipeline"]["model"]["params"]
+        assert params == {"estimator": cal["estimator"], "estimator_params": cal["estimator_params"],
+                          "features": cal["features"], "label": forecast_args["data"]["label"],
+                          "predict_method": "predict_proba", "purge": forecast_args["data"]["purge"],
+                          "sample": forecast_args["model"]["sample"]}
+        assert params["sample"] == reference["pipeline"]["model"]["params"]["sample"]
+        assert doc["outputs"]["run_root"] == f"{cal['root']}/w{year}/runs"
+        assert flow.work_root() == f"{cal['root']}/w{year}"
+        assert not flow.work_root().startswith(os.path.dirname(window["window_dir"]))
+
+
+def test_itm_calibration_workflow_is_the_forecast_step_on_its_own_folders(child_root):
+    """One step, the forecast's command, layout {R}/w{Y}; nothing chosen."""
+    manifest = _itm(child_root, "workflow-itm-calibration.json")
+    forecast = _itm(child_root, "workflow-itm-forecast.json")
+    assert set(manifest) == set(forecast) == {"notes", "args", "layout", "registry", "steps"}
+    assert set(manifest["steps"]) == set(manifest["registry"]) == set(manifest["layout"]) == {"forecast"}
+    entry = manifest["registry"]["forecast"]
+    assert set(entry) == {"notes", "template", "extends", "command"}
+    assert (entry["template"], entry["extends"]) == ("itm-calibration-template.json", None)
+    assert entry["command"] == forecast["registry"]["forecast"]["command"]
+    assert manifest["layout"]["forecast"] == {"dir": "{R}/w{Y}", "runs": "{R}/w{Y}/runs"}
+    step = manifest["steps"]["forecast"]
+    assert set(step) == {"notes", "registry", "in", "out"} and step["out"] == ["runs"]
+    assert step["in"] == {"Y": "$args.year", "R": "$args.calibration.root", "W": "$self.out.dir",
+                          "runs": "$self.out.runs", "asof": "$args.asof", "final": "$args.final",
+                          "score": "$args.score", "data": "$args.data", "model": "$args.model",
+                          "calibration": "$args.calibration"}
+    assert set(manifest["args"]) == set(forecast["args"]) | {"calibration"}
+    assert all(re.fullmatch(r"<[^<>]+>", v) for k, v in manifest["args"].items() if k != "notes")
+
+
+def test_itm_calibration_score_pairs_each_year_against_the_flat_market(child_root):
+    """Two paired scores (2018-2022, 2020-2022) of the calibration's prediction against p_flat, as the rule's."""
+    names = _itm_probabilities(child_root)["names"]
+    rule = _itm(child_root, "itm-forecast-score-2018-2022.json")["pipeline"]
+    doc = _itm(child_root, "itm-calibration-score-2018-2022.json")
+    last = _ITM_SCORED_YEARS[-1]
+    firsts = (_ITM_SCORED_YEARS[0], _ITM_FIRST_CELL_YEAR)
+    expected = {f"calibration_{first}_{last}": first for first in firsts}
+    assert set(doc) == {"name", "notes", "pipeline", "outputs"}
+    assert doc["name"] == "index-options-itm-calibration-score-2018-2022"
+    assert _itm_nodes(doc) == {k: _ITM_CLASS["paired"] for k in expected}
+    assert doc["outputs"]["run_root"] == f"{_CAL_ROOT}/score"
+    paths = {}
+    for name, first in expected.items():
+        params = doc["pipeline"][name]["params"]
+        twin = rule[f"rule_{first}_{last}"]["params"]
+        assert {k: v for k, v in params.items() if k != "files"} == {
+            k: v for k, v in twin.items() if k != "files"}, name
+        assert (params["prediction"], params["reference"]) == ("prediction", names["flat_probability"])
+        assert list(params["files"]) == list(twin["files"]) == [str(y) for y in range(first, last + 1)]
+        for label, path in params["files"].items():
+            year = int(label)
+            filled = re.fullmatch(
+                rf"{re.escape(_CAL_ROOT)}/w{year}/runs/index-options-itm-calibration-{year}-{year - 1}-12-31-"
+                r"[0-9a-f]{8}/artifacts/forecast/predictions\.parquet", path)
+            assert filled or path == _CAL_PLACEHOLDER.format(root=_CAL_ROOT, year=year), path
+            assert paths.setdefault(label, path) == path, f"{label} differs between nodes"
+    assert sorted(paths) == [str(y) for y in _ITM_SCORED_YEARS]
+
+
+def test_itm_calibration_never_names_the_forecast_only_year(child_root):
+    """Nothing is made or scored for the year after 2022; every read bound ends at or before the seal."""
+    for name in _CAL_FILES:
+        text = (child_root / "configs" / name).read_text()
+        assert str(_ITM_YEARS[-1]) not in text, name
+    score = _itm(child_root, "itm-calibration-score-2018-2022.json")["pipeline"]
+    bounds = [_itm(child_root, "itm-forecast-args.json")["data"]["bounds"]]
+    bounds += [node["params"]["read_bounds"] for node in score.values()]
+    for bound in bounds:
+        assert {"quote_date", "expiry"} == set(bound)
+        assert all(limits["end_before"] <= _ITM_SEAL for limits in bound.values())
+    seal_ms = _itm_ms(int(_ITM_SEAL[:4]), 1, 1)
+    for year in _ITM_SCORED_YEARS:
+        _, doc = _cal_rendered(child_root, year)
+        assert all(v < seal_ms for k, v in doc["splits"].items() if k != "kind"), year
