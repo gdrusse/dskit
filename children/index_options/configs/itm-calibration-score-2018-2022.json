@@ -1,0 +1,64 @@
+{
+  "name": "index-options-itm-calibration-score-2018-2022",
+  "notes": "PAIRED SCORE of the ITM calibration check (ADR-0342 amendment 2, decision 2; report only): the three-parameter calibration's prediction against the flat market (p_flat), exactly as itm-forecast-score-2018-2022.json scores the rule: per row delta = log loss of the prediction minus log loss of p_flat, both clipped at 1e-6; per year the mean; the equal-year mean with its error clustered by expiry week; calls and puts apart (by type); quarters of the quote day. Two nodes: 2018-2022 and 2020-2022 (2018 and 2019 use the 2020 cells, so the reading rule's twelve quarters are 2020-2022). files: the five yearly predictions files, whose run folder names carry a run hash known only after the runs: fill each marked path from that year's carry.json (forecast.predictions_path); the same path appears in both nodes where the years overlap and must be identical. read_bounds equal the rule's: quote_date to the year after the last one, expiry before 2024-01-01 (owner hard limit). Run from children/index_options: `python -m dskit.pipeline run configs/itm-calibration-score-2018-2022.json --asof 2022-12-31`.",
+  "pipeline": {
+    "calibration_2018_2022": {
+      "uses": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
+      "params": {
+        "files": {
+          "2018": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2018/runs/*/carry.json>",
+          "2019": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2019/runs/*/carry.json>",
+          "2020": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2020/runs/*/carry.json>",
+          "2021": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2021/runs/*/carry.json>",
+          "2022": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2022/runs/*/carry.json>"
+        },
+        "prediction": "prediction",
+        "reference": "p_flat",
+        "label": "itm",
+        "cluster": "expiry_week",
+        "by": "type",
+        "quarters_of": "quote_date",
+        "read_bounds": {
+          "quote_date": {
+            "start": "2018-01-01",
+            "end_before": "2023-01-01"
+          },
+          "expiry": {
+            "end_before": "2024-01-01"
+          }
+        }
+      },
+      "notes": "Calibration (prediction) against p_flat, years 2018-2022."
+    },
+    "calibration_2020_2022": {
+      "uses": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
+      "params": {
+        "files": {
+          "2020": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2020/runs/*/carry.json>",
+          "2021": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2021/runs/*/carry.json>",
+          "2022": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2022/runs/*/carry.json>"
+        },
+        "prediction": "prediction",
+        "reference": "p_flat",
+        "label": "itm",
+        "cluster": "expiry_week",
+        "by": "type",
+        "quarters_of": "quote_date",
+        "read_bounds": {
+          "quote_date": {
+            "start": "2020-01-01",
+            "end_before": "2023-01-01"
+          },
+          "expiry": {
+            "end_before": "2024-01-01"
+          }
+        }
+      },
+      "notes": "Calibration (prediction) against p_flat, years 2020-2022: the scope of the reading rule's quarter test."
+    }
+  },
+  "outputs": {
+    "run_root": "/home/russell/data/index_options/runs/itm-calibration/v20261212/score",
+    "notes": "Placement only: each node writes paired_score.json in its artifact folder."
+  }
+}

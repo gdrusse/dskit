@@ -1,0 +1,20 @@
+{
+  "notes": "CALIBRATION OVERLAY of the ITM calibration check (ADR-0342 amendment 2, decision 2): pass LAST, `--args itm-forecast-args.json --args itm-forecast-window-<Y>.json --args itm-calibration-args.json`. One new top-level key, calibration, so nothing merges into the forecast's data, model or score: the panel, the seeded sample (15%, seed 20261208), the mask, the metrics and the carry are the A0015 forecast's, read from its own files. One model, stated in the ADR; not tuned.",
+  "calibration": {
+    "notes": "The model and the output folder; the workflow places each year under <root>/w<Y>.",
+    "root": "/home/russell/data/index_options/runs/itm-calibration/v20261212",
+    "estimator": "sklearn.linear_model.LogisticRegression",
+    "estimator_params": {
+      "C": 1000000.0,
+      "solver": "lbfgs",
+      "max_iter": 1000,
+      "fit_intercept": true
+    },
+    "estimator_params_notes": "LogisticRegression's constructor knobs, passed whole. Penalty: sklearn 1.9's default L2 (l1_ratio 0; the deprecated `penalty` argument is not used, and JSON has no infinity for C), made negligible by C = 1e6: lbfgs minimises the SUMMED log loss over the fitted rows plus 0.5 x ||w||^2 / C over the two slopes only (the intercept is not penalised), so with slopes of order one the penalty is about 1e-6 against a summed loss over hundreds of thousands of sampled rows or more. lbfgs: deterministic, so no random_state; max_iter 1000 for three parameters; tol left at its default. No scaler: logit_smile is already a logit (clipped at +-13.8 by the dataset's 1e-6 clip) and is_call is 0/1, both of order one. Nothing else is set: no class_weight (the probability must stay calibrated to the raw label rate).",
+    "features": [
+      "logit_smile",
+      "is_call"
+    ],
+    "features_notes": "With the intercept, logit p = a + b x logit_smile + c x is_call: the three parameters of ADR-0342 amendment 2. Both columns are panel features already (itm-forecast-args.json data.features). The panel drops rows with any null feature or label, so no row is imputed."
+  }
+}

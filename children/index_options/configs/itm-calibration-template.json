@@ -1,0 +1,66 @@
+{
+  "name": "index-options-itm-calibration-${Y}",
+  "notes": "ITM CALIBRATION CHECK of one scored year (ADR-0342 amendment 2, decision 2; report only, Path A0015 untouched): a plain logistic regression logit p = a + b x logit_smile + c x is_call (three parameters: the intercept and two slopes) fitted on exactly the A0015 forecast's fitted rows and predicting exactly its scored rows. A copy of itm-forecast-template.json in which ONLY the model node differs: the data node is identical (same panel identity, so the run reuses the existing panel under data.panel_root and builds nothing) and the forecast node keeps its params (split val, the window's mask and metrics, the shared carry), so predictions.parquet holds the same columns and PairedBinaryScore pairs it against p_flat as it pairs the rule. A copy is needed because the forecast template names OffsetClassifier literally, and OffsetClassifier cannot express this model (it always passes a starting score to the wrapped fit and fixes the offset's slope at 1). Filled by workflow-itm-calibration.json from itm-forecast-args.json, itm-forecast-window-<Y>.json and itm-calibration-args.json, in that order.",
+  "pipeline": {
+    "data": {
+      "uses": "dskit.pipeline.libs.table_panel:TablePanelBuild",
+      "params": {
+        "sources": [
+          {
+            "root": "${data.dataset.root}",
+            "source": "${data.dataset.source}",
+            "stream": "${data.dataset.stream}",
+            "snapshot": "${data.dataset.snapshot}",
+            "include": "${data.dataset.include}",
+            "columns": "${data.columns}",
+            "read_bounds": "${data.bounds}"
+          }
+        ],
+        "features": "${data.features}",
+        "label": "${data.label}",
+        "time": "${data.time}",
+        "keys": "${data.keys}",
+        "dates": "${data.dates}",
+        "missing": "${data.missing}",
+        "root": "${data.panel_root}"
+      },
+      "notes": "The forecast panel (ADR-0342): bounds applied at the Arrow scan; built by the first year's run, reused by the others."
+    },
+    "model": {
+      "uses": "dskit.pipeline.libs.table_fit:SklearnTableFit",
+      "mode": "train",
+      "inputs": {
+        "panel": "$data.panel"
+      },
+      "params": {
+        "estimator": "${calibration.estimator}",
+        "estimator_params": "${calibration.estimator_params}",
+        "features": "${calibration.features}",
+        "label": "${data.label}",
+        "predict_method": "predict_proba",
+        "purge": "${data.purge}",
+        "sample": "${model.sample}"
+      },
+      "notes": "The calibration fit: estimator, settings and the two features from itm-calibration-args.json; label, purge and the seeded 15% sample from itm-forecast-args.json, unchanged, so the fitted rows are the forecast's fitted rows. No `seed`: lbfgs draws nothing, so LogisticRegression needs no random_state."
+    },
+    "forecast": {
+      "uses": "dskit.pipeline.libs.table_fit:TableBinaryScore",
+      "inputs": {
+        "panel": "$data.panel",
+        "signal": "$model.signal"
+      },
+      "params": {
+        "split": "val",
+        "metrics": "${score.metrics}",
+        "mask": "${score.mask}",
+        "carry": "${score.carry}"
+      },
+      "notes": "The year's calibrated probability of every scored row: the forecast template's node with its params unchanged, so predictions.parquet holds row, quote_date, the panel keys, itm, prediction (the calibration's probability) and the carried p_flat, p_smile and two logits; metrics = log loss on the scored years 2018-2022."
+    }
+  },
+  "splits": "${final.splits}",
+  "outputs": {
+    "run_root": "${runs}",
+    "notes": "Placement only (not identity): the step's own `runs` output."
+  }
+}

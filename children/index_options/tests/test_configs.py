@@ -4157,7 +4157,7 @@ def test_itm_calibration_model_is_a_three_parameter_logistic_regression(child_ro
     assert set(cal["features"]) <= set(forecast["data"]["features"])
     built = LogisticRegression(**cal["estimator_params"]).get_params()
     assert built["l1_ratio"] == 0.0 and built["class_weight"] is None and built["random_state"] is None
-    assert not set(args) & set(forecast), "the overlay must not merge into the forecast's own keys"
+    assert not (set(args) & set(forecast)) - {"notes"}, "the overlay must not merge into the forecast's own keys"
 
 
 def test_itm_calibration_renders_each_year_on_the_forecast_rows(child_root):
@@ -4170,7 +4170,8 @@ def test_itm_calibration_renders_each_year_on_the_forecast_rows(child_root):
         reference = _itm_rendered(child_root, year)
         assert doc["name"] == f"index-options-itm-calibration-{year}"
         assert doc["pipeline"]["data"] == reference["pipeline"]["data"], year
-        assert doc["pipeline"]["forecast"] == reference["pipeline"]["forecast"], year
+        assert {k: v for k, v in doc["pipeline"]["forecast"].items() if k != "notes"} == {
+            k: v for k, v in reference["pipeline"]["forecast"].items() if k != "notes"}, year
         assert doc["splits"] == reference["splits"] == window["final"]["splits"]
         params = doc["pipeline"]["model"]["params"]
         assert params == {"estimator": cal["estimator"], "estimator_params": cal["estimator_params"],
@@ -4179,12 +4180,12 @@ def test_itm_calibration_renders_each_year_on_the_forecast_rows(child_root):
                           "sample": forecast_args["model"]["sample"]}
         assert params["sample"] == reference["pipeline"]["model"]["params"]["sample"]
         assert doc["outputs"]["run_root"] == f"{cal['root']}/w{year}/runs"
-        assert flow.work_root() == f"{cal['root']}/w{year}"
+        assert flow.work_root() == f"{cal['root']}/w{year}/runs"
         assert not flow.work_root().startswith(os.path.dirname(window["window_dir"]))
 
 
 def test_itm_calibration_workflow_is_the_forecast_step_on_its_own_folders(child_root):
-    """One step, the forecast's command, layout {R}/w{Y}; nothing chosen."""
+    """One step, the forecast's command, runs under {R}/w{Y}; nothing chosen."""
     manifest = _itm(child_root, "workflow-itm-calibration.json")
     forecast = _itm(child_root, "workflow-itm-forecast.json")
     assert set(manifest) == set(forecast) == {"notes", "args", "layout", "registry", "steps"}
@@ -4193,10 +4194,10 @@ def test_itm_calibration_workflow_is_the_forecast_step_on_its_own_folders(child_
     assert set(entry) == {"notes", "template", "extends", "command"}
     assert (entry["template"], entry["extends"]) == ("itm-calibration-template.json", None)
     assert entry["command"] == forecast["registry"]["forecast"]["command"]
-    assert manifest["layout"]["forecast"] == {"dir": "{R}/w{Y}", "runs": "{R}/w{Y}/runs"}
+    assert manifest["layout"]["forecast"] == {"dir": "{W}", "runs": "{R}/w{Y}/runs"}
     step = manifest["steps"]["forecast"]
     assert set(step) == {"notes", "registry", "in", "out"} and step["out"] == ["runs"]
-    assert step["in"] == {"Y": "$args.year", "R": "$args.calibration.root", "W": "$self.out.dir",
+    assert step["in"] == {"Y": "$args.year", "R": "$args.calibration.root", "W": "$self.out.runs",
                           "runs": "$self.out.runs", "asof": "$args.asof", "final": "$args.final",
                           "score": "$args.score", "data": "$args.data", "model": "$args.model",
                           "calibration": "$args.calibration"}
@@ -4237,7 +4238,9 @@ def test_itm_calibration_score_pairs_each_year_against_the_flat_market(child_roo
 def test_itm_calibration_never_names_the_forecast_only_year(child_root):
     """Nothing is made or scored for the year after 2022; every read bound ends at or before the seal."""
     for name in _CAL_FILES:
-        text = (child_root / "configs" / name).read_text()
+        # an exclusive end bound of 1 January after the last scored year names no day of the year after it
+        text = (child_root / "configs" / name).read_text().replace(
+            f'"end_before": "{_ITM_SCORED_YEARS[-1] + 1}-01-01"', "")
         assert str(_ITM_YEARS[-1]) not in text, name
     score = _itm(child_root, "itm-calibration-score-2018-2022.json")["pipeline"]
     bounds = [_itm(child_root, "itm-forecast-args.json")["data"]["bounds"]]

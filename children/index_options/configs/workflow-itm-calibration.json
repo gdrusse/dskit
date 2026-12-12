@@ -1,0 +1,49 @@
+{
+  "notes": "ITM CALIBRATION CHECK, one run per scored year 2018 .. 2022 (ADR-0342 amendment 2, decision 2; report only). The forecast workflow's one step with the calibration template and its own folders: {R}/w{Y} with R = calibration.root, so the forecast window files are reused as they are (their window_dir is not read here) and no per-year calibration file exists. Run from children/index_options/configs after storage_guard admission, once per year: `python -m dskit.pipeline workflow workflow-itm-calibration.json --args itm-forecast-args.json --args itm-forecast-window-<Y>.json --args itm-calibration-args.json`. The panel already exists (same identity as the forecast's); nothing is chosen here.",
+  "args": {
+    "notes": "Everything comes from the three files; a launch without any of them refuses on its markers.",
+    "year": "<from itm-forecast-window-YEAR.json: pass --args after itm-forecast-args.json>",
+    "window_dir": "<from itm-forecast-window-YEAR.json; not read by this workflow>",
+    "asof": "<from itm-forecast-window-YEAR.json>",
+    "final": "<from itm-forecast-window-YEAR.json>",
+    "score": "<carry from itm-forecast-args.json; mask and metrics from itm-forecast-window-YEAR.json>",
+    "data": "<from itm-forecast-args.json: pass --args itm-forecast-args.json>",
+    "model": "<from itm-forecast-args.json: only its sample is read>",
+    "calibration": "<from itm-calibration-args.json: pass --args itm-calibration-args.json last>"
+  },
+  "layout": {
+    "forecast": {
+      "dir": "{W}",
+      "runs": "{R}/w{Y}/runs"
+    }
+  },
+  "registry": {
+    "forecast": {
+      "notes": "One run: the existing panel (reused), the year's calibration fit, the year's calibrated forecast.",
+      "template": "itm-calibration-template.json",
+      "extends": null,
+      "command": "{python} -m dskit.pipeline run {config} --asof {in.asof}"
+    }
+  },
+  "steps": {
+    "forecast": {
+      "notes": "asof names the run; final.splits carries the dates. W (the ledger folder and the step dir, where the written config sits) is the step's runs folder {R}/w{Y}/runs: the workflow takes W only from an args value or an output of the step, and no args value names a per-year calibration folder. Consequence: workflow.json sits inside the hashed runs output, so a second launch of a finished year does not skip as the forecast's would; it re-runs and the pipeline refuses the existing run folder (driver: 'already exists and is not empty'). Launch each year once.",
+      "registry": "forecast",
+      "in": {
+        "Y": "$args.year",
+        "R": "$args.calibration.root",
+        "W": "$self.out.runs",
+        "runs": "$self.out.runs",
+        "asof": "$args.asof",
+        "final": "$args.final",
+        "score": "$args.score",
+        "data": "$args.data",
+        "model": "$args.model",
+        "calibration": "$args.calibration"
+      },
+      "out": [
+        "runs"
+      ]
+    }
+  }
+}
