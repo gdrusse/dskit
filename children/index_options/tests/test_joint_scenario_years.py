@@ -38,10 +38,14 @@ SPEC_NU = [3, 4, 5, 6, 8, 10, 15, 20, 30]
 SPEC_SHRINKAGE = [0, 0.05, 0.1, 0.2, 0.3]
 HEX = "0" * 64
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+#: The name suffix of the ADR-0331 amendment 5 documents (a trailing rank window, fixed before any run).
+TRAILING = "-trailing"
+#: ADR-0331 amendment 5: "One value, stated before any run: 730 days (two years). It is not tuned."
+TRAILING_DAYS = 730
 
 
-def _doc(year):
-    return json.loads((CONFIGS / f"joint-scenarios-w{year}.json").read_text())
+def _doc(year, suffix=""):
+    return json.loads((CONFIGS / f"joint-scenarios-w{year}{suffix}.json").read_text())
 
 
 def _plain(section):
@@ -83,7 +87,8 @@ def _registration(name):
 
 def test_there_is_one_document_per_scored_year_and_each_names_itself():
     found = sorted(p.name for p in CONFIGS.glob("joint-scenarios-w*.json"))
-    assert found == [f"joint-scenarios-w{u}.json" for u in YEARS]
+    assert found == sorted([f"joint-scenarios-w{u}.json" for u in YEARS]
+                           + [f"joint-scenarios-w{u}{TRAILING}.json" for u in YEARS])
     for u in YEARS:
         assert _doc(u)["name"] == f"joint-scenarios-w{u}"
 
@@ -280,3 +285,49 @@ def test_the_close_columns_and_the_split_check_are_declared():
     cleared = closes["cleared_moves"]
     assert len(cleared) == 42 and len({(c["stock"], c["date"]) for c in cleared}) == 42
     assert all(c["note"] and ISO.match(c["date"]) and c["date"] < "2023-01-01" for c in cleared)
+
+
+# -- the trailing-window documents (ADR-0331 amendment 5) ------------------------------------------------------
+
+def _differences(a, b, pointer=""):
+    """Return the JSON pointers where ``a`` and ``b`` differ, recursively; ``notes`` fields are skipped."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = []
+        for key in sorted(set(a) | set(b)):
+            if key == "notes":
+                continue
+            if key not in a or key not in b:
+                out.append(f"{pointer}/{key}")
+            else:
+                out.extend(_differences(a[key], b[key], f"{pointer}/{key}"))
+        return out
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [p for i, (x, y) in enumerate(zip(a, b)) for p in _differences(x, y, f"{pointer}/{i}")]
+    return [] if json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True) else [pointer]
+
+
+@pytest.mark.parametrize("u", YEARS)
+def test_a_trailing_document_differs_from_its_original_only_in_name_notes_and_the_window(u):
+    original, trailing = _doc(u), _doc(u, TRAILING)
+    assert _differences(original, trailing) == ["/name", "/ranks/trailing_days"]
+    assert trailing["name"] == f"{original['name']}{TRAILING}"
+    assert type(trailing["ranks"]["trailing_days"]) is int and trailing["ranks"]["trailing_days"] == TRAILING_DAYS
+    assert trailing["outputs"]["root"] is None and original["outputs"]["root"] is None
+    assert trailing["notes"] != original["notes"] and "amendment 5" in trailing["notes"]
+
+
+def test_the_trailing_documents_differ_between_years_exactly_where_the_originals_do():
+    for u in YEARS[1:]:
+        assert _differences(_doc(YEARS[0], TRAILING), _doc(u, TRAILING)) == _differences(_doc(YEARS[0]), _doc(u))
+
+
+@pytest.mark.parametrize("u", YEARS)
+def test_a_trailing_document_starts_each_record_at_the_later_of_ranks_start_and_the_window(u):
+    doc = _doc(u, TRAILING)
+    plan = JointRunPlan(doc)
+    assert plan.identity() != JointRunPlan(_doc(u)).identity()
+    for train_before in [f.start for f in plan.folds()] + [doc["year"]["start"]]:
+        params = plan.record_params(["A", "B"], train_before, train_before, HEX, HEX)
+        RankRecord(params)
+        window = (datetime.date.fromisoformat(train_before) - datetime.timedelta(days=TRAILING_DAYS)).isoformat()
+        assert params["start"] == max(doc["ranks"]["start"], window)
