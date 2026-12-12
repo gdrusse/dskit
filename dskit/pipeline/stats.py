@@ -1239,7 +1239,10 @@ def sign_flip_test(values):
     each period's score is symmetric about zero. A pattern counts when its
     magnitude reaches the observed one less :data:`NO_VARIANCE_RTOL` times
     ``sum(|v_i|)``, so float noise in the summation order never drops the
-    identity pattern; the smallest possible p is ``2 / 2 ** n``. Above
+    identity pattern. The slack is relative to ``sum(|v_i|)``, not to
+    ``|sum(v_i)|``: a value about 1e-12 times smaller than the largest is
+    treated as zero, which can only add ties (p errs high, never low). With
+    no zero values the smallest possible p is ``2 / 2 ** n``. Above
     :data:`SIGN_FLIP_MAX_PERIODS` periods the enumeration is not run.
 
     Parameters

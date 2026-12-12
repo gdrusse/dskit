@@ -871,6 +871,18 @@ def test_every_quarter_scope_carries_the_quarter_test_of_its_deltas(paired, tmp_
     json.dumps(report, allow_nan=False)                                      # serializable, no NaN
 
 
+def test_a_one_quarter_scope_carries_a_p_of_one_and_no_t(paired, tmp_path):
+    frames, files = paired
+    bounds = {"d": {"end_before": "2021-04-01"}, "e": {"end_before": "2024-01-01"}}
+    report = PairedBinaryScore("paired", paired_params({"2021": files["2021"]}, quarters_of="d",
+                                                       read_bounds=bounds)).run(ctx(tmp_path), {})["report"]
+    assert list(report["all"]["quarters"]) == ["2021Q1"]
+    test = report["all"]["quarter_test"]
+    assert test["n"] == 1 and test["mean"] == report["all"]["quarters"]["2021Q1"]["delta"]
+    assert test["sd"] is None and test["t"] is None and test["df"] is None
+    assert test["sign_flip_p"] == 1.0 and test["sign_flip_note"] is None
+
+
 def test_the_quarter_test_leaves_every_existing_output_unchanged(paired, tmp_path):
     frames, files = paired
     quartered = PairedBinaryScore("paired", paired_params(files, quarters_of="d", by="side")).run(ctx(tmp_path), {})

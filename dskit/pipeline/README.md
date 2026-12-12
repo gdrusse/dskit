@@ -1206,7 +1206,7 @@ they register only into private registries, never the default one.
   and writes per-row `predictions.parquet` (empty `metrics`: predictions and `n` only; `carry` copies panel features into it).
   `PairedBinaryScore` (amendment 1) reads such files, one per period, under `read_bounds`: log-loss difference of two
   probability columns per period, the equal-period mean with a cluster-robust error (clusters across periods counted once),
-  per `by` value, and the worst quarter. Worked example: `tests/pipeline_libs/test_table_fit.py` (3 folds, then a final refit).
+  per `by` value, the worst quarter and a `quarter_test` (`stats.sign_flip_test`, amendment 2). Worked example: `tests/pipeline_libs/test_table_fit.py` (3 folds, then a final refit).
 - `libs/sklearn.py:OffsetClassifier` (amendment 1): a binary classifier started from a per-row offset column (LightGBM
   `init_score`), predicting `sigmoid(offset + share x raw)` with the share fixed per value of a declared column;
   `SklearnFit` and `SklearnTableFit` pass `feature_names` to any estimator whose `fit` declares that keyword.

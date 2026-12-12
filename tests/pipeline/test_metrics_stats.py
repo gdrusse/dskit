@@ -1526,7 +1526,29 @@ class TestSignFlipTest:
         assert over["sign_flip_p"] is None
         assert str(limit) in over["sign_flip_note"] and over["t"] is not None
 
-    @pytest.mark.parametrize("values", [[], (), [1.0, float("nan")], [1.0, float("inf")], [True, 1.0], "ab"])
+    def test_two_periods_define_sd_t_and_df(self):
+        from dskit.pipeline.stats import sign_flip_test
+
+        out = sign_flip_test([1.0, 3.0])
+        assert out["mean"] == 2.0 and out["df"] == 1
+        assert out["sd"] == pytest.approx(math.sqrt(2.0)) and out["t"] == pytest.approx(2.0)
+        assert out["sign_flip_p"] == 0.5                     # |+-4| reach 4; |+-2| do not
+
+    def test_the_tolerance_is_relative_to_the_sum_of_magnitudes(self):
+        from dskit.pipeline.stats import sign_flip_test
+
+        # |sum| is 1e-3 but sum(|v|) is ~2: the 1e-13 value sits inside the slack, so flipping it
+        # (2e-13 short of the observed magnitude) ties; with the four |sum| ~ 1.999 patterns all 8
+        # count. A slack scaled by |sum| would drop the two flips of 1e-13 and give 6 / 8.
+        assert sign_flip_test([1.0, -0.999, 1e-13])["sign_flip_p"] == 1.0
+
+    def test_the_owner_is_public(self):
+        from dskit.pipeline import stats
+
+        assert "sign_flip_test" in stats.__all__
+
+    @pytest.mark.parametrize("values", [[], (), [1.0, float("nan")], [1.0, float("inf")], [True, 1.0], "ab",
+                                        (v for v in (1.0, 2.0)), {1.0: 1.0, 2.0: 2.0}])
     def test_refusals(self, values):
         from dskit.pipeline.stats import sign_flip_test
 

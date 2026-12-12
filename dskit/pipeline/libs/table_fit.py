@@ -522,7 +522,7 @@ class PairedBinaryScore(Node):
     ``sign_flip_p`` over all ``2 ** n`` sign patterns, and ``sign_flip_note``; None where
     undefined, and ``sign_flip_p`` None with the reason above
     :data:`~dskit.pipeline.stats.SIGN_FLIP_MAX_PERIODS` quarters). Calendar quarters only
-    approximate independent periods; the clustered ``t`` above overstates the evidence when a
+    approximate independent periods; the clustered ``t`` above can overstate the evidence when a
     common shock drives a quarter, which the quarter test reads instead.
 
     Parameters
