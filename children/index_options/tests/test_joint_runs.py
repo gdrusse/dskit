@@ -652,6 +652,7 @@ def test_a_whole_synthetic_year_runs_from_its_json(synthetic_year, tmp_path):
     assert report["arms"]["t"].startswith("fixed5") and report["arms"]["independence"] == "independence-s0"
     assert all(f["read_bound"] == "2018-01-01" for f in report["fits"].values())
     assert report["snapshots"] > 0 and report["roster"] == 3
+    assert report["history_excluded_series"] == []  # no synthetic member is an excluded series
     assert set(report["pairs"]) == {"t", "gaussian", "independence"}
     assert report["summary"]["all"]["all"]["snapshots"] == report["snapshots"]
     assert len(report["horizon_table"]["rows"]) == 15 and report["horizon_table"]["last"] < "2018-01-01"
@@ -690,7 +691,7 @@ def _dense_rows(ranges, sessions, expiries):
 
 def test_the_snapshot_calendar_holds_the_last_sessions_before_the_year(tmp_path):
     """Dense dataset rows over a year boundary: no in-year session stands in for a first session in December."""
-    plan = JointRunPlan(_doc(2020))
+    plan = _history_plan(tmp_path)
     built = plan.consumers()
     ranges = plan.doc["snapshots"]["ranges"]
     history = _weekdays("2019-10-01", "2019-12-31")
@@ -698,9 +699,11 @@ def test_the_snapshot_calendar_holds_the_last_sessions_before_the_year(tmp_path)
     rows = _dense_rows(ranges, history + _weekdays("2020-01-01", "2020-01-31"), fridays)  # year rows: never read
     path = tmp_path / "part-0.parquet"
     pq.write_table(pa.Table.from_pylist(rows), path)
-    sessions, dropped = JointYear(plan, tmp_path / "out").history(built["depth"], {"A": path})
+    out = JointYear(plan, tmp_path / "out").history(built["depth"], {"A": path})
+    sessions, dropped = out[:2]
     assert sessions == history and dropped == 0
     assert built["depth"].rows_read == sum(r["expiry"] < "2020-01-01" for r in rows) > 0
+    assert out[2:] == ([],)
     year = _weekdays("2020-01-01", "2020-03-31")
     expiries = ["2020-01-10", "2020-01-17", "2020-03-06"]
     assert built["picker"].pick(sessions + year, expiries) == built["picker"].pick(history + year, expiries)
@@ -857,7 +860,7 @@ def test_a_closes_store_holding_an_excluded_series_refuses(tmp_path):
 
 
 def test_history_rows_with_a_null_are_left_out_and_counted(tmp_path):
-    plan = JointRunPlan(_doc(2020))
+    plan = _history_plan(tmp_path)
     built = plan.consumers()
     fridays = [d for d in _weekdays("2019-10-01", "2019-12-31") if datetime.date.fromisoformat(d).weekday() == 4]
     rows = _dense_rows(plan.doc["snapshots"]["ranges"], _weekdays("2019-10-01", "2019-12-31"), fridays)
@@ -866,8 +869,99 @@ def test_history_rows_with_a_null_are_left_out_and_counted(tmp_path):
         r["z"] = None
     path = tmp_path / "part-0.parquet"
     pq.write_table(pa.Table.from_pylist(rows), path)
-    _, dropped = JointYear(plan, tmp_path / "out").history(built["depth"], {"A": path})
+    dropped = JointYear(plan, tmp_path / "out").history(built["depth"], {"A": path})[1]
     assert dropped == 3 and built["depth"].rows_read == len(rows) - 3
+
+
+# the depth history leaves out the excluded series (owner rule of 2026-12-08; ADR-0331 amendment 4) -------
+
+def _history_plan(tmp_path):
+    """The 2020 plan with a synthetic pinned exclusion list (the registration's 17 names, APRN among them)."""
+    doc = copy.deepcopy(_doc(2020))
+    doc["closes"]["excluded_series"] = _excluded_list(tmp_path)
+    return JointRunPlan(doc)
+
+
+def _history_members(tmp_path, stocks):
+    """Write one dataset member per ``{stock: terminal}``: dense 2019Q4 crossed puts, plus 2020 rows never read."""
+    plan = JointRunPlan(_doc(2020))
+    sessions = _weekdays("2019-10-01", "2020-01-31")
+    fridays = [d for d in _weekdays("2019-10-01", "2020-04-30") if datetime.date.fromisoformat(d).weekday() == 4]
+    members = {}
+    for stock, terminal in stocks.items():
+        rows = [{**r, "symbol": stock, "ST": terminal}
+                for r in _dense_rows(plan.doc["snapshots"]["ranges"], sessions, fridays)]
+        path = tmp_path / f"symbol={stock}" / "part-0.parquet"
+        path.parent.mkdir(parents=True)
+        pq.write_table(pa.Table.from_pylist(rows), path)
+        members[stock] = path
+    return members
+
+
+def _poisoned(tmp_path, stock):
+    """A member file no reader can open: reading it at all fails."""
+    path = tmp_path / f"symbol={stock}" / "part-0.parquet"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"not a parquet file")
+    return path
+
+
+def _recomputed(plan, members):
+    """Rebuild the depth history directly from ``members``' rows: (sessions, the table), no JointYear."""
+    depth = plan.consumers()["depth"]
+    sessions, rows = set(), []
+    for path in members.values():
+        for row in pq.read_table(path).to_pylist():
+            if depth.start <= row["quote_date"] < depth.before:
+                sessions.add(row["quote_date"])
+                if row["expiry"] < depth.before:
+                    rows.append({c: row[c] for c in depth.columns()})
+    return sorted(sessions), depth.build(rows)
+
+
+def _same_table(a, b):
+    """Two depth tables are equal: the same cells, counts and every cell's sorted overshoots."""
+    assert a.report() == b.report() and a.report()["rows_read"] > 0
+    assert {c: v.tolist() for c, v in a._values.items()} == {c: v.tolist() for c, v in b._values.items()}
+
+
+def test_the_depth_history_never_reads_an_excluded_member_and_names_it(tmp_path):
+    """APRN's member cannot be opened, so any read of it fails; the history is A's alone and names APRN."""
+    plan = _history_plan(tmp_path)
+    assert "APRN" in plan.closes().excluded()
+    members = _history_members(tmp_path, {"A": 95.0})
+    members["APRN"] = _poisoned(tmp_path, "APRN")
+    depth = plan.consumers()["depth"]
+    out = JointYear(plan, tmp_path / "out").history(depth, members)
+    expected_sessions, expected = _recomputed(plan, {"A": members["A"]})
+    assert out[:2] == (expected_sessions, 0)
+    _same_table(depth, expected)
+    assert out[2:] == (["APRN"],)
+
+
+def test_the_history_equals_a_recomputation_over_the_kept_members(tmp_path):
+    """APRN and CHK.1 are readable and would move the overshoots if read; the table is A and B's alone."""
+    plan = _history_plan(tmp_path)
+    members = _history_members(tmp_path, {"A": 95.0, "B": 93.0, "APRN": 80.0, "CHK.1": 70.0})
+    depth = plan.consumers()["depth"]
+    out = JointYear(plan, tmp_path / "out").history(depth, members)
+    expected_sessions, expected = _recomputed(plan, {k: members[k] for k in ("A", "B")})
+    assert out[:2] == (expected_sessions, 0)
+    _same_table(depth, expected)
+    assert out[2:] == (["APRN", "CHK.1"],)
+
+
+def test_with_no_excluded_member_the_history_is_unchanged_and_names_none(tmp_path):
+    """17 series are declared, none is a member: every member is read and none is named (only skipped ones are)."""
+    plan = _history_plan(tmp_path)
+    assert len(plan.closes().excluded()) == 17
+    members = _history_members(tmp_path, {"A": 95.0, "B": 93.0})
+    depth = plan.consumers()["depth"]
+    out = JointYear(plan, tmp_path / "out").history(depth, members)
+    expected_sessions, expected = _recomputed(plan, members)
+    assert out[:2] == (expected_sessions, 0)
+    _same_table(depth, expected)
+    assert out[2:] == ([],)
 
 
 def test_a_flagged_excluded_series_leaves_the_cells_and_is_named(tmp_path):

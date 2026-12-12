@@ -753,8 +753,10 @@ class JointYear:
     # -- the checks -----------------------------------------------------------------------------------------
 
     def history(self, depth, members):
-        """Build the depth table from every dataset member; return (the calendar's past, rows with nulls).
+        """Build the depth table from the dataset members; return (the calendar's past, rows with nulls, skipped).
 
+        Every member is read except the series of ``closes.excluded_series`` (owner rule of
+        2026-12-08), which is never opened; ``skipped`` lists, sorted, those that were members.
         Two bounded reads per member. The depth rows (``depth.columns()``) need session and expiry
         in [history_start, year start). The calendar is every session quoted in
         [history_start, year start) whatever its expiry: the session column alone is read, so the
@@ -765,7 +767,8 @@ class JointYear:
         columns = depth.columns()
         window = {"start": depth.start, "end_before": depth.before}
         sessions, dropped = set(), 0
-        for member in sorted(members):
+        excluded = set(self.plan.closes().excluded())
+        for member in sorted(set(members) - excluded):
             path = members[member]
             calendar = _bounded(path, [session], {session: window}).column(session)
             sessions.update(iso_day(d, "history session") for d in calendar.unique().to_pylist())
@@ -773,7 +776,7 @@ class JointYear:
             complete = [r for r in rows if all(r[c] is not None for c in columns)]
             dropped += len(rows) - len(complete)
             depth.build(complete)
-        return sorted(sessions), dropped
+        return sorted(sessions), dropped, sorted(set(members) & excluded)
 
     def score(self, built, joined, calendar, final):
         """Score every snapshot of the year for each arm with the checks ``built``; return scores, pairs and counts."""
@@ -829,7 +832,7 @@ class JointYear:
         final = self.final(cells, closes, members, arms)
         built = plan.consumers()
         dataset, _ = _store_members(plan.doc["dataset"], "dataset")
-        history_sessions, history_dropped = self._timed("depth", self.history, built["depth"], dataset)
+        history_sessions, history_dropped, history_skipped = self._timed("depth", self.history, built["depth"], dataset)
         panel = self.open_panel(panel_path)
         joined = self._timed("join", built["join"].join, flagged, panel, dataset, len(flagged))
         calendar = sorted(set(history_sessions) | set(year_sessions))
@@ -842,6 +845,7 @@ class JointYear:
                   "fits": final["manifests"], "final": {k: final[k] for k in ("absent", "missing", "record")},
                   "roster": len(final["roster"]), "horizon_table": final["horizons"],
                   "depth": built["depth"].report(), "history_rows_with_nulls": history_dropped,
+                  "history_excluded_series": history_skipped,
                   **checks, "seconds": {**self.timings, "total": time.monotonic() - began}}
         self._write_json(report_path, report)
         return report
