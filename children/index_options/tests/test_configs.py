@@ -4090,6 +4090,7 @@ _CAL_FORECAST_SHA256 = {
     "itm-forecast-window-2021.json": "346174008b0b0df0cf1897280c8c65d9685ed4096b38016a79386d8ce5935f3e",
     "itm-forecast-window-2022.json": "877fa1064ad639a37bc98de5448a1f44e4fa033459567384184072f96cd70347",
     "itm-forecast-score-2018-2022.json": "2c93c7b2faf417c93049cb35f9c520b00a8f5630b28f921929fec1f1c9280ed2",
+    "itm-forecast-window-2023.json": "6d20ee298878e83ecd304e8000ad268459b56fc7c6eb65393715a28722d5cd4e",
 }
 _CAL_ROOT = "/home/russell/data/index_options/runs/itm-calibration/v20261212"
 _CAL_PLACEHOLDER = "<FILL AFTER RUN: forecast.predictions_path from {root}/w{year}/runs/*/carry.json>"
@@ -4158,6 +4159,9 @@ def test_itm_calibration_model_is_a_three_parameter_logistic_regression(child_ro
     built = LogisticRegression(**cal["estimator_params"]).get_params()
     assert built["l1_ratio"] == 0.0 and built["class_weight"] is None and built["random_state"] is None
     assert not (set(args) & set(forecast)) - {"notes"}, "the overlay must not merge into the forecast's own keys"
+    # the lead's convergence check after each fit (review Minor 2)
+    for phrase in ("artifacts/model/model.joblib", "n_iter_", "max_iter", "ConvergenceWarning"):
+        assert phrase in args["notes"], phrase
 
 
 def test_itm_calibration_renders_each_year_on_the_forecast_rows(child_root):
@@ -4203,6 +4207,9 @@ def test_itm_calibration_workflow_is_the_forecast_step_on_its_own_folders(child_
                           "calibration": "$args.calibration"}
     assert set(manifest["args"]) == set(forecast["args"]) | {"calibration"}
     assert all(re.fullmatch(r"<[^<>]+>", v) for k, v in manifest["args"].items() if k != "notes")
+    # the allowed years and the checkout the launch must import (review Minors 3 and 4)
+    for phrase in ("2018 .. 2022", "never pass the forecast-only year", "PYTHONPATH=<the checkout that holds these documents>"):
+        assert phrase in manifest["notes"], phrase
 
 
 def test_itm_calibration_score_pairs_each_year_against_the_flat_market(child_root):
@@ -4252,3 +4259,16 @@ def test_itm_calibration_never_names_the_forecast_only_year(child_root):
     for year in _ITM_SCORED_YEARS:
         _, doc = _cal_rendered(child_root, year)
         assert all(v < seal_ms for k, v in doc["splits"].items() if k != "kind"), year
+
+
+def test_itm_calibration_score_states_the_reading_rule_recipe(child_root):
+    """The reading rule's statistic is fixed in the notes (review Major 1): quarter deltas, both runs, the test."""
+    doc = _itm(child_root, "itm-calibration-score-2018-2022.json")
+    node = f"calibration_{_ITM_FIRST_CELL_YEAR}_{_ITM_SCORED_YEARS[-1]}"
+    twin = f"rule_{_ITM_FIRST_CELL_YEAR}_{_ITM_SCORED_YEARS[-1]}"
+    assert twin in _itm(child_root, "itm-forecast-score-2018-2022.json")["pipeline"]
+    phrases = ("report.all.quarters", node, twin, "equal n", "dskit.pipeline.stats.sign_flip_test", "sign_flip_p",
+               "0.05", "same p_flat")
+    for notes in (doc["notes"], doc["pipeline"][node]["notes"]):
+        for phrase in phrases:
+            assert phrase in notes, phrase
