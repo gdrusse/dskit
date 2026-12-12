@@ -1146,3 +1146,15 @@ def test_the_final_record_holds_nothing_before_the_trailing_start(tmp_path, monk
     with pytest.raises(_Stop):
         JointYear(plain, tmp_path / "plain").final(["A", "B", "C"], closes, members, {"t": plain.candidates()[5]})
     assert _record_index(tmp_path / "plain" / "final")["date_range"]["min"] == "2017-01-02"
+
+
+@pytest.mark.skipif(_julia() is None, reason="julia is not installed")
+def test_a_trailing_pilot_fits_through_the_real_julia_task(synthetic_year, tmp_path):
+    doc, _ = synthetic_year
+    doc = _trailing(doc, 400)                       # 2017Q4 trains from 2016-08-27, after ranks.start 2016-01-01
+    out = JointYear(JointRunPlan(doc), tmp_path / "pilot", executable=_julia()).pilot("2017Q4")
+    assert set(out["fold"]["values"]) == {c["id"] for c in JointRunPlan(doc).candidates()}
+    assert out["fold"]["roster"] == 3 and out["fold"]["absent"] == {}
+    # fewer sessions before the fold's first held-out one than the record from ranks.start holds
+    plain = JointYear(JointRunPlan(synthetic_year[0]), tmp_path / "plain", executable=_julia()).pilot("2017Q4")
+    assert out["fold"]["fit_cutoff"] < plain["fold"]["fit_cutoff"]
