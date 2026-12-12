@@ -6,7 +6,7 @@
       "root": "/home/russell/data/index_options/derived/ml-dataset-itm/v20261211/ob",
       "source": "itm-dataset",
       "stream": "files",
-      "snapshot": "<FILL AFTER ACQUIRE: the manifest sha256 printed by `python -m dskit.onboarding acquire --source itm-dataset --stream files --mode backfill --root /home/russell/data/index_options/derived/ml-dataset-itm/v20261211/ob`>",
+      "snapshot": "22b73db67b6b694738e374269898a25afb36cea00777ad30763dbb4d4bb64cb0",
       "include": [
         "symbol=*/part-0.parquet"
       ],
