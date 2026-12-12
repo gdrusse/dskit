@@ -6,11 +6,11 @@
       "uses": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
       "params": {
         "files": {
-          "2018": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2018/runs/*/carry.json>",
-          "2019": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2019/runs/*/carry.json>",
-          "2020": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2020/runs/*/carry.json>",
-          "2021": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2021/runs/*/carry.json>",
-          "2022": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2022/runs/*/carry.json>"
+          "2018": "/home/russell/data/index_options/runs/itm-calibration/v20261212/w2018/runs/index-options-itm-calibration-2018-2017-12-31-77d2852a/artifacts/forecast/predictions.parquet",
+          "2019": "/home/russell/data/index_options/runs/itm-calibration/v20261212/w2019/runs/index-options-itm-calibration-2019-2018-12-31-fdb73459/artifacts/forecast/predictions.parquet",
+          "2020": "/home/russell/data/index_options/runs/itm-calibration/v20261212/w2020/runs/index-options-itm-calibration-2020-2019-12-31-31fa9217/artifacts/forecast/predictions.parquet",
+          "2021": "/home/russell/data/index_options/runs/itm-calibration/v20261212/w2021/runs/index-options-itm-calibration-2021-2020-12-31-d777b872/artifacts/forecast/predictions.parquet",
+          "2022": "/home/russell/data/index_options/runs/itm-calibration/v20261212/w2022/runs/index-options-itm-calibration-2022-2021-12-31-68f670e6/artifacts/forecast/predictions.parquet"
         },
         "prediction": "prediction",
         "reference": "p_flat",
@@ -34,9 +34,9 @@
       "uses": "dskit.pipeline.libs.table_fit:PairedBinaryScore",
       "params": {
         "files": {
-          "2020": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2020/runs/*/carry.json>",
-          "2021": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2021/runs/*/carry.json>",
-          "2022": "<FILL AFTER RUN: forecast.predictions_path from /home/russell/data/index_options/runs/itm-calibration/v20261212/w2022/runs/*/carry.json>"
+          "2020": "/home/russell/data/index_options/runs/itm-calibration/v20261212/w2020/runs/index-options-itm-calibration-2020-2019-12-31-31fa9217/artifacts/forecast/predictions.parquet",
+          "2021": "/home/russell/data/index_options/runs/itm-calibration/v20261212/w2021/runs/index-options-itm-calibration-2021-2020-12-31-d777b872/artifacts/forecast/predictions.parquet",
+          "2022": "/home/russell/data/index_options/runs/itm-calibration/v20261212/w2022/runs/index-options-itm-calibration-2022-2021-12-31-68f670e6/artifacts/forecast/predictions.parquet"
         },
         "prediction": "prediction",
         "reference": "p_flat",
