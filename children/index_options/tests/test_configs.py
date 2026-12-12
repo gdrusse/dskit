@@ -4267,8 +4267,15 @@ def test_itm_calibration_score_states_the_reading_rule_recipe(child_root):
     node = f"calibration_{_ITM_FIRST_CELL_YEAR}_{_ITM_SCORED_YEARS[-1]}"
     twin = f"rule_{_ITM_FIRST_CELL_YEAR}_{_ITM_SCORED_YEARS[-1]}"
     assert twin in _itm(child_root, "itm-forecast-score-2018-2022.json")["pipeline"]
-    phrases = ("report.all.quarters", node, twin, "equal n", "dskit.pipeline.stats.sign_flip_test", "sign_flip_p",
+    phrases = ("all.quarters[q].delta", node, twin, "equal n", "dskit.pipeline.stats.sign_flip_test", "sign_flip_p",
                "0.05", "same p_flat")
     for notes in (doc["notes"], doc["pipeline"][node]["notes"]):
         for phrase in phrases:
             assert phrase in notes, phrase
+        # paired_score.json's top-level keys are all, by, files: "report" is only the in-memory output name
+        assert "report.all" not in notes
+
+
+def test_itm_calibration_workflow_notes_name_no_worktree(child_root):
+    notes = _itm(child_root, "workflow-itm-calibration.json")["notes"]
+    assert "/home/russell/wt/" not in notes and "PYTHONPATH=<checkout>" in notes

@@ -355,11 +355,12 @@ class JointRunPlan:
             raise ValueError(f"JointRunPlan: ranks.{_TRAILING} {trailing} is below ranks.min_history {history}: a "
                              "window of fewer calendar days than the sessions a cell needs can never hold a roster")
         self.year = (start, before)
-        try:  # the earliest record, at folds.first, reaches furthest back
-            self.record_start(first)
-        except OverflowError:
-            raise ValueError(f"JointRunPlan: ranks.{_TRAILING} {trailing} reaches before the first calendar date "
-                             f"from folds.first {first}") from None
+        if _TRAILING in doc["ranks"]:  # absent: nothing new is called, so a document constructs as before
+            try:  # the earliest record, at folds.first, reaches furthest back
+                self.record_start(first)
+            except OverflowError:
+                raise ValueError(f"JointRunPlan: ranks.{_TRAILING} {trailing} reaches before the first calendar "
+                                 f"date from folds.first {first}") from None
         self._grid = self._candidates()
 
     @classmethod
