@@ -1197,3 +1197,11 @@ def test_a_stock_with_nothing_inside_the_window_is_reported_absent_with_no_value
     assert missing == [] and values["D"] == [] and values["E"] == []
     assert result["absent"] == {"D": "no values", "E": "no values"}
     assert result["roster"] == ["A", "B", "C"]
+
+
+def test_without_trailing_days_a_document_lacking_ranks_start_constructs_as_before():
+    """The window check runs only when ranks.trailing_days is set: no new failure mode for other documents."""
+    doc = copy.deepcopy(_doc(2020))
+    del doc["ranks"]["start"]
+    plan = JointRunPlan(doc)
+    assert plan.year == ("2020-01-01", "2021-01-01")
