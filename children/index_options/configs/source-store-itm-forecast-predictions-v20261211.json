@@ -1,0 +1,10 @@
+{
+  "path": "/home/russell/data/index_options/runs/itm-forecast/v20261211",
+  "as_of": "2026-12-11T00:00:00+00:00",
+  "stream": "files",
+  "include": [
+    "w20*/runs/*/artifacts/forecast/predictions.parquet",
+    "w20*/runs/*/carry.json"
+  ],
+  "notes": "Registration input, not a run input: the yearly ITM forecast predictions of the accepted rule (Path A0015; ADR-0342 amendment 1, ADR-0331 amendment 4), written by workflow-itm-forecast.json with itm-forecast-window-2018..2023.json, one predictions.parquet per year (columns row, quote_date, expiry, symbol, type, db, expiry_week, in_cells_2020..2023, itm, prediction, p_flat, p_smile, logit_flat, logit_smile; quote_date inside the year, expiry before 2024) plus the run's carry.json (forecast.metrics.n, the row count the join checks; data.panel, the TablePanel the forecast read). 2023 is an input only: it was never scored against the market. Acquired with the localblobs connector as source itm-forecast-predictions, stream files, into the onboarding root /home/russell/data/index_options/runs/itm-forecast/v20261211/ob, for the joint-scenario checks (configs/joint-scenarios-w<u>.json predictions). THE ONLY PLACE THE RUN FOLDER IS NAMED. Each year's glob must match exactly one run."
+}

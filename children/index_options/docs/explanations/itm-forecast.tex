@@ -165,10 +165,13 @@ Forecast & 2018* & 2019* & 2020 & 2021 & 2022 & 2020--2022 & Worst quarter \\
 Smile market alone & \(-0.0089\) & \(-0.0180\) & \(-0.0108\) & \(-0.0034\) & \(+0.0014\) & \(-0.0043\) & \(+0.0289\) \\
 Earlier rule & \(-0.0100\) & \(-0.0084\) & \(-0.0085\) & \(-0.0035\) & \(+0.0006\) & \(-0.0038\) & \(+0.0169\) \\
 Rule in force & \(-0.0084\) & \(-0.0185\) & \(-0.0117\) & \(-0.0053\) & \(-0.0005\) & \(-0.0058\) & \(+0.0283\) \\
+Rule in force, pipeline\(^\dagger\) & \(-0.0082\) & \(-0.0185\) & \(-0.0117\) & \(-0.0053\) & \(-0.0005\) & \(-0.0058\) & \(+0.0283\) \\
 \bottomrule
 \end{tabular}
 \end{center}
 *Cells flagged on 2017 to 2019 outcomes. Worst quarter is over 2020 to 2022 (2020 Q1 in each row).
+
+\(^\dagger\)Reissued on 11 December 2026 by the pipeline (\texttt{configs/itm-forecast-score-2018-2022.json}). Same rows and same market probabilities; the fit draws its own 15\% sample, so 2018 moves by 0.0002. The smile row is reproduced to four decimals, and the pipeline rule also loses 5 of 12 quarters.
 
 \begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item On top of the smile market the correction adds \(-0.0076\) for calls (standard error 0.0007) and \(+0.0001\) for puts (0.0020) on 2020 to 2022. That is the reason for \(a_{\mathrm{put}}=0\).
