@@ -849,6 +849,53 @@ def test_quarters_report_the_worst_and_the_count_above_zero(paired, tmp_path):
     assert "quarters" not in plain["all"] and "by" not in plain
 
 
+def test_every_quarter_scope_carries_the_quarter_test_of_its_deltas(paired, tmp_path):
+    import statistics
+
+    from dskit.pipeline.stats import sign_flip_test
+
+    frames, files = paired
+    got = PairedBinaryScore("paired", paired_params(files, quarters_of="d", by="side")).run(ctx(tmp_path), {})
+    report = got["report"]
+    scopes = [report["all"]] + [report["by"][value] for value in ("c", "p")]
+    assert sorted(report["by"]) == ["c", "p"]
+    for cell in scopes:
+        deltas = [quarter["delta"] for quarter in cell["quarters"].values()]
+        test = cell["quarter_test"]
+        assert test == sign_flip_test(deltas)                                # the stats owner's numbers, not a copy
+        assert test["n"] == cell["n_quarters"] == 8 and test["df"] == 7
+        assert test["mean"] == pytest.approx(statistics.fmean(deltas), rel=1e-12)
+        assert test["sd"] == pytest.approx(statistics.stdev(deltas), rel=1e-12)
+        assert test["t"] == pytest.approx(test["mean"] / (test["sd"] / 8 ** 0.5), rel=1e-12)
+        assert 0.0 < test["sign_flip_p"] <= 1.0 and test["sign_flip_note"] is None
+    json.dumps(report, allow_nan=False)                                      # serializable, no NaN
+
+
+def test_a_one_quarter_scope_carries_a_p_of_one_and_no_t(paired, tmp_path):
+    frames, files = paired
+    bounds = {"d": {"end_before": "2021-04-01"}, "e": {"end_before": "2024-01-01"}}
+    report = PairedBinaryScore("paired", paired_params({"2021": files["2021"]}, quarters_of="d",
+                                                       read_bounds=bounds)).run(ctx(tmp_path), {})["report"]
+    assert list(report["all"]["quarters"]) == ["2021Q1"]
+    test = report["all"]["quarter_test"]
+    assert test["n"] == 1 and test["mean"] == report["all"]["quarters"]["2021Q1"]["delta"]
+    assert test["sd"] is None and test["t"] is None and test["df"] is None
+    assert test["sign_flip_p"] == 1.0 and test["sign_flip_note"] is None
+
+
+def test_the_quarter_test_leaves_every_existing_output_unchanged(paired, tmp_path):
+    frames, files = paired
+    quartered = PairedBinaryScore("paired", paired_params(files, quarters_of="d", by="side")).run(ctx(tmp_path), {})
+    plain = PairedBinaryScore("paired", paired_params(files, by="side")).run(ctx(tmp_path / "p"), {})
+    assert quartered["metrics"] == plain["metrics"]
+    added = {"quarters", "worst_quarter", "quarters_above_zero", "n_quarters", "quarter_test"}
+    for value in (None, "c", "p"):
+        cell = quartered["report"]["all"] if value is None else quartered["report"]["by"][value]
+        base = plain["report"]["all"] if value is None else plain["report"]["by"][value]
+        assert set(cell) == set(base) | added
+        assert {key: cell[key] for key in base} == base
+
+
 def test_rows_outside_the_read_bounds_never_count(tmp_path):
     frames = {label: paired_rows(label, seed, late=5) for seed, label in enumerate(PERIOD_SIZES)}
     files = write_paired(tmp_path / "late", frames)

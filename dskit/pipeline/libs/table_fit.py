@@ -29,6 +29,7 @@ from dskit.pipeline.libs.sklearn import SklearnFit
 from dskit.pipeline.libs.table_panel import TablePanel, TableRows
 from dskit.pipeline.metrics import CLIP
 from dskit.pipeline.node import Node, atomic_write, check_int_param, reject_unknown_params
+from dskit.pipeline.stats import sign_flip_test
 
 __all__ = [
     "BinaryScores",
@@ -515,7 +516,14 @@ class PairedBinaryScore(Node):
     ``periods``); with ``by``, ``report["by"][value]`` repeats both for the rows of each value;
     with ``quarters_of``, each scope adds ``quarters`` (calendar quarter of that date column:
     ``n`` and plain mean ``delta`` over the rows of every period in it), ``worst_quarter`` (the
-    highest ``delta``), ``quarters_above_zero`` and ``n_quarters``.
+    highest ``delta``), ``quarters_above_zero``, ``n_quarters`` and ``quarter_test``: the
+    quarterly ``delta`` values through :func:`dskit.pipeline.stats.sign_flip_test`, each quarter
+    weighing the same (``n``, ``mean``, ``sd``, ``t`` on ``df = n - 1``, the exact two-sided
+    ``sign_flip_p`` over all ``2 ** n`` sign patterns, and ``sign_flip_note``; None where
+    undefined, and ``sign_flip_p`` None with the reason above
+    :data:`~dskit.pipeline.stats.SIGN_FLIP_MAX_PERIODS` quarters). Calendar quarters only
+    approximate independent periods; the clustered ``t`` above can overstate the evidence when a
+    common shock drives a quarter, which the quarter test reads instead.
 
     Parameters
     ----------
@@ -774,7 +782,7 @@ class _PairedRows:
                 "delta": delta, "se": se, "t": delta / se if se else None}
 
     def quarters(self, index):
-        """Return each calendar quarter's rows and plain mean delta, the worst quarter and the count above zero."""
+        """Return each quarter's rows and mean delta, the worst quarter, the count above zero and the quarter test."""
         np = self.np
         codes, members = np.unique(self.quarter[index], return_inverse=True)
         counts = np.bincount(members)
@@ -783,5 +791,6 @@ class _PairedRows:
                  for code, n, m in zip(codes, counts, means)}
         worst = int(np.argmax(means))
         return {"quarters": cells, "n_quarters": len(cells), "quarters_above_zero": int((means > 0.0).sum()),
+                "quarter_test": sign_flip_test([float(m) for m in means]),
                 "worst_quarter": {"quarter": list(cells)[worst], "n": int(counts[worst]),
                                   "delta": float(means[worst])}}

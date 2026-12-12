@@ -48,7 +48,8 @@ benchmark, and that benchmark raised to the expected maximum over the
 configurations tried), and the trade-list ratios :func:`profit_factor`
 and :func:`payoff_ratio`. A trade-level t-test is :func:`across_fold_t`
 over the trade P&L list — the same one-sample Student t, so it is not
-restated.
+restated. :func:`sign_flip_test` (ADR-0342 amendment 2) reuses that t over
+one score per period and adds the exact two-sided sign-flip p-value.
 
 Two causal helpers join them: :func:`expanding_percentile` (ADR-0194) scores
 each position of a time-ordered series against only the values before it
@@ -78,6 +79,7 @@ __all__ = [
     "EdgePaddedCalendarBlockBootstrap",
     "METHODS",
     "NO_VARIANCE_RTOL",
+    "SIGN_FLIP_MAX_PERIODS",
     "across_fold_t",
     "benjamini_hochberg",
     "bonferroni",
@@ -108,6 +110,7 @@ __all__ = [
     "regularized_incomplete_beta",
     "sample_quantile",
     "sharpe_ratio",
+    "sign_flip_test",
     "skill_vs_mean",
     "student_t_critical",
     "student_t_sf",
@@ -127,6 +130,10 @@ METHODS = ("plain", "studentized")
 #: ``mean / (sd / sqrt(n))`` over that noise is a ~1e16 artifact, not a t. The rule is
 #: relative, so it is scale-free; it sits far above one ulp and far below any real spread.
 NO_VARIANCE_RTOL = 1e-12
+
+#: The most periods :func:`sign_flip_test` enumerates: its exact p walks all ``2 ** n`` sign
+#: patterns (two halves of ``2 ** (n / 2)`` each), cheap up to here; above it the p is None.
+SIGN_FLIP_MAX_PERIODS = 20
 
 
 def _check_cluster_scores(cluster_scores):
@@ -1210,6 +1217,91 @@ def across_fold_t(values):
         "p_value": student_t_sf(t, n - 1),
         "df": n - 1,
     }
+
+
+def _signed_sums(values):
+    """Every ``sum(s_i * v_i)`` over the ``2 ** len(values)`` sign patterns ``s``."""
+    sums = [0.0]
+    for v in values:
+        sums = [s + v for s in sums] + [s - v for s in sums]
+    return sums
+
+
+def sign_flip_test(values):
+    """Equal-period t and exact two-sided sign-flip p-value of one score per period.
+
+    Each period (a calendar quarter, say) contributes ONE number and the
+    periods are treated as the independence units. ``mean`` is their plain
+    mean, ``sd`` their ddof-1 standard deviation and ``t = mean / (sd /
+    sqrt(n))`` on ``df = n - 1`` (the arithmetic of :func:`across_fold_t`,
+    reused). ``sign_flip_p`` is the share of all ``2 ** n`` sign patterns
+    ``s`` with ``|mean(s_i * v_i)| >= |mean(v)|``: exact under the null that
+    each period's score is symmetric about zero. A pattern counts when its
+    magnitude reaches the observed one less :data:`NO_VARIANCE_RTOL` times
+    ``sum(|v_i|)``, so float noise in the summation order never drops the
+    identity pattern. The slack is relative to ``sum(|v_i|)``, not to
+    ``|sum(v_i)|``: a value about 1e-12 times smaller than the largest is
+    treated as zero, which can only add ties (p errs high, never low). With
+    no zero values the smallest possible p is ``2 / 2 ** n``. Above
+    :data:`SIGN_FLIP_MAX_PERIODS` periods the enumeration is not run.
+
+    Parameters
+    ----------
+    values : list or tuple of float
+        One finite score per period, at least one.
+
+    Returns
+    -------
+    dict
+        ``n``, ``mean``, ``sd``, ``t``, ``df``, ``sign_flip_p``,
+        ``sign_flip_note``. ``sd``, ``t`` and ``df`` are None (never NaN)
+        below two periods; ``t`` is None when the periods have no variance
+        (``sd`` is then 0.0). ``sign_flip_p`` is None, with the reason in
+        ``sign_flip_note``, above the limit; the note is None otherwise.
+
+    Raises
+    ------
+    ValueError
+        On no values, a non-list, or a non-finite cell.
+
+    Examples
+    --------
+    Four periods of one sign reach the smallest p, ``2 / 2 ** 4``::
+
+        sign_flip_test([0.1, 0.2, 0.3, 0.4])["sign_flip_p"]   # 0.125
+    """
+    if not isinstance(values, (list, tuple)):
+        raise ValueError(f"values must be a list or tuple of numbers, got {type(values).__name__}")
+    series = []
+    for i, v in enumerate(values):
+        if not number_ok(v):
+            raise ValueError(f"values[{i}] must be a finite number, got {v!r}")
+        series.append(float(v))
+    n = len(series)
+    if n < 1:
+        raise ValueError("sign_flip_test needs at least 1 period, got 0")
+    out = {"n": n, "mean": series[0], "sd": None, "t": None, "df": None,
+           "sign_flip_p": None, "sign_flip_note": None}
+    if n >= 2:
+        t_test = across_fold_t(series)
+        out.update(mean=t_test["mean"], sd=t_test["se"] * math.sqrt(n), t=t_test["t"], df=t_test["df"])
+    if n > SIGN_FLIP_MAX_PERIODS:
+        out["sign_flip_note"] = (f"not enumerated: {n} periods exceed SIGN_FLIP_MAX_PERIODS = "
+                                 f"{SIGN_FLIP_MAX_PERIODS} (2 ** n sign patterns)")
+        return out
+    threshold = abs(sum(series)) - NO_VARIANCE_RTOL * sum(abs(v) for v in series)
+    if threshold <= 0.0:
+        out["sign_flip_p"] = 1.0
+        return out
+    # Meet in the middle: each half's signed sums, the right half sorted; a
+    # left sum a counts the right sums b with a + b >= threshold or
+    # a + b <= -threshold (disjoint, since threshold > 0).
+    left = _signed_sums(series[: n // 2])
+    right = sorted(_signed_sums(series[n // 2:]))
+    hits = sum(len(right) - bisect.bisect_left(right, threshold - a)
+               + bisect.bisect_right(right, -threshold - a) for a in left)
+    out["sign_flip_p"] = hits / 2 ** n
+    return out
 
 
 def _check_skill_folds(folds):
