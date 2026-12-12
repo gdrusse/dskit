@@ -15,7 +15,7 @@
   "seed": 20261208,
   "outputs": {
     "root": null,
-    "notes": "Generated fold configs, records and draws are build outputs, not child configs (ADR decision 3): their root is planned with storage_catalog.py and admitted by storage_guard.py at run time, on /mnt/d while C: is below its reserve. Outside the identity hash (docs/standards/configuration.md)."
+    "notes": "Generated fold configs, records and draws are build outputs, not child configs (ADR decision 3): their root is given by --outputs, planned with storage_catalog.py and admitted by storage_guard.py at run time, on /mnt/d while C: is below its reserve. This version (ADR-0331 amendment 4): /home/russell/data/index_options/runs/joint-scenarios/v20261211/w<Y>; the v20261208 results are never overwritten (JointYear refuses a non-empty root). Outside the identity hash (docs/standards/configuration.md)."
   },
   "julia": {
     "project": "julia/DskitChain",
@@ -415,30 +415,29 @@
     },
     "put": "put",
     "call": "call",
-    "notes": "joint_checks role -> column of the joined row (the ITM dataset v20261207 plus the prediction's own columns; prob is the classifier prediction). flagged is the year's scored-cells column (A0012, A0013): only flagged options enter a snapshot."
+    "notes": "joint_checks role -> column of the joined row (the ITM dataset v20261211 plus the prediction's own columns; prob is the accepted ITM forecast, Path A0015). flagged is the year's scored-cells column (A0012, A0013): only flagged options enter a snapshot."
   },
   "predictions": {
-    "registration": "configs/source-store-itm-predictions-v20261207.json",
-    "root": "/home/russell/data/index_options/runs/itm-lgbm-walkforward/v20261207/ob",
-    "source": "itm-predictions",
+    "registration": "configs/source-store-itm-forecast-predictions-v20261211.json",
+    "root": "/home/russell/data/index_options/runs/itm-forecast/v20261211/ob",
+    "source": "itm-forecast-predictions",
     "stream": "files",
-    "snapshot": "331c99c924213e708bb0cfb14795333d95d4acdf163cea3756d055d65f4a3104",
-    "relpath": "w2021/s6-final/runs/*/artifacts/val_logloss/predictions.parquet",
+    "snapshot": "a5eea83da409bf35af98bbf6bb3d8b89a29fe0193ee4cc849b8b31d9af879b36",
+    "relpath": "w2021/runs/*/artifacts/forecast/predictions.parquet",
     "carry": {
-      "relpath": "w2021/s6-final/runs/*/carry.json",
-      "count": "/val_logloss/metrics/n",
-      "panel": "/data/panel",
-      "panel_root": "/mnt/d/index_options/cache/itm-table-panel-84b3414c/v20261207"
+      "relpath": "w2021/runs/*/carry.json",
+      "count": "/forecast/metrics/n",
+      "panel": "/data/panel"
     },
-    "notes": "The year's frozen classifier predictions (quote_date in the year only, expiry before 2024). Each relpath glob must match exactly one file of the snapshot. carry.count is the predictions' row count (PredictionJoin.join's expected); carry.panel names the TablePanel the classifier read, whose row order and drop mask the join re-derives. carry.panel_root (optional) reads that panel under another root, by its identity folder name: the 2026-12-07 purge removed the D: copy and the identity leaves the root out, so the rebuild under panel_root is the same panel (the run refuses one whose manifest identity differs)."
+    "notes": "The year's predictions of the accepted ITM forecast (Path A0015; ADR-0342 amendment 1, ADR-0331 amendment 4): quote_date in the year only, expiry before 2024. The 2023 predictions are inputs only, never scored against the market. Each relpath glob must match exactly one file of the snapshot. carry.count is the predictions' row count (PredictionJoin.join's expected); carry.panel names the TablePanel the forecast read, read where the run built it (no panel_root), whose row order and drop mask the join re-derives."
   },
   "dataset": {
-    "registration": "configs/source-store-itm-dataset-v20261207.json",
-    "root": "/home/russell/data/index_options/derived/ml-dataset-itm/v20261207/ob",
+    "registration": "configs/source-store-itm-dataset-v20261211.json",
+    "root": "/home/russell/data/index_options/derived/ml-dataset-itm/v20261211/ob",
     "source": "itm-dataset",
     "stream": "files",
-    "snapshot": "df73b4504752e3d58d3b38c92213e2369c1353409984cb2a0b674b994bda50ea",
-    "notes": "ml-dataset-itm v20261207, the snapshot of itm-ml-walkforward-args.json: the join's members, one per symbol, and the depth history's rows."
+    "snapshot": "22b73db67b6b694738e374269898a25afb36cea00777ad30763dbb4d4bb64cb0",
+    "notes": "ml-dataset-itm v20261211, the snapshot of itm-forecast-args.json and the members the forecast's panel was built from (ADR-0342 amendment 1): v20261207 less the 16 excluded stocks, which have no member, plus the flat and smile market probabilities. The join's members, one per symbol, and the depth history's rows."
   },
   "join": {
     "fields": [

@@ -219,7 +219,25 @@ def test_the_layout_flags_the_years_cells(u):
 
 # -- the registrations ---------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("key", ["closes", "predictions"])
+def test_the_inputs_are_the_a0015_forecast_and_its_dataset_the_same_every_year():
+    """ADR-0331 amendment 4: predictions and dataset change identically; no panel_root (the panel is where carry says)."""
+    first = _doc(YEARS[0])
+    assert Path(first["predictions"]["registration"]).name == "source-store-itm-forecast-predictions-v20261211.json"
+    assert Path(first["dataset"]["registration"]).name == "source-store-itm-dataset-v20261211.json"
+    assert first["predictions"]["carry"] == {"relpath": "w2020/runs/*/carry.json", "count": "/forecast/metrics/n",
+                                             "panel": "/data/panel"}
+    for u in YEARS:
+        doc = _doc(u)
+        assert not [p for p, _ in _leaves(doc) if p.endswith("/panel_root")]
+        assert doc["predictions"]["relpath"] == f"w{u}/runs/*/artifacts/forecast/predictions.parquet"
+        for key in ("predictions", "dataset"):
+            unlabelled = json.loads(json.dumps(_plain(doc[key])).replace(f"w{u}/", "w<u>/"))
+            assert unlabelled == json.loads(json.dumps(_plain(first[key])).replace("w2020/", "w<u>/")), (u, key)
+        assert re.fullmatch(r"[0-9a-f]{64}", doc["predictions"]["snapshot"])
+        assert re.fullmatch(r"[0-9a-f]{64}", doc["dataset"]["snapshot"])
+
+
+@pytest.mark.parametrize("key", ["closes", "predictions", "dataset"])
 def test_each_registration_passes_the_connector_spec(key):
     source = _doc(YEARS[0])[key]
     registration = _registration(Path(source["registration"]).name)
