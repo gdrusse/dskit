@@ -1441,3 +1441,94 @@ class TestNeweyWestRatio:
                      ([1.0, 2.0], [1.0, 1.0], 2), ([1.0, 2.0], [1.0, 1.0], -1), ("ab", [1.0, 1.0], 0)):
             with pytest.raises(ValueError):
                 newey_west_ratio(*args)
+
+
+# ---------------------------------------------------------------------------------- sign_flip_test (ADR-0342 am. 2)
+
+#: Twelve quarterly paired-score deltas recomputed by hand in the ADR-0342 amendment 2 research.
+TWELVE_QUARTERS = [0.028248361844576266, -0.03653840033250455, -0.014879401796612632, -0.015945162374047937,
+                   -0.006981257005443948, -0.011221296992256402, -0.006736786579567023, 0.004506984488155821,
+                   0.0026777788524799074, 0.0013575211090043706, 0.00030380551011858174, -0.007815954933101539]
+
+
+def _brute_sign_flip_p(values):
+    """Every sign pattern written out: the share whose |signed mean| reaches the observed one (1e-9 slack)."""
+    import itertools
+
+    observed = abs(sum(values))
+    hits = sum(1 for signs in itertools.product((1.0, -1.0), repeat=len(values))
+               if abs(sum(s * v for s, v in zip(signs, values))) >= observed * (1 - 1e-9))
+    return hits / 2 ** len(values)
+
+
+class TestSignFlipTest:
+    def test_the_twelve_quarter_example_matches_the_hand_numbers(self):
+        from dskit.pipeline.stats import sign_flip_test
+
+        out = sign_flip_test(TWELVE_QUARTERS)
+        assert out["n"] == 12 and out["df"] == 11
+        assert out["mean"] == pytest.approx(-0.00525, abs=5e-6)
+        assert out["sd"] == pytest.approx(0.0153392452, rel=1e-8)
+        assert round(out["t"], 2) == -1.19
+        assert out["sign_flip_p"] == 1124 / 4096 == 0.2744140625
+        assert out["sign_flip_note"] is None
+
+    def test_t_and_p_match_an_independent_restatement(self):
+        import random
+        import statistics
+
+        from dskit.pipeline.stats import sign_flip_test
+
+        rng = random.Random(342)
+        values = [rng.gauss(0.2, 1.0) for _ in range(9)]
+        out = sign_flip_test(values)
+        sd = statistics.stdev(values)
+        assert out["mean"] == pytest.approx(statistics.fmean(values), rel=1e-12)
+        assert out["sd"] == pytest.approx(sd, rel=1e-12)
+        assert out["t"] == pytest.approx(statistics.fmean(values) / (sd / math.sqrt(9)), rel=1e-12)
+        assert out["sign_flip_p"] == _brute_sign_flip_p(values)
+
+    def test_one_period_has_no_t_and_a_p_of_one(self):
+        from dskit.pipeline.stats import sign_flip_test
+
+        out = sign_flip_test([0.3])
+        assert out["n"] == 1 and out["mean"] == 0.3
+        assert out["sd"] is None and out["t"] is None and out["df"] is None
+        assert out["sign_flip_p"] == 1.0                     # both patterns tie the observed magnitude
+
+    def test_equal_periods_have_no_t_and_the_two_pattern_p(self):
+        from dskit.pipeline.stats import sign_flip_test
+
+        out = sign_flip_test([0.1] * 6)
+        assert out["t"] is None and out["sd"] == 0.0 and out["df"] == 5
+        assert out["sign_flip_p"] == 2 / 2 ** 6
+        zero = sign_flip_test([0.0] * 4)
+        assert zero["t"] is None and zero["sign_flip_p"] == 1.0   # every pattern ties a zero mean
+
+    @pytest.mark.parametrize("sign", [1.0, -1.0])
+    def test_one_signed_series_has_p_two_over_two_to_the_n(self, sign):
+        from dskit.pipeline.stats import sign_flip_test
+
+        values = [sign * v for v in (0.5, 0.1, 2.0, 0.7, 0.3, 1.1, 0.05, 0.9)]
+        out = sign_flip_test(values)
+        assert out["sign_flip_p"] == 2 / 2 ** 8
+        assert (out["t"] > 0) == (sign > 0)
+
+    def test_the_enumeration_limit_is_pinned_and_reported(self):
+        from dskit.pipeline import stats
+
+        assert "SIGN_FLIP_MAX_PERIODS" in stats.__all__
+        assert stats.SIGN_FLIP_MAX_PERIODS == 20
+        limit = stats.SIGN_FLIP_MAX_PERIODS
+        at = stats.sign_flip_test([1.0 + 0.01 * i for i in range(limit)])
+        assert at["sign_flip_p"] == 2 / 2 ** limit and at["sign_flip_note"] is None
+        over = stats.sign_flip_test([1.0 + 0.01 * i for i in range(limit + 1)])
+        assert over["sign_flip_p"] is None
+        assert str(limit) in over["sign_flip_note"] and over["t"] is not None
+
+    @pytest.mark.parametrize("values", [[], (), [1.0, float("nan")], [1.0, float("inf")], [True, 1.0], "ab"])
+    def test_refusals(self, values):
+        from dskit.pipeline.stats import sign_flip_test
+
+        with pytest.raises(ValueError):
+            sign_flip_test(values)
