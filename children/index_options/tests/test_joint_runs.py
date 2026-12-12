@@ -977,3 +977,184 @@ def test_the_years_name_the_nearest_correlation_repair_for_every_candidate():
     doc = _doc(2023)
     del doc["candidates"]["repair"]
     assert all("repair" not in c for c in JointRunPlan(doc).candidates())
+
+
+# the trailing rank window (ADR-0331 amendment 5) ----------------------------------------------------------
+
+#: The identities of the four 11 December documents, as their 11 December run reports recorded them.
+DECEMBER_11_IDENTITIES = {
+    2020: "0519bbce512a14549c2ebb0eefdfa3c3923f726f04660233acc12569686a019a",
+    2021: "fd1bcc90235adcaa34dbcb57adff05cb33705d9314449ccf99883fde5f5cc609",
+    2022: "4ee331e951e52ea47b584b26e4ad65592e9d89ba5ed7231212902db2347d2712",
+    2023: "a55a46bb75b494db4a9554183ae896c114a3645900fe9ea8da1bc84ab3fed233",
+}
+
+
+def _trailing(doc, days):
+    """Return a copy of ``doc`` with ``ranks.trailing_days`` set to ``days``."""
+    doc = copy.deepcopy(doc)
+    doc["ranks"]["trailing_days"] = days
+    return doc
+
+
+def _days_before(day, days):
+    return (datetime.date.fromisoformat(day) - datetime.timedelta(days=days)).isoformat()
+
+
+class _Stop(Exception):
+    """Raised in place of a Julia launch: the record is written, nothing is fitted."""
+
+
+def _no_launch(monkeypatch):
+    def stop(self, path):
+        raise _Stop(str(path))
+    monkeypatch.setattr(JointYear, "_launch", stop)
+
+
+def _record_index(directory):
+    from dskit.pipeline.libs.copula import RECORD_INDEX
+    return json.loads((directory / "record" / RECORD_INDEX).read_text())
+
+
+@pytest.mark.parametrize("u", YEARS)
+def test_without_trailing_days_the_identity_is_the_11_december_one(u):
+    assert JointRunPlan(_doc(u)).identity() == DECEMBER_11_IDENTITIES[u]
+
+
+@pytest.mark.parametrize("u", YEARS)
+def test_without_trailing_days_every_record_s_params_are_unchanged(u):
+    doc = _doc(u)
+    plan = JointRunPlan(doc)
+    ranks = {k: v for k, v in doc["ranks"].items() if k != "notes"}
+    cutoffs = [(f.start, f.end_before) for f in plan.folds()] + [(plan.year[0], plan.year[0])]
+    for train_before, score_before in cutoffs:
+        assert plan.record_params(["A", "B"], train_before, score_before, HEX, HEX) == {
+            **ranks, "cells": ["A", "B"], "train_before": train_before, "score_before": score_before,
+            "config_hash": HEX, "declaration_hash": HEX}
+        assert plan.record_start(train_before) == ranks["start"]
+
+
+def test_the_record_starts_at_the_later_of_ranks_start_and_the_trailing_window():
+    plan = JointRunPlan(_trailing(_doc(2023), 730))
+    folds = {f.name: f for f in plan.folds()}
+
+    def start(train_before):
+        params = plan.record_params(["A", "B"], train_before, train_before, HEX, HEX)
+        RankRecord(params)
+        assert "trailing_days" not in params and plan.record_start(train_before) == params["start"]
+        return params["start"]
+
+    assert start(folds["2018Q1"].start) == "2017-01-01"   # the window reaches 2016-01-01: before ranks.start
+    assert start(folds["2019Q1"].start) == "2017-01-01"   # exactly ranks.start
+    assert start(folds["2019Q2"].start) == "2017-04-01"   # the window binds
+    assert start(folds["2022Q3"].start) == "2020-07-01"
+    assert start(plan.year[0]) == "2021-01-01"             # the final fit's record
+
+
+def test_trailing_days_changes_the_identity_and_nothing_but_the_records():
+    doc = _doc(2021)
+    plain, trailing = JointRunPlan(doc), JointRunPlan(_trailing(doc, 730))
+    assert trailing.identity() != plain.identity()
+    assert trailing.identity() != JointRunPlan(_trailing(doc, 731)).identity()
+    assert trailing.consumer_params() == plain.consumer_params()   # snapshots, depth, join, pairs, scores
+    assert trailing.closes().params == plain.closes().params      # closes still read from ranks.start
+    assert trailing.closes().start == doc["ranks"]["start"]
+    assert trailing.candidates() == plain.candidates()            # min_overlap stays min_history
+    assert trailing.horizons().horizons == plain.horizons().horizons
+    assert [f.name for f in trailing.folds()] == [f.name for f in plain.folds()]
+
+
+@pytest.mark.parametrize("value", [0, -730, 730.0, 1.5, True, False, "730", None, [730]])
+def test_a_trailing_days_that_is_not_a_whole_positive_number_of_days_refuses(value):
+    with pytest.raises(ValueError, match="ranks.trailing_days"):
+        JointRunPlan(_trailing(_doc(2020), value))
+
+
+def test_an_unknown_ranks_key_still_refuses():
+    doc = copy.deepcopy(_doc(2020))
+    doc["ranks"]["trailing"] = 730
+    plan = JointRunPlan(doc)
+    with pytest.raises(ValueError, match="trailing"):
+        RankRecord(plan.record_params(["A", "B"], "2019-01-01", "2019-04-01", HEX, HEX))
+
+
+def test_record_values_keep_only_the_record_s_window():
+    plan = JointRunPlan(_trailing(_doc(2020), 400))
+    book = _closes(["A", "B"], _weekdays("2017-01-02", "2019-06-28"))
+    first = _days_before("2019-04-01", 400)
+    kept = plan.record_values(book, "2019-04-01")
+    assert kept == {n: [(d, c) for d, c in s if d >= first] for n, s in book.items()}
+    assert book["A"][0][0] < first                                # the input is not touched
+    unbounded = JointRunPlan(_doc(2020))
+    assert unbounded.record_values(book, "2019-04-01") == book
+
+
+def test_a_stock_short_of_min_history_inside_the_window_is_absent_as_a_late_listed_one_is(tmp_path):
+    """Inside the window a stock with too few training returns, or none, leaves the roster as it does today."""
+    days = _weekdays("2017-01-02", "2019-06-28")
+    book = _closes(["A", "B", "C", "D"], days)
+    book["C"] = [p for p in book["C"] if p[0] >= "2019-01-15"]   # listed late: few returns in either record
+    book["D"] = [p for p in book["D"] if p[0] < "2018-01-02"]    # delisted before the window opens
+    window = ("2019-04-01", "2019-07-01")
+    results = {}
+    for label, doc in (("full", _doc(2020)), ("trailing", _trailing(_doc(2020), 400))):
+        plan = JointRunPlan(doc)
+        params = plan.record_params(list(book), *window, HEX, HEX)
+        results[label] = RankRecord(params).write(tmp_path / label, plan.record_values(book, window[0]))
+    full, trailing = results["full"], results["trailing"]
+    assert trailing["absent"]["C"] == full["absent"]["C"]
+    assert trailing["absent"]["C"].endswith("below min_history 125")
+    assert trailing["absent"]["D"] == "no values" and "D" in full["roster"]
+    assert trailing["roster"] == ["A", "B"]
+
+
+def _year_inputs(tmp_path, doc):
+    book = _closes(["A", "B", "C"], _weekdays("2016-06-01", "2019-12-31"))
+    members = _closes_files(tmp_path / "c", book)
+    closes = DailyCloses({**{k: v for k, v in doc["closes"].items() if k != "notes"},
+                          "start": doc["ranks"]["start"], "excluded_series": _excluded_list(tmp_path)})
+    return closes, members
+
+
+def test_a_fold_s_record_holds_nothing_before_the_trailing_start(tmp_path, monkeypatch):
+    _no_launch(monkeypatch)
+    plan = JointRunPlan(_trailing(_doc(2020), 400))
+    closes, members = _year_inputs(tmp_path, plan.doc)
+    windows = {w.name: (k, w) for k, w in enumerate(plan.folds(), 1)}
+    k, window = windows["2019Q2"]
+    year = JointYear(plan, tmp_path / "out")
+    with pytest.raises(_Stop):
+        year.fold(k, window, ["A", "B", "C"], closes, members)
+    index = _record_index(tmp_path / "out" / "folds" / "2019Q2")
+    first = _days_before(window.start, 400)
+    assert index["date_range"]["min"] == _weekdays(first, window.start)[0]
+    assert all(e["date"] >= first for e in index["sessions"])
+
+
+def test_the_final_record_holds_nothing_before_the_trailing_start(tmp_path, monkeypatch):
+    _no_launch(monkeypatch)
+    plan = JointRunPlan(_trailing(_doc(2020), 400))
+    closes, members = _year_inputs(tmp_path, plan.doc)
+    year = JointYear(plan, tmp_path / "out")
+    with pytest.raises(_Stop):
+        year.final(["A", "B", "C"], closes, members, {"t": plan.candidates()[5]})
+    index = _record_index(tmp_path / "out" / "final")
+    first = _days_before(plan.year[0], 400)
+    assert index["date_range"]["min"] == _weekdays(first, plan.year[0])[0]
+    # without the window the same inputs start the record at ranks.start
+    plain = JointRunPlan(_doc(2020))
+    with pytest.raises(_Stop):
+        JointYear(plain, tmp_path / "plain").final(["A", "B", "C"], closes, members, {"t": plain.candidates()[5]})
+    assert _record_index(tmp_path / "plain" / "final")["date_range"]["min"] == "2017-01-02"
+
+
+@pytest.mark.skipif(_julia() is None, reason="julia is not installed")
+def test_a_trailing_pilot_fits_through_the_real_julia_task(synthetic_year, tmp_path):
+    doc, _ = synthetic_year
+    doc = _trailing(doc, 400)                       # 2017Q4 trains from 2016-08-27, after ranks.start 2016-01-01
+    out = JointYear(JointRunPlan(doc), tmp_path / "pilot", executable=_julia()).pilot("2017Q4")
+    assert set(out["fold"]["values"]) == {c["id"] for c in JointRunPlan(doc).candidates()}
+    assert out["fold"]["roster"] == 3 and out["fold"]["absent"] == {}
+    # fewer sessions before the fold's first held-out one than the record from ranks.start holds
+    plain = JointYear(JointRunPlan(synthetic_year[0]), tmp_path / "plain", executable=_julia()).pilot("2017Q4")
+    assert out["fold"]["fit_cutoff"] < plain["fold"]["fit_cutoff"]

@@ -15,6 +15,7 @@ index_options.joint_runs`` is its command line. Julia starts only through ``Juli
 """
 
 import copy
+import datetime
 import fnmatch
 import hashlib
 import json
@@ -51,6 +52,8 @@ _ARMS = ("t", "gaussian", "independence")
 _TERMS, _DRAWS, _DISPERSION = "copula_terms", "copula_draws", "copula_dispersion"
 #: The Julia task the final fit of each arm runs (DskitChain's ``copula_scenarios``).
 _SCENARIOS = "copula_scenarios"
+#: The optional ``ranks`` key of the trailing rank window (ADR-0331 amendment 5); never a RankRecord param.
+_TRAILING = "trailing_days"
 
 
 def _plain(section):
@@ -343,6 +346,10 @@ class JointRunPlan:
             raise ValueError(f"JointRunPlan: scores.arms must be {list(_ARMS)}, the arms the plan builds")
         if set(doc["horizons"].get("trading_days", {})) != set(doc["snapshots"].get("ranges", {})):
             raise ValueError("JointRunPlan: horizons.trading_days must name exactly the snapshot ranges")
+        trailing = doc["ranks"].get(_TRAILING)
+        if _TRAILING in doc["ranks"] and (type(trailing) is not int or trailing < 1):
+            raise ValueError(f"JointRunPlan: ranks.{_TRAILING} must be a whole number of calendar days >= 1, "
+                             f"got {trailing!r}")
         self.year = (start, before)
         self._grid = self._candidates()
 
@@ -396,10 +403,35 @@ class JointRunPlan:
             window = BoundaryWindow.calendar_quarter(BoundaryWindow.quarter_name(window.end_before))
         return out
 
+    def record_start(self, train_before):
+        """Return the first date of the record that trains before ``train_before``.
+
+        ``ranks.start``; with ``ranks.trailing_days`` (ADR-0331 amendment 5), the later of it and
+        ``train_before`` less that many calendar days. Only the rank history the copula is fitted
+        on moves: the closes are still read from ``ranks.start`` (:meth:`closes`).
+        """
+        ranks = self.doc["ranks"]
+        if _TRAILING not in ranks:
+            return ranks["start"]
+        window = datetime.date.fromisoformat(iso_day(train_before, "train_before")) - datetime.timedelta(
+            days=ranks[_TRAILING])
+        return max(iso_day(ranks["start"], "ranks.start"), window.isoformat())
+
+    def record_values(self, values, train_before):
+        """Return ``values`` ({cell: [(ISO date, value)]}) less the dates before :meth:`record_start`.
+
+        The one place the closes read from ``ranks.start`` are cut to the record's window;
+        ``RankRecord`` refuses a value dated before its ``start``.
+        """
+        first = self.record_start(train_before)
+        return {cell: [p for p in points if p[0] >= first] for cell, points in values.items()}
+
     def record_params(self, cells, train_before, score_before, config_hash, declaration_hash):
-        """Return one ``RankRecord``'s params: the ``ranks`` section plus what this record sets."""
-        return {**_plain(self.doc["ranks"]), "cells": list(cells), "train_before": train_before,
-                "score_before": score_before, "config_hash": config_hash, "declaration_hash": declaration_hash}
+        """Return one ``RankRecord``'s params: the ``ranks`` section (its start :meth:`record_start`) plus what this record sets."""
+        ranks = {k: v for k, v in _plain(self.doc["ranks"]).items() if k != _TRAILING}
+        return {**ranks, "start": self.record_start(train_before), "cells": list(cells),
+                "train_before": train_before, "score_before": score_before, "config_hash": config_hash,
+                "declaration_hash": declaration_hash}
 
     def identity(self):
         """Return the per-year JSON's identity hash (``config_hash`` less ``outputs``): the records' and the nomination's recipe."""
@@ -651,8 +683,12 @@ class JointYear:
             raise RuntimeError(f"julia exited {code} on {path}")
 
     def _record(self, directory, cells, train_before, score_before, closes, members):
-        """Write one RankRecord from closes bounded at ``score_before``; return (result, index, missing)."""
+        """Write one RankRecord from closes bounded at ``score_before``, cut to the record's window.
+
+        Returns (result, index, missing, values): ``values`` are what the record was given.
+        """
         values, missing = self._timed("closes", closes.read, members, cells, score_before)
+        values = self.plan.record_values(values, train_before)
         params = self.plan.record_params([c for c in cells if c in values], train_before, score_before,
                                          self.plan.identity(), self.plan.doc["closes"]["snapshot"])
         result = self._timed("record", RankRecord(params).write, directory / "record", values)
