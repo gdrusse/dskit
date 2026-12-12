@@ -1011,3 +1011,64 @@ def test_a_table_score_with_carried_columns_feeds_the_paired_score(panel_dir, fi
     assert report["all"]["mean"]["delta"] == pytest.approx(np.mean(delta), rel=1e-12)
     assert report["all"]["periods"]["val"]["clipped"] == len(q)
     assert sorted(report["by"]) == sorted(GROUPS)
+
+
+# -- the paired score: planned and run by the real runner, and its refusals -----------------------
+
+
+def test_the_paired_score_plans_and_runs_through_the_runner(paired, tmp_path):
+    from dskit.pipeline.planner import plan
+
+    frames, files = paired
+    doc = PipelineDocument.from_obj({
+        "name": "paired", "outputs": {"run_root": str(tmp_path / "runs")},
+        "pipeline": {"paired": {"uses": f"{LIB}.table_fit:PairedBinaryScore", "params": paired_params(files)}}})
+    assert plan(doc).order == ("paired",)
+    result = run_document(doc, asof="2026-01-01")
+    assert result.state == "ran", result.error
+    with open(result.outputs["paired"]["report_path"], encoding="utf-8") as handle:
+        mean = json.load(handle)["all"]["mean"]
+    rows = restated(frames)
+    sizes = rows["period"].map(rows["period"].value_counts())
+    assert mean["delta"] == pytest.approx(rows.groupby("period")["delta"].mean().mean(), rel=1e-12)
+    assert mean["se"] == pytest.approx(clustered(rows, 1.0 / (len(PERIOD_SIZES) * sizes)), rel=1e-10)
+    assert mean["n"] == len(rows) and result.outputs["paired"]["metrics"]["delta"] == mean["delta"]
+
+
+def test_one_file_under_two_period_labels_refuses_naming_both(paired, tmp_path):
+    _frames, files = paired
+    twice = dict(files, again=os.path.join(os.path.dirname(files["2022"]), ".", os.path.basename(files["2022"])))
+    with pytest.raises(ValueError, match="periods '2022' and 'again' name the same file"):
+        PairedBinaryScore("paired", paired_params(twice)).run(ctx(tmp_path), {})
+
+
+def test_a_score_with_no_metric_and_no_predictions_is_a_plan_problem():
+    problems = TableBinaryScore.validate_params({"split": "val", "metrics": [], "predictions": False})
+    assert any("would produce nothing" in problem for problem in problems), problems
+    assert TableBinaryScore.validate_params({"split": "val", "metrics": []}) == []
+    assert TableBinaryScore.validate_params({"split": "val", "predictions": False}) == []
+
+
+@pytest.mark.parametrize("over", [{}, {"cluster": "side", "by": "wk"}])
+def test_nan_in_a_float_key_refuses_with_a_count(tmp_path, over):
+    frames = {label: paired_rows(label, seed) for seed, label in enumerate(PERIOD_SIZES)}
+    for frame in frames.values():
+        frame["wk"] = frame["wk"].astype(np.float64)                         # one float key type in every period
+    frames["2022"]["wk"][[3, 40]] = np.nan
+    files = write_paired(tmp_path / "nan", frames)
+    with pytest.raises(ValueError, match=re.escape("period '2022': 2 row(s) with a NaN 'wk'")):
+        PairedBinaryScore("paired", paired_params(files, **over)).run(ctx(tmp_path), {})
+
+
+@pytest.mark.parametrize("values, kind", [
+    (lambda frame: np.arange(len(frame["y"]), dtype=np.int32), "int32"),
+    (lambda frame: [day.isoformat() for day in frame["d"]], "string"),
+], ids=["int32", "string"])
+def test_quarters_of_accepts_only_a_date_or_timestamp_column(tmp_path, values, kind):
+    frames = {label: paired_rows(label, seed) for seed, label in enumerate(PERIOD_SIZES)}
+    for frame in frames.values():
+        frame["q"] = values(frame)
+    files = write_paired(tmp_path / kind, frames)
+    bounds = dict(PAIRED_BOUNDS, q={"end_before": "2023-01-01"}) if kind == "string" else PAIRED_BOUNDS
+    with pytest.raises(ValueError, match=f"quarters_of column 'q' is {kind}"):
+        PairedBinaryScore("paired", paired_params(files, quarters_of="q", read_bounds=bounds)).run(ctx(tmp_path), {})
