@@ -45,7 +45,7 @@ Updated 2026-12-11 by Claude Fable 5.2 (forecast pipeline and copula rerun; (B) 
 
 ## Blocked / owner decisions
 
-- Disk (2026-12-11): C: 49 GiB free, reserve 5. D: 154.6 GiB free, reserve 150: write nothing new there. The old panel on D: (`/mnt/d/index_options/cache/itm-table-panel-84b3414c/v20261207`, 9.4 GiB) and the 22 GB new panel are rebuildable; deleting either is the owner's call.
+- Disk (2026-12-12): C: 49 GiB free, reserve 5. D: 164 GiB free, reserve 150: write nothing new there. The old panel on D: (`itm-table-panel-84b3414c/v20261207`) and the w2020 pilot folder were deleted on 2026-12-12 (owner's yes); the 10 December copula runs cannot be rerun without rebuilding that panel. The 22 GB new panel is rebuildable; deleting it is the owner's call.
 - The guard refuses a launch right after a large run until Windows memory is returned: run `~/.claude/hooks/free-windows-ram.sh`, then retry at the same declared peaks.
 - `host_reserve_gib` is 5 (owner, 2026-12-04); restore to 10 when C: has room. Holdout 2024-25 stays sealed.
 - Alarmed batches stay excluded (never cleared), except a batch whose only alarm is date coverage and that passes on trading sessions (owner).
