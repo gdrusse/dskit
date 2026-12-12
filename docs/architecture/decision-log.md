@@ -40417,3 +40417,27 @@ fit. Standardisation statistics come from the fitted (purged) rows.
 **Depth history (owner approved 2026-12-11).** `JointYear.history` reads every dataset member, so the 10 December runs' depth history included the doubtful stocks, which only `closes.excluded_series` left out. Two effects follow. (1) By data, already in the decision above: the `v20261211` dataset holds no member for the excluded stocks, so the history loses them (the launching session measured 1.2-1.4% of crossed rows; pooled mean overshoot 0.6546 to 0.6529 in 2020). (2) By code, proposed by the launching session and approved by the owner on 2026-12-11: "The depth history reads every dataset member except the series of closes.excluded_series (owner rule of 2026-12-08); the report names them." That is one change in `index_options/joint_runs.py` (`history` skips `closes().excluded()`, the report gains `history_excluded_series`, `depth.notes` reworded), by TDD and skeptic review, before the 2020-2023 rerun.
 
 **Files.** New: the registration JSON above; one memo beside `2026-12-10-joint-scenarios-2020-2021.md`. Edited: `configs/joint-scenarios-w2020.json` .. `-w2023.json`, `tests/test_joint_scenario_years.py` only where it names the registration.
+
+## ADR-0342 amendment 2 — A quarter-level test on the paired score, and a three-parameter calibration check (owner approved 2026-12-12)
+
+**Context.** Research of 2026-12-12 (`children/index_options/docs/research/itm-forecast-and-copula-concerns/`): outcomes inside a quarter share one market move, so the clustered error of `PairedBinaryScore` overstates the evidence. Recomputed by hand from the saved quarters, the A0015 rule's 2020-2022 gain has t -1.19 across twelve quarters against the reported -2.94. The same research finds a two- or three-parameter calibration of the option-implied probability is the standard correction.
+
+**Decision 1 (dskit).** With `quarters_of`, every scope of the `PairedBinaryScore` report gains `quarter_test`: the equal-quarter mean of the quarterly `delta`, its standard deviation, `t` on `n_quarters - 1` degrees of freedom, and the exact two-sided sign-flip p-value (all `2 ** n_quarters` sign patterns; None with the reason above a limit the class pins). The statistic is one owner function beside `cluster_bootstrap_t` in `dskit/pipeline/stats.py`, reused if the sweep finds one. No new param: the test is always reported when quarters are. The docstring states that quarters approximate independent periods.
+
+**Decision 2 (child, JSON only).** A calibration check through the existing forecast template and workflow: logistic regression on `logit_smile` and `is_call` with an intercept (three parameters, no penalty), the same windows, seeded sample and scored rows as the A0015 forecast, years 2018-2022. New files, as few as the template allows: one args overlay and one paired-score document; outputs under `runs/itm-calibration/v20261212`. Nothing is made or scored for 2023.
+
+**Reading rule, fixed before the run.** Report only. The calibration and the A0015 rule are each scored against the flat market on the same rows; their twelve quarterly differences for 2020-2022 go through the same quarter test. If the sign-flip p of that difference is above 0.05, the memo says the boosted model adds nothing detectable over a three-parameter calibration. A0015 stays locked either way; any change is the owner's.
+
+**Limits.** No read at or after 2024. No tuning: one model, stated here. No imputation; the 17 doubtful stocks stay out.
+
+## ADR-0331 amendment 5 — A trailing window for the copula's rank history (owner approved 2026-12-12)
+
+**Context.** The same research: a static copula over a long window is rarely used alone. The joint scenarios estimate dependence from every session since `ranks.start` (2017-01-01), so the March 2020 crash stays in every later fit. The 11 December runs simulate 1.5 to 2.4 times too many joint in-the-money pairs in 2021-2023 and too few in 2020.
+
+**Decision.** The joint-scenarios document gains an optional `ranks.trailing_days` (calendar days). When set, each fold's and the final fit's `RankRecord` starts at the later of `ranks.start` and `train_before` minus that many days; absent, behaviour is unchanged and existing identities do not move. Child code only (`JointRunPlan`); `RankRecord`, the Julia packages and the candidate grid are untouched, and shrinkage and degrees of freedom are still chosen by the forward holdout. Four new documents, `joint-scenarios-w<Y>-trailing.json`, pinned by a test to differ from the 11 December ones only in name, notes and `ranks.trailing_days`.
+
+**Window length.** One value, stated before any run: 730 days (two years). It is not tuned. A backward-looking window cannot see a crash coming, so 2020 is not expected to improve.
+
+**Runs.** One-fold pilot, then 2020-2023 through storage_guard at the peaks measured on 11 December (about 3, 3, 6 and 10 GiB of disk; up to 7 GiB of RAM; 22 to 76 minutes), outputs under `runs/joint-scenarios/v20261212-trailing/w<Y>`. Report only, no pass rule, beside the 11 December table. All four years were already scored, so this is not a clean test; which scenarios feed the optimizer is the owner's call.
+
+**Files.** New: the four documents above and one memo. Edited: `index_options/joint_runs.py`, its tests, `tests/test_joint_scenario_years.py`.
