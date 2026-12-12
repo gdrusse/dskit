@@ -12,6 +12,8 @@ Two thin nodes over :mod:`dskit.pipeline.libs.table_panel`, wired by import path
 * :class:`TableBinaryScore` (role ``score``) scores the signal's positive-class probability on
   one split's rows (optionally only where a mask key is nonzero) and writes the per-row
   predictions as a Parquet file, all from arrays.
+* :class:`PairedBinaryScore` (role ``report``: it reads no split) compares two probability
+  columns of such predictions files, period by period.
 
 Both read rows through :class:`~dskit.pipeline.libs.table_panel.TableRows`, so the rows a model
 was fitted on and the rows it is scored on are cut by one rule. :data:`NODE_KINDS` is empty.
@@ -266,7 +268,8 @@ class TableBinaryScore(Node):
     params : dict
         ``split`` (required): which split's rows are scored. ``metrics`` (list, default
         ``["logloss"]``): from ``logloss``, ``brier``, ``auc``; the first is ``metrics.loss``; an
-        empty list computes no metric (predictions only, for rows that must not be scored).
+        empty list computes no metric (predictions only, for rows that must not be scored) and
+        refuses with ``predictions`` false.
         ``carry`` (list of str, optional): panel feature columns copied, as stored (float32), after
         the predictions file's own columns; an unknown name or one that collides refuses.
         ``mask`` (str, optional): a key column; only rows where it is nonzero are scored.
@@ -332,6 +335,10 @@ class TableBinaryScore(Node):
         check_int_param(problems, "chunk_rows", params.get("chunk_rows", DEFAULT_CHUNK_ROWS), ge=1)
         if not isinstance(params.get("predictions", cls.DEFAULT_PREDICTIONS), bool):
             problems.append(f"predictions must be a bool, got {params.get('predictions')!r}")
+        elif isinstance(metrics, (list, tuple)) and not metrics and not params.get("predictions",
+                                                                                   cls.DEFAULT_PREDICTIONS):
+            problems.append("metrics [] with predictions false would produce nothing: declare a metric or "
+                            "write the predictions")
         return problems
 
     def validate_inputs(self, inputs):
@@ -455,7 +462,7 @@ class TableBinaryScore(Node):
                                  self.params.get("chunk_rows", DEFAULT_CHUNK_ROWS))
             for at, (name, _index) in enumerate(carried):
                 columns[name] = pa.array(block[:, at], type=pa.float32())
-        path =os.path.join(self.artifact_dir(ctx), PREDICTIONS_FILE)
+        path = os.path.join(self.artifact_dir(ctx), PREDICTIONS_FILE)
         pq.write_table(pa.table(columns), path + ".pending")
         os.replace(path + ".pending", path)
         return path
@@ -472,7 +479,7 @@ class TableBinaryScore(Node):
 
 
 class PairedBinaryScore(Node):
-    """Score two probability columns against one label, period by period, with a clustered error (role ``score``).
+    """Score two probability columns against one label, period by period, with a clustered error (role ``report``).
 
     Each row's difference is ``delta = l(prediction) - l(reference)``, with ``l`` the log loss of
     :meth:`BinaryScores.row_logloss` (the metric owner's clip, ``CLIP``); negative means the
@@ -491,11 +498,14 @@ class PairedBinaryScore(Node):
     ``se = sqrt(G / (G - 1) * sum_c S_c ** 2)``, and None (never zero) below two clusters. For one
     period this is ``sqrt(G / (G - 1) * sum_c (s_c - mean * m_c) ** 2) / n``, the error of
     :func:`dskit.pipeline.stats.cluster_bootstrap_t`. ``t = mean / se`` when ``se`` is positive.
+    The error is asymptotic in the clusters: with few clusters, or few or tiny periods (a row of
+    a tiny period weighs much more), it understates the uncertainty; read ``t`` with that in mind.
 
     Rows with a null or NaN prediction, reference or label, a probability outside ``[0, 1]``, a
-    label other than 0 or 1, or a null cluster, ``by`` or ``quarters_of`` value refuse with a
-    count; nothing is filled or dropped. Rows whose probability the clip moved are counted
-    (``clipped``).
+    label other than 0 or 1, or a null (or, in a floating column, NaN) cluster, ``by`` or
+    ``quarters_of`` value refuse with a count; nothing is filled or dropped. One file under two
+    period labels refuses, and ``quarters_of`` must be a date or timestamp column. Rows whose
+    probability the clip moved are counted (``clipped``).
 
     Outputs: ``metrics`` (``delta`` = the equal-period mean, ``n`` rows), ``report`` (below) and
     ``report_path`` (:data:`PAIRED_REPORT_FILE` in the node's artifact dir, the report as sorted
@@ -529,7 +539,7 @@ class PairedBinaryScore(Node):
         out["report"]["all"]["mean"]["se"]   # -> the clustered error of the equal-period mean
     """
 
-    role = "score"
+    role = "report"
     outputs = ("metrics", "report", "report_path")
 
     _PARAMS = ("files", "prediction", "reference", "label", "cluster", "by", "quarters_of", "read_bounds")
@@ -618,10 +628,15 @@ class PairedBinaryScore(Node):
         return list(dict.fromkeys(names))
 
     def _readers(self, labels):
-        """Return label -> bounded reader, refusing a missing file or an unbounded date column before any read."""
-        readers = {}
+        """Return label -> bounded reader, refusing a repeated or missing file or an unbounded date before any read."""
+        readers, seen = {}, {}
         for label in labels:
             path = self.params["files"][label]
+            real = os.path.realpath(path)
+            if real in seen:
+                raise ValueError(f"{self.key}: periods {seen[real]!r} and {label!r} name the same file "
+                                 f"{path}; give each period its own predictions file")
+            seen[real] = label
             if not os.path.isfile(path):
                 raise ValueError(f"{self.key}: period {label!r}: no predictions file at {path}")
             reader = DateBoundedParquet(path, self._columns(), self.params["read_bounds"])
@@ -658,8 +673,13 @@ class _PairedRows:
             values[knob] = column
         for knob in self.keys:
             name = self.params[knob]
-            if table.column(name).null_count:
-                raise ValueError(f"{where}: {table.column(name).null_count} row(s) with a null {name!r}")
+            column = table.column(name)
+            if column.null_count:
+                raise ValueError(f"{where}: {column.null_count} row(s) with a null {name!r}")
+            if pa.types.is_floating(column.type):
+                nan = int(pc.sum(pc.is_nan(column)).as_py() or 0)
+                if nan:
+                    raise ValueError(f"{where}: {nan} row(s) with a NaN {name!r}")
         for knob in PairedBinaryScore._PROBABILITIES:
             outside = int(((values[knob] < 0.0) | (values[knob] > 1.0)).sum())
             if outside:
@@ -694,12 +714,13 @@ class _PairedRows:
         for knob, arrays in self.keys.items():
             try:
                 whole = pa.concat_arrays(arrays)
-                if knob == "quarters_of":
-                    whole = whole.cast(pa.date32())
             except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError) as exc:
                 raise ValueError(f"{self.node.key}: column {self.params[knob]!r} cannot be read as one key "
                                  f"over the periods: {exc}") from exc
             if knob == "quarters_of":
+                if not (pa.types.is_date(whole.type) or pa.types.is_timestamp(whole.type)):
+                    raise ValueError(f"{self.node.key}: quarters_of column {self.params[knob]!r} is "
+                                     f"{whole.type}; it must be a date or timestamp column")
                 year = pc.year(whole).to_numpy().astype(np.int64)
                 month = pc.month(whole).to_numpy().astype(np.int64)
                 coded[knob] = year * _QUARTERS_PER_YEAR + (month - 1) // _MONTHS_PER_QUARTER
