@@ -350,7 +350,16 @@ class JointRunPlan:
         if _TRAILING in doc["ranks"] and (type(trailing) is not int or trailing < 1):
             raise ValueError(f"JointRunPlan: ranks.{_TRAILING} must be a whole number of calendar days >= 1, "
                              f"got {trailing!r}")
+        history = doc["ranks"].get("min_history")
+        if _TRAILING in doc["ranks"] and type(history) is int and trailing < history:
+            raise ValueError(f"JointRunPlan: ranks.{_TRAILING} {trailing} is below ranks.min_history {history}: a "
+                             "window of fewer calendar days than the sessions a cell needs can never hold a roster")
         self.year = (start, before)
+        try:  # the earliest record, at folds.first, reaches furthest back
+            self.record_start(first)
+        except OverflowError:
+            raise ValueError(f"JointRunPlan: ranks.{_TRAILING} {trailing} reaches before the first calendar date "
+                             f"from folds.first {first}") from None
         self._grid = self._candidates()
 
     @classmethod
@@ -427,7 +436,10 @@ class JointRunPlan:
         return {cell: [p for p in points if p[0] >= first] for cell, points in values.items()}
 
     def record_params(self, cells, train_before, score_before, config_hash, declaration_hash):
-        """Return one ``RankRecord``'s params: the ``ranks`` section (its start :meth:`record_start`) plus what this record sets."""
+        """Return one ``RankRecord``'s params: the ``ranks`` section plus what this record sets.
+
+        The ``start`` is :meth:`record_start`; ``ranks.trailing_days`` never reaches the record.
+        """
         ranks = {k: v for k, v in _plain(self.doc["ranks"]).items() if k != _TRAILING}
         return {**ranks, "start": self.record_start(train_before), "cells": list(cells),
                 "train_before": train_before, "score_before": score_before, "config_hash": config_hash,

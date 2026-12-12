@@ -1158,3 +1158,42 @@ def test_a_trailing_pilot_fits_through_the_real_julia_task(synthetic_year, tmp_p
     # fewer sessions before the fold's first held-out one than the record from ranks.start holds
     plain = JointYear(JointRunPlan(synthetic_year[0]), tmp_path / "plain", executable=_julia()).pilot("2017Q4")
     assert out["fold"]["fit_cutoff"] < plain["fold"]["fit_cutoff"]
+
+
+@pytest.mark.parametrize("value", [10 ** 6, 10 ** 9])
+def test_a_trailing_window_whose_start_cannot_be_computed_refuses_at_the_plan(value):
+    with pytest.raises(ValueError, match="ranks.trailing_days"):
+        JointRunPlan(_trailing(_doc(2020), value))
+
+
+def test_a_trailing_window_shorter_than_min_history_refuses_at_the_plan():
+    doc = _doc(2020)
+    least = doc["ranks"]["min_history"]
+    with pytest.raises(ValueError, match="min_history"):
+        JointRunPlan(_trailing(doc, least - 1))
+    JointRunPlan(_trailing(doc, least))
+
+
+def test_a_cell_whose_values_all_precede_the_window_stays_as_an_empty_list():
+    plan = JointRunPlan(_trailing(_doc(2020), 400))
+    book = _closes(["A", "D"], _weekdays("2017-01-02", "2019-06-28"))
+    book["D"] = [p for p in book["D"] if p[0] < "2018-01-02"]
+    kept = plan.record_values(book, "2019-04-01")
+    assert set(kept) == {"A", "D"} and kept["D"] == []
+
+
+def test_a_stock_with_nothing_inside_the_window_is_reported_absent_with_no_values(tmp_path):
+    """A stock delisted before the window and one with nothing to read are both absent for "no values"."""
+    plan = JointRunPlan(_trailing(_doc(2020), 400))
+    book = _closes(["A", "B", "C", "D", "E"], _weekdays("2016-06-01", "2019-12-31"))
+    book["D"] = [p for p in book["D"] if p[0] < "2018-01-02"]   # read, then cut: all before 2018-02-25
+    book["E"] = [p for p in book["E"] if p[0] < "2017-01-01"]   # nothing read: all before ranks.start
+    members = _closes_files(tmp_path / "c", book)
+    closes = DailyCloses({**{k: v for k, v in plan.doc["closes"].items() if k != "notes"},
+                          "start": plan.doc["ranks"]["start"], "excluded_series": _excluded_list(tmp_path)})
+    year = JointYear(plan, tmp_path / "out")
+    result, _, missing, values = year._record(tmp_path / "out" / "r", list(book), "2019-04-01", "2019-07-01",
+                                              closes, members)
+    assert missing == [] and values["D"] == [] and values["E"] == []
+    assert result["absent"] == {"D": "no values", "E": "no values"}
+    assert result["roster"] == ["A", "B", "C"]
