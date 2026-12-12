@@ -696,9 +696,10 @@ def _predictions(kept, rows):
             for i in rows]
 
 
-#: The predictions file's columns (configs/source-store-itm-predictions-v20261207.json).
+#: The predictions file's columns (configs/source-store-itm-forecast-predictions-v20261211.json).
 PREDICTION_COLUMNS = ("row", "quote_date", "expiry", "symbol", "type", "db", "expiry_week", "in_cells_2020",
-                      "in_cells_2021", "in_cells_2022", "in_cells_2023", "itm", "prediction")
+                      "in_cells_2021", "in_cells_2022", "in_cells_2023", "itm", "prediction", "p_flat", "p_smile",
+                      "logit_flat", "logit_smile")
 #: The ITM dataset columns the year's layout and join name, beside the panel's keys and features.
 DATASET_SCHEMA = pa.schema([*STORE_SCHEMA, ("bid", pa.float64()), ("growth", pa.float64()),
                             ("seller_loss", pa.int8()), ("zb", pa.float64()), ("actual_calendar_dte", pa.int64()),
@@ -716,7 +717,8 @@ def test_the_year_s_join_carries_every_layout_column_onto_a_joined_row(tmp_path)
     kept = [r for r in rows if r["f"] is not None]
     predictions = [{**{name: kept[i].get(name) for name in PREDICTION_COLUMNS if name in kept[i]}, "row": i,
                     "expiry_week": 1, "in_cells_2020": 0, "in_cells_2022": 0, "in_cells_2023": 0,
-                    "prediction": 0.2} for i in (0, 7, len(kept) - 1)]
+                    "prediction": 0.2, "p_flat": 0.18, "p_smile": 0.19, "logit_flat": -1.516,
+                    "logit_smile": -1.45} for i in (0, 7, len(kept) - 1)]
     assert all(set(p) == set(PREDICTION_COLUMNS) for p in predictions)
     out = PredictionJoin(plan.consumer_params()["join"]).join(predictions, panel, members, expected=3)
     layout = plan.consumer_params()["landing"]["layout"]["columns"]

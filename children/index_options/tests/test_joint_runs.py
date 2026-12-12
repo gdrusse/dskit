@@ -528,12 +528,12 @@ def _predictions_table(rows, flag, types="real"):
 def _predictions_store(tmp_path, table, year, n, panel, runs=("r1",)):
     """Acquire a predictions store holding ``table`` under each run folder; return (root, manifest sha256)."""
     for name in runs:
-        run = tmp_path / "predictions" / f"w{year}" / "s6-final" / "runs" / name
-        (run / "artifacts" / "val_logloss").mkdir(parents=True)
-        pq.write_table(table, run / "artifacts" / "val_logloss" / "predictions.parquet")
-        (run / "carry.json").write_text(json.dumps({"val_logloss": {"metrics": {"n": float(n)}},
+        run = tmp_path / "predictions" / f"w{year}" / "runs" / name
+        (run / "artifacts" / "forecast").mkdir(parents=True)
+        pq.write_table(table, run / "artifacts" / "forecast" / "predictions.parquet")
+        (run / "carry.json").write_text(json.dumps({"forecast": {"metrics": {"n": float(n)}},
                                                     "data": {"panel": str(panel)}}))
-    return _acquire(tmp_path, "itm-predictions", tmp_path / "predictions")
+    return _acquire(tmp_path, "itm-forecast-predictions", tmp_path / "predictions")
 
 
 DATASET_TYPES = {"symbol": pa.string(), "quote_date": pa.string(), "expiry": pa.string(), "type": pa.string(),
@@ -596,9 +596,8 @@ def _synthetic_year(tmp_path):
     doc["scores"]["n_boot"] = 1199
     doc["closes"].update(root=closes_root, snapshot=closes_pin, excluded_series=_excluded_list(tmp_path))
     doc["predictions"].update(root=pred_root, snapshot=pred_pin,
-                              relpath="w2018/s6-final/runs/*/artifacts/val_logloss/predictions.parquet")
-    doc["predictions"]["carry"]["relpath"] = "w2018/s6-final/runs/*/carry.json"
-    doc["predictions"]["carry"].pop("panel_root")
+                              relpath="w2018/runs/*/artifacts/forecast/predictions.parquet")
+    doc["predictions"]["carry"]["relpath"] = "w2018/runs/*/carry.json"
     doc["dataset"].update(root=data_root, snapshot=data_pin)
     return doc, len(predictions)
 
@@ -793,7 +792,6 @@ def _predictions_year(tmp_path, types="real", n=4, runs=("r1",), pinned=True):
     root, pin = _predictions_store(tmp_path, _predictions_table(_prediction_rows(), "in_cells_2020", types), 2020,
                                    n, "panel-dir", runs)
     doc["predictions"].update(root=root, snapshot=pin if pinned else None)
-    doc["predictions"]["carry"].pop("panel_root")
     return JointYear(JointRunPlan(doc), tmp_path / "out")
 
 
