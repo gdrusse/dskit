@@ -22,3 +22,4 @@ with its approved scaffold proposal in the incubating repository.
 - [Q2–Q4 2021 walk-forward evaluation and correction memo](2026-11-01-mio-q2-q4-walkforward.md): quarterly results, training/HPO evidence, storage repair, retained failures and execution limits.
 
 - [Joint scenarios (copula), 2020 and 2021](2026-12-10-joint-scenarios-2020-2021.md): Student t, Gaussian and independence scored; why the probabilities come first; 2022 and 2023 not run.
+- [Joint scenarios rerun on the accepted forecast, 2020 to 2023](2026-12-11-joint-scenarios-accepted-forecast-2020-2023.md): the forecast as pipeline pieces, its acceptance check, and the copula on all four years beside the 10 December results.
