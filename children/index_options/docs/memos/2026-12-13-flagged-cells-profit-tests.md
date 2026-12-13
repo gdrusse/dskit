@@ -1,0 +1,129 @@
+# What was tested on 12 and 13 December: can the flagged cells be traded for profit
+
+Recorded 13 December 2026 by Claude Fable 5.2 (lead). Investigators: Claude Fable 5.2
+(the raw-row probe), Claude Opus 5.5 and Claude Sonnet 5.5 (controlled tests), Claude
+Sonnet 5.5 (capital screen). Written so the same work is not run twice. Read beside the
+five research notes in `docs/research/itm-forecast-and-copula-concerns/` dated
+2026-12-12 and 2026-12-13; they hold every table.
+
+## TL;DR
+
+Selling the flagged cells did not earn more than cash on the capital it ties up in
+2020-2023, and none of the simple fixes tried (selection rules, put spreads, an index
+hedge, an exit rule, a forecast filter on calls) changed that. The forecast and the
+copula are not the weak point; the open question is whether being flagged says anything
+about the following year. Largest caveat: these are scratch studies on years that have
+all been looked at, with bid and ask taken at their quoted values and cash-secured
+capital, so a result here is a lead or a dead end to record, not a final verdict.
+
+## How the work was run (the contract)
+
+- **Not pipeline runs.** Every study below was a scratch analysis on the registered
+  data, read-only. No code, config or Path row changed. Nothing dated 2024 or later was
+  read; every read carried its date bound. The 17 excluded stocks stayed out. The
+  forecast was never compared with the market on 2023.
+- **Rules first.** From the second study on, a research note fixed every rule, measure
+  and pass bar and was pushed to `main` before any run (`*-prestatement.md`).
+- **Two independent builds.** Each study was run by one agent and rebuilt from the note
+  and the rows by a second with its own script. The lead then recomputed the headline
+  numbers from the rows. Open Critical or Major finding at the end: none in any study.
+- **Data:** dataset `ml-dataset-itm v20261211`; forecast predictions
+  `runs/itm-forecast/v20261211`; copula runs `runs/joint-scenarios/v20261211` and
+  `v20261212-trailing`; daily closes `v20261208`; cell tests `stage1-json/w<Y>`; SPY
+  bars from the onboarded benchmark source.
+
+## Common measures
+
+- Sale at `bid * growth`, purchase at `ask = 2 * mid - bid`, held to expiry.
+- Payoff over premium: `sum(payoff) / sum(bid * growth)`; below 1 is a profit.
+- Rate on capital per quarter: `R = sum(profit) / sum(capital * days / 91.25)`, capital
+  = strike for a sold put, spot for a sold call, the strike gap for a spread; cash is
+  the same with `profit = capital * (growth - 1)`. One value per quarter, tested with
+  `dskit.pipeline.stats.sign_flip_test` (exact, two-sided).
+
+## 1. Raw-row probe (12 December; note `2026-12-12-raw-row-probe.md`)
+
+Four investigators with no access to memos; exploratory, 2018-2023.
+
+| Finding | Number |
+|---|---|
+| Forecast error is mostly one shift per quarter that follows the market | Mean put residual positive only in the five down quarters (2020Q1 +0.160) |
+| The call gain sits in far out-of-the-money calls only | zb at or above 1.5: better in 12 of 12 quarters; other calls 5 of 12 |
+| Realized correlation moves; the fitted one does not | 0.12 to 0.58 by quarter against 0.16 to 0.30 fitted |
+| Nothing known beforehand predicts it at quarterly grain | r 0.1 to 0.25, n 24 |
+| The copula's 99% level failed only in 2020Q1 | 8 count breaches of 663 snapshots, all 2020Q1; worst 513 against a maximum of 496 over 10,000 scenarios |
+| Input probabilities run high | 29,752 realized against 36,998 expected |
+| Selling every flagged row at the bid lost in 2020-2022 | Payoff over premium 1.18 (2,596,806 rows); 0.90 without 2020Q1; 0.96 at mid |
+
+## 2. Controlled tests (13 December; notes `2026-12-12-controlled-tests-prestatement.md`, `2026-12-13-controlled-tests-results.md`)
+
+Judged on the 12 quarters that did not produce the patterns (2018-2019, 2023); family
+of five rules, Holm-adjusted, bar 0.10.
+
+| Tested | Result |
+|---|---|
+| Sell puts only when market implied volatility is above its past median | Fail (p 0.15); it would have kept 99.5% of the days of 2020-2022 |
+| Sell puts only on stocks with above-median 5-day volatility | Pass, thin (Holm p 0.076); small gain |
+| Drop puts at zb 2.25 and beyond | Pass on paper (Holm p 0.076), not trusted: worse in 2020-2022, payoff over premium not better; the per-cent-of-spot measure rewards premium size in calm years |
+| Drop puts after a 22-day run-up | Fail |
+| Drop calls with a quote wider than the mid | Fail |
+| Stricter cells (adjusted p at or below 0.001), 2023 only | Not better (-0.052) |
+| Is the call gain a quote-width artefact | No under the stated bar: the forecast beats the bid-based probability (p 0.038), but by a third of the gain against the mid, and not in 2022 |
+| Corporate-action defects in the final price | None found; the test cannot detect one, because spot and final price are the adjusted closes. DWDP's bid is unchecked |
+| Worst-case level (every put in the money at 90th-percentile depth) on 2018-2019 | Holds: 0 breaches in 336 snapshots, largest 0.098. It is 22 to 38 times the premium |
+
+## 3. Capital screen (13 December; notes `2026-12-13-capital-angles-prestatement.md`, `2026-12-13-capital-angles-results.md`)
+
+Judged on 2020Q1-2023Q4 (calls to 2022Q4). A book is a lead when its mean rate above
+cash is positive with adjusted p at or below 0.10.
+
+| Book | Mean rate above cash per quarter | Quarters above cash | Result |
+|---|---|---|---|
+| Plain cash-secured puts | -0.0105 (p 0.21) | 8 of 16 | not a lead |
+| Put spreads (buy the put 0.5 standard moves further out) | -0.2088 | 2 of 16 | worse than plain |
+| Puts with a short SPY hedge of `p_flat * spot` | -0.0145 | 4 of 16 | not a lead |
+| Puts bought back when the ask reaches 3 times the entry bid | -0.0145 | 5 of 16 | not a lead |
+| Far calls, all | -0.0007 | 5 of 12 | not a lead |
+| Far calls, forecast below the market | -0.0011 | 5 of 12 | worse than all, in 12 of 12 quarters |
+
+Worked example, plain puts, 2020-2023: mean R = -0.0060 a quarter, mean cash = +0.0045,
+excess = -0.0060 - 0.0045 = -0.0105; over 16 quarters t = -1.3, exact p = 0.21; the bar
+needs a mean above 0, so it fails without the p. In 2018-2019, the years that chose the
+cells, the same book is above cash in 8 of 8 quarters (mean excess +0.0061).
+
+## What failed or was not done
+
+- The probe's snapshot anchor (355,301 rows, premium 321,145) is approximate; the lanes
+  get 355,339 and 320,984 (0.05% apart). Not explained.
+- The probe's 2020 count of rows with a prediction was 2 too high (a join); corrected.
+- The capital note says "per stock expiry"; all lanes used the copula's one calendar of
+  sessions. The per-stock reading was also run and moves no sign.
+- Guard refusals on Windows memory were met by freeing memory and retrying at the same
+  declared peaks. No reserve was changed.
+- Not tested: fills inside the quoted spread; margin in place of cash-secured capital;
+  a mark-to-market measure; any hedge with options; cells chosen any other way.
+- Not built: the capital-weighted baseline as pipeline pieces. An inventory found no
+  margin rule, no quarter bucket in the aggregation nodes, no node that runs the
+  sign-flip test on arbitrary per-quarter values, and no Cboe PutWrite data.
+
+## Running when this memo was written
+
+- **Wide search over cell selections** (owner, 13 December; rules in
+  `2026-12-13-cell-search-prestatement.md`): a fixed grid of 5,292 selections (side,
+  cutoff, type, moneyness, days, stock population, weighting), a picker that ranks on
+  earlier years only, an exact joint test for the best of the grid, and the carry-over
+  curve from a cell's in-sample strength to its next-year rate. No result yet.
+- **Web research on how individuals profit from options** (three lanes: evidence,
+  strategies with documented returns, practical frictions). No result yet.
+
+## Reproducibility and handoff
+
+- The rules and results are durable in the research notes named above, all on `main`.
+- The scripts and intermediate tables are scratch only (session scratchpad `probe/` and
+  `tests/`) and are not kept; a rerun rebuilds them from the notes, which state every
+  definition.
+- Standing limits are unchanged except one, by the owner's instruction of 13 December:
+  cell selection may be searched on 2020-2023. Path A0012 is unchanged. Any survivor is
+  a lead for one test on the sealed 2024-2025, which stays sealed.
+- Next authorized action: finish and record the two running studies. Nothing else is
+  approved.
