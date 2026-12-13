@@ -171,11 +171,12 @@ and a pull.
   reach. The repeated-unit check stays on. The first export, which raised the alarm, is
   kept in `attempt1-dupkey-alarm/`. The first acquire store, which refused on BRK-B
   before landing anything, is kept in `onboarding-attempt1-unknown-root/`.
-- **Not done:** the fill probe itself. Its rules are fixed in
-  `2026-12-13-fill-probe-prestatement.md`: close the program if the measured share of
-  the half-spread is above 0.788, otherwise rerun C0 at that share. The dataset's
-  strikes are split-adjusted and the vendor's are as traded; the note states the
-  matching rule.
+- **Fill probe (owner's go, 13 December; note `2026-12-13-fill-probe-results.md`):**
+  real sales gave up E = 0.683 of the half-spread on 2020-2022 (below the 0.788
+  break-even; median 0.818, a third at the bid; 55% of rows traded). C0 at e = E with the
+  fee: +0.00046 a quarter, p 0.658, 8 of 12 quarters. **Not a lead; by rule 3 the selling
+  program is closed.** Two Sonnet lanes (one an independent rebuild) agree to 0.0002 on
+  E and exactly on the rerun; the lead recomputed both.
 
 ## Reproducibility and handoff
 
@@ -186,6 +187,5 @@ and a pull.
 - Standing limits are unchanged except one, by the owner's instruction of 13 December:
   cell selection may be searched on 2020-2023. Path A0012 is unchanged. Any survivor is
   a lead for one test on the sealed 2024-2025, which stays sealed.
-- Next proposed action (owner's go needed): the fill probe on the pulled trades, as pre-stated
-  (two Sonnet lanes and a recompute by the lead). Otherwise the owner decides what to
-  pursue (see the lane note).
+- The fill probe ran on 13 December: no lead, the selling program is closed by its
+  rule 3. What to pursue next is the owner's decision (see the lane note).
