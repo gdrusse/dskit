@@ -40441,3 +40441,18 @@ fit. Standardisation statistics come from the fitted (purged) rows.
 **Runs.** One-fold pilot, then 2020-2023 through storage_guard at the peaks measured on 11 December (about 3, 3, 6 and 10 GiB of disk; up to 7 GiB of RAM; 22 to 76 minutes), outputs under `runs/joint-scenarios/v20261212-trailing/w<Y>`. Report only, no pass rule, beside the 11 December table. All four years were already scored, so this is not a clean test; which scenarios feed the optimizer is the owner's call.
 
 **Files.** New: the four documents above and one memo. Edited: `index_options/joint_runs.py`, its tests, `tests/test_joint_scenario_years.py`.
+
+## ADR-0343 — ThetaData trades with their quotes, for a declared list of chains (owner approved 2026-12-13)
+
+**Authority.** Owner, 2026-12-13: "draft, build and then pull" and "I agree to the adr. Just lets build and pull." This approves the stream below, its tests, and one pull for `children/index_options` (the fill probe in its research folder). It approves no other pull and no read at or after 2024.
+
+**Problem.** Every option book of the lane is filled from one end-of-day quote. Whether real sales fill near the mid or near the bid decides whether the flagged calls book beats cash (it does at the mid, not at 79% of the way to the bid). `ThetaDataConnector` fetches end-of-day rows, underlying bars and quotes at fixed times; it cannot fetch trade prints. The Options Standard plan serves `/v3/option/history/trade_quote` (each trade with the quote in force), checked live on 2026-12-12 (AAPL, 2018-01-05, expiry 2018-01-19: 5,954 call trades).
+
+**Decision.**
+1. New stream `option_trade_quote` on `ThetaDataConnector` (`dskit/onboarding/libs/thetadata.py`): one unit is one (root, trade date, expiration, right) from a declared list, one request per unit with `strike=*`. New config knob `units` (a list of `{root, date, expiration, right}`, dates ISO, right call/put, unique; the stream refuses without it, and refuses a unit dated on or after `end`). Fields `TRADE_QUOTE_FIELDS`: the vendor's names verbatim (symbol, expiration, strike, right, trade_timestamp, quote_timestamp, sequence, size, price, condition, exchange, bid, bid_size, bid_exchange, bid_condition, ask, ask_size, ask_exchange, ask_condition, ext_condition1-4) plus `date`. Units run in declared order; the cursor is the index of units done, so `batch_units` and `concurrency` (ordered output) work as they do for the other streams. 204/472 is an empty unit (counted), 570 splits nothing (one expiration is the floor) and refuses. The same retry, empty-guard and `end` rules as the other streams.
+2. New export class `ThetaTradeQuoteExport(SnapshotParquetExport)` beside `ThetaOptionEodExport`, writing that schema.
+3. Tests in `tests/onboarding/test_thetadata.py` with a fake getter: unit order and cursor, refusal without units and past `end`, empty unit, field passthrough, export schema.
+
+**Child (JSON and data only).** A source config `children/index_options/configs/source-theta-trade-quote-calls.json` naming the units of the flagged calls book (calls with `zb` at or above 1.5 on their snapshot entries, 2018-01-01 to 2022-12-31: 34,628 units over 336 stocks, roots taken through `configs/root-renames.json`), `end` 2023-01-01. Store under `/home/russell/data/index_options/raw/theta-trade-quote-calls/v20261213`, admitted by `storage_guard`.
+
+**Limits.** Nothing dated 2023 or later is requested (the last unit is 2022-12-30). The 17 doubtful stocks stay out. The pull is evidence for the pre-stated fill probe only.

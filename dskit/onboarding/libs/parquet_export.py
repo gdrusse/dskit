@@ -309,7 +309,8 @@ class SnapshotParquetExport(ABC):
         ``report["carry"]`` (a flat str -> JSON mapping; the latest value of a
         key wins across snapshots and arrives as ``report["carried"]``).
         ``report["thresholds"]`` holds the merged parameters, ``report["state"]``
-        the mutable :attr:`STATE_FILE` mapping (saved after the snapshot) and
+        the mutable :attr:`STATE_FILE` mapping (saved after the snapshot),
+        ``report["acq_id"]`` the snapshot being checked and
         ``report["reread"]()`` a fresh ``batches`` for a second pass.
         """
         return []
@@ -587,7 +588,8 @@ class SnapshotParquetExport(ABC):
         started = time.monotonic()
         expected = self.expected_rows(acq_id)
         counted = time.monotonic()
-        report = {"quality": {}, "detail": {}, "carry": {}, "carried": carried, "state": self.state,
+        report = {"acq_id": acq_id, "quality": {}, "detail": {}, "carry": {}, "carried": carried,
+                  "state": self.state,
                   "thresholds": dict(self.params), "rows": rows, "expected_rows": expected,
                   "reread": lambda: self._read_back(path)}
         alarms = []

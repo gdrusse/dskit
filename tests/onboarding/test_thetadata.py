@@ -5,6 +5,7 @@ shaping, retry, the 570 split, merge, cursor and ordering all run for real
 against a scripted terminal.
 """
 
+import io
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -12,14 +13,17 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from dskit.assets.base import AssetError
-from dskit.onboarding import check_config, check_message, resolve_connector
+from dskit.onboarding import OnboardingRoot, check_config, check_message, resolve_connector
 from dskit.onboarding.libs.thetadata import (
     OPTION_EOD_STREAM,
     OPTION_QUOTE_AT_STREAM,
+    OPTION_TRADE_QUOTE_STREAM,
+    TRADE_QUOTE_FIELDS,
     OPTION_FIELDS,
     OPTION_KEY_FIELDS,
     UNDERLYING_STREAM,
     ThetaDataConnector,
+    ThetaTradeQuoteExport,
     urllib_get,
 )
 
@@ -137,7 +141,8 @@ def test_bad_knobs_refuse(bad):
 
 def test_discover_names_streams_and_keys():
     found = {s["stream"]: s for s in ThetaDataConnector().discover(CONFIG)}
-    assert set(found) == {OPTION_EOD_STREAM, UNDERLYING_STREAM, OPTION_QUOTE_AT_STREAM}
+    assert set(found) == {OPTION_EOD_STREAM, UNDERLYING_STREAM, OPTION_QUOTE_AT_STREAM,
+                          OPTION_TRADE_QUOTE_STREAM}
     assert found[OPTION_EOD_STREAM]["primary_key"] == list(OPTION_KEY_FIELDS)
 
 
@@ -627,3 +632,318 @@ def test_scan_mode_does_not_refuse_a_delisted_root_and_logs_a_dead_one():
     assert state[OPTION_EOD_STREAM]["ZZZ"]["no_chain"] is True
     with pytest.raises(AssetError):
         ThetaDataConnector().resolve_knobs({**CONFIG, "empty_guard_action": "ignore"})
+
+
+# ---- trades with their quotes, per declared unit (ADR-0343) ----------------
+
+TRADE_QUOTE = "/v3/option/history/trade_quote"
+UNITS = [
+    {"root": "AAA", "date": "2025-01-06", "expiration": "2025-02-21", "right": "call"},
+    {"root": "BBB", "date": "2025-01-03", "expiration": "2025-01-17", "right": "put"},
+    {"root": "AAA", "date": "2025-01-02", "expiration": "2025-02-21", "right": "put"},
+]
+TQ_CONFIG = {**CONFIG, "units": UNITS}
+
+
+def trade_row(strike=100.0, right="CALL", expiration="2025-02-21", **extra):
+    row = {"symbol": "AAA", "expiration": expiration, "strike": strike, "right": right,
+           "trade_timestamp": "2025-01-06T09:30:01.250", "quote_timestamp": "2025-01-06T09:30:01.249",
+           "sequence": 1234, "size": 3, "price": 1.45, "condition": 18, "exchange": 9,
+           "bid": 1.4, "bid_size": 10, "bid_exchange": 9, "bid_condition": 50,
+           "ask": 1.5, "ask_size": 12, "ask_exchange": 42, "ask_condition": 50,
+           "ext_condition1": 255, "ext_condition2": 255, "ext_condition3": 255,
+           "ext_condition4": 255}
+    row.update(extra)
+    return row
+
+
+class TradeTerminal:
+    """Scripted trade_quote endpoint: (root, date, expiration, right) -> rows or a status."""
+
+    def __init__(self, rows=None, status=None):
+        self.rows = rows or {}
+        self.status = status or {}
+        self.calls = []
+        self.lock = threading.Lock()
+
+    def __call__(self, url, params, timeout):
+        assert url[len(BASE):] == TRADE_QUOTE
+        with self.lock:
+            self.calls.append(dict(params))
+        key = (params["symbol"], params["date"], params["expiration"], params["right"])
+        if key in self.status:
+            return self.status[key], {}, b"x"
+        rows = self.rows.get(key)
+        if rows is None:
+            return 472, {}, b"No data for the specified timeframe"
+        return 200, {}, "\n".join(json.dumps(r) for r in rows).encode()
+
+
+def tq_terminal():
+    return TradeTerminal({
+        ("AAA", "20250106", "20250221", "call"): [trade_row(), trade_row(105.0, sequence=1240)],
+        ("BBB", "20250103", "20250117", "put"): [
+            trade_row(50.0, "PUT", "2025-01-17", symbol="BBB",
+                      trade_timestamp="2025-01-03T10:00:00.000")],
+        ("AAA", "20250102", "20250221", "put"): [
+            trade_row(95.0, "PUT", trade_timestamp="2025-01-02T15:59:59.999")],
+    })
+
+
+def tq_pull(getter, config=TQ_CONFIG, state=None):
+    return pull(ThetaDataConnector(getter=getter, sleeper=lambda s: None), config,
+                streams=(OPTION_TRADE_QUOTE_STREAM,), state=state)
+
+
+def test_trade_quote_one_request_per_unit_in_declared_order():
+    t = tq_terminal()
+    records, state = tq_pull(t)
+    assert t.calls == [
+        {"symbol": "AAA", "expiration": "20250221", "strike": "*", "right": "call",
+         "date": "20250106", "format": "ndjson"},
+        {"symbol": "BBB", "expiration": "20250117", "strike": "*", "right": "put",
+         "date": "20250103", "format": "ndjson"},
+        {"symbol": "AAA", "expiration": "20250221", "strike": "*", "right": "put",
+         "date": "20250102", "format": "ndjson"},
+    ]
+    assert [(r["data"]["symbol"], r["data"]["date"], r["data"]["strike"]) for r in records] == [
+        ("AAA", "2025-01-06", 100.0), ("AAA", "2025-01-06", 105.0),
+        ("BBB", "2025-01-03", 50.0), ("AAA", "2025-01-02", 95.0)]
+    assert records[0]["effective_date"] == "2025-01-06"
+    assert state[OPTION_TRADE_QUOTE_STREAM]["units"]["done"] == 3
+
+
+def test_trade_quote_fields_pass_through_with_date_and_fixed_columns():
+    t = TradeTerminal({("AAA", "20250106", "20250221", "call"): [
+        {k: v for k, v in trade_row(brand_new=7).items() if k != "ext_condition4"}]})
+    cfg = {**CONFIG, "units": UNITS[:1]}
+    records, _ = tq_pull(t, cfg)
+    data = records[0]["data"]
+    assert tuple(data)[:len(TRADE_QUOTE_FIELDS)] == TRADE_QUOTE_FIELDS
+    assert data["date"] == "2025-01-06" and data["right"] == "call"
+    assert data["expiration"] == "2025-02-21" and data["strike"] == 100.0
+    assert data["price"] == 1.45 and data["sequence"] == 1234 and data["size"] == 3
+    assert data["trade_timestamp"] == "2025-01-06T09:30:01.250"
+    assert data["ext_condition4"] is None and data["brand_new"] == 7
+    assert "date" in TRADE_QUOTE_FIELDS and "ext_condition1" in TRADE_QUOTE_FIELDS
+
+
+def test_trade_quote_batch_units_and_cursor_resume():
+    t = tq_terminal()
+    first, state = tq_pull(t, {**TQ_CONFIG, "batch_units": 2})
+    assert {r["data"]["date"] for r in first} == {"2025-01-06", "2025-01-03"}
+    assert state[OPTION_TRADE_QUOTE_STREAM]["units"]["done"] == 2
+    rest, state = tq_pull(t, TQ_CONFIG, state=state)
+    assert [r["data"]["date"] for r in rest] == ["2025-01-02"]
+    assert len(t.calls) == 3
+    again, final = tq_pull(t, TQ_CONFIG, state=state)
+    assert again == [] and final == state and len(t.calls) == 3
+
+
+def test_trade_quote_appended_units_resume_but_edited_ones_refuse():
+    t = tq_terminal()
+    _, state = tq_pull(t, {**CONFIG, "units": UNITS[:2]})
+    records, _ = tq_pull(t, TQ_CONFIG, state=state)
+    assert [r["data"]["date"] for r in records] == ["2025-01-02"]
+    with pytest.raises(AssetError) as err:
+        tq_pull(t, {**CONFIG, "units": [UNITS[1], UNITS[0], UNITS[2]]}, state=state)
+    assert "units" in str(err.value)
+
+
+def test_trade_quote_concurrency_preserves_order():
+    serial, s_state = tq_pull(tq_terminal())
+    parallel, p_state = tq_pull(tq_terminal(), {**TQ_CONFIG, "concurrency": 3})
+    assert parallel == serial and p_state == s_state
+
+
+def test_trade_quote_472_is_an_empty_unit_counted():
+    t = tq_terminal()
+    del t.rows[("BBB", "20250103", "20250117", "put")]
+    records, state = tq_pull(t)
+    assert [r["data"]["date"] for r in records] == ["2025-01-06", "2025-01-06", "2025-01-02"]
+    cursor = state[OPTION_TRADE_QUOTE_STREAM]["units"]
+    assert cursor["done"] == 3 and cursor["empty"] == 1
+
+
+def test_trade_quote_logs_each_empty_unit_naming_it():
+    t = tq_terminal()
+    del t.rows[("BBB", "20250103", "20250117", "put")]
+    conn = ThetaDataConnector(getter=t, sleeper=lambda s: None)
+    messages = list(conn.read(TQ_CONFIG, [OPTION_TRADE_QUOTE_STREAM], {}, "backfill"))
+    logs = [m for m in messages if m["type"] == "LOG"]
+    assert len(logs) == 1
+    for part in ("BBB", "2025-01-03", "2025-01-17", "put"):
+        assert part in logs[0]["message"]
+    assert json.loads(logs[0]["message"].split(" ", 2)[2])["root"] == "BBB"
+
+
+def test_trade_quote_empty_guard_refuses_when_nothing_ever_returns():
+    with pytest.raises(AssetError):
+        tq_pull(TradeTerminal(), {**TQ_CONFIG, "empty_guard": 2})
+    records, state = tq_pull(TradeTerminal(), {**TQ_CONFIG, "empty_guard": 2,
+                                              "empty_guard_action": "scan"})
+    assert records == [] and state[OPTION_TRADE_QUOTE_STREAM]["units"]["empty"] == 3
+
+
+def test_trade_quote_refuses_without_units():
+    with pytest.raises(AssetError) as err:
+        tq_pull(tq_terminal(), CONFIG)
+    assert "units" in str(err.value)
+
+
+def test_trade_quote_unit_on_or_after_end_refuses():
+    late = {**UNITS[0], "date": "2025-01-07"}           # end is 2025-01-07, exclusive
+    with pytest.raises(AssetError) as err:
+        ThetaDataConnector().resolve_knobs({**CONFIG, "units": [late]})
+    assert "end" in str(err.value)
+
+
+@pytest.mark.parametrize("bad", [
+    "AAA",
+    [UNITS[0], UNITS[0]],
+    [{**UNITS[0], "right": "CALL"}],
+    [{**UNITS[0], "right": "c"}],
+    [{**UNITS[0], "date": "20250106"}],
+    [{**UNITS[0], "expiration": "2025-02-30"}],
+    [{**UNITS[0], "expiration": "2025-01-03"}],          # expires before it trades
+    [{**UNITS[0], "root": ""}],
+    [{k: v for k, v in UNITS[0].items() if k != "right"}],
+    [{**UNITS[0], "strike": 100}],
+    ["AAA"],
+])
+def test_trade_quote_malformed_units_refuse(bad):
+    with pytest.raises(AssetError):
+        ThetaDataConnector().resolve_knobs({**CONFIG, "units": bad})
+
+
+def test_trade_quote_570_refuses_and_retry_policy_holds():
+    key = ("AAA", "20250106", "20250221", "call")
+    with pytest.raises(AssetError) as err:
+        tq_pull(TradeTerminal(status={key: 570}))
+    assert "too large" in str(err.value)
+    with pytest.raises(AssetError) as err:
+        tq_pull(TradeTerminal(status={key: 403}))
+    assert "403" in str(err.value)
+
+
+def test_trade_quote_row_for_another_contract_refuses():
+    t = TradeTerminal({("AAA", "20250106", "20250221", "call"): [trade_row(right="PUT")]})
+    with pytest.raises(AssetError):
+        tq_pull(t, {**CONFIG, "units": UNITS[:1]})
+
+
+def test_trade_quote_stream_discovered_and_spec_allows_units():
+    found = {s["stream"]: s for s in ThetaDataConnector().discover(CONFIG)}
+    assert found[OPTION_TRADE_QUOTE_STREAM]["schema"]["fields"] == list(TRADE_QUOTE_FIELDS)
+    check_config(ThetaDataConnector(), TQ_CONFIG)
+
+
+def test_trade_quote_export_schema():
+    pa = pytest.importorskip("pyarrow")
+    export = ThetaTradeQuoteExport.__new__(ThetaTradeQuoteExport)
+    schema = export.schema()
+    assert tuple(schema) == TRADE_QUOTE_FIELDS
+    assert schema["date"] == pa.date32() and schema["expiration"] == pa.date32()
+    assert schema["trade_timestamp"] == pa.timestamp("ms")
+    assert schema["quote_timestamp"] == pa.timestamp("ms")
+    assert schema["price"] == pa.float64() and schema["strike"] == pa.float64()
+    assert schema["sequence"] == pa.int64() and schema["size"] == pa.int32()
+    assert schema["ext_condition1"] == pa.int16() and schema["right"] == pa.string()
+    assert set(export.key_fields()) <= set(TRADE_QUOTE_FIELDS)
+
+
+def test_trade_quote_row_dated_off_the_unit_refuses():
+    t = TradeTerminal({("AAA", "20250106", "20250221", "call"): [
+        trade_row(trade_timestamp="2025-01-03T09:30:01.250")]})
+    with pytest.raises(AssetError) as err:
+        tq_pull(t, {**CONFIG, "units": UNITS[:1]})
+    assert "2025-01-06" in str(err.value)
+    t = TradeTerminal({("AAA", "20250106", "20250221", "call"): [trade_row(trade_timestamp=None)]})
+    with pytest.raises(AssetError):
+        tq_pull(t, {**CONFIG, "units": UNITS[:1]})
+
+
+# ---- the trade-quote Parquet export, through real snapshots -----------------
+
+def tq_rows(root="AAA", day="2018-01-05", expiration="2018-01-19", right="call", n=3):
+    rows = []
+    for i in range(n):
+        row = {name: None for name in TRADE_QUOTE_FIELDS}
+        row.update(trade_row(100.0 + i, right.upper(), expiration))
+        row.update(symbol=root, right=right, date=day, sequence=3_000_000_000 + i,
+                   trade_timestamp=f"{day}T09:33:13.574", quote_timestamp=f"{day}T09:33:13.570",
+                   ext_condition4=None)
+        rows.append(row)
+    return rows
+
+
+def tq_export(tmp_path):
+    from tests.onboarding.test_parquet_export import land
+    root = OnboardingRoot.create(str(tmp_path / "ob"))
+    export = ThetaTradeQuoteExport(root.root, "theta-tq", OPTION_TRADE_QUOTE_STREAM,
+                                   str(tmp_path / "parquet"))
+    return root, export, (lambda rows: land(root, rows, source="theta-tq",
+                                            stream=OPTION_TRADE_QUOTE_STREAM))
+
+
+def verify_lines(export):
+    with open(f"{export.out_dir}/verify.jsonl") as fh:
+        return [json.loads(line) for line in fh]
+
+
+def test_trade_quote_export_converts_a_real_snapshot(tmp_path):
+    pq = pytest.importorskip("pyarrow.parquet")
+    import datetime
+    _root, export, land = tq_export(tmp_path)
+    acq = land(tq_rows())
+    assert export.run(out=io.StringIO()) == 0
+    table = pq.read_table(export.parquet_path(acq))
+    assert table.column_names[:len(TRADE_QUOTE_FIELDS)] == list(TRADE_QUOTE_FIELDS)
+    first = table.slice(0, 1).to_pylist()[0]
+    assert first["trade_timestamp"] == datetime.datetime(2018, 1, 5, 9, 33, 13, 574000)
+    assert first["sequence"] == 3_000_000_000 and first["ext_condition4"] is None
+    assert first["date"] == datetime.date(2018, 1, 5) and first["right"] == "call"
+    assert verify_lines(export)[0]["alarms"] == []
+
+
+def test_trade_quote_export_refuses_an_unknown_vendor_field(tmp_path):
+    pytest.importorskip("pyarrow")
+    _root, export, land = tq_export(tmp_path)
+    land([{**row, "brand_new": 1} for row in tq_rows()])
+    with pytest.raises(AssetError) as err:
+        export.run(out=io.StringIO())
+    assert "brand_new" in str(err.value)
+
+
+def test_trade_quote_export_alarms_on_duplicate_keys(tmp_path):
+    pytest.importorskip("pyarrow")
+    _root, export, land = tq_export(tmp_path)
+    rows = tq_rows()
+    land(rows + [dict(rows[0])])
+    assert export.run(out=io.StringIO()) == 3
+    line = verify_lines(export)[0]
+    assert "duplicate_keys" in line["alarms"] and line["quality"]["duplicate_keys"] == 1
+
+
+def test_trade_quote_export_alarms_when_a_unit_lands_twice(tmp_path):
+    pytest.importorskip("pyarrow")
+    _root, export, land = tq_export(tmp_path)
+    land(tq_rows() + tq_rows(right="put"))
+    land(tq_rows(day="2018-01-08") + tq_rows(expiration="2018-01-26"))
+    assert export.run(out=io.StringIO()) == 0
+    assert [line["alarms"] for line in verify_lines(export)] == [[], []]
+    land(tq_rows(right="put"))                          # a re-pull of an exported unit
+    assert export.run(out=io.StringIO()) == 3
+    last = verify_lines(export)[-1]
+    assert last["alarms"] == ["repeated_unit"] and last["quality"]["repeated_units"] == 1
+    assert "AAA" in last["detail"]["repeated_unit"]
+
+
+def test_trade_quote_export_reprocessing_its_own_snapshot_is_not_a_repeat(tmp_path):
+    pytest.importorskip("pyarrow")
+    _root, export, land = tq_export(tmp_path)
+    acq = land(tq_rows())
+    export._load_state()
+    export.process(acq, {})          # state saved; a crash before the verify line is appended
+    line = export.process(acq, {})
+    assert line["alarms"] == []

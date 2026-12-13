@@ -345,7 +345,8 @@ present) into one immutable `<out>/<source>/<acq_id>.parquet`, then checks it an
 --source S --stream T --out DIR [--max-snapshots N] [--params F.json]` exits 0 clean, 3 when a check alarmed
 (after recording that snapshot), 1 on an error or a refusal (schema drift, an unsafe cast, an existing file made
 from other content); `... verify --out DIR [--root R --stream T]` re-counts the footers, re-checks every file for date-window overlaps, lists `raw_only` snapshots and summarises each source. A subclass supplies
-`schema()` and `checks()`; `libs/thetadata.ThetaOptionEodExport` is the ThetaData one. The store is only read.
+`schema()` and `checks()`; `libs/thetadata.ThetaOptionEodExport` is the ThetaData one (`ThetaTradeQuoteExport` for
+the trade prints). The store is only read.
 
 ## OAuth authorization
 
@@ -473,7 +474,7 @@ dskit/onboarding/
 │   ├── yahoo.py       Pinned chart arrays; YahooSplitInventory validates present/unknown split evidence
 │   ├── zipcsv.py      httpblobs transform: a vendor zip of one CSV -> typed parquet under a JSON layout (pyarrow inside transform, ADR-0242)
 │   ├── schwab.py      Schwab closed-minute REST bars, closed daily bars keyed by session date (`schwab_daily`) + point-in-time account positions (`schwab_positions`, ADR-0279) + account transactions as `trades` (`schwab_transactions`, ADR-0279) + OAuth refresh
-│   └── thetadata.py   ThetaData daily option chains + underlying bars from a local Theta Terminal: per-root newest-first cursor, batch_units, ordered concurrency (stdlib urllib, ADR-0263); ThetaOptionEodExport (Parquet schema + quality checks)
+│   └── thetadata.py   ThetaData daily option chains + underlying bars from a local Theta Terminal: per-root newest-first cursor, batch_units, ordered concurrency (stdlib urllib, ADR-0263); option_trade_quote: trades with their quotes for declared (root, date, expiration, right) units (ADR-0343); ThetaOptionEodExport and ThetaTradeQuoteExport (Parquet schema + quality checks)
 ├── watch.py           repeated finite acquisitions; first error stops
 ├── __main__.py        the CLI: python -m dskit.onboarding
 ├── README.md          this file

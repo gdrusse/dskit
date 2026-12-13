@@ -29,13 +29,19 @@ What the pack decides, and why:
   secret: the Terminal logs in itself.
 - ``concurrency`` fetches units in parallel with ORDERED output, so the cursor
   stays contiguous whatever the speed.
+- ``option_trade_quote`` (ADR-0343) is the exception to whole-chain units: one
+  unit is one declared (root, trade date, expiration, right) from ``units``,
+  fetched as one ``strike=*`` request; its cursor counts units done in declared
+  order, and a 570 refuses (one expiration and right cannot be split).
 
 Import cost: stdlib only; the default transport is ``urllib``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -64,8 +70,12 @@ __all__ = [
     "MAX_CONCURRENCY",
     "OPTION_EOD_STREAM",
     "OPTION_QUOTE_AT_STREAM",
+    "OPTION_TRADE_QUOTE_STREAM",
     "QUOTE_AT_FIELDS",
     "QUOTE_AT_KEY_FIELDS",
+    "TRADE_QUOTE_FIELDS",
+    "TRADE_QUOTE_KEY_FIELDS",
+    "UNIT_RIGHTS",
     "OPTION_FIELDS",
     "OPTION_KEY_FIELDS",
     "UNDERLYING_FIELDS",
@@ -73,6 +83,7 @@ __all__ = [
     "UNDERLYING_STREAM",
     "ThetaDataConnector",
     "ThetaOptionEodExport",
+    "ThetaTradeQuoteExport",
     "urllib_get",
 ]
 
@@ -85,6 +96,23 @@ QUOTE_AT_FIELDS = (
     "bid_size", "bid_exchange", "bid", "bid_condition",
     "ask_size", "ask_exchange", "ask", "ask_condition",
 )
+OPTION_TRADE_QUOTE_STREAM = "option_trade_quote"
+#: Each trade print with the NBBO in force: the vendor's names verbatim, plus ``date``.
+TRADE_QUOTE_FIELDS = (
+    "symbol", "expiration", "strike", "right", "date", "trade_timestamp", "quote_timestamp",
+    "sequence", "size", "price", "condition", "exchange",
+    "ext_condition1", "ext_condition2", "ext_condition3", "ext_condition4",
+    "bid", "bid_size", "bid_exchange", "bid_condition",
+    "ask", "ask_size", "ask_exchange", "ask_condition",
+)
+TRADE_QUOTE_KEY_FIELDS = ("symbol", "expiration", "strike", "right", "date",
+                          "trade_timestamp", "sequence")
+#: Rights a declared ``units`` entry may name; also the value sent to the Terminal.
+UNIT_RIGHTS = ("call", "put")
+_UNIT_KEYS = ("root", "date", "expiration", "right")
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+#: The LOG tag of a unit the Terminal answered with no data, followed by the unit as JSON.
+_EMPTY_UNIT_TAG = "empty_unit"
 OPTION_KEY_FIELDS = ("symbol", "expiration", "strike", "right", "date")
 UNDERLYING_KEY_FIELDS = ("symbol", "date")
 OPTION_FIELDS = (
@@ -126,12 +154,16 @@ _EXPIRATIONS_PATH = "/v3/option/list/expirations"
 _STOCK_EOD_PATH = "/v3/stock/history/eod"
 _INDEX_EOD_PATH = "/v3/index/history/eod"
 _AT_TIME_PATH = "/v3/option/at_time/quote"
+_TRADE_QUOTE_PATH = "/v3/option/history/trade_quote"
 _UNDERLYING_PATHS = {"stock": _STOCK_EOD_PATH, "index": _INDEX_EOD_PATH}
 _PROBE_PATH = "/v3/stock/list/symbols"
 #: Flat one-record-per-line output; the default JSON nests rows under contracts.
 _FORMAT = "ndjson"
 _UNKNOWN_SYMBOL = b"Unknown symbol"
-_STREAMS = (OPTION_EOD_STREAM, UNDERLYING_STREAM, OPTION_QUOTE_AT_STREAM)
+_STREAMS = (OPTION_EOD_STREAM, UNDERLYING_STREAM, OPTION_QUOTE_AT_STREAM,
+            OPTION_TRADE_QUOTE_STREAM)
+#: The one cursor entry of the trade-quote stream (state values are dicts of dicts).
+_UNITS_CURSOR = "units"
 _RIGHTS = {"C": "call", "CALL": "call", "P": "put", "PUT": "put"}
 _EXCERPT_CHARS = 200
 _THROTTLED = 429
@@ -334,6 +366,14 @@ class ThetaDataConnector(Connector):
                          "for the option_quote_at stream: the whole chain's last NBBO at "
                          "or before each time, one request per (root, date, time).",
             },
+            "units": {
+                "notes": "Chains for the option_trade_quote stream, in PULL ORDER: a list of "
+                         "{root, date, expiration, right} (ISO dates, right call or put, "
+                         "unique, every date before end). One request per unit returns every "
+                         "trade of that expiration and right on that date with the quote in "
+                         "force. The cursor counts units done, so units may be appended later "
+                         "but not edited or reordered.",
+            },
             "underlying_kind": {
                 "notes": "stock (default) or index: which history endpoint the "
                          "underlying_eod stream reads. Stock bars need a Stock plan; "
@@ -416,6 +456,8 @@ class ThetaDataConnector(Connector):
                 or not all(isinstance(t, str) and len(t) == 8 and t[2] == ":" and t[5] == ":"
                            and t.replace(":", "").isdigit() for t in times)):
             problems.append(f"config.quote_times must be a list of unique HH:MM:SS, got {times!r}")
+        units = config.get("units", [])
+        problems.extend(self._unit_problems(units, dates.get("end")))
         kind = config.get("underlying_kind", "stock")
         if kind not in _UNDERLYING_PATHS:
             problems.append(f"config.underlying_kind must be one of {sorted(_UNDERLYING_PATHS)}")
@@ -430,8 +472,56 @@ class ThetaDataConnector(Connector):
         return {
             "symbols": list(symbols), "start": dates["start"], "end": dates["end"],
             "base_url": base_url.rstrip("/"), "quote_times": list(times), "empty_guard_action": action,
-            "underlying_kind": kind, **flags, **ints, **floats,
+            "underlying_kind": kind, "units": [dict(unit) for unit in units],
+            **flags, **ints, **floats,
         }
+
+    @staticmethod
+    def _unit_problems(units, end):
+        """Return every problem with the ``units`` knob.
+
+        Parameters
+        ----------
+        units : object
+            The configured value: a list of ``{root, date, expiration, right}``.
+        end : date or None
+            The exclusive data cut; ``None`` when ``end`` itself is malformed.
+
+        Returns
+        -------
+        list of str
+            Empty when every unit is well formed, unique and dated before ``end``.
+        """
+        if not isinstance(units, list):
+            return [f"config.units must be a list of {{{', '.join(_UNIT_KEYS)}}}, got {units!r}"]
+        problems, seen = [], set()
+        for index, unit in enumerate(units):
+            where = f"config.units[{index}]"
+            if not isinstance(unit, dict) or set(unit) != set(_UNIT_KEYS):
+                problems.append(f"{where} must have exactly the keys {list(_UNIT_KEYS)}, got {unit!r}")
+                continue
+            if not isinstance(unit["root"], str) or not unit["root"]:
+                problems.append(f"{where}.root must be a non-empty string")
+            if unit["right"] not in UNIT_RIGHTS:
+                problems.append(f"{where}.right must be one of {UNIT_RIGHTS}, got {unit['right']!r}")
+            days = {}
+            for name in ("date", "expiration"):
+                value = unit[name]
+                try:
+                    if not isinstance(value, str) or not _ISO_DAY.fullmatch(value):
+                        raise ValueError
+                    days[name] = date.fromisoformat(value)
+                except ValueError:
+                    problems.append(f"{where}.{name} must be an ISO date YYYY-MM-DD, got {value!r}")
+            if len(days) == 2 and days["expiration"] < days["date"]:
+                problems.append(f"{where} expires ({unit['expiration']}) before it trades ({unit['date']})")
+            if "date" in days and end is not None and days["date"] >= end:
+                problems.append(f"{where}.date {unit['date']} is on or after config.end {end} (exclusive)")
+            key = tuple(str(unit[name]) for name in _UNIT_KEYS)
+            if key in seen:
+                problems.append(f"{where} repeats an earlier unit {dict(unit)!r}")
+            seen.add(key)
+        return problems
 
     # ------------------------------------------------------------------
     # transport
@@ -624,6 +714,109 @@ class ThetaDataConnector(Connector):
             out.extend(data for _key, data in sorted(batch, key=lambda item: item[0]))
         return unit, out
 
+    def _trade_quote_unit(self, knobs, unit):
+        """Return every trade, with its quote, of one declared unit, in vendor order.
+
+        Parameters
+        ----------
+        knobs : dict
+            Resolved knobs.
+        unit : dict
+            One ``{root, date, expiration, right}`` entry of ``knobs["units"]``.
+
+        Returns
+        -------
+        tuple
+            ``(unit, rows)``; ``rows`` is empty for a 204/472 answer.
+
+        Raises
+        ------
+        AssetError
+            On a 570 (one expiration and right is the floor: nothing to split), or
+            a row whose contract is not the unit's expiration and right.
+        """
+        symbol, day = unit["root"], date.fromisoformat(unit["date"])
+        expiration = date.fromisoformat(unit["expiration"])
+        where = f"{symbol} {unit['date']} {unit['expiration']} {unit['right']} {_TRADE_QUOTE_PATH}"
+        try:
+            rows = self._get_json(knobs, _TRADE_QUOTE_PATH, {
+                "symbol": symbol, "expiration": _compact(expiration), "strike": "*",
+                "right": unit["right"], "date": _compact(day), "format": _FORMAT})
+        except _TooLarge as exc:
+            raise AssetError([f"Theta Terminal {where} is too large even for one expiration "
+                              "and right; it cannot be split further"]) from exc
+        out = []
+        for row in rows:
+            key = self._contract(row, where)
+            if (key[0], key[2]) != (unit["expiration"], unit["right"]):
+                raise AssetError([f"Theta Terminal {where} returned a row for another "
+                                  f"contract {key}"])
+            traded = str(row.get("trade_timestamp") or "")[:len(unit["date"])]
+            if traded != unit["date"]:
+                raise AssetError([f"Theta Terminal {where} returned a trade stamped "
+                                  f"{row.get('trade_timestamp')!r}, not on {unit['date']}"])
+            data = {name: None for name in TRADE_QUOTE_FIELDS}
+            data.update(row)
+            data.update(symbol=symbol, expiration=key[0], strike=key[1], right=key[2],
+                        date=day.isoformat())
+            out.append(data)
+        return unit, out
+
+    @staticmethod
+    def _units_digest(units):
+        """Return the SHA-256 of a list of units, the identity a cursor resumes on."""
+        text = json.dumps([[unit[name] for name in _UNIT_KEYS] for unit in units])
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def _trade_quote_messages(self, knobs, stream, cursors):
+        """Emit the trade-quote records of the next ``batch_units`` pending units.
+
+        The cursor is ``cursors["units"]``: ``done`` (units completed in declared
+        order), ``digest`` (of those ``done`` units, so appended units resume and
+        an edited or reordered list refuses), ``seen`` (any unit returned rows)
+        and ``empty`` (units answered with no data). Each empty unit is also
+        LOGged as ``<stream>: empty_unit <unit JSON>``, so the list of units with
+        no data can be rebuilt from the acquire output.
+        """
+        units = knobs["units"]
+        if not units:
+            raise AssetError([f"{OPTION_TRADE_QUOTE_STREAM} needs config.units"])
+        cursor = cursors.setdefault(_UNITS_CURSOR, {})
+        done = cursor.get("done", 0)
+        if done > len(units) or (done and cursor.get("digest") != self._units_digest(units[:done])):
+            raise AssetError([
+                f"{OPTION_TRADE_QUOTE_STREAM}: config.units no longer begins with the {done} "
+                "unit(s) this store has pulled; units may be appended, never edited or "
+                "reordered, so register a new store instead"])
+        pending = units[done:done + knobs["batch_units"]]
+        empties = 0
+        for unit, rows in _ordered(lambda item: self._trade_quote_unit(knobs, item),
+                                   pending, knobs["concurrency"]):
+            for data in rows:
+                yield self._record(stream, data)
+            if rows:
+                cursor["seen"] = True
+            else:
+                cursor["empty"] = cursor.get("empty", 0) + 1
+                empties += 1
+                yield {"protocol": PROTOCOL, "type": "LOG", "level": "info",
+                       "message": f"{stream}: {_EMPTY_UNIT_TAG} "
+                                  f"{json.dumps({k: unit[k] for k in _UNIT_KEYS}, sort_keys=True)}"}
+                if (not cursor.get("seen") and empties >= knobs["empty_guard"]
+                        and knobs["empty_guard_action"] == "refuse"):
+                    raise AssetError([
+                        f"{OPTION_TRADE_QUOTE_STREAM}: {empties} consecutive units up to "
+                        f"{unit} returned no trades and none ever has; check the roots, "
+                        "the plan and the Terminal session"])
+            done += 1
+            cursor["done"] = done
+            cursor["digest"] = self._units_digest(units[:done])
+        cursor.setdefault("empty", 0)
+        if pending and done == len(units) and not cursor.get("seen"):
+            yield {"protocol": PROTOCOL, "type": "LOG", "level": "warning",
+                   "message": f"{OPTION_TRADE_QUOTE_STREAM}: none of the {done} declared "
+                              "units returned a trade; recorded as done with none"}
+
     def _underlying(self, knobs, symbol):
         """Return the underlying daily rows of ``symbol`` over ``[start, end)``."""
         last = knobs["end"] - timedelta(days=1)
@@ -669,12 +862,13 @@ class ThetaDataConnector(Connector):
         self._get_json({**knobs, "retries": 1}, _PROBE_PATH, {"format": _FORMAT})
 
     def discover(self, config):
-        """Describe the two streams without touching the Terminal.
+        """Describe the streams without touching the Terminal.
 
         Returns
         -------
         list of dict
-            ``option_eod`` and ``underlying_eod`` declarations.
+            ``option_eod``, ``underlying_eod``, ``option_quote_at`` and
+            ``option_trade_quote`` declarations.
         """
         self.resolve_knobs(config)
         return [
@@ -684,6 +878,8 @@ class ThetaDataConnector(Connector):
              "primary_key": list(UNDERLYING_KEY_FIELDS)},
             {"stream": OPTION_QUOTE_AT_STREAM, "schema": {"fields": list(QUOTE_AT_FIELDS)},
              "primary_key": list(QUOTE_AT_KEY_FIELDS)},
+            {"stream": OPTION_TRADE_QUOTE_STREAM, "schema": {"fields": list(TRADE_QUOTE_FIELDS)},
+             "primary_key": list(TRADE_QUOTE_KEY_FIELDS)},
         ]
 
     def read(self, config, streams, state, mode):
@@ -694,10 +890,12 @@ class ThetaDataConnector(Connector):
         config : dict
             Connector configuration.
         streams : list of str
-            ``option_eod`` and/or ``underlying_eod``.
+            Any of ``option_eod``, ``underlying_eod``, ``option_quote_at`` and
+            ``option_trade_quote``.
         state : dict
             Prior checkpoint: ``state[option_eod][root] = {"oldest": ISO date}``,
-            ``state[underlying_eod][root] = {"end": ISO date}``.
+            ``state[underlying_eod][root] = {"end": ISO date}``,
+            ``state[option_trade_quote]["units"] = {"done": int, "digest": str, ...}``.
         mode : str
             Only ``backfill``: a live capture of a delayed history vendor
             would stamp yesterday as today.
@@ -728,11 +926,13 @@ class ThetaDataConnector(Connector):
                      for key, value in state.items()}
         for stream in streams:
             fields = {OPTION_EOD_STREAM: OPTION_FIELDS, OPTION_QUOTE_AT_STREAM: QUOTE_AT_FIELDS,
-                      UNDERLYING_STREAM: UNDERLYING_FIELDS}[stream]
+                      UNDERLYING_STREAM: UNDERLYING_FIELDS,
+                      OPTION_TRADE_QUOTE_STREAM: TRADE_QUOTE_FIELDS}[stream]
             yield {"protocol": PROTOCOL, "type": "SCHEMA", "stream": stream,
                    "schema": {"fields": list(fields)}}
-            emit = (self._underlying_messages if stream == UNDERLYING_STREAM
-                    else self._option_messages)
+            emit = {UNDERLYING_STREAM: self._underlying_messages,
+                    OPTION_TRADE_QUOTE_STREAM: self._trade_quote_messages}.get(
+                        stream, self._option_messages)
             yield from emit(knobs, stream, new_state.setdefault(stream, {}))
         yield {"protocol": PROTOCOL, "type": "STATE", "state": new_state}
 
@@ -1091,3 +1291,111 @@ class ThetaOptionEodExport(SnapshotParquetExport):
              f"median rows per date moved more than {p['max_rows_per_date_ratio']}x since the "
              f"previous snapshot for {jumped[:5]}"),
         ))
+
+
+class ThetaTradeQuoteExport(SnapshotParquetExport):
+    """Parquet export of ``option_trade_quote`` snapshots (ADR-0343).
+
+    The schema follows :data:`TRADE_QUOTE_FIELDS`, typed the way
+    :class:`ThetaOptionEodExport` types the same vendor fields: dates ``date32``,
+    ``trade_timestamp`` and ``quote_timestamp`` ``timestamp[ms]`` (naive: the vendor's
+    US/Eastern wall clock, declared in the footer), ``sequence`` ``int64``, sizes
+    ``int32``, exchange and condition codes (``ext_condition1``-``4`` too) ``int16``,
+    ``symbol`` and ``right`` strings, every other field ``float64``. All columns are kept
+    and NO value is changed.
+
+    A row lacking a :data:`TRADE_QUOTE_KEY_FIELDS` value refuses the conversion. No
+    per-group date window is recorded: one (root, date) can hold several units (other
+    expirations or rights) that a batch boundary puts in different snapshots, so the
+    base class's overlap rule would fire on a correct pull. Instead the checks guard
+    against the same trades landing twice (a crash between a committed snapshot and the
+    connector's saved cursor re-pulls its units into a new snapshot):
+
+    - ``duplicate_keys``: rows repeating a :data:`TRADE_QUOTE_KEY_FIELDS` key within the
+      file, more than ``max_duplicate_keys`` (0).
+    - ``repeated_unit``: a unit (symbol, expiration, right, date) present in an earlier
+      snapshot. Each unit's first snapshot is kept in ``units.json``; the same snapshot
+      checked again (a crash before its verify line) is not a repeat. A unit with no rows
+      never appears in a snapshot, so an empty unit is never counted.
+    """
+
+    STATE_FILE = "units.json"
+    _PARAMS = (("max_duplicate_keys", 0),)
+    _UNIT_FIELDS = ("symbol", "expiration", "right", "date")
+    _SAMPLE = 5
+
+    _INT64 = ("sequence",)
+    _INT32 = ("size", "bid_size", "ask_size")
+    _INT16 = ("condition", "exchange", "ext_condition1", "ext_condition2", "ext_condition3",
+              "ext_condition4", "bid_exchange", "bid_condition", "ask_exchange", "ask_condition")
+    _STRINGS = ("symbol", "right")
+    _DATES = ("expiration", "date")
+    _MILLIS = ("trade_timestamp", "quote_timestamp")
+
+    def schema(self):
+        """Return the ordered Arrow types of ``TRADE_QUOTE_FIELDS``."""
+        import pyarrow as pa
+        fixed = {**dict.fromkeys(self._INT64, pa.int64()), **dict.fromkeys(self._INT32, pa.int32()),
+                 **dict.fromkeys(self._INT16, pa.int16()), **dict.fromkeys(self._STRINGS, pa.string()),
+                 **dict.fromkeys(self._DATES, pa.date32()),
+                 **dict.fromkeys(self._MILLIS, pa.timestamp("ms"))}
+        return OrderedDict((name, fixed.get(name, pa.float64())) for name in TRADE_QUOTE_FIELDS)
+
+    def key_fields(self):
+        """Return the fields every trade row must carry; a row without one refuses."""
+        return TRADE_QUOTE_KEY_FIELDS
+
+    def timezone_notes(self):
+        """Declare how to read each instant."""
+        wall = "America/New_York wall clock as the vendor reports it (naive)"
+        return {**dict.fromkeys(self._MILLIS, wall), "acquired_at": "UTC"}
+
+    def check_columns(self):
+        """Return the columns the checks read back: the row key."""
+        return list(TRADE_QUOTE_KEY_FIELDS)
+
+    def checks(self, batches, report):
+        """Alarm on repeated row keys in the file and on units seen in an earlier snapshot.
+
+        Parameters
+        ----------
+        batches : iterable of pyarrow.Table
+            The written file's key columns, one table per row group.
+        report : dict
+            The base class's report (see :meth:`SnapshotParquetExport.checks`).
+
+        Returns
+        -------
+        list of str
+            The alarm names that fired.
+        """
+        import pyarrow as pa
+        import pyarrow.compute as pc
+        p, q, detail, state = report["thresholds"], report["quality"], report["detail"], report["state"]
+        tables = list(batches)
+        table = pa.concat_tables(tables) if tables else None
+        duplicates, units = 0, []
+        if table is not None and table.num_rows:
+            keys = list(TRADE_QUOTE_KEY_FIELDS)
+            pairs = table.group_by(keys, use_threads=False).aggregate([([], "count_all")])
+            duplicates = int(pc.sum(pc.subtract(pairs["count_all"], 1)).as_py() or 0)
+            found = table.select(list(self._UNIT_FIELDS)).group_by(
+                list(self._UNIT_FIELDS), use_threads=False).aggregate([])
+            units = sorted({"|".join(str(found[name][i].as_py()) for name in self._UNIT_FIELDS)
+                            for i in range(found.num_rows)})
+        acq_id = report["acq_id"]
+        repeated = [unit for unit in units if state.get(unit, acq_id) != acq_id]
+        for unit in units:
+            state.setdefault(unit, acq_id)
+        q.update(duplicate_keys=duplicates, units=len(units), repeated_units=len(repeated))
+        fired = []
+        if duplicates > p["max_duplicate_keys"]:
+            detail["duplicate_keys"] = (f"{duplicates} rows repeat a "
+                                        f"{TRADE_QUOTE_KEY_FIELDS} key")
+            fired.append("duplicate_keys")
+        if repeated:
+            detail["repeated_unit"] = (
+                f"{len(repeated)} unit(s) already landed in an earlier snapshot, e.g. "
+                + "; ".join(f"{unit} in {state[unit]}" for unit in repeated[:self._SAMPLE]))
+            fired.append("repeated_unit")
+        return fired

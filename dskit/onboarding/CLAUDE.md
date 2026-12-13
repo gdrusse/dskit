@@ -76,7 +76,8 @@ on it without breaking its rulings (ADR-0012…0016).
   stream)` (ADR-0083): located by hash, re-hashed, refused on drift.
 - **Converting snapshots to Parquet** — subclass `libs/parquet_export.SnapshotParquetExport`
   (ADR-0265 Amendment 2): `schema()` and the `checks(batches, report)` hook, thresholds in
-  `_PARAMS`; `libs/thetadata.ThetaOptionEodExport` is the shape. It only READS the store;
+  `_PARAMS`; `libs/thetadata.ThetaOptionEodExport` is the shape (`ThetaTradeQuoteExport`
+  for trade prints). It only READS the store;
   output files are immutable (a metadata mismatch refuses), `verify.jsonl` is append-only,
   exit 3 means an alarm.
 - **Validation rules** — add to `_RULES` in `validate.py`:
@@ -180,7 +181,7 @@ dskit/onboarding/
 │   ├── yahoo.py       Pinned chart arrays; YahooSplitInventory validates present/unknown split evidence
 │   ├── zipcsv.py      httpblobs transform: vendor zip of one CSV -> typed parquet under a JSON layout (ADR-0242)
 │   ├── schwab.py      Schwab closed-minute REST bars, closed daily bars keyed by session date (`schwab_daily`) + point-in-time account positions (`schwab_positions`, ADR-0279) + account transactions as `trades` (`schwab_transactions`, ADR-0279) + OAuth refresh
-│   └── thetadata.py   ThetaData daily option chains + underlying bars from a local Theta Terminal: per-root newest-first cursor, batch_units, ordered concurrency (stdlib urllib, ADR-0263); ThetaOptionEodExport (Parquet schema + quality checks)
+│   └── thetadata.py   ThetaData daily option chains + underlying bars from a local Theta Terminal: per-root newest-first cursor, batch_units, ordered concurrency (stdlib urllib, ADR-0263); option_trade_quote: trades with their quotes for declared (root, date, expiration, right) units (ADR-0343); ThetaOptionEodExport and ThetaTradeQuoteExport (Parquet schema + quality checks)
 ├── watch.py           repeated finite acquisitions; first error stops
 ├── __main__.py        CLI
 ├── README.md          user-facing docs
