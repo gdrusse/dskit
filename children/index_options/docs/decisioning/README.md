@@ -44,7 +44,6 @@ Display only: `actions.csv` remains the complete, append-only journal.
 
 | ID | Category | Step | Execution Date | Relevant Inputs | Relevant Outputs | Database Location | Notes |
 |---|---|---|---|---|---|---|---|
-| A1908 | research | itm-forecast-and-copula-concerns/2026-12-13-capital-angles-results | 2026-12-13T00:41:07+00:00 | Four ways to trade the flagged cells on capital: results | docs/research/itm-forecast-and-copula-concerns/2026-12-13-capital-angles-results.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-capital-angles-results.md |  |
 | A1909 | research | itm-forecast-and-copula-concerns/2026-12-13-cell-search-prestatement | 2026-12-13T01:00:16+00:00 | A wide search over cell selections: grid and judging before the runs | docs/research/itm-forecast-and-copula-concerns/2026-12-13-cell-search-prestatement.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-cell-search-prestatement.md |  |
 | A1910 | research | itm-forecast-and-copula-concerns/2026-12-13-retail-practice | 2026-12-13T01:09:33+00:00 | How individuals profit from options, and what it means here | docs/research/itm-forecast-and-copula-concerns/2026-12-13-retail-practice.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-retail-practice.md |  |
 | A1911 | research | itm-forecast-and-copula-concerns/2026-12-13-fills-index-prestatement | 2026-12-13T01:26:08+00:00 | Realistic fills and selling on the index: rules before the runs | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fills-index-prestatement.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fills-index-prestatement.md |  |
@@ -54,6 +53,7 @@ Display only: `actions.csv` remains the complete, append-only journal.
 | A1915 | research | itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-results | 2026-12-13T02:14:46+00:00 | Hedging with the stock, and index put-selling on 2008-2023: results | docs/research/itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-results.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-results.md |  |
 | A1916 | research | itm-forecast-and-copula-concerns/2026-12-13-fill-probe-prestatement | 2026-12-13T03:35:33+00:00 | Where real sales of the flagged calls fill: rules stated before the pull | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fill-probe-prestatement.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fill-probe-prestatement.md |  |
 | A1917 | research | itm-forecast-and-copula-concerns/2026-12-13-fill-probe-results | 2026-12-13T15:20:34+00:00 | Where real sales of the flagged calls fill: results | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fill-probe-results.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fill-probe-results.md |  |
+| A1918 | research | itm-forecast-and-copula-concerns/2026-12-13-thetadata-schemes | 2026-12-13T22:51:16+00:00 | What the ThetaData API offers for a profitable scheme | docs/research/itm-forecast-and-copula-concerns/2026-12-13-thetadata-schemes.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-thetadata-schemes.md |  |
 
 ## Path to Production
 
