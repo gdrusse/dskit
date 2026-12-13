@@ -106,15 +106,27 @@ cells, the same book is above cash in 8 of 8 quarters (mean excess +0.0061).
   margin rule, no quarter bucket in the aggregation nodes, no node that runs the
   sign-flip test on arbitrary per-quarter values, and no Cboe PutWrite data.
 
-## Running when this memo was written
+## 4. Later on 13 December: cell search, retail research, fills and the index
 
-- **Wide search over cell selections** (owner, 13 December; rules in
-  `2026-12-13-cell-search-prestatement.md`): a fixed grid of 5,292 selections (side,
-  cutoff, type, moneyness, days, stock population, weighting), a picker that ranks on
-  earlier years only, an exact joint test for the best of the grid, and the carry-over
-  curve from a cell's in-sample strength to its next-year rate. No result yet.
-- **Web research on how individuals profit from options** (three lanes: evidence,
-  strategies with documented returns, practical frictions). No result yet.
+Added after the first version of this memo. Each has its own note in the same folder.
+
+- **Wide search over cell selections** (`2026-12-13-cell-search-results.md`): 5,292
+  selections. A picker that ranks on earlier years loses on the next (mean -1.319 a
+  quarter on 2022-2023). The best of 2,326 usable selections has a family-wise p of
+  0.849. Every tenth of cells by in-sample strength is below cash. No lead.
+- **How individuals profit from options** (`2026-12-13-retail-practice.md`): most lose;
+  the documented premium is in index options and is thin on single stocks; fills cost
+  50% to 100% of the half-spread; margin scales gains and losses alike.
+- **Realistic fills and SPY put-selling** (`2026-12-13-fills-index-results.md`): at 75%
+  of the half-spread with fees the flagged puts are -0.0091 a quarter against cash and
+  stay below cash even at the mid. The far calls are +0.0002. SPY puts on the same
+  dates are +0.0041 (p 0.80) with a fall of 14.6% in 2020Q1. The flagged book is below
+  the SPY book by 0.0132 a quarter (p 0.074). No lead. The two monthly SPY books are
+  thin (39 trades) because of a flaw in the stated rule, and one data check is
+  ambiguous; both are described in the note.
+
+By the consequence stated before the last run, the selling program stops on these data
+unless the owner decides otherwise.
 
 ## Reproducibility and handoff
 
@@ -125,5 +137,5 @@ cells, the same book is above cash in 8 of 8 quarters (mean excess +0.0061).
 - Standing limits are unchanged except one, by the owner's instruction of 13 December:
   cell selection may be searched on 2020-2023. Path A0012 is unchanged. Any survivor is
   a lead for one test on the sealed 2024-2025, which stays sealed.
-- Next authorized action: finish and record the two running studies. Nothing else is
-  approved.
+- Next authorized action: none. The owner decides whether to stop the selling program
+  or to give index selling one proper test (see the lane note).
