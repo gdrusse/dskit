@@ -125,8 +125,15 @@ Added after the first version of this memo. Each has its own note in the same fo
   thin (39 trades) because of a flaw in the stated rule, and one data check is
   ambiguous; both are described in the note.
 
-By the consequence stated before the last run, the selling program stops on these data
-unless the owner decides otherwise.
+- **Hedging with the stock, and SPY puts on 2008-2023**
+  (`2026-12-13-hedge-longindex-results.md`): a short position in each put's own stock
+  cuts the swings by a third and leaves the book below cash (-0.0085 held, p 0.089;
+  -0.0105 rebalanced daily, p 0.012), with hedge costs set to zero. Monthly SPY puts
+  over 64 quarters earn +0.0097 a quarter at the money (p 0.23) and +0.0052 at 5% out
+  (p 0.39); holding SPY earned +0.0250 (p 0.025) and beat both. No lead.
+
+By the consequences stated before the last two runs, option selling is closed on these
+data unless the owner decides otherwise.
 
 ## Reproducibility and handoff
 
@@ -138,4 +145,4 @@ unless the owner decides otherwise.
   cell selection may be searched on 2020-2023. Path A0012 is unchanged. Any survivor is
   a lead for one test on the sealed 2024-2025, which stays sealed.
 - Next authorized action: none. The owner decides whether to stop the selling program
-  or to give index selling one proper test (see the lane note).
+  or what to pursue instead (see the lane note).
