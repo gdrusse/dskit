@@ -135,6 +135,48 @@ Added after the first version of this memo. Each has its own note in the same fo
 By the consequences stated before the last two runs, option selling is closed on these
 data unless the owner decides otherwise.
 
+## 5. Trade prints for the far calls (ADR-0343), 13 December
+
+The one book near break-even is the far calls (C0): +0.0035 a quarter at the mid,
+breaking even at 78.8% of the half-spread. The owner asked whether pulling more
+ThetaData data would help, then approved the decision-log entry and asked for a build
+and a pull.
+
+- **Lag (asked first):** the tests impose none. The flag comes from earlier years, and
+  the sale is at the snapshot day's closing bid. All our data are end-of-day reports
+  (`option_eod`). Selling one session later on the flagged puts gives -0.0118 against
+  -0.0097 same day (difference -0.0020, p 0.020). Lag changes no conclusion.
+- **Built:** a new `option_trade_quote` stream on `ThetaDataConnector` and
+  `ThetaTradeQuoteExport` (commit `b58bc94b`), written by an Opus 5.5 subagent with
+  tests first.
+  - Sonnet 5.5 skeptic review found one Major: a re-pull after a crash would double
+    trades. It was fixed with a repeated-unit alarm and re-reviewed.
+  - No Critical or Major is open; `tests/onboarding` 2,422 passed.
+  - Open Minors: the export check holds a snapshot's key columns in memory; connector
+    memory per unit is unbounded; the empty guard counts per batch.
+- **Pulled:** trades with their quotes for every C0 unit (stock, entry date, expiry,
+  calls, all strikes), 2018-01-05 to 2022-12-30. That is 34,628 units over 336 stocks,
+  under `/home/russell/data/index_options/raw/theta-trade-quote-calls/v20261213/`
+  (1.6 GB; storage catalog asset `index_options:raw:theta-trade-quote-calls:v20261213`).
+  - Main source: 19,809,470 trades in 70 snapshots (`parquet/`).
+  - 772 units that were empty under today's ticker came back under the old one (FB,
+    MYL, GPS, BBT): 1,455,080 trades (`parquet-old-tickers/`).
+  - 229 units have no trades (0.7%).
+  - No alarm, and verify is OK. 98.2% of trades lie inside a positive quote. The
+    dataset's BRK-B is the vendor's BRKB.
+- **Duplicate-key check off for this export:** the vendor gives several prints the same
+  (timestamp, sequence). In the first snapshot, 2,629 keys cover 5,719 rows, and within
+  them size differs in 1,591 groups and price in 402. These are split prints, not
+  copies. `configs/export-theta-trade-quote-calls.json` therefore sets the limit out of
+  reach. The repeated-unit check stays on. The first export, which raised the alarm, is
+  kept in `attempt1-dupkey-alarm/`. The first acquire store, which refused on BRK-B
+  before landing anything, is kept in `onboarding-attempt1-unknown-root/`.
+- **Not done:** the fill probe itself. Its rules are fixed in
+  `2026-12-13-fill-probe-prestatement.md`: close the program if the measured share of
+  the half-spread is above 0.788, otherwise rerun C0 at that share. The dataset's
+  strikes are split-adjusted and the vendor's are as traded; the note states the
+  matching rule.
+
 ## Reproducibility and handoff
 
 - The rules and results are durable in the research notes named above, all on `main`.
@@ -144,5 +186,6 @@ data unless the owner decides otherwise.
 - Standing limits are unchanged except one, by the owner's instruction of 13 December:
   cell selection may be searched on 2020-2023. Path A0012 is unchanged. Any survivor is
   a lead for one test on the sealed 2024-2025, which stays sealed.
-- Next authorized action: none. The owner decides whether to stop the selling program
-  or what to pursue instead (see the lane note).
+- Next proposed action (owner's go needed): the fill probe on the pulled trades, as pre-stated
+  (two Sonnet lanes and a recompute by the lead). Otherwise the owner decides what to
+  pursue (see the lane note).
