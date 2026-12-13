@@ -5,9 +5,8 @@ CSV is the store (`actions.csv`, `path.csv`). This README is **generated**
 
 ## Process
 
-Many things get tried. `actions.csv` is the full tape; the generated Actions
-table shows its latest 10 entries. Path to Production is the owner-selected
-linear chain (a subset of those IDs).
+Many things get tried. The Actions table is the full tape. Path to
+Production is the owner-selected linear chain (a subset of those IDs).
 
 ```
 acquire  →  research  →  execute  →  production
@@ -44,7 +43,6 @@ Display only: `actions.csv` remains the complete, append-only journal.
 
 | ID | Category | Step | Execution Date | Relevant Inputs | Relevant Outputs | Database Location | Notes |
 |---|---|---|---|---|---|---|---|
-| A1906 | research | itm-forecast-and-copula-concerns/2026-12-13-controlled-tests-results | 2026-12-13T00:12:45+00:00 | Controlled tests of the raw-row probe: results | docs/research/itm-forecast-and-copula-concerns/2026-12-13-controlled-tests-results.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-controlled-tests-results.md |  |
 | A1907 | research | itm-forecast-and-copula-concerns/2026-12-13-capital-angles-prestatement | 2026-12-13T00:26:59+00:00 | Four ways to trade the flagged cells on capital: rules before the runs | docs/research/itm-forecast-and-copula-concerns/2026-12-13-capital-angles-prestatement.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-capital-angles-prestatement.md |  |
 | A1908 | research | itm-forecast-and-copula-concerns/2026-12-13-capital-angles-results | 2026-12-13T00:41:07+00:00 | Four ways to trade the flagged cells on capital: results | docs/research/itm-forecast-and-copula-concerns/2026-12-13-capital-angles-results.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-capital-angles-results.md |  |
 | A1909 | research | itm-forecast-and-copula-concerns/2026-12-13-cell-search-prestatement | 2026-12-13T01:00:16+00:00 | A wide search over cell selections: grid and judging before the runs | docs/research/itm-forecast-and-copula-concerns/2026-12-13-cell-search-prestatement.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-cell-search-prestatement.md |  |
@@ -54,6 +52,7 @@ Display only: `actions.csv` remains the complete, append-only journal.
 | A1913 | research | itm-forecast-and-copula-concerns/2026-12-13-fills-index-results | 2026-12-13T01:38:06+00:00 | Realistic fills and selling on the index: results | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fills-index-results.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fills-index-results.md |  |
 | A1914 | research | itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-prestatement | 2026-12-13T01:51:19+00:00 | Hedging with the stock, and index put-selling on 2008-2023: rules before the runs | docs/research/itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-prestatement.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-prestatement.md |  |
 | A1915 | research | itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-results | 2026-12-13T02:14:46+00:00 | Hedging with the stock, and index put-selling on 2008-2023: results | docs/research/itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-results.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-hedge-longindex-results.md |  |
+| A1916 | research | itm-forecast-and-copula-concerns/2026-12-13-fill-probe-prestatement | 2026-12-13T03:35:33+00:00 | Where real sales of the flagged calls fill: rules stated before the pull | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fill-probe-prestatement.md | docs/research/itm-forecast-and-copula-concerns/2026-12-13-fill-probe-prestatement.md |  |
 
 ## Path to Production
 
