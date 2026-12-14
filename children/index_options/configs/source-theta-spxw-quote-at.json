@@ -1,0 +1,19 @@
+{
+  "symbols": [
+    "SPXW"
+  ],
+  "start": "2016-01-04",
+  "end": "2024-01-01",
+  "quote_times": [
+    "15:30:00",
+    "16:00:00"
+  ],
+  "concurrency": 4,
+  "batch_units": 250,
+  "empty_guard_action": "scan",
+  "storage": {
+    "payload_codec": "gzip",
+    "observations_codec": "gzip"
+  },
+  "notes": "Index level at 15:30 and 16:00 by put-call parity for the pre-stated test docs/research/itm-forecast-and-copula-concerns/2026-12-14-gamma-momentum-prestatement.md (owner approved 2026-12-14). option_quote_at for SPXW, whole chain's last NBBO at each time, 2016-01-04 to 2023-12-29 (end exclusive 2024-01-01). Run: init --root ROOT; register-source <name> --catalog-source theta --connector dskit.onboarding.libs.thetadata:ThetaDataConnector --config @configs/<this file> --activate --root ROOT; acquire --stream option_quote_at --mode backfill until the cursor stops; export with parquet_export. Needs the local Theta Terminal on 127.0.0.1:25503. Run python -m from outside /home/russell/dskit."
+}

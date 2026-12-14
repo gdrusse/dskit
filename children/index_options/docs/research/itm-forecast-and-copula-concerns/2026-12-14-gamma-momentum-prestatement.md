@@ -1,6 +1,6 @@
 # End-of-day index momentum when dealer gamma is negative: rules stated before the pull
 
-Status: draft by Claude Opus 5.5, 2026-12-14, awaiting the owner's approval. Nothing below
+Status: drafted by Claude Opus 5.5 and approved by the owner on 2026-12-14. Nothing below
 is pulled or run before that approval; after it, a change is a new note.
 
 ## Question

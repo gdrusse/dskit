@@ -1,0 +1,19 @@
+{
+  "symbols": [
+    "SPX",
+    "SPXW"
+  ],
+  "start": "2016-01-04",
+  "end": "2024-01-01",
+  "greeks": true,
+  "open_interest": true,
+  "oi_window_days": 20,
+  "concurrency": 4,
+  "batch_units": 250,
+  "empty_guard_action": "scan",
+  "storage": {
+    "payload_codec": "gzip",
+    "observations_codec": "gzip"
+  },
+  "notes": "Gamma inputs for the pre-stated test docs/research/itm-forecast-and-copula-concerns/2026-12-14-gamma-momentum-prestatement.md (owner approved 2026-12-14). option_eod with greeks/eod and open interest for SPX and SPXW, 2016-01-04 to 2023-12-29 (end exclusive 2024-01-01: the 2024-2025 holdout is never requested). Run: init --root ROOT; register-source <name> --catalog-source theta --connector dskit.onboarding.libs.thetadata:ThetaDataConnector --config @configs/<this file> --activate --root ROOT; acquire --stream option_eod --mode backfill until the cursor stops; export with parquet_export. Needs the local Theta Terminal on 127.0.0.1:25503. Run python -m from outside /home/russell/dskit."
+}
