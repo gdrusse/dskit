@@ -1,0 +1,19 @@
+{
+  "symbols": [
+    "SPXW"
+  ],
+  "start": "2019-05-15",
+  "end": "2020-03-02",
+  "quote_times": [
+    "15:30:00",
+    "16:00:00"
+  ],
+  "concurrency": 4,
+  "batch_units": 250,
+  "empty_guard_action": "scan",
+  "storage": {
+    "payload_codec": "gzip",
+    "observations_codec": "gzip"
+  },
+  "notes": "Split of source-theta-spxw-quote-at.json, 2019-05-15 to 2020-02-28 (end exclusive 2020-03-02); same streams, times and settings. The vendor answers 400 'Wrong number of data fields, expecting 11, got 6' for the whole-chain request on 2019-05-14 at both 15:30 and 16:00, so the pull is split around that day; the test drops 2019-05-14 as a missing forward (owner approved 2026-12-14). Run as in the parent config's notes."
+}
