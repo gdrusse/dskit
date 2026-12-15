@@ -178,6 +178,18 @@ and a pull.
   program is closed.** Two Sonnet lanes (one an independent rebuild) agree to 0.0002 on
   E and exactly on the rerun; the lead recomputed both.
 
+## 6. Index momentum when dealer gamma is negative, 14-15 December
+
+- Rules fixed and approved before the pull: `2026-12-14-gamma-momentum-prestatement.md`.
+  Pulled through onboarding: SPX/SPXW `option_eod` with greeks and open interest and
+  SPXW `option_quote_at` at 15:30 and 16:00, 2016-2023 (`7c4b77ba` splits the quote
+  pull around 2019-05-14, which the vendor cannot serve).
+- **Result (`2026-12-15-gamma-momentum-results.md`): no lead.** -0.00097 a quarter net of
+  1 bp, sign-flip p 0.51, 2 of 12 quarters positive, 120 trades. Two Sonnet lanes (one
+  from the raw payloads) and the lead's recompute agree to six decimals.
+- Vendor gaps: no greeks in 2016 (the four 2016 quarters have no trades) or from 2020-08
+  to 2021-12 (four alarmed batches excluded).
+
 ## Reproducibility and handoff
 
 - The rules and results are durable in the research notes named above, all on `main`.
@@ -188,4 +200,5 @@ and a pull.
   cell selection may be searched on 2020-2023. Path A0012 is unchanged. Any survivor is
   a lead for one test on the sealed 2024-2025, which stays sealed.
 - The fill probe ran on 13 December: no lead, the selling program is closed by its
-  rule 3. What to pursue next is the owner's decision (see the lane note).
+  rule 3. The gamma momentum test of 14-15 December gave no lead either. What to pursue
+  next is the owner's decision (see the lane note).
