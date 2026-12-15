@@ -4,6 +4,7 @@ Updated 2026-12-15 by Claude Opus 5.5 (gamma-conditioned SPX momentum test run: 
 
 ## Now
 
+- **(A) Gamma-conditioned SPX momentum, 14-15 December (owner-approved rules `docs/research/itm-forecast-and-copula-concerns/2026-12-14-gamma-momentum-prestatement.md`; results `2026-12-15-gamma-momentum-results.md`; memo of 13 December, section 6):** no lead, -0.00097 a quarter net of 1 bp, p 0.51, 2 of 12 quarters; lanes A and B and the lead agree to six decimals. ThetaData pulled through onboarding (configs `source-theta-spx-gamma.json`, `source-theta-spxw-quote-at*.json`, three quote stores split around the vendor-failing 2019-05-14). Vendor has no 2016 greeks and none 2020-08 to 2021-12 (four alarmed batches excluded). Scratch scripts not kept.
 - **(A) DUBIOUS DATA, EXCLUDED (owner 2026-12-08):** APRN ARNC AYX CHK.1 COG CS CTL CZR DD NRZ REGI SLCA TELL TIF WUBA WLL.1 I are out of every ITM run, score, cell test and copula input. List and reasons: `/home/russell/data/index_options/derived/daily-closes/v20261208/excluded-series.csv`. Dataset `v20261211` has no member for them; results dated before 2026-12-08 still include them.
 - **Direction (Path A0011):** find, confirm and size option mispricing that survives costs: (1) statistical tests flag cells, (2) a forecast, (3) the MIO sizes. Stage 3 is not defined: do not anchor on it.
 - **(A) Cells per year (all sell side; Path A0012):** 2020: 2,477; 2021: 1,053; 2022: 1,680; 2023: 2,259. 2018 and 2019 are scored on the 2020 cells.
@@ -62,6 +63,7 @@ Updated 2026-12-15 by Claude Opus 5.5 (gamma-conditioned SPX momentum test run: 
 
 - `docs/decisioning/path.csv` (A0009, A0011, A0012, A0014, A0015); the memos of 11 and 12 December; `docs/explanations/itm-forecast.pdf`
 - ADR-0343, ADR-0342 amendments 1 and 2, ADR-0331 amendments 4 and 5 in `docs/architecture/decision-log.md`
+- The 13-15 December research notes: `2026-12-13-thetadata-schemes.md` (ThetaData access and literature), the gamma prestatement and results.
 - (B) ADR-0341; [Options edge study](research/strategy-economics/2026-12-01-options-edge.md); ADR-0336..0340
 
 ## Do not
@@ -71,4 +73,5 @@ Updated 2026-12-15 by Claude Opus 5.5 (gamma-conditioned SPX momentum test run: 
 - Use a rank-selected stock's sessions from before its admission year for entry, testing or the forecast (Path A0009); the copula's dependence estimate is the one exception (A0014).
 - Impute, fill or interpolate a model input; clear an alarmed snapshot; overwrite a hashed file.
 - Bypass storage_guard or change reserves.
+- Rerun the option-selling tests or the gamma momentum test on the same years; any new idea needs its rules fixed and approved before data.
 - Edit Path rows or Current Work; treat a flag as a trade; build new modules where a JSON on the existing nodes will do.
