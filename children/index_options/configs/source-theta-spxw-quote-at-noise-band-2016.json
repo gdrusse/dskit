@@ -1,0 +1,29 @@
+{
+  "symbols": [
+    "SPXW"
+  ],
+  "start": "2016-01-04",
+  "end": "2019-05-14",
+  "quote_times": [
+    "09:31:00",
+    "10:00:00",
+    "10:30:00",
+    "11:00:00",
+    "11:30:00",
+    "12:00:00",
+    "12:30:00",
+    "13:00:00",
+    "13:30:00",
+    "14:00:00",
+    "14:30:00",
+    "15:00:00"
+  ],
+  "concurrency": 4,
+  "batch_units": 250,
+  "empty_guard_action": "scan",
+  "storage": {
+    "payload_codec": "gzip",
+    "observations_codec": "gzip"
+  },
+  "notes": "Split of source-theta-spxw-quote-at-noise-band.json, 2016-01-04 to 2019-05-13 (end exclusive 2019-05-14); same stream, times and settings. The vendor answers 400 for the whole-chain request on 2019-05-14 (see source-theta-spxw-quote-at-2016.json); the test drops that day as a missing level. Run as in source-theta-spxw-quote-at.json. Run python -m from outside /home/russell/dskit."
+}
