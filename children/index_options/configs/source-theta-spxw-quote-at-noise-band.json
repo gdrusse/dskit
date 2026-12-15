@@ -1,0 +1,29 @@
+{
+  "symbols": [
+    "SPXW"
+  ],
+  "start": "2016-01-04",
+  "end": "2024-01-01",
+  "quote_times": [
+    "09:31:00",
+    "10:00:00",
+    "10:30:00",
+    "11:00:00",
+    "11:30:00",
+    "12:00:00",
+    "12:30:00",
+    "13:00:00",
+    "13:30:00",
+    "14:00:00",
+    "14:30:00",
+    "15:00:00"
+  ],
+  "concurrency": 4,
+  "batch_units": 250,
+  "empty_guard_action": "scan",
+  "storage": {
+    "payload_codec": "gzip",
+    "observations_codec": "gzip"
+  },
+  "notes": "Half-hourly index level by put-call parity for the pre-stated test docs/research/itm-forecast-and-copula-concerns/2026-12-15-noise-band-prestatement.md (owner approved 2026-12-14). option_quote_at for SPXW, whole chain's last NBBO at each time, 2016-01-04 to 2023-12-29 (end exclusive 2024-01-01); 15:30 and 16:00 come from source-theta-spxw-quote-at.json. Starts only after the gamma test's pull ends. Run as in source-theta-spxw-quote-at.json. Needs the local Theta Terminal on 127.0.0.1:25503. Run python -m from outside /home/russell/dskit."
+}
