@@ -68,6 +68,13 @@ The approved rules left these open. None changes a rule above.
   the quotes carry no index level. A refused curve, or a range end outside the curve's strikes: no trade.
 - **Contract shapes:** `between` pays YES from `floor_strike` to `cap_strike`, `greater` above
   `floor_strike`, `less` below `cap_strike`, priced by `CurveBinaryFairValue`.
+- **Missing range fields (seen in the listing, before any price or result was read):** 1,171 of 3,333 contracts,
+  all before 21 December 2022, carry no `strike_type`, `floor_strike` or `cap_strike`. Their label states the
+  range and is used instead: "A to B" = `between` A and B; "X or above" or "X or higher" = `greater`, from X;
+  "X or below" or "X or lower" = `less`, up to X. The same reading is checked on the contracts that have both. A
+  label that is not one of these drops the contract.
+- **Days dropped:** events that did not close at 16:00 New York on their own date, and the half days
+  2022-11-25, 2023-07-03 and 2023-11-24.
 - **Both sides qualify:** take the larger edge. The edge is decided on the decision candle; the fill may be
   worse or better and is taken as it is.
 - **Payoff:** Kalshi's own `result` field (`yes` or `no`). Another value drops the contract and is counted. It is
