@@ -3,7 +3,7 @@
 **FROZEN RECORD since 2026-12-16 (ADR-0344, owner approved).** No new work is recorded here. Code, configs, journal and data paths stay, so recorded commands still run. Continue in:
 - `children/option_mispricing/docs/RE-ENTRY.md`: workstream (A), the cell test, ITM forecast and copula.
 - `children/options_mio/docs/RE-ENTRY.md`: workstream (B), the optimizer, MIO chain and options-edge build.
-- Kalshi S&P contracts: `children/correlation_arb` already covers them; whether to add a child is open with the owner.
+- `children/correlation_arb/docs/RE-ENTRY.md`: Kalshi S&P contracts against SPXW (no separate child).
 
 Last state below, 2026-12-15, by Claude Opus 5.5 and Claude Fable 5.2; "Next" is history where a new note differs.
 

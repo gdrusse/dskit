@@ -40457,16 +40457,16 @@ fit. Standardisation statistics come from the fitted (purged) rows.
 
 **Limits.** Nothing dated 2023 or later is requested (the last unit is 2022-12-30). The 17 doubtful stocks stay out. The pull is evidence for the pre-stated fill probe only.
 
-## ADR-0344 — One child per research lane: `option_mispricing` and `options_mio` created, `kalshi_index` held (owner approved 2026-12-16)
+## ADR-0344 — One child per research lane: `option_mispricing` and `options_mio` created, `kalshi_index` not created (owner approved 2026-12-16)
 
 **Status.** Approved by the owner 2026-12-16 ("Merge and push when done"), drafted by Claude Fable 5.2 at the owner's request of the same day ("break these up into different child projects", "make sure to carry over any relevant info"). Built: `option_mispricing`, `options_mio` and the freeze of `index_options`.
 
-**Held: `kalshi_index`.** The draft missed that `children/correlation_arb` already owns this idea. Its plan of 2026-10-07 prices KXINX and KXINXU from SPXW options, its Stage 0 source configs exist, and the market readers, fee columns, bounds and curve pricer it needs are already in dskit (ADR-0256, ADR-0257). A second child would duplicate it. The owner decides; the parts of this entry on `kalshi_index` do not take effect until then.
+**Not created: `kalshi_index`** (decided 2026-12-16 by Claude Fable 5.2, the owner having asked for a judgement call). The draft missed that `children/correlation_arb` already owns this idea. Its plan of 2026-10-07 prices KXINX and KXINXU from SPXW options, its Stage 0 source configs exist, and the market readers, fee columns, bounds and curve pricer it needs are already in dskit (ADR-0256, ADR-0257). A second child would duplicate it. The idea stays in `correlation_arb`; the parts of this entry on `kalshi_index` have no effect.
 
 **Problem.** `children/index_options` holds several lanes in one package (37 modules, 49,337 lines, 447 entries in `configs/`, one 80-line lane note). A session on one lane reads the state of all of them. The optimizer code cannot be lifted out cleanly: `ledger_studies`, `mio_contract`, `observations`, `edge_calibration` and `rl_env` form import cycles, `mio_worker` sits on top of them, and `ledger_studies` also imports `nodes`, `contracts` and `joint_scenarios`.
 
 **Decision.**
-1. Three new children (two built, see Held), each a copy of `children/_skeleton` with its own journal, configs, tests and lane note. No child imports another.
+1. Three new children (two built, see Not created), each a copy of `children/_skeleton` with its own journal, configs, tests and lane note. No child imports another.
    - `kalshi_index`: S&P contracts on Kalshi against the probability implied by SPXW options. Starts with the paper test, whose rules are approved separately.
    - `option_mispricing`: the cell test, the ITM forecast (A0015) and the copula joint scenarios (A0014).
    - `options_mio`: the optimizer that sizes option books, the MIO chain and the options-edge build (ADR-0336 to 0341).
