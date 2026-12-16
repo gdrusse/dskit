@@ -3,7 +3,8 @@
 Do Kalshi's daily S&P 500 range contracts trade far enough from the probability implied by
 same-day SPXW options to profit after fees, on May 2022 to December 2023?
 
-Status: **draft, awaiting the owner's approval.** No Kalshi pull and no test has run.
+Status: **rules approved by the owner on 2026-12-16 ("Yes").** The details under "Fixed before any
+price was read" were added the same day, after the approval and before any Kalshi price or result was read.
 
 ## Finding
 
@@ -27,7 +28,7 @@ or profit was looked at. The October screens of this child used 2026 data and re
 verdict on profit. The landscape survey cites a student project that found a signal in 2022,
 fading by 2024.
 
-## Rules (proposed)
+## Rules (approved)
 
 - **Events:** every `INXD` event closing 2022-05-01 to 2023-12-29, 20 months. Early closes and
   days without same-day SPXW quotes are dropped and counted.
@@ -51,17 +52,39 @@ fading by 2024.
 - **If a lead:** a forward paper test on live quotes from 2027-01-04, with the owner's approval.
   **If not:** the Kalshi S&P lane closes.
 
+## Fixed before any price was read
+
+The approved rules left these open. None changes a rule above.
+
+- **Events asked for:** every weekday from 2022-05-02 to 2023-12-29, by name
+  (`configs/source-kalshi-index-2022-2023.json`). An event with any other name is not seen.
+- **Clock:** New York time. The decision at a half hour uses SPXW quotes stamped at or before it and the Kalshi
+  candle whose end is exactly that minute. The fill uses the candle ending one minute later. Either
+  candle missing, or its needed side missing: no trade at that half hour, and the next one may still qualify.
+- **Prices:** candle closes of the YES bid and ask. A price at or below 0, or at or above 1, is not a quote.
+- **Option curve:** SPXW options expiring that day with bid above 0 and ask at or above bid, price = midpoint,
+  no discounting. `InnerBlockOptionPriceCDF` with `min_forward_pairs` 5, `min_wing_nodes` 3,
+  `max_inner_gap` 0.005, `max_outer_gap` 0.01, no other guard; `spot` is the median put-call parity level, since
+  the quotes carry no index level. A refused curve, or a range end outside the curve's strikes: no trade.
+- **Contract shapes:** `between` pays YES from `floor_strike` to `cap_strike`, `greater` above
+  `floor_strike`, `less` below `cap_strike`, priced by `CurveBinaryFairValue`.
+- **Both sides qualify:** take the larger edge. The edge is decided on the decision candle; the fill may be
+  worse or better and is taken as it is.
+- **Payoff:** Kalshi's own `result` field (`yes` or `no`). Another value drops the contract and is counted. It is
+  checked against the S&P 500 official close, and disagreements are counted, not corrected.
+- **Month:** the month of the event. Return = sum of net profit / sum of price plus fee paid.
+- **Description only, added:** the same test at half the fee (0.035), because Kalshi's schedule has listed a
+  lower rate for index contracts; it cannot turn a failure into a lead.
+
 ## Limits
 
 Candles carry no depth, so the result is per contract and says nothing about size. Power was not
 computed. The margin and the fee rounding are choices made before any outcome was seen.
 
-## Needed before a run
+## Before the run
 
-1. The owner's approval of these rules and of one small Kalshi pull.
-2. A date bound on the `kalshi_history` connector's market listing: today it lists a whole
-   series, 2024 onward included, which the seal forbids (`close_window` bounds trades only).
-   A decision-log entry first.
+1. Owner approval: given 2026-12-16.
+2. Date bound: the connector's `events` setting (ADR-0345) asks for named events only.
 
 ## Sources
 
