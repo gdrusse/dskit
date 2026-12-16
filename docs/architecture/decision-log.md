@@ -40456,3 +40456,35 @@ fit. Standardisation statistics come from the fitted (purged) rows.
 **Child (JSON and data only).** A source config `children/index_options/configs/source-theta-trade-quote-calls.json` naming the units of the flagged calls book (calls with `zb` at or above 1.5 on their snapshot entries, 2018-01-01 to 2022-12-31: 34,628 units over 336 stocks, roots taken through `configs/root-renames.json`), `end` 2023-01-01. Store under `/home/russell/data/index_options/raw/theta-trade-quote-calls/v20261213`, admitted by `storage_guard`.
 
 **Limits.** Nothing dated 2023 or later is requested (the last unit is 2022-12-30). The 17 doubtful stocks stay out. The pull is evidence for the pre-stated fill probe only.
+
+## ADR-0344 — One child per research lane: `kalshi_index`, `option_mispricing`, `options_mio` (proposed 2026-12-16)
+
+**Status.** Proposed by Claude Fable 5.2 at the owner's request of 2026-12-16 ("break these up into different child projects", "make sure to carry over any relevant info"). Nothing is created or moved until the owner approves.
+
+**Problem.** `children/index_options` holds several lanes in one package (37 modules, 49,337 lines, 447 entries in `configs/`, one 80-line lane note). A session on one lane reads the state of all of them. The optimizer code cannot be lifted out cleanly: `ledger_studies`, `mio_contract`, `observations`, `edge_calibration` and `rl_env` form import cycles, `mio_worker` sits on top of them, and `ledger_studies` also imports `nodes`, `contracts` and `joint_scenarios`.
+
+**Decision.**
+1. Three new children, each a copy of `children/_skeleton` with its own journal, configs, tests and lane note. No child imports another.
+   - `kalshi_index`: S&P contracts on Kalshi against the probability implied by SPXW options. Starts with the paper test, whose rules are approved separately.
+   - `option_mispricing`: the cell test, the ITM forecast (A0015) and the copula joint scenarios (A0014).
+   - `options_mio`: the optimizer that sizes option books, the MIO chain and the options-edge build (ADR-0336 to 0341).
+2. `children/index_options` becomes the frozen record. Its code, configs, journal, memos and paths stay where they are, so every recorded command and pinned hash keeps working. No new work is recorded there.
+3. **Knowledge moves now, code moves only when needed.** When a lane next builds something, the pieces it needs graduate to dskit if a second project could use them, or move to that child, under their own entry. Nothing is copied into two places.
+
+**What each new child carries on the first day.**
+
+| Carried | `kalshi_index` | `option_mispricing` | `options_mio` |
+|---|---|---|---|
+| Lane note: state, open questions, do-not-repeat list | the Kalshi proposal; the closed gamma and noise-band tests | workstream (A) of the current note; the closed option-selling tests | workstream (B) of the current note; the undefined scenario feed |
+| Path rows drafted for the owner to approve | A0003 | A0003, A0009, A0011, A0012, A0014, A0015 | A0003, A0009, A0014 |
+| Links to the research notes, memos and explanations | candidates, gamma, noise band | ITM, copula, flagged cells | MIO formulation, `mio-inputs`, stress replays |
+| Data, by existing location or catalog id (no copies) | `theta-spx-gamma-momentum`, `theta-spxw-noise-band` | ITM dataset, panel, forecast and copula runs, trade prints | forecast and copula runs |
+| Standing rules | the 2024-2026 seal, date bound at the read call, no imputation, excluded alarmed batches | the same, plus the 17 excluded stocks | the same, plus the 17 excluded stocks |
+
+**Shared Kalshi code.** The connectors are already in dskit (`onboarding/libs/kalshi.py`, `kalshi_history.py`). The fee mapping, market and candle readers and the binary-contract sizer are in `children/crypto_trading` (`fees.py`, `kalshi_rows.py`, `sizing.py`). `kalshi_index` needs them, so they graduate to dskit under a separate entry before its first run; `crypto_trading` then imports them from there.
+
+**Files.** New: three skeleton copies (37 files each, less any seam the lane does not use). Edited: `docs/RE-ENTRY.md` (three rows added, `index_options` marked frozen), `children/index_options/docs/RE-ENTRY.md` (pointers to the new children), `children/README.md` if it lists children.
+
+**Consequences.** Old results stay reproducible. Until code moves, reruns of old studies still go through `index_options`. The large optimizer modules stay tangled; untangling them is a later project and is not part of this entry.
+
+**Not decided here.** The Kalshi paper-test rules, any data request, and any read of 2024 or later.
