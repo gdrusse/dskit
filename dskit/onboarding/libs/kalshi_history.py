@@ -628,6 +628,10 @@ class _MarketWalk:
                     raise AssetError(
                         [f"{label}: market {row['ticker']!r} is of event {row['event_ticker']!r}, "
                          f"not the {event!r} asked for"])
+                if _instant(row["close_time"]) is None:
+                    raise AssetError(
+                        [f"{label}: market {row['ticker']!r} has close_time {row['close_time']!r}; without one "
+                         "its candle window would run to the capture, past the named event"])
                 rows.append(row)
         return rows
 
@@ -1596,6 +1600,8 @@ class KalshiHistoryConnector(Connector):
             return "must be a non-empty list of event tickers"
         if len(set(events)) != len(events):
             return "must not repeat"
+        if not all(event.isascii() and event.replace("-", "").replace(".", "").isalnum() for event in events):
+            return "must hold only letters, digits, '-' and '.' (one event per entry)"
         known = [s for s in series if isinstance(s, str)] if isinstance(series, list) else []
         if not all(any(_event_of(event, s) for s in known) for event in events):
             return "must each be '<series>-...' under a configured series"

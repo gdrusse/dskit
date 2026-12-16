@@ -2667,7 +2667,8 @@ def test_events_candles_ignore_the_cursor():
 
 @pytest.mark.parametrize("value", [
     [], "KXBTCD-23MAR15", [1], [""], ["KXBTCD-23MAR15", "KXBTCD-23MAR15"], ["KXETHD-23MAR15"], ["KXBTCD"], ["KXBTCD-"],
-    ["KXBTCDX-23MAR15"], None])
+    ["KXBTCDX-23MAR15"], None, ["KXBTCD-23MAR15,KXBTCD-24JAN02"], ["KXBTCD-23MAR15&series_ticker=X"],
+    ["KXBTCD-23MAR15\n"], ["KXBTCD- 23"]])
 def test_events_bad_shapes_refused(value):
     with pytest.raises(AssetError, match="config.events"):
         KalshiHistoryConnector().resolve_knobs({**CONFIG, "events": value})
@@ -2679,3 +2680,20 @@ def test_events_walk_each_under_its_own_series():
                                  "/markets": {"markets": [], "cursor": ""}})
     read(conn, ["markets"], config)
     assert [p["event_ticker"] for p in script.params("/historical/markets")] == ["KXA-23MAR15", "KXAB-23MAR15"]
+
+
+@pytest.mark.parametrize("close", [None, "", "soon"])
+def test_events_a_market_without_a_close_time_refuses_before_any_candle_request(close):
+    # Its candle window would otherwise run to the capture, years past the named event.
+    raw = {**dated_market("KXBTCD-23MAR15"), "close_time": close}
+    conn, script, _ = connector(event_routes(**{"/historical/markets": {"markets": [raw], "cursor": ""}}))
+    with pytest.raises(AssetError, match="close_time"):
+        read(conn, ["candles"], {**EVENTS_CONFIG, "events": ["KXBTCD-23MAR15"]})
+    assert not any("candlesticks" in path for path in script.paths())
+
+
+def test_events_a_candle_request_ends_by_the_markets_close():
+    conn, script, _ = connector(event_routes())
+    read(conn, ["candles"], EVENTS_CONFIG)
+    asked = script.params("/historical/markets/KXBTCD-23MAR15-T1/candlesticks")
+    assert asked and all(p["end_ts"] < unix("2023-03-16T00:00:00Z") for p in asked)
