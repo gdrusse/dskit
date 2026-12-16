@@ -23,6 +23,7 @@ EXPECTED_FILES = {
     "CLAUDE.md",
     "README.md",
     "journal.json",
+    "docs/data-structures.md",
     "docs/decisioning/README.md",
     "docs/decisioning/actions.csv",
     "docs/decisioning/path.csv",

@@ -7,6 +7,8 @@ record in `children/index_options` (ADR-0344).
 
 ## The child rules (ADR-0021)
 
+- **README opens with `## Abstract`; `docs/data-structures.md` prints real rows**
+  of every table and says how to read them. Update both when data or results change (ADR-0346).
 - **Standalone explanations live in `docs/explanations/`.** Put worked,
   self-contained explanations there rather than beside decision records or
   research notes.
@@ -112,6 +114,7 @@ models/                # fitted ML/optimization artifacts (gitignored)
 journal.json           # dskit.journal marker
 docs/decisioning/      # actions.csv + path.csv; README generated
 docs/RE-ENTRY.md       # the lane note: Now / Next / Blocked; rewritten whole at /wrap
+docs/data-structures.md # each table: where, one row, a real printout, how to read it
 docs/explanations/     # README points to record-explanation
 docs/memos/            # README points to memo
 docs/plans/            # the child's own project-specific plan builds

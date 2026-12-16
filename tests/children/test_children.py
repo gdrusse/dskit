@@ -76,3 +76,51 @@ def test_every_child_has_a_journal_marker():
         if not os.path.isfile(os.path.join(child, "journal.json"))
     ]
     assert not missing, f"child missing journal.json (run the refresh skill): {missing}"
+
+
+#: Children older than ADR-0346: each leaves this list the next time it is worked on. Never add to it.
+PREDATE_ABSTRACT_RULE = {
+    "crypto_trading", "index_options", "intraday_equities", "intraday_poc", "pmquant", "portfolio_policy",
+    "statistical_arbitrage", "stock_options",
+}
+
+
+def documentation_problems(child_dir):
+    """What a child's abstract and data-structures document lack (ADR-0346), as messages."""
+    problems = []
+    with open(os.path.join(child_dir, "README.md"), encoding="utf-8") as fh:
+        readme = fh.read()
+    if "\n## Abstract\n" not in readme:
+        problems.append("README.md has no '## Abstract' section")
+    path = os.path.join(child_dir, "docs", "data-structures.md")
+    if not os.path.isfile(path):
+        return [*problems, "docs/data-structures.md is missing"]
+    with open(path, encoding="utf-8") as fh:
+        structures = fh.read()
+    if "```" not in structures:
+        problems.append("docs/data-structures.md shows no printout")
+    for name, text in (("README.md", readme), ("docs/data-structures.md", structures)):
+        if "> Template" in text:
+            problems.append(f"{name} still carries the template text")
+    return problems
+
+
+def test_every_child_states_an_abstract_and_shows_its_data_structures():
+    found = {
+        os.path.basename(child): documentation_problems(child)
+        for child in children_dirs()
+        if os.path.basename(child) not in PREDATE_ABSTRACT_RULE
+    }
+    assert not {name: problems for name, problems in found.items() if problems}
+
+
+def test_the_abstract_rule_exempts_only_children_that_exist_and_still_need_it():
+    existing = {os.path.basename(child): child for child in children_dirs()}
+    assert PREDATE_ABSTRACT_RULE <= set(existing)
+    assert [n for n in sorted(PREDATE_ABSTRACT_RULE) if not documentation_problems(existing[n])] == []
+
+
+def test_the_untouched_skeleton_would_be_refused():
+    problems = documentation_problems(os.path.join(CHILDREN, "_skeleton"))
+    assert [p for p in problems if "template text" in p] == [
+        "README.md still carries the template text", "docs/data-structures.md still carries the template text"]

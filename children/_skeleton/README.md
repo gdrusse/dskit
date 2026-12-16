@@ -6,6 +6,18 @@
 > grep -rl yourproject . | xargs sed -i 's/yourproject/<name>/g' &&
 > mv yourproject <name>`
 
+## Abstract
+
+> Template: replace this whole section. Five or six plain sentences, no jargon.
+
+**Question.** What this project wants to find out.
+**Approach.** How, in one or two sentences.
+**Data.** Which data, which dates, and what is off limits.
+**Status.** What has run and what has not.
+**Finding so far.** The main result with its number, or "none yet".
+
+What the data looks like: [`docs/data-structures.md`](docs/data-structures.md).
+
 A child consumes dskit, never modifies it: tier-3 code plus JSON configs
 over the three seams — a connector (onboarding), registered node kinds
 (pipeline), its own asset model (assets). The domain lives in `configs/`.
@@ -180,6 +192,7 @@ _skeleton/
 │   ├── actions.csv
 │   └── path.csv
 ├── docs/RE-ENTRY.md       # the lane note: Now / Next / Blocked; rewritten whole at /wrap
+├── docs/data-structures.md # each table: where, one row, a real printout, how to read it
 ├── docs/explanations/     # child-specific tutorials and walkthroughs
 │   └── README.md          # use record-explanation
 ├── docs/memos/            # durable implementation and operational handoffs

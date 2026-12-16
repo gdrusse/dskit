@@ -1,9 +1,19 @@
 # option_mispricing — a dskit child
 
-Finds option contracts the market misprices, forecasts whether they finish in the money, and
-models how many finish there together (cell test, ITM forecast, copula joint scenarios).
-Status: **no tradable edge found; option selling is closed.** The package code is still the
-skeleton's sample: the lane's working code, configs and results stay in `children/index_options`
+## Abstract
+
+**Question.** Are some US stock options priced wrongly enough to earn money after trading costs?
+**Approach.** Three steps. Test which groups of contracts (stock, call or put, time to expiry, distance
+from the stock price) made money in past years; forecast the chance that each contract finishes in the
+money; model how many finish there together, since many small sales can all lose on the same day.
+**Data.** End-of-day quotes and expiry outcomes for 598 US stocks, 2017 to 2023. Nothing dated 2024 or
+later may be read.
+**Status.** All three steps have run for 2020 to 2023; no new run is authorized.
+**Finding so far.** No tradable edge. The forecast is slightly better than the market's own probability,
+proven only for calls, and selling the flagged contracts did not beat holding cash. Option selling is closed.
+
+What the data looks like: [`docs/data-structures.md`](docs/data-structures.md). The package code is still
+the skeleton's sample: the lane's working code, configs and results stay in `children/index_options`
 (frozen record, ADR-0344) until a new build needs them here.
 
 A child consumes dskit, never modifies it: tier-3 code plus JSON configs

@@ -44,6 +44,7 @@ _skeleton/
 │   ├── README.md             # GENERATED from actions.csv / path.csv
 │   ├── actions.csv
 │   └── path.csv
+├── docs/data-structures.md   # each table: where, one row, a real printout, how to read it
 ├── docs/RE-ENTRY.md          # the lane note: Now / Next / Blocked; rewritten whole at /wrap
 ├── docs/research/            # research agent markdown
 │   └── .gitkeep
@@ -95,6 +96,11 @@ _skeleton/
   outcomes, and operational caveats go in `docs/memos/`. They are reviewed
   documents, not ADRs and not journaled research. The skeleton initializes the
   folder so every copied child inherits it.
+- **Every child says what it is and shows its data** (ADR-0346). `README.md` opens
+  with `## Abstract` (question, approach, data, status, finding so far), and
+  `docs/data-structures.md` gives each table's place, what one row is, an actual
+  printout and how to read it. `tests/children/test_children.py` refuses a child
+  without them; children older than the rule are exempt by name until next worked on.
 - **Every child carries a re-entry note.** `docs/RE-ENTRY.md` is the lane's
   one-screen handoff (Now, Next, Blocked / owner decisions, Read first, Do
   not), at most 80 lines, rewritten whole at every `/wrap`; the replaced note

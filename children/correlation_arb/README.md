@@ -1,13 +1,22 @@
 # correlation_arb — a dskit child
 
-Research child for **correlation-based arbitrage and relative value**:
-trades that exploit co-movement between assets (pairs and factor-residual stat
-arb, options dispersion, and event contracts hedged with correlated liquid
-instruments). Status: **Stage 0 configured, nothing pulled.** The `source-kalshi-*`,
-`source-cboe-0dte` and `suite-kalshi-history-index-markets` configs register dskit's
-existing packs; the child adds no code. Plan: `docs/plans/2026-10-07-implementation-plan.md`;
-the new dskit capability is built (ADR-0256: market rows, decisions, quote state; ADR-0257: digital
-bounds, curve, coherence).
+## Abstract
+
+**Question.** When two markets price the same or closely linked things, do they disagree by enough to profit
+after costs?
+**Approach.** Compare linked prices and trade only a gap larger than the fees. The first test compares
+Kalshi contracts on where the S&P 500 closes today with the chance implied by S&P 500 options expiring today.
+**Data.** Kalshi contracts and one-minute prices, and S&P 500 option quotes every half hour, May 2022 to
+December 2023. Nothing dated 2024 or later may be read.
+**Status.** The rules of the Kalshi test are approved and fixed
+(`docs/research/kalshi-index-kill-test/`); its data is being collected. No trading, paper or live.
+**Finding so far.** None yet. The October 2026 screens gave no verdict, because no Kalshi order books had been
+recorded and the option feed was delayed.
+
+What the data looks like: [`docs/data-structures.md`](docs/data-structures.md). Plan:
+`docs/plans/2026-10-07-implementation-plan.md`. The wider scope is pairs and factor-residual trading,
+options dispersion, and event contracts hedged with liquid instruments. The dskit pieces are ADR-0256 (market
+rows, decisions, quote state), ADR-0257 (digital bounds, curve, coherence) and ADR-0345 (named events).
 
 A child consumes dskit, never modifies it: tier-3 code plus JSON configs
 over the three seams — a connector (onboarding), registered node kinds

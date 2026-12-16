@@ -1,10 +1,21 @@
 # options_mio — a dskit child
 
-Sizes option positions with mixed integer optimization: joint scenarios in, whole-contract books
-out, scored after costs. Status: **no formulation is defined or locked, and no result is proven
-profitable.** The package code is still the skeleton's sample: the lane's working code, configs
-and results stay in `children/index_options` (frozen record, ADR-0344) until a new build needs
-them here.
+## Abstract
+
+**Question.** Given a forecast, how many of each option contract should be held, if any?
+**Approach.** Mixed integer optimization: a solver picks whole numbers of contracts that do best over
+thousands of simulated outcomes, within limits on cash and on losses in the worst outcomes.
+**Data.** Simulated joint outcomes for 321 stocks (2022 set), option quotes, and the order and account
+records of past runs on 2019 and 2021. Nothing dated 2024 or later may be read.
+**Status.** The solver chain is built and has run end to end on made-up data only. No formulation is
+defined or locked.
+**Finding so far.** No profitable book. All three sizing methods tried on April to December 2021 lost on
+the third quarter's settled trades, and none was profitable in every quarter. An optimizer comes after a
+simple book that beats cash, and there is none yet.
+
+What the data looks like: [`docs/data-structures.md`](docs/data-structures.md). The package code is still
+the skeleton's sample: the lane's working code, configs and results stay in `children/index_options`
+(frozen record, ADR-0344) until a new build needs them here.
 
 A child consumes dskit, never modifies it: tier-3 code plus JSON configs
 over the three seams — a connector (onboarding), registered node kinds
