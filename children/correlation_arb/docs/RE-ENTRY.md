@@ -1,6 +1,6 @@
 # RE-ENTRY — correlation_arb
 
-Updated: 2026-12-16 by Claude Fable 5.2 (Kalshi S&P test moved here; the rest is the 2026-10-10 note). Rewritten whole at every `/wrap`; the note
+Updated: 2026-12-16 by Claude Fable 5.2 (Kalshi S&P test run and closed; the rest is the 2026-10-10 note). Rewritten whole at every `/wrap`; the note
 this replaced is at the top of `docs/archive/re-entry/correlation_arb.md` (dskit repo).
 
 ## Now
@@ -16,18 +16,16 @@ this replaced is at the top of `docs/archive/re-entry/correlation_arb.md` (dskit
 - Final candidate `93f81a31`: correctness lens 0 Critical / 0 Major / 2 Minor /
   3 Nit; tests lens 0 / 0 / 6 / 6. Child suite 67 passed, 9 skipped. Nothing is
   pulled beyond Stage 0.
-- **This child owns the Kalshi S&P idea (ADR-0344, 2026-12-16).** The October screens (`docs/memos/`) gave
-  no verdict: no recorded books, and a delayed hedge feed. Kalshi's archive has daily S&P ranges from May 2022,
-  and the SPXW half-hour quotes held under `index_options` include the same-day expiry, so the kill test can
-  run on 2022-2023 history. Draft rules: `docs/research/kalshi-index-kill-test/2026-12-16-prestatement-draft.md`.
+- **Kalshi S&P kill test (2026-12-16): no lead, idea closed by its approved rules.** +3.3% a month per dollar paid
+  over 20 months, p 0.63 against the 0.10 set beforehand; 358 trades, two independent programs agree. Light ML and
+  the MIO were not run: they cannot rescue a failed simple rule. Low power: not proven, rather than proven zero.
+  `docs/research/kalshi-index-kill-test/2026-12-16-results.md`.
+- The data is held: Kalshi `INXD` markets and 1-minute candles and same-day SPXW half-hour quotes, both May 2022 to
+  December 2023 (`docs/data-structures.md`).
 
 ## Next
 
-Owner: approve the draft rules above. Then bound the `kalshi_history` market listing by date (decision-log entry
-first), pull 2022-2023 only, and run Stage 1, the kill test, per `docs/plans/2026-10-07-implementation-plan.md`:
-1. wire the venue field map into `BinaryMarketRows`, `QuoteBarRows` and
-   `DecisionRows` in the child configs;
-2. run `DigitalBounds` against the binary quotes.
+Nothing is authorized. The owner picks the next idea; its rules are written and approved before data.
 
 ## Blocked / owner decisions
 
@@ -48,4 +46,4 @@ after a skip, `by_status`, leg-order determinism).
 
 - No trading, no live orders; Stage 0 pulls only what its configs declare.
 - Request, read or decode nothing dated 2024 or later: the three `source-kalshi-history-*index` configs list whole
-  series and must not be run until bounded. No live quotes without the owner's approval.
+  series and must not be run; name events instead (ADR-0345). No live quotes without the owner's approval.

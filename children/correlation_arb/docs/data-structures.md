@@ -50,7 +50,7 @@ contracts traded, `open_interest` the contracts then outstanding.
 
 **Watch out for:** a minute with nothing to report has no row, so look for the exact minute and never carry an old
 price forward. Candles do not say how many contracts were offered at the price. An `INXD` event can hold
-contracts whose ticker starts with `INXW`; group by the contract's `event_ticker`, not by its name.
+contracts whose ticker starts with `INXW` or `INXM`; group by the contract's `event_ticker`, not by its name.
 
 ## 3. S&P 500 options expiring the same day
 

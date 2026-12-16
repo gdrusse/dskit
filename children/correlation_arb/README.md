@@ -8,10 +8,10 @@ after costs?
 Kalshi contracts on where the S&P 500 closes today with the chance implied by S&P 500 options expiring today.
 **Data.** Kalshi contracts and one-minute prices, and S&P 500 option quotes every half hour, May 2022 to
 December 2023. Nothing dated 2024 or later may be read.
-**Status.** The rules of the Kalshi test are approved and fixed
-(`docs/research/kalshi-index-kill-test/`); its data is being collected. No trading, paper or live.
-**Finding so far.** None yet. The October 2026 screens gave no verdict, because no Kalshi order books had been
-recorded and the option feed was delayed.
+**Status.** The first test has run and is closed. Nothing else is authorized. No trading, paper or live.
+**Finding so far.** No lead. Over 20 months the Kalshi rule returned +3.3% a month per dollar paid, too erratic to
+tell from luck (p 0.63 against the 0.10 set beforehand). Result:
+`docs/research/kalshi-index-kill-test/2026-12-16-results.md`.
 
 What the data looks like: [`docs/data-structures.md`](docs/data-structures.md). Plan:
 `docs/plans/2026-10-07-implementation-plan.md`. The wider scope is pairs and factor-residual trading,
