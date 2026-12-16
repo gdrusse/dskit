@@ -1,0 +1,18 @@
+# A child project's OWN packaging — the child is installable on its own,
+# in-repo and after graduation, and dskit is its only coupling.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "options_mio"
+version = "0.0.1"
+description = "Sizing option books with mixed integer optimization, on dskit."
+requires-python = ">=3.11"
+# `dskit` is the ONLY dependency and the only coupling (ADR-0021) — never a
+# path into the dskit repo. Your own heavy libraries (vendor SDKs, torch, …)
+# are added here too, but stay imported only inside run()/read().
+dependencies = ["dskit"]
+
+[tool.setuptools.packages.find]
+include = ["options_mio*"]

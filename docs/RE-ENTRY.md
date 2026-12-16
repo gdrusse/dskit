@@ -7,7 +7,9 @@ history questions, the memos and ADRs are reached from the lane note's links.
 | Lane | Note | State (one line, dated) |
 |---|---|---|
 | dskit core | "Core" below | 2026-11-27: Static MIO template and validator reviewed at `211dedc` on the local branch. State transitions and custom algorithm design are next. |
-| index_options | children/index_options/docs/RE-ENTRY.md | 2026-12-15: (A) pre-stated gamma-conditioned SPX momentum test ran on newly pulled ThetaData (SPX/SPXW greeks and OI, SPXW quotes at 15:30/16:00, 2016-2023): no lead (-0.00097 a quarter, p 0.51); option selling already closed 2026-12-13. Fable session `index-options-next` researching the next direction; owner decides |
+| option_mispricing | `children/option_mispricing/docs/RE-ENTRY.md` | 2026-12-16: new child (ADR-0344), carries the cell test, ITM forecast and copula; every option-selling test closed with no edge; owner picks the next idea |
+| options_mio | `children/options_mio/docs/RE-ENTRY.md` | 2026-12-16: new child (ADR-0344), carries the optimizer, MIO chain and options-edge build; no formulation defined, nothing authorized |
+| index_options | `children/index_options/docs/RE-ENTRY.md` | 2026-12-16: FROZEN record (ADR-0344); last tests (SPX gamma momentum, all-day trend rule) closed with no lead; work continues in the two children above |
 | crypto_trading | `children/crypto_trading/docs/RE-ENTRY.md` | 2026-10-19: historical 600-entry audit complete; method24 two-cell Kalshi recommendation beat market scores in later W4/W5; retrospective; protected tests closed; two final reviews passed |
 | correlation_arb | `children/correlation_arb/docs/RE-ENTRY.md` | 2026-10-09: child + ADR-0256/0257 on main; Stage 1 kill test next |
 | statistical_arbitrage | `children/statistical_arbitrage/docs/RE-ENTRY.md` | 2026-10-21: prediction-only studies ADR-0272..0275: ATM-spread reversion; best now the pooled-scaled blend on the vol-scaled label (ATM 20d R²oos 0.25→0.27, the most robust pass); Theta Greeks/flow/market features add nothing; skew none; no edge claim |

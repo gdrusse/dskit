@@ -40457,14 +40457,16 @@ fit. Standardisation statistics come from the fitted (purged) rows.
 
 **Limits.** Nothing dated 2023 or later is requested (the last unit is 2022-12-30). The 17 doubtful stocks stay out. The pull is evidence for the pre-stated fill probe only.
 
-## ADR-0344 — One child per research lane: `kalshi_index`, `option_mispricing`, `options_mio` (proposed 2026-12-16)
+## ADR-0344 — One child per research lane: `option_mispricing` and `options_mio` created, `kalshi_index` held (owner approved 2026-12-16)
 
-**Status.** Proposed by Claude Fable 5.2 at the owner's request of 2026-12-16 ("break these up into different child projects", "make sure to carry over any relevant info"). Nothing is created or moved until the owner approves.
+**Status.** Approved by the owner 2026-12-16 ("Merge and push when done"), drafted by Claude Fable 5.2 at the owner's request of the same day ("break these up into different child projects", "make sure to carry over any relevant info"). Built: `option_mispricing`, `options_mio` and the freeze of `index_options`.
+
+**Held: `kalshi_index`.** The draft missed that `children/correlation_arb` already owns this idea. Its plan of 2026-10-07 prices KXINX and KXINXU from SPXW options, its Stage 0 source configs exist, and the market readers, fee columns, bounds and curve pricer it needs are already in dskit (ADR-0256, ADR-0257). A second child would duplicate it. The owner decides; the parts of this entry on `kalshi_index` do not take effect until then.
 
 **Problem.** `children/index_options` holds several lanes in one package (37 modules, 49,337 lines, 447 entries in `configs/`, one 80-line lane note). A session on one lane reads the state of all of them. The optimizer code cannot be lifted out cleanly: `ledger_studies`, `mio_contract`, `observations`, `edge_calibration` and `rl_env` form import cycles, `mio_worker` sits on top of them, and `ledger_studies` also imports `nodes`, `contracts` and `joint_scenarios`.
 
 **Decision.**
-1. Three new children, each a copy of `children/_skeleton` with its own journal, configs, tests and lane note. No child imports another.
+1. Three new children (two built, see Held), each a copy of `children/_skeleton` with its own journal, configs, tests and lane note. No child imports another.
    - `kalshi_index`: S&P contracts on Kalshi against the probability implied by SPXW options. Starts with the paper test, whose rules are approved separately.
    - `option_mispricing`: the cell test, the ITM forecast (A0015) and the copula joint scenarios (A0014).
    - `options_mio`: the optimizer that sizes option books, the MIO chain and the options-edge build (ADR-0336 to 0341).
@@ -40476,14 +40478,14 @@ fit. Standardisation statistics come from the fitted (purged) rows.
 | Carried | `kalshi_index` | `option_mispricing` | `options_mio` |
 |---|---|---|---|
 | Lane note: state, open questions, do-not-repeat list | the Kalshi proposal; the closed gamma and noise-band tests | workstream (A) of the current note; the closed option-selling tests | workstream (B) of the current note; the undefined scenario feed |
-| Path rows drafted for the owner to approve | A0003 | A0003, A0009, A0011, A0012, A0014, A0015 | A0003, A0009, A0014 |
+| Path rows drafted for the owner to approve | A0003 | A0003, A0009, A0011, A0012, A0014, A0015 | A0003, A0009, A0010 (retired), A0014 |
 | Links to the research notes, memos and explanations | candidates, gamma, noise band | ITM, copula, flagged cells | MIO formulation, `mio-inputs`, stress replays |
 | Data, by existing location or catalog id (no copies) | `theta-spx-gamma-momentum`, `theta-spxw-noise-band` | ITM dataset, panel, forecast and copula runs, trade prints | forecast and copula runs |
 | Standing rules | the 2024-2026 seal, date bound at the read call, no imputation, excluded alarmed batches | the same, plus the 17 excluded stocks | the same, plus the 17 excluded stocks |
 
-**Shared Kalshi code.** The connectors are already in dskit (`onboarding/libs/kalshi.py`, `kalshi_history.py`). The fee mapping, market and candle readers and the binary-contract sizer are in `children/crypto_trading` (`fees.py`, `kalshi_rows.py`, `sizing.py`). `kalshi_index` needs them, so they graduate to dskit under a separate entry before its first run; `crypto_trading` then imports them from there.
+**Shared Kalshi code (corrected).** Connectors, market and candle readers, fee columns, decision instants and quote state are in dskit already (ADR-0075, 0239, 0256). Only the binary-contract sizer (`children/crypto_trading/crypto_trading/sizing.py`) is still in a child; it graduates under its own entry if an index lane needs it.
 
-**Files.** New: three skeleton copies (37 files each, less any seam the lane does not use). Edited: `docs/RE-ENTRY.md` (three rows added, `index_options` marked frozen), `children/index_options/docs/RE-ENTRY.md` (pointers to the new children), `children/README.md` if it lists children.
+**Files.** New: two skeleton copies (37 files each) plus `docs/plans/2026-12-16-path-rows-draft.md` in each. Edited: `docs/RE-ENTRY.md` (two rows added, `index_options` marked frozen), `children/index_options/docs/RE-ENTRY.md` (pointers to the new children), `children/README.md`.
 
 **Consequences.** Old results stay reproducible. Until code moves, reruns of old studies still go through `index_options`. The large optimizer modules stay tangled; untangling them is a later project and is not part of this entry.
 

@@ -146,7 +146,9 @@ When a child earns its own repo: copy `children/<project>/` out as the new
 repo's root, `pip install -e .` there, run its tests, delete the directory
 here. Nothing inside changes — that was the point.
 
-Incubating today: `index_options` (offline cash-index and ETF-option research),
+Incubating today: `index_options` (offline cash-index and ETF-option research; frozen record, ADR-0344),
+`option_mispricing` (option mispricing tests, in-the-money forecast, joint scenarios),
+`options_mio` (option book sizing with mixed integer optimization),
 `stock_options` (stock/market forecasts with listed-stock option action sets; no
 trading), `intraday_equities` (US-equity intraday bars), `intraday_poc`,
 `crypto_trading` (crypto distributions and prediction-market research; retained-history
