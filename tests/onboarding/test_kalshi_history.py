@@ -2607,3 +2607,75 @@ def test_acquisition_end_to_end_a_widened_close_window_pulls_only_the_new_market
     finally:
         StubHistoryConnector.script = None
         StubHistoryConnector.now = NOW
+
+
+# -- the events knob (ADR-0345) -----------------------------------------------
+
+EVENTS_CONFIG = {**CONFIG, "events": ["KXBTCD-23MAR15", "KXBTCD-23MAR16"], "statuses": ["settled"]}
+
+
+def dated_market(event, suffix="T1", day="15"):
+    return market(f"{event}-{suffix}", event=event, open_time=f"2023-03-{day}T14:00:00Z",
+                  close_time=f"2023-03-{day}T20:00:00Z", settlement_ts=f"2023-03-{day}T21:00:00Z")
+
+
+def event_routes(**extra):
+    held = {"KXBTCD-23MAR15": [dated_market("KXBTCD-23MAR15")], "KXBTCD-23MAR16": []}
+    return {
+        "/historical/markets": lambda p: {"markets": held[p["event_ticker"]], "cursor": ""},
+        "/markets": {"markets": [], "cursor": ""},
+        "/historical/markets/KXBTCD-23MAR15-T1/candlesticks": {"candlesticks": []},
+        **extra,
+    }
+
+
+@pytest.mark.parametrize("stream", ["markets", "candles"])
+def test_events_every_listing_names_one_event_and_never_a_series(stream):
+    conn, script, _ = connector(event_routes())
+    read(conn, [stream], EVENTS_CONFIG)
+    for path in ("/markets", "/historical/markets"):
+        asked = script.params(path)
+        assert [p["event_ticker"] for p in asked] == EVENTS_CONFIG["events"], path
+        assert not any("series_ticker" in p for p in asked), path
+
+
+def test_events_rows_are_the_named_events_only():
+    conn, _, _ = connector(event_routes())
+    assert [r["ticker"] for r in data(read(conn, ["markets"], EVENTS_CONFIG))] == ["KXBTCD-23MAR15-T1"]
+
+
+@pytest.mark.parametrize("path", ["/markets", "/historical/markets"])
+def test_events_a_market_of_another_event_refuses_the_pull(path):
+    conn, _, _ = connector(event_routes(**{path: {"markets": [dated_market("KXBTCD-24JAN02")], "cursor": ""}}))
+    with pytest.raises(AssetError, match="KXBTCD-24JAN02"):
+        read(conn, ["markets"], EVENTS_CONFIG)
+
+
+@pytest.mark.parametrize("stream", ["trades", "orderbooks"])
+def test_events_refused_by_the_streams_that_cannot_honor_it_before_any_request(stream):
+    conn, script, _ = connector(event_routes())
+    with pytest.raises(AssetError, match="config.events"):
+        read(conn, ["markets", stream], EVENTS_CONFIG)
+    assert script.calls == []
+
+
+def test_events_candles_ignore_the_cursor():
+    conn, script, _ = connector(event_routes())
+    read(conn, ["candles"], EVENTS_CONFIG, state={"candles": {"cursor": "2026-01-01T00:00:00+00:00"}})
+    assert "/historical/markets/KXBTCD-23MAR15-T1/candlesticks" in script.paths()
+
+
+@pytest.mark.parametrize("value", [
+    [], "KXBTCD-23MAR15", [1], [""], ["KXBTCD-23MAR15", "KXBTCD-23MAR15"], ["KXETHD-23MAR15"], ["KXBTCD"], ["KXBTCD-"],
+    ["KXBTCDX-23MAR15"], None])
+def test_events_bad_shapes_refused(value):
+    with pytest.raises(AssetError, match="config.events"):
+        KalshiHistoryConnector().resolve_knobs({**CONFIG, "events": value})
+
+
+def test_events_walk_each_under_its_own_series():
+    config = {**EVENTS_CONFIG, "series": ["KXA", "KXAB"], "events": ["KXAB-23MAR15", "KXA-23MAR15"]}
+    conn, script, _ = connector({"/historical/markets": {"markets": [], "cursor": ""},
+                                 "/markets": {"markets": [], "cursor": ""}})
+    read(conn, ["markets"], config)
+    assert [p["event_ticker"] for p in script.params("/historical/markets")] == ["KXA-23MAR15", "KXAB-23MAR15"]

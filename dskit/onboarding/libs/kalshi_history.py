@@ -83,6 +83,14 @@ closing inside a span that pull recorded, counts as complete. The other streams
 ignore the knob. A pull is still all-or-nothing, so a big range
 is pulled as successive widened windows.
 
+**Named events bound the listing (ADR-0345).** ``events`` (a list of event
+tickers, each under a configured series) makes every listing request name one
+event and never a series, so what is asked for is bounded by the config, not
+filtered afterwards; a returned market of another event refuses the pull. It
+serves ``markets`` and ``candles``. ``candles`` then ignores the cursor and
+pulls every named event whole; ``trades`` (its coverage record is per series)
+and ``orderbooks`` refuse it. Give each event list its own source name.
+
 **Candle budgets.** The event endpoint cuts a response off at
 ``adjusted_end_ts``; the pack follows it and refuses a response that does not
 advance. The batch and archive endpoints refuse a request whose window is over
@@ -275,6 +283,11 @@ def _instant(value):
 def _quote(segment):
     """Return a ticker encoded as one URL path segment."""
     return urllib.parse.quote(segment, safe="")
+
+
+def _event_of(event, series):
+    """Report whether ``event`` is a ticker under ``series``: ``<series>-<something>``."""
+    return event.startswith(f"{series}-") and len(event) > len(series) + 1
 
 
 def _epoch(when):
@@ -590,17 +603,33 @@ class _MarketWalk:
 
     def _live(self, series, status):
         """Return the rows the live API lists for one status, one full scan."""
-        walk = self._venue.pages(
-            _MARKETS_PATH, {"series_ticker": series, "status": status}, "markets",
-            f"series {series!r} status {status!r}")
-        return [_market_row(raw, label) for label, raw in walk]
+        return self._scan(_MARKETS_PATH, series, {"status": status}, f"status {status!r}")
 
     def _archived(self, series):
         """Return the rows ``/historical/markets`` lists, one full scan."""
-        walk = self._venue.pages(
-            _ARCHIVE_MARKETS_PATH, {"series_ticker": series}, "markets",
-            f"series {series!r} archive")
-        return [_market_row(raw, label) for label, raw in walk]
+        return self._scan(_ARCHIVE_MARKETS_PATH, series, {}, "archive")
+
+    def _scan(self, path, series, params, what):
+        """Return one listing's rows: the whole series, or each of its named ``events`` and nothing else."""
+        events = self._knobs["events"]
+        if events is None:
+            walk = self._venue.pages(
+                path, {"series_ticker": series, **params}, "markets", f"series {series!r} {what}")
+            return [_market_row(raw, label) for label, raw in walk]
+        rows = []
+        for event in events:
+            if not _event_of(event, series):
+                continue
+            walk = self._venue.pages(
+                path, {"event_ticker": event, **params}, "markets", f"event {event!r} {what}")
+            for label, raw in walk:
+                row = _market_row(raw, label)
+                if row["event_ticker"] != event:
+                    raise AssetError(
+                        [f"{label}: market {row['ticker']!r} is of event {row['event_ticker']!r}, "
+                         f"not the {event!r} asked for"])
+                rows.append(row)
+        return rows
 
 
 class _Span:
@@ -1109,6 +1138,8 @@ class _Stream(abc.ABC):
     #: Checkpoint keys, besides ``cursor``, this stream owns: dropped from the
     #: prior entry and rewritten from :meth:`extras` at the end of the pull.
     STATE_KEYS = ()
+    #: Whether the stream can be limited to the ``events`` knob.
+    TAKES_EVENTS = False
 
     def __init__(self, pull, prior=None):
         self._pull = pull
@@ -1130,6 +1161,7 @@ class _MarketsStream(_Stream):
     """Every market of every series; a full re-pull, never cursor-filtered."""
 
     NAME, FIELDS, KEY_FIELDS = MARKET_STREAM, MARKET_FIELDS, MARKET_KEY_FIELDS
+    TAKES_EVENTS = True
 
     def rows(self, cursor_dt):
         """Yield each market dated at its close, or at the capture while it is still open."""
@@ -1144,9 +1176,10 @@ class _MarketsStream(_Stream):
 
 
 class _CandlesStream(_Stream):
-    """Candlesticks of every market that can still gain one."""
+    """Candlesticks of every market that can still gain one (of every named event's markets, under ``events``)."""
 
     NAME, FIELDS, KEY_FIELDS = CANDLE_STREAM, CANDLE_FIELDS, CANDLE_KEY_FIELDS
+    TAKES_EVENTS = True
 
     def rows(self, cursor_dt):
         """Yield each complete candle; archived markets one by one, live ones by the chosen grouping."""
@@ -1157,7 +1190,7 @@ class _CandlesStream(_Stream):
             waiting = []
             for listed in self._walk.listed(series):
                 span = _Span(listed.row, capture)
-                if span.closed_by(cursor_dt):
+                if self._knobs["events"] is None and span.closed_by(cursor_dt):
                     continue
                 if listed.archived:
                     yield from self._dated(archive.candles(series, [span], capture), capture)
@@ -1423,6 +1456,14 @@ class KalshiHistoryConnector(Connector):
                          "pulled, so widening the window later fetches only the new "
                          "markets. The other streams ignore it; default none (every market).",
             },
+            "events": {
+                "notes": "Optional list of event tickers, each '<series>-...' under a "
+                         "configured series: markets and candles then request these "
+                         "events by name and never list a series, so a date bound "
+                         "holds in what is asked for. candles ignores the cursor; "
+                         "trades and orderbooks refuse it. Use one source name per "
+                         "list; default none (the whole series).",
+            },
             "pace_s": {
                 "notes": "Seconds slept between requests; default "
                          f"{DEFAULT_PACE_S}. The public API is throttled per IP "
@@ -1514,6 +1555,11 @@ class KalshiHistoryConnector(Connector):
                 window = _CloseWindow.declared(config["close_window"])
             except ValueError as exc:
                 problems.append(f"config.close_window {exc}")
+        events = config.get("events")
+        if "events" in config:
+            problem = self._events_problem(events, series)
+            if problem:
+                problems.append(f"config.events {problem}, got {events!r}")
         retries = config.get("retries", DEFAULT_RETRIES)
         if not _int_at_least(retries, 0):
             problems.append(f"config.retries must be an int >= 0, got {retries!r}")
@@ -1536,11 +1582,24 @@ class KalshiHistoryConnector(Connector):
             **{name: value for name, (value, _floor) in counts.items()},
             "candle_grouping": grouping,
             "close_window": window,
+            "events": None if events is None else list(events),
             "retries": retries,
             "pace_s": pace_s,
             "timeout_s": timeout_s,
             "base_url": base_url.rstrip("/"),
         }
+
+    @staticmethod
+    def _events_problem(events, series):
+        """Return what is wrong with an ``events`` knob, or None."""
+        if not isinstance(events, list) or not events or not all(isinstance(e, str) for e in events):
+            return "must be a non-empty list of event tickers"
+        if len(set(events)) != len(events):
+            return "must not repeat"
+        known = [s for s in series if isinstance(s, str)] if isinstance(series, list) else []
+        if not all(any(_event_of(event, s) for s in known) for event in events):
+            return "must each be '<series>-...' under a configured series"
+        return None
 
     def check(self, config):
         """Validate config and read the archive cutoff once.
@@ -1635,6 +1694,9 @@ class KalshiHistoryConnector(Connector):
             raise AssetError(
                 [f"unknown stream(s) {unknown}; discovered: {list(STREAMS)}"]
             )
+        unbounded = [s for s in streams if not _STREAM_CLASSES[s].TAKES_EVENTS]
+        if knobs["events"] is not None and unbounded:
+            raise AssetError([f"config.events cannot limit stream(s) {unbounded}; drop the knob or the stream"])
         pull = _Pull(knobs, self._getter, self._sleeper, self._clock)
         new_state = {key: dict(value) for key, value in state.items()}
         for name in streams:

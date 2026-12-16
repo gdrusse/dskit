@@ -222,7 +222,8 @@ one by one), `trades` (key `trade_id`, with `taker_side`) and `orderbooks` (adds
 archive's own listing holds is the archive's (its live copy is dropped, whatever its settlement time); `trades`
 split at the venue's `trades_created_ts`, read once per pull from `/historical/cutoff`.
 `series` is required; `statuses` defaults to `settled, closed, open` (keep `closed`, or a cursor can skip a
-market for good). A label exists only from `settlement_ts`: join on it, never on `effective_date`.
+market for good); optional `events` asks for named events only, never a series (`markets`, `candles`;
+ADR-0345). A label exists only from `settlement_ts`: join on it, never on `effective_date`.
 `libs/kalshi_history.py` is the knob reference.
 
 The `cboe` kind (ADR-0182) pulls Cboe's public CDN with no credential for a

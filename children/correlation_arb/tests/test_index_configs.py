@@ -8,6 +8,7 @@ twice is pinned). The suite restates the list on purpose; this test is what keep
 
 import json
 import os
+from datetime import datetime
 
 import pytest
 
@@ -67,3 +68,13 @@ def test_the_hedge_recorder_keeps_only_pm_settled_roots_within_a_day():
     assert config["symbols"] == ["SPX", "NDX"]
     assert config["roots"] == ["SPXW", "NDXP"], "AM-settled SPX/NDX roots settle on a different print"
     assert config["max_dte"] == 1
+
+
+def test_the_2022_2023_source_validates_and_names_no_event_after_2023():
+    # The seal (Path A0003) holds in what is ASKED FOR: every event is a dated INXD ticker before 2024 (ADR-0345).
+    config = _load("source-kalshi-index-2022-2023.json")
+    check_config(KalshiHistoryConnector(), config)
+    assert KalshiHistoryConnector().resolve_knobs(config)["events"] == config["events"]
+    dates = [datetime.strptime(event, "INXD-%y%b%d").date() for event in config["events"]]
+    assert dates == sorted(dates)
+    assert (dates[0].isoformat(), dates[-1].isoformat()) == ("2022-05-02", "2023-12-29")

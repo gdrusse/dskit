@@ -40490,3 +40490,31 @@ fit. Standardisation statistics come from the fitted (purged) rows.
 **Consequences.** Old results stay reproducible. Until code moves, reruns of old studies still go through `index_options`. The large optimizer modules stay tangled; untangling them is a later project and is not part of this entry.
 
 **Not decided here.** The Kalshi paper-test rules, any data request, and any read of 2024 or later.
+
+## ADR-0345 — The Kalshi history connector can be limited to named events (owner approved 2026-12-16)
+
+**Authority.** Owner, 2026-12-16: "Yes" to "adding that date limit to the download tool, and then one small download of Kalshi's May 2022 to December 2023 S&P contracts to run the test".
+
+**Problem.** `KalshiHistoryConnector` lists a whole series. `close_window` filters after the listing and for `trades` only, so any index pull would read 2024 onward, which Path A0003 seals.
+
+**Decision.** New optional knob `events` (a list of event tickers) on `dskit/onboarding/libs/kalshi_history.py`.
+1. When set, every listing request, live and archive, names one event (`event_ticker=`) and never a series. An event's ticker carries its date, so what is asked for is bounded by the config, not filtered afterwards.
+2. Each event must belong to a configured series (`<series>-...`). A returned market of another event refuses the pull.
+3. It serves `markets` and `candles`. `trades` and `orderbooks` refuse it: the trades coverage record is per series and would claim events never asked for.
+4. With `events` set, `candles` ignores the cursor and pulls every named event whole. A pull with another list needs its own source name.
+
+**Alternatives rejected.** Extending `close_window` to the listing (the listing would still read sealed rows); server-side close bounds (not documented for the archive endpoint).
+
+**Compatibility.** Absent, nothing changes.
+
+**Tests.** `tests/onboarding/test_kalshi_history.py`: no request ever names a series; foreign market refused; shapes refused; trades and orderbooks refused; cursor ignored.
+
+## ADR-0346 — Every child states an abstract and shows its data structures (owner approved 2026-12-16)
+
+**Authority.** Owner, 2026-12-16: "we need to add 2 things to every child project created now and going forward. A clear abstract ... And a document outlining the data structures showing tangible examples, like actual print outs of the structure and how to interpret."
+
+**Decision.**
+1. `README.md` opens with `## Abstract`: the question, the approach, the data, the status and the main finding, in plain words.
+2. `docs/data-structures.md` shows each table or file the child reads or writes: where it is, what one row is, an actual printout, and how to read it. Printouts come from real data inside the child's allowed dates, or are marked synthetic.
+3. `children/_skeleton` carries both, so every copy starts with them. Written now for `option_mispricing`, `options_mio` and `correlation_arb`.
+4. `tests/children/test_children.py` refuses a child without either, or with the template text left in. Children that predate this entry are exempt by name until they are next worked on; `index_options` is frozen.
