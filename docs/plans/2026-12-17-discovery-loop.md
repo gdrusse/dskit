@@ -1,6 +1,6 @@
 # Discovery loop: limits and first ten ideas
 
-**Status: draft, 2026-12-17. Nothing runs until the owner approves it.** An agent proposes, tests and discards
+**Status: approved by the owner on 2026-12-17 ("Yes").** An agent proposes, tests and discards
 investment ideas on its own inside these limits. It asks only when a limit stops it.
 
 ## Data
