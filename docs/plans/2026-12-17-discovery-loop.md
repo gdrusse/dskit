@@ -43,7 +43,7 @@ paper trading. Each step needs the owner's yes.
 - **Agents:** at most two at once, Opus or cheaper, Sonnet for review.
 - **Files:** one log, `docs/plans/2026-12-17-discovery-batch-1.md`, with rules and results. Programs and trades go under
   `/home/russell/data`. No dskit code without an approved decision entry.
-- **Stop:** after ten scored ideas, or on any data doubt or refused guard. Then one short report. A new batch
+- **Stop:** after ten scored ideas (raised to 100 more by the owner on 2026-12-17), or on any data doubt or refused guard. Then one short report. A new batch
   needs a yes.
 
 ## First ten ideas

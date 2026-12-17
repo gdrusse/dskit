@@ -92,6 +92,16 @@ A negative average counts as p = 1 in the Benjamini-Hochberg ranking, so a losin
 | 3. Month-end rebalancing | +0.02% | 0.95 | +0.01% | 3 of 7 | Fails |
 | 4. Federal Reserve days | -0.10% | 0.38 | -0.10% | 2 of 7 | Fails |
 | 7. Fear curve | +0.09% | 0.76 | +0.08% | 4 of 7 | Fails |
+| 5. Follow expected news | -0.44% | 0.16 | -0.61% | 4 of 7 | Fails |
+| 6. Fade unexpected moves | +0.04% | 0.93 | -0.40% | 4 of 7 | Fails |
+| 8. Expiration week | -0.10% | 0.034 (a loss) | -0.20% | 2 of 7 | Fails |
+| 9. Basket without expensive far calls | -0.19% | 0.32 | not rescored | 2 of 7 | Fails |
+| 10. Light ML with MIO, 60 months | +0.01% | 0.98 | -0.06% | 3 of 5 | Fails |
+
+**No candidate among the first ten.** A Sonnet reviewer rebuilt all ten from raw prices and found the same daily results, no
+look-ahead and one real error: idea 9's benchmark ran before the basket held anything. The row above is corrected (first
+scored at -0.27%, p 0.16). Other notes: the stock books return to fixed weights each day without paying for it, which flatters
+them by about 0.3% a year; idea 8 used 225 names; idea 4 leaves out the cancelled meeting of 17-18 March 2020.
 
 - **1.** At midpoint prices the box beats Treasuries by 0.34% a year; our measured fill costs more than that. August 2020 to
   December 2021 has no usable quotes (the SPX bids are all zero in 2021), so 67 months were scored. No filling of
@@ -102,3 +112,128 @@ A negative average counts as p = 1 in the Benjamini-Hochberg ranking, so a losin
 
 - While checking a file's format, three index closes dated 16 December 2026 were printed. Sealed data; not used.
 - The Federal Reserve page for 2021-2023 also lists later meeting dates; only 2021-2023 was parsed.
+
+# Batch 2: 100 ideas
+
+The owner raised the limit on 2026-12-17: "Keep trying things, and make sure not to repeat work and stay within framework. Try 100
+ideas". **Rules below were committed before any was scored.** The programs are the exact rules: `rules.py` `30f00336a878699e`, `eng.py`
+`fb85523c1d570d62`, `optx.py` `9e5890ae0f54211b`, `book.py` `b3499ef274daae33`, `common.py` `510bf432faeefdc7` (first 16 characters of SHA-256).
+
+- **Timing:** a signal known at one close is traded at the next close. Index options trade at the month's last close, on that
+  close's quotes.
+- **Stock rules (S, O, M):** top 300 names; buy the best fifth and sell the worst fifth, half of capital each, beta hedged with
+  SPY, monthly unless stated weekly. 5 basis points a side, also on the daily return to fixed weights.
+- **SPY timing (T, M08, M09):** hold SPY or cash; benchmark SPY at the same volatility. **Between markets (R):** against cash.
+  Treasuries are built from yields, so they are approximations.
+- **Index options (X):** 20 to 45 days, held to expiry, 0.683 of the half-spread plus 65 cents a contract. These sell some options
+  inside spreads; they are not the closed cash-secured or flagged-cell tests.
+- **Period:** from a rule's first trade to December 2023. Years above 0 must be at least 5 in 7, rounded up.
+- **Bar:** Benjamini-Hochberg at 20% over all 119 tries. The best rule needs p of about 0.0017, so only a strong, steady edge can
+  pass. Rules that come close are reported but are not candidates.
+- **Checks before scoring:** every rule ran without its result being shown. With all data after June 2021 removed, all 100
+  gave the same daily values before May 2021, so none uses later data.
+- **Known limits:** S26 and S27 need open, high and low prices, missing for many delisted names. Signals needing a year of
+  history start in 2018. Dealer gamma assumes customers buy puts and sell calls.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| S01 | Buy 12-month winners, sell losers, skipping the last month | slow reaction |
+| S02 | Buy last month's losers, sell winners | hurried sellers |
+| S03 | Buy stocks near their one-year high | anchored holders |
+| S04 | Momentum of the part not explained by SPY | slow reaction |
+| S05 | Buy calm stocks, sell volatile ones | buyers who cannot borrow |
+| S06 | Buy low-beta, sell high-beta | buyers who cannot borrow |
+| S07 | Sell stocks with the largest one-day jump last month | lottery buyers |
+| S08 | Buy hard-to-trade stocks | holders who want liquidity |
+| S09 | Buy stocks with a volume surge in the last week | attention spreads slowly |
+| S10 | Buy stocks strong in the coming calendar month a year ago | repeating yearly flows |
+| S11 | Sell stocks with lottery-like daily returns (positive skew) | lottery buyers |
+| S12 | Buy stocks that fall most when SPY falls | holders who fear crashes |
+| S13 | Sell stocks that rise when VIX rises | buyers of insurance |
+| S14 | Momentum that came in small steady steps | slow reaction |
+| S15 | Buy stocks whose momentum is speeding up | slow reaction |
+| S16 | Buy stocks that move least with the market | buyers who ignore diversification |
+| S17 | Buy two-year losers, sell two-year winners | overreaction |
+| S18 | Follow last month's oil move into oil-sensitive stocks | slow spread of news |
+| S19 | Follow last month's yield move into rate-sensitive stocks | slow spread of news |
+| S20 | Follow last month's dollar move into dollar-sensitive stocks | slow spread of news |
+| S21 | Buy stocks that lagged their ten closest peers last month | slow spread of news |
+| S22 | Buy last week's losers, sell winners, weekly | hurried sellers |
+| S23 | Buy stocks that lagged their ten closest peers last week, weekly | hurried sellers |
+| S24 | Buy stocks that react late to SPY | holders who want liquidity |
+| S25 | Buy stocks whose volatility is falling | risk-limited funds return late |
+| S26 | Sell stocks bid up overnight last month | morning retail buyers |
+| S27 | Sell stocks that closed near their daily highs last week, weekly | hurried buyers |
+| S28 | Sell stocks whose trading value is large against their own year | overexcited buyers |
+| O01 | Sell stocks whose options are dear against realized volatility | option buyers chasing a story |
+| O02 | Buy stocks whose longer options are dearer than near ones | holders who fear near-term news |
+| O03 | Sell stocks with heavy option trading against share trading | traders who short through options |
+| O04 | Sell stocks whose open interest grew most last month | attention buyers |
+| O05 | Buy stocks whose open interest leans to calls | informed call buyers |
+| O06 | Buy stocks with wide option spreads | holders who want liquidity |
+| O07 | Sell stocks whose implied volatility is itself unstable | buyers of uncertainty |
+| O08 | Follow the week's move where dealers are short gamma, fade it elsewhere, weekly | dealers forced to hedge |
+| O09 | Sell stocks with most volume in options expiring within a week | lottery buyers |
+| O10 | Buy stocks with the dearest wings on both sides | buyers of tail insurance |
+| O11 | Buy stocks with unusual call volume this week, weekly | informed call buyers |
+| O12 | Buy stocks whose implied volatility is high for its own year | frightened sellers |
+| T01 | Hold SPY above its 200-day average | late trend followers |
+| T02 | Hold SPY after a positive year | late trend followers |
+| T03 | Size SPY by the inverse of last month's variance, at most 1.5 | risk-limited funds |
+| T04 | Hold SPY when VIX is above its one-year median | frightened sellers |
+| T05 | Hold SPY when VVIX is above its one-year median | buyers of tail insurance |
+| T06 | Hold SPY when SKEW is below its one-year median | calm before others hedge |
+| T07 | Hold SPY when VIX exceeds realized volatility by more than its one-year median | buyers of insurance |
+| T08 | Hold SPY while 10-year yields exceed 3-month yields | lenders paid for growth risk |
+| T09 | Hold SPY when real yields fell over three months | slow repricing |
+| T10 | Hold SPY when expected inflation rose over three months | slow repricing |
+| T11 | Hold SPY when the dollar fell over three months | slow repricing |
+| T12 | Hold SPY when oil fell over three months | slow repricing |
+| T13 | Hold SPY while the Fed's balance sheet grew over 13 weeks | the Fed, buying regardless of price |
+| T14 | Hold SPY when money parked at the Fed fell over a month | cash returning to markets |
+| T15 | Hold SPY when news-based policy uncertainty is above its one-year median | frightened sellers |
+| T16 | Hold SPY when the commercial-paper spread is below its one-year median | easy credit |
+| T17 | Hold SPY on the last session of a month and the first three of the next | payday investing |
+| T18 | Skip SPY from Friday's close to Monday's | traders avoiding weekend risk |
+| T19 | Hold SPY on the session before a market holiday | short sellers closing early |
+| T20 | Hold SPY in monthly option-expiration week | dealers unwinding hedges |
+| T21 | Hold SPY for five sessions after a fall of 1.5% or more | hurried sellers |
+| T22 | Hold SPY when its five-session return is negative | hurried sellers |
+| T23 | Hold SPY when over half of stocks are above their 200-day average | late trend followers |
+| T24 | Hold SPY when stocks move together less than their one-year median | diversified holders |
+| T25 | Hold SPY when stock returns are unusually alike in size | calm markets |
+| T26 | Hold SPY from November to April | summer absence |
+| T27 | Hold SPY when put volume is high against calls for the year | frightened hedgers |
+| T28 | Hold SPY when dealers are long gamma in SPY options | dealers damping moves |
+| T29 | Hold SPY when Nasdaq volatility is cheap against VIX for the year | calm growth investors |
+| T30 | Hold SPY when stocks and Treasuries have moved apart over three months | funds holding both with borrowing |
+| R01 | QQQ against SPY, in the direction of the past year | late trend followers |
+| R02 | IWM against SPY, opposite to the past month | hurried sellers |
+| R03 | IWM over SPY from 15 December to 31 January | tax sellers of small stocks |
+| R04 | IWM over QQQ after yields rose for a month, the reverse after a fall | slow repricing |
+| R05 | 10-year Treasury in the direction of its past year | late trend followers |
+| R06 | 10-year Treasury when the curve is steeper than its one-year median | lenders paid for term risk |
+| R07 | 10-year against 2-year Treasuries, equal rate risk, past quarter's direction | late trend followers |
+| R08 | SPY and 10-year Treasuries at equal risk | buyers who cannot borrow |
+| R09 | Expected inflation in the direction of its past quarter | slow repricing |
+| R10 | QQQ against SPY, opposite to the past five sessions, weekly | hurried sellers |
+| X01 | Sell the dear put, buy the cheap call on SPY, hedged daily | buyers of crash insurance |
+| X02 | Hold SPY and sell a call above it each month | buyers of cheap upside |
+| X03 | Sell near SPY straddles, buy 90-day ones, hedged daily | buyers of short-dated options |
+| X04 | Buy SPY straddles when VIX is above VIX3M, hedged daily | sellers slow to raise prices in a panic |
+| X05 | Buy SPY butterflies around today's price | payers for wide ranges |
+| X06 | Buy one SPY call and sell two further out, hedged daily | lottery buyers |
+| X07 | Buy the cheaper and sell the dearer of QQQ and SPY straddles, hedged daily | one-sided hedgers |
+| X08 | The same for IWM and SPY | one-sided hedgers |
+| X09 | Buy SPY strangles when VIX is in its lowest fifth of the year, hedged daily | complacent option sellers |
+| X10 | Hold SPY with a put spread paid for by selling a call | buyers of cheap upside |
+| M01 | Twenty closest stock pairs, trade gaps beyond two deviations until they close | hurried sellers |
+| M02 | Fade stretched returns left after removing 15 common factors, weekly | hurried sellers |
+| M03 | Buy the strongest groups of related stocks, sell the weakest | slow reaction |
+| M04 | Ridge regression on all monthly stock signals, refitted on earlier months only | a blend |
+| M05 | Equal-weight average of all monthly stock signals, nothing fitted | a blend |
+| M06 | Long-only lowest-variance basket, at most about 2% a stock | buyers who cannot borrow |
+| M07 | MIO: 30 strong stocks, beta at most 1, no two closely related | slow reaction |
+| M08 | Hold SPY in the calm state of a two-state volatility model, refitted monthly | risk-limited funds |
+| M09 | Hold SPY when a logistic model on ten market signals is above its average | a blend |
+| M10 | MIO: 25 longs and 25 shorts from the M05 average, trading less when the gain is small | a blend |
