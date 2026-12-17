@@ -27,8 +27,10 @@ All of these; a candidate is a reason to look at fresh data, not proof of profit
 
 - **Average:** above its benchmark after costs. Market-neutral ideas are compared with Treasury bills; ideas that hold the
   market are compared with holding SPY at the same volatility.
-- **Luck:** passes the Benjamini-Hochberg rule at 20% over every scored rule in the log, so the bar rises with each try.
-  The log starts with the nine tests already closed. With ten more rules, the best one needs p of about 0.01.
+- **Luck:** p of 0.10 or less on its own. The owner removed the correction for the number of ideas on 2026-12-17
+  ("Correcting for the number of ideas tried is not necessary"). It applied to batches 1 and 2 as first reported. Every report
+  now gives the number of passes that luck alone would produce beside the number found.
+- **Kept by the owner the same day**, whatever their p: R01 (QQQ against SPY), R05 (10-year Treasury trend) and S09 (volume surge).
 - **Robust:** still positive at twice the assumed cost, in at least 5 of 7 years, and without its best 3 months.
 - **Rebuilt:** a second agent writes the program from the rule alone and gets the same trades.
 
@@ -43,7 +45,7 @@ paper trading. Each step needs the owner's yes.
 - **Agents:** at most two at once, Opus or cheaper, Sonnet for review.
 - **Files:** one log, `docs/plans/2026-12-17-discovery-batch-1.md`, with rules and results. Programs and trades go under
   `/home/russell/data`. No dskit code without an approved decision entry.
-- **Stop:** after ten scored ideas (raised to 100 more by the owner on 2026-12-17), or on any data doubt or refused guard. Then one short report. A new batch
+- **Stop:** after ten scored ideas (raised by the owner on 2026-12-17 to 100 more, then 500 more), or on any data doubt or refused guard. Then one short report. A new batch
   needs a yes.
 
 ## First ten ideas
