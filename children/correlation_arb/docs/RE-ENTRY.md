@@ -1,6 +1,6 @@
 # RE-ENTRY — correlation_arb
 
-Updated: 2026-12-16 by Claude Fable 5.2 (Kalshi S&P test run and closed; the rest is the 2026-10-10 note). Rewritten whole at every `/wrap`; the note
+Updated: 2026-12-17 by Claude Fable 5.2 (both Kalshi S&P tests closed). Rewritten whole at every `/wrap`; the note
 this replaced is at the top of `docs/archive/re-entry/correlation_arb.md` (dskit repo).
 
 ## Now
@@ -20,6 +20,10 @@ this replaced is at the top of `docs/archive/re-entry/correlation_arb.md` (dskit
   over 20 months, p 0.63 against the 0.10 set beforehand; 358 trades, two independent programs agree. Light ML and
   the MIO were not run: they cannot rescue a failed simple rule. Low power: not proven, rather than proven zero.
   `docs/research/kalshi-index-kill-test/2026-12-16-results.md`.
+- **Waiting-order test (2026-12-17): no lead, so the idea is closed for both ways of trading.** Offering a price instead
+  of paying the ask made +2.2% a month, p 0.55 against 0.05; 836 trades, two programs identical. Orders fill mostly
+  when we are wrong: 0.5 cents earned on filled orders, 12 cents missed on the rest.
+  `docs/research/kalshi-index-maker-test/2026-12-17T180625Z-waiting-orders.md`.
 - The data is held: Kalshi `INXD` markets and 1-minute candles and same-day SPXW half-hour quotes, both May 2022 to
   December 2023 (`docs/data-structures.md`).
 
@@ -44,6 +48,7 @@ after a skip, `by_status`, leg-order determinism).
 
 ## Do not
 
+- Try a third Kalshi S&P rule on May 2022 to December 2023: two have failed on those months.
 - No trading, no live orders; Stage 0 pulls only what its configs declare.
 - Request, read or decode nothing dated 2024 or later: the three `source-kalshi-history-*index` configs list whole
   series and must not be run; name events instead (ADR-0345). No live quotes without the owner's approval.

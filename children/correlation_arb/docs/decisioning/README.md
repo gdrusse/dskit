@@ -50,6 +50,7 @@ Display only: `actions.csv` remains the complete, append-only journal.
 | A0004 | research | data-and-modeling/2026-10-07-inventory-data-and-dependence | 2026-10-07T22:29:09+00:00 | Correct inventory after crypto merge; drop two false gaps; point to ADR-0256/0257 | docs/research/data-and-modeling/2026-10-07-inventory-data-and-dependence.md | docs/research/data-and-modeling/2026-10-07-inventory-data-and-dependence.md |  |
 | A0005 | research | kalshi-index-kill-test/2026-12-16-prestatement-draft | 2026-12-16T14:38:55+00:00 | Kalshi daily S&P ranges against same-day SPXW: draft rules | docs/research/kalshi-index-kill-test/2026-12-16-prestatement-draft.md | docs/research/kalshi-index-kill-test/2026-12-16-prestatement-draft.md |  |
 | A0006 | research | kalshi-index-kill-test/2026-12-16-results | 2026-12-16T15:28:26+00:00 | Kalshi daily S&P ranges against same-day SPXW: result, no lead | docs/research/kalshi-index-kill-test/2026-12-16-results.md | docs/research/kalshi-index-kill-test/2026-12-16-results.md |  |
+| A0007 | research | kalshi-index-maker-test/2026-12-17T180625Z-waiting-orders | 2026-12-17T18:06:25+00:00 | Kalshi daily S&P contracts, waiting orders: rules and result, no lead | docs/research/kalshi-index-maker-test/2026-12-17T180625Z-waiting-orders.md | docs/research/kalshi-index-maker-test/2026-12-17T180625Z-waiting-orders.md |  |
 
 ## Path to Production
 
