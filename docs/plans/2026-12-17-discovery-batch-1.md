@@ -1093,3 +1093,29 @@ correction. None passed the corrected rule used first. The owner also keeps R05 
 | K03 | -0.11 | 0.322 | 2/7 | K04 | -0.30 | 0.398 | 3/7 |
 | K05 | -0.12 | 0.759 | 4/7 | K06 | -0.15 | 0.665 | 3/7 |
 | K07 | +0.06 | 0.596 | 4/7 | K08 | -0.07 | 0.831 | 3/7 |
+
+# Follow-ups, 2026-12-18
+
+Three follow-ups the owner asked for, run one at a time. Each part is committed before it is scored.
+
+## Follow-up 1: one ridge blend of the 22 market states (fixed before scoring)
+
+Program `ml1.py`, SHA-256 `428ab003221d5df816caf9e3d0a9e105f07abfb1c5700aa1b72f2ca4b7afadf3`. It imports `rules3.py` `4c19d1a7e5eea839` unchanged. Years 2017-2023 only.
+
+- **Inputs:** the 22 states of `rules3.py` (`ST`), as known at each close, already lagged there. A day with any state missing is
+  not used to fit and gets no forecast (cash that day). Nothing is filled.
+- **Target:** the market's return over cash summed over the 21 sessions a position set at that close would earn (sessions t+2 to t+22).
+- **Model:** ridge regression on states standardized with the fitting rows' own mean and deviation. Refitted at each month's last
+  close on all earlier days whose 21-session window has already ended (expanding window, at least 252 rows, so trading starts in April 2018).
+- **Penalty:** chosen at each refit inside the fitting rows only. Fit on the first 70% by date, with rows whose window reaches the
+  last 30% dropped; take the penalty with the smallest squared error on the last 30%, from 0.01, 0.1, 1, 10, 100 times the row
+  count; a tie keeps the larger. Then refit on all rows. No test-period result enters the choice.
+- **Positions, updated daily from the last refit:** *sign*: long 1 if the forecast is above 0, short 1 if below. *Clip*: the forecast divided by
+  the root mean square of that refit's fitted values, held between -1 and 1.
+- **Scoring:** `fund_t` and `evaluate` of batch 3, unchanged: traded at the next close, 1 basis point a round trip, benchmark the
+  same market at the same volatility, lead rule as batch 3 (p of 0.10 or less two-sided with a gain, positive at double cost,
+  5 good years in 7 rounded up, positive without the best 3 months).
+- **Eight variants, eight tries:** L01 and L02 10-year Treasury (sign, clip); L03 and L04 SPY; L05 and L06 QQQ; L07 and L08 IWM.
+  Luck alone gives about 0.4 of 8 with a gain at p of 0.10 or less. The eight are not independent.
+- **Seen before scoring:** positions only (70 refits, first forecast 2018-04-02, 34 to 66 sign changes per market). No return of any variant.
+- **Checks after scoring:** data cut at 2021-06-30 must give the same daily values before May 2021; a Sonnet agent rebuilds any lead.
