@@ -1180,3 +1180,32 @@ here is flattered and proves nothing.**
 - **At double turnover cost:** P1 +0.18, P2 +0.30 over the benchmark. Turnover was 0.19 and 0.26 of capital a month.
 - **Recomputed** from the weight files and the nine rules' monthly rows: the same means, t and p. The weights obey every limit
   (10% to 40% or zero, at most 4 held, worst replayed month -3.0%). No independent rebuild by a second agent. Tries added: 2.
+
+## Follow-up 3: one frozen test on 2016 and earlier (plan fixed before any earlier value is read)
+
+The owner opened 2016 and earlier for this test only. Program `test3.py`, SHA-256 `c7bcba6646be3c778a448db32449d6601a244f19f7609f30dff27f30ec08652c`.
+
+- **Rules:** A172, R01 and R05 exactly as coded in `rules3.py` and `rules.py`. `test3.py` is a standalone copy of the functions
+  they use; only the dates and input files are arguments. On 2017-2023 it reproduces the stored daily rows of all three with a
+  largest difference of 0.
+- **Read so far from before 2017:** dates only (local yields and oil start 1999-01-04, local SPY and QQQ 1999-11-01). No value.
+- **Sessions:** SPY's own trading days, as in the code. So no rule can start before SPY exists, although yields and oil go back further.
+  Using another calendar would change the rules, so that older history stays unread.
+- **Span per rule, ending 2016-12-30:** A172 and R05 from SPY's first session (expected 1993-01-29); R01 from QQQ's first session
+  (expected 1999-03-10). As in discovery, scoring starts in the month of a rule's first trade: about March 1993 for A172, early 1994 for R05
+  (a year of history first), spring 2000 for R01. If the downloads fail, all three use the local files from 1999-11-01 instead.
+- **Prices:** closes adjusted for splits only, dividends per adjusted share. QQQ split 2 for 1 in March 2000; neither fund split in
+  2017-2023, so this is the same definition as discovery.
+- **Statistic:** mean monthly gain after costs over the rule's own benchmark (A172: the 10-year Treasury at the same volatility;
+  R05 and R01: cash, since both are already returns over cash or long against short). p from 200,000 random sign flips of
+  calendar months, one-sided toward a gain, the direction found in discovery.
+- **Pass rule:** Holm at 0.05 across the three: the smallest p must be at most 0.0167, the next 0.025, the last 0.05, stopping at
+  the first that fails. t, double cost and good years are given as description only.
+- **Data:** FRED DGS10, DGS3MO and DCOILWTICO for 1993-01-01 to 2016-12-31, and Yahoo daily SPY and QQQ with dividends and splits up
+  to 2016-12-31; nothing later is requested and no contact details are sent. Stored as `dskit:raw:frozen-test-pre2017-inputs:v20261218`.
+  The downloads are the one source for the whole span; the local files are the cross-check.
+- **Checks before the test, any failure stops it:** no duplicate or unordered dates; no gap between sessions over 7 calendar days;
+  QQQ and SPY share every session from QQQ's start; FRED values equal the local files on every shared date from 1999; SPY and QQQ
+  closes within 0.1% of the local split-adjusted closes on every shared date, with the same dividend dates and amounts within 1 cent.
+- **One run.** All three results are reported whatever they are. No rerun with any change and no second look after a failure.
+  A Sonnet agent then rebuilds each result from the raw files and the rule text.
