@@ -1209,3 +1209,22 @@ The owner opened 2016 and earlier for this test only. Program `test3.py`, SHA-25
   closes within 0.1% of the local split-adjusted closes on every shared date, with the same dividend dates and amounts within 1 cent.
 - **One run.** All three results are reported whatever they are. No rerun with any change and no second look after a failure.
   A Sonnet agent then rebuilds each result from the raw files and the rule text.
+
+### Follow-up 3: stopped at the data checks, no test run
+
+After commit `494576e6` the data was downloaded and checked. Three of the fixed checks failed, so by the plan nothing was
+scored. **No result of A172, R01 or R05 before 2017 has been computed or seen.** The one look is still unused.
+
+- **Downloaded:** FRED DGS10, DGS3MO, DCOILWTICO for 1993-01-04 to 2016-12-30 (6,260 rows each); Yahoo SPY from 1993-01-29
+  (6,026 sessions) and QQQ from 1999-03-10 (4,484 sessions), both to 2016-12-30. 1.3 MB in all. FRED needed three attempts.
+- **Passed:** dates ordered with no duplicates; longest gap 7 days; QQQ and SPY share every session; all three FRED series equal
+  the local files on all 4,695 shared dates; SPY and QQQ have the same sessions as the local files; SPY dividends match.
+- **Failed, SPY closes:** 2 days of 4,320 differ by more than 0.1% (both in August 2015, by 0.10% and 0.11%).
+- **Failed, QQQ closes:** 19 days differ by more than 0.1%, 8 by more than 0.5%, the largest 2.6% on 2000-01-05. Most are in 1999-2001 and 2007.
+- **Failed, QQQ dividends:** Yahoo has two the local file lacks, 2010-06-25 (0.089, the same amount as the one a week earlier) and 2011-12-27 (0.049).
+- **What this means:** the two price sources disagree and nothing here says which is right. A172 and R05 use SPY only for its
+  trading days, which agree, and their yields and oil passed every check; only R01 needs the disputed prices.
+- **For the owner:** (a) run A172 and R05 now and hold R01, keeping Holm across three; (b) name the price source for R01, or
+  allow a third source to settle the 19 days; (c) leave all three until then. The plan and `test3.py` stay frozen as committed.
+
+**Tries added by the follow-ups: 10** (L01 to L08, P1, P2). None is a lead. Programs and outputs: `followups/` under the evidence folder.
