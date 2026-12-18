@@ -1138,3 +1138,26 @@ Scored once, after commit `168953f3`. 69 months from April 2018, six years, so 5
 - **The blend does not time any of the four markets.** Every variant lost in 2019 and gained in 2022; nothing else is steady.
 - **Look-ahead check:** with data cut at 2021-06-30, all eight give identical daily values before May 2021 (largest difference 0).
 - **Recomputed** from the daily rows: the same means and t. No lead, so no rebuild was ordered. Tries added: 8.
+
+## Follow-up 2: sizing the nine kept rules together (fixed before scoring)
+
+Programs `nine.py` `5201419663fea3de` and `mio2.py` `d07895f98f6b4203` (SHA-256, first 16). Years 2017-2023 only.
+
+- **Warning, fixed in advance:** the nine (A172, A144, A168, A089, A127, A126, R01, R05, S09) were picked with hindsight on these same
+  years. Any combined figure is flattered by that choice and proves nothing. This compares two ways of sizing, no more.
+- **Input:** each rule's daily gain over cash after its own costs, **before any benchmark** (the six timing rules rerun without the
+  benchmark term; R01, R05 and S09 never had one). A benchmark cannot be held, so it does not belong in a weight.
+- **Walk forward:** weights for a month are set at the last close before it, from each rule's last 252 sessions, and held all month.
+  A rule enters once it has traded for 126 sessions. Scored January 2018 to December 2023, 72 months.
+- **P1, equal risk:** weights in proportion to one over each rule's daily volatility, summing to 1. A rule idle for the whole
+  lookback gets nothing.
+- **P2, mixed-integer program (HiGHS through `scipy.optimize.milp`):** most expected gain (lookback mean times 21) less turnover cost.
+  Weights sum to at most 1; each rule is held at 10% to 40% of capital or not at all (the integer part); at most 4 rules; with the
+  new weights, none of the last 12 finished months would have lost more than 3%. Holding nothing is always allowed.
+- **Turnover cost:** 10 basis points per unit of weight changed, charged to both, on top of each rule's own costs.
+- **Score:** mean monthly gain over SPY at the same volatility (the book holds stock-market rules), p from 200,000 sign flips,
+  two-sided; also given over cash and at double turnover cost. Two tries (P1, P2).
+- **Optimizer search:** dskit ships the generic `PyomoSolve` doorway (needs a new subclass) and the DskitJuMP scenario wealth
+  programs (whole option units under a CVaR cap, with no turnover term, holding limit or minimum size). Neither fits without
+  new code, so this is a scratch program on the same solver idea 10 used.
+- **Seen before scoring:** weights only (P1 holds 7.7 rules on average, P2 2.9). No return of either portfolio.
