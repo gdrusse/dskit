@@ -1161,3 +1161,22 @@ Programs `nine.py` `5201419663fea3de` and `mio2.py` `d07895f98f6b4203` (SHA-256,
   programs (whole option units under a CVaR cap, with no turnover term, holding limit or minimum size). Neither fits without
   new code, so this is a scratch program on the same solver idea 10 used.
 - **Seen before scoring:** weights only (P1 holds 7.7 rules on average, P2 2.9). No return of either portfolio.
+
+### Follow-up 2 results: neither sizing beats SPY at the same volatility
+
+Scored once, after commit `86fe3ec2`. 72 months, six years. **The nine were picked with hindsight on these years, so every figure
+here is flattered and proves nothing.**
+
+| Portfolio | Over SPY at same volatility, % a month | t | p | Good years | Over cash, % a month | t | p | Volatility a year |
+|---|---|---|---|---|---|---|---|---|
+| P1 equal risk | +0.20 | 1.42 | 0.161 | 5/6 | +0.36 | 2.75 | 0.006 | 3.5% |
+| P2 mixed-integer | +0.32 | 1.10 | 0.279 | 2/6 | +0.72 | 3.01 | 0.003 | 8.5% |
+
+- **Neither is a lead** against the benchmark (p above 0.10). Over cash both look strong, which is what picking nine winners in
+  hindsight produces; that column is not evidence.
+- **The mixed-integer program adds risk, not skill.** It held 2.9 rules on average, mostly the stock-market ones (A089, A126), at
+  2.5 times the volatility of equal risk. Its gain over the benchmark came in 2020 and 2022; four of six years were below it.
+  Equal risk was steadier: 5 of 6 years, lower t against cash but higher against the benchmark.
+- **At double turnover cost:** P1 +0.18, P2 +0.30 over the benchmark. Turnover was 0.19 and 0.26 of capital a month.
+- **Recomputed** from the weight files and the nine rules' monthly rows: the same means, t and p. The weights obey every limit
+  (10% to 40% or zero, at most 4 held, worst replayed month -3.0%). No independent rebuild by a second agent. Tries added: 2.
