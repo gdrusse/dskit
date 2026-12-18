@@ -1119,3 +1119,22 @@ Program `ml1.py`, SHA-256 `428ab003221d5df816caf9e3d0a9e105f07abfb1c5700aa1b72f2
   Luck alone gives about 0.4 of 8 with a gain at p of 0.10 or less. The eight are not independent.
 - **Seen before scoring:** positions only (70 refits, first forecast 2018-04-02, 34 to 66 sign changes per market). No return of any variant.
 - **Checks after scoring:** data cut at 2021-06-30 must give the same daily values before May 2021; a Sonnet agent rebuilds any lead.
+
+### Follow-up 1 results: no lead
+
+Scored once, after commit `168953f3`. 69 months from April 2018, six years, so 5 good years are needed.
+
+| Variant | % a month | t | p | At double cost | Good years | Without best 3 | Verdict |
+|---|---|---|---|---|---|---|---|
+| L01 10-year Treasury, sign | +0.04 | 0.10 | 0.920 | +0.03 | 3/6 | -0.32 | Fails |
+| L02 10-year Treasury, clip | +0.02 | 0.06 | 0.948 | +0.01 | 2/6 | -0.24 | Fails |
+| L03 SPY, sign | -0.25 | -0.37 | 0.716 | -0.25 | 2/6 | -0.86 | Fails |
+| L04 SPY, clip | -0.20 | -0.38 | 0.709 | -0.21 | 3/6 | -0.69 | Fails |
+| L05 QQQ, sign | +0.08 | 0.09 | 0.934 | +0.07 | 2/6 | -0.96 | Fails |
+| L06 QQQ, clip | +0.12 | 0.17 | 0.864 | +0.11 | 4/6 | -0.60 | Fails |
+| L07 IWM, sign | -1.13 | -1.07 | 0.297 | -1.14 | 2/6 | -2.01 | Fails |
+| L08 IWM, clip | -0.36 | -0.44 | 0.665 | -0.37 | 2/6 | -1.08 | Fails |
+
+- **The blend does not time any of the four markets.** Every variant lost in 2019 and gained in 2022; nothing else is steady.
+- **Look-ahead check:** with data cut at 2021-06-30, all eight give identical daily values before May 2021 (largest difference 0).
+- **Recomputed** from the daily rows: the same means and t. No lead, so no rebuild was ordered. Tries added: 8.
