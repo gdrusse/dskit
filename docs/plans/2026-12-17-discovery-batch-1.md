@@ -1242,3 +1242,20 @@ The owner chose: run A172 and R05 now, keep Holm across three, and settle QQQ's 
   Yahoo series with those days corrected. If any day stays unsettled, R01 is not run and the owner is asked again.
 - **QQQ dividends:** the two that only Yahoo lists (2010-06-25, 2011-12-27) are dropped, since the first repeats the payment of a
   week earlier and discovery used the local file's dividends.
+
+### Follow-up 3, part one result: A172 and R05 both fail on 1993-2016
+
+Run once after commit `7e95f2fb`. One-sided p from 200,000 sign flips of months.
+
+| Rule | Months | % a month | t | p | Good years | At double cost | 2017-2023 |
+|---|---|---|---|---|---|---|---|
+| A172: 10-year Treasury when oil is below its level a month ago | 286 | -0.04 | -0.63 | 0.737 | 13/24 | -0.05 | +0.32 |
+| R05: 10-year Treasury in the direction of its past year | 275 | +0.08 | 0.62 | 0.268 | 11/23 | +0.08 | +0.44 |
+
+- **Verdict:** both p are above 0.05, so both fail under Holm whatever R01 shows. Neither is a lead any longer.
+- **Rebuild (Sonnet):** from the raw files and the rule text, the same months, means, t and year counts; daily rows equal to
+  1e-16 once the cost is dated on the trade day and cash uses the previous published yield. A literal reading of the text moves
+  A172 to -0.038% and changes no verdict.
+- **R01 not run.** Three free sources of QQQ history (Stooq, MarketWatch, Nasdaq) refused automated downloads, so the 19 disputed
+  days are unsettled. By the plan R01 waits for the owner. It would now need p of 0.0167 or less.
+- **Evidence:** `followups/test3_part1/` under the evidence folder.
