@@ -1228,3 +1228,17 @@ scored. **No result of A172, R01 or R05 before 2017 has been computed or seen.**
   allow a third source to settle the 19 days; (c) leave all three until then. The plan and `test3.py` stay frozen as committed.
 
 **Tries added by the follow-ups: 10** (L01 to L08, P1, P2). None is a lead. Programs and outputs: `followups/` under the evidence folder.
+
+### Follow-up 3, owner's decision of 2026-12-18 (written before any run)
+
+The owner chose: run A172 and R05 now, keep Holm across three, and settle QQQ's disputed days with a third free source before R01.
+
+- **Part one, now:** A172 and R05 on 1993-2016 with `test3.py` unchanged (`c7bcba66…`), through the driver `run2.py`
+  (SHA-256 `6fa675b36473998b96909835c875d81e5ad2b5300c9ebda85b847f3b7a49efb3`), which leaves R01 out. SPY supplies trading days only; its closes are not used by either rule.
+- **Verdicts while R01 is pending:** a rule with p at most 0.0167 passes whatever R01 shows. If neither reaches 0.0167, both fail
+  only if R01 also misses 0.0167; otherwise the final verdicts wait for R01.
+- **Part two, R01:** a third source's QQQ history to 2016-12-31. On each of the 19 disputed days, the close whose returns into and
+  out of that day agree with the third source within 0.1% is used. If the third source settles all 19, R01 runs once on the
+  Yahoo series with those days corrected. If any day stays unsettled, R01 is not run and the owner is asked again.
+- **QQQ dividends:** the two that only Yahoo lists (2010-06-25, 2011-12-27) are dropped, since the first repeats the payment of a
+  week earlier and discovery used the local file's dividends.
