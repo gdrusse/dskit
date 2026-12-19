@@ -1378,3 +1378,19 @@ extended to 2021-2023 with `p3_extract.py` unchanged (extraction only).
   cost and without the best 3 months. T5a's same-volatility constant is taken over 2017-2023, as the program does.
 - **One run, reported whatever it shows.** 2021-2023 is fresh for T5a. P3aT is near H02-H04 and O05, so not fully fresh.
 - **If one passes:** it is a candidate only; the further test would be one frozen run on 2016 and earlier or 2024-2025, which only the owner can open.
+
+### Round 1 frozen result: both fail; nothing finalized
+
+Run once after commit `e0c758a8`. 36 months, 2021-2023, one-sided p.
+
+| Rule | % a month | t | p | At double cost | Without best 3 | By year | 2017-2020 |
+|---|---|---|---|---|---|---|---|
+| P3aT call-put gap, total returns | -1.48 | -3.63 | 0.9996 | -1.68 | -1.88 | -30.3, -18.3, -4.7 | +0.39 |
+| T5a 10-year at month end | +0.33 | 1.69 | 0.0503 | +0.32 | +0.16 | +2.4, +10.3, -0.7 | +0.16 |
+
+- **Verdict:** Holm needs the smaller p at 0.025 or less. T5a's 0.0503 misses, so both fail. Luck alone passes 0.05 of a round.
+- **T5a made no money in 2021-2023.** Its gain is over a benchmark that fell: the 10-year lost 0.72% a month over cash, and the last
+  five sessions of the month lost 0.15% a month over cash (t -0.98; 2017-2020: +0.25%, t 2.5). Description only, after the run.
+- **P3aT reversed,** worst in 2021: the short fifth holds stocks whose puts are dear, which are the hard-to-borrow names that were
+  squeezed that year. The loss is as large as a real effect would be, in the wrong direction; the idea is closed.
+- **Round 1 totals:** 15 development tries, 2 frozen runs, 0 finalized. Evidence: `round1/` under the study folder.
