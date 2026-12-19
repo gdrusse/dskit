@@ -1394,3 +1394,27 @@ Run once after commit `e0c758a8`. 36 months, 2021-2023, one-sided p.
 - **P3aT reversed,** worst in 2021: the short fifth holds stocks whose puts are dear, which are the hard-to-borrow names that were
   squeezed that year. The loss is as large as a real effect would be, in the wrong direction; the idea is closed.
 - **Round 1 totals:** 15 development tries, 2 frozen runs, 0 finalized. Evidence: `round1/` under the study folder.
+
+## Round 2: rules fixed on 2026-12-19, before scoring
+
+Ideas from an Opus scout (ten proposed, four taken, by its ranking); builders worked blind. Full rule text `round2/RULES.md`.
+Programs (SHA-256, first 16): `w1.py` `a5397e3716deacb8`, `w1_extract.py` `cd9e2e20b83879b7`, `x1.py` `e5e152610f9d023d`, `x1_extract.py` `3fb178d13e85e7f0`, `c1.py` `78acd6063f9cb70b`, `c1_extract.py` `000fef264101d907`, `RULES.md` `2db87f6d9535c412`. Six tries.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| W1a | Before each weekend or holiday: sell a one-week SPY straddle, hedged with shares at entry, buy it back at the next close | holders of short-dated options, who pay decay for days the market is shut |
+| W1b | The same on SPY, QQQ and IWM, a third each | the same |
+| F1a | The same sale on SPY from the close before each scheduled Fed decision to that day's close (31 events) | hedgers who hold protection into the decision |
+| X1a | Day before an ex-dividend date: buy shares, sell deep in-the-money calls that should be exercised; keep the dividend on the share not assigned. SPY and QQQ | call holders who fail to exercise |
+| X1b | The same on single stocks (133 names) | the same |
+| C1a | Monthly: sell SPY straddles, buy straddles on the 25 most traded stocks, equal vega, held to expiry | institutions buying index insurance; overwriters selling stock calls |
+
+- **X1's share not assigned** = open interest on the ex-date / (open interest the day before + that day's volume). The builder
+  confirmed on the data that open interest dated a day is the count at the previous day's end (the fall shows on the ex-date
+  row in 28 of 28 ETF events). Median share: 0.4% for the ETFs, 4% for stocks; the calls' quotes are a median 1.6% and 4.3% of their value wide.
+- **Units:** the stock table's closes carry later splits; Theta strikes do not. X1b and C1a convert with the store's own price
+  (a change of units, not a fill). V4 of round 1 is unaffected: its option table is in the same units as the closes (6 of 15,926 differ).
+- **Thin data:** Theta open interest is missing for about half of 2017-2018 rows, so X1b is thinner then. W1 drops one weekend
+  (a session missing from the chain). C1a uses the nearest strike with quotes at most 30% wide, which on 2020-03-23 is far from the money for 5 names.
+- **Sells options:** W1, F1 and C1 each sell options, like the closed selling tests, but hedged around a named effect.
+- **Checks before scoring:** all ran blind; cut at 2019-06-30, trades before May 2019 are identical.
