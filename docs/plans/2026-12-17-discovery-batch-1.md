@@ -1521,3 +1521,40 @@ Mean monthly gain after costs on the 36 months of 2021-2023, one-sided p from 20
 at double cost and without the best 3 months. **Not fresh:** K3's components were chosen knowing their 2017-2023 results, so a
 pass would only nominate K3 for one frozen test on years never seen (2024-2025, or stocks before 2017 if such data is added),
 which is the owner's decision. Scored by `frozen4.py` `617002c465f9b914`.
+
+### Round 4 run on 2021-2023 (run once, 2026-12-19): K3 passes every numeric bar, on years that were not fresh
+
+| Rule | % a month | t | One-sided p | At double cost | Without best 3 months | By year (%) | Verdict |
+|---|---|---|---|---|---|---|---|
+| K3 | +1.13 | 2.22 | 0.013 | +1.03 | +0.51 | +13.5, +20.1, +7.1 | Passes (one rule sent, so the limit is 0.05) |
+
+- **Independent rebuild (Sonnet, own code from the rule text and raw tables):** daily results match on 2017-2020 (correlation
+  0.99999997, +0.360% a month both ways) and on 2021-2023 (0.99999995, +1.129% both ways, largest daily gap 0.002%). Same
+  names on all rebalance dates. The lead recomputed both comparisons from the daily rows.
+- **How fragile:** January 2021 alone gave +12.5% (a 1.7% holding in GameStop). Without that month +0.80% a month, t 1.99.
+  The median month is +0.96%; 23 of 36 months gained. Ten names carry 71% of the gain before costs. In 2022 the gain came
+  from the short side (+19.4%) and the hedge; the long side lost 5.6%.
+- **Data:** all 11 held one-day moves beyond 40% in 2021-2023 are real moves on the surrounding closes, not split errors.
+  Names that later stopped trading are in the table (84 of 669). The universe needs a dividend field over the whole run,
+  which is a mild look ahead (537 of 669 names).
+- **Why this is not proof.** The five measures were chosen because their single rules lost or gained in nearly every year
+  of 2017-2023 among 620 tried. The 2021-2023 years are therefore part of how K3 was picked. Development alone gave t 1.3.
+  Luck count for study 2: three rules sent to a run on 2021-2023, 0.15 passes expected by luck, one found; that count
+  understates luck for K3 because of the hindsight selection.
+- **Who pays (written reason):** investors and market makers who are slow to price a stock that has just become active.
+  Rising volatility, dearer options, growing open interest and heavier trading mark stocks that new buyers are noticing;
+  the literature calls it the high-volume return premium. A rival reading is plain risk: the long side holds the wildest
+  names (GameStop, AMC), and the hedge removes market risk only.
+- **Not done:** no ML and no MIO in K3; it is a simple sorted book. Borrow fees on shorts are not charged (data absent).
+
+### Plan for the one further frozen test of K3 (fixed now; needs the owner's yes to open the years)
+
+- **Rule:** `round4/k1.py` `a8f7ab5f03cdd10d`, variant K3, unchanged, with one repair fixed now: the dividend field is
+  required up to each rebalance date only (no whole-run filter).
+- **Years:** 2024-01 to the last full month on disk, never looked at by any study here. Inputs must first be built for those
+  years by the same feature programs and pass the usual data checks before any score.
+- **Pass:** mean monthly gain after costs above zero with one-sided p at 0.05 or less (200,000 sign flips), positive at
+  double cost and without the best 3 months, and positive with any single name removed from the whole run.
+- **One run.** A fail closes K3. A pass makes it a candidate for a small paper book, still not proof.
+
+**Study 2 totals at this stop:** 4 rounds, 29 tries, 3 rules run on 2021-2023, 1 pass (K3, not fresh).
