@@ -1418,3 +1418,23 @@ Programs (SHA-256, first 16): `w1.py` `a5397e3716deacb8`, `w1_extract.py` `cd9e2
   (a session missing from the chain). C1a uses the nearest strike with quotes at most 30% wide, which on 2020-03-23 is far from the money for 5 names.
 - **Sells options:** W1, F1 and C1 each sell options, like the closed selling tests, but hedged around a named effect.
 - **Checks before scoring:** all ran blind; cut at 2019-06-30, trades before May 2019 are identical.
+
+### Round 2 development results (2017-2020): none passes the bar; no frozen run
+
+Scored once after commit `a61ee985`.
+
+| Rule | % a month | t | p | At double cost | Good years | Verdict |
+|---|---|---|---|---|---|---|
+| W1a weekend straddle sale, SPY | -0.06 | -0.76 | 0.471 | -0.14 | 2/4 | Fails |
+| W1b the same, three ETFs | -0.10 | -1.18 | 0.257 | -0.23 | 1/4 | Fails |
+| F1a Fed-day straddle sale | +0.01 | 0.98 | 0.341 | +0.00 | 4/4 | Fails the bar (t under 1.0); too small to matter |
+| X1a unexercised calls, SPY and QQQ | -0.02 | -3.69 | 0.000 | -0.03 | 0/4 | Fails |
+| X1b unexercised calls, stocks | -3.27 | -11.73 | 0.000 | -6.62 | 0/4 | Fails |
+| C1a index against 25 stocks | -0.15 | -0.76 | 0.491 | -0.23 | 1/4 | Fails |
+
+- **W1:** no weekend effect even before costs: +0.2 basis points of capital a weekend on SPY against +0.01 on weekdays.
+- **X1b loses on costs, not on the idea.** A mean 23% of the calls were not assigned, but selling and buying back deep
+  in-the-money calls cost 0.32% of capital per event day, about 4.4% a month, against a loss of 3.3%: before option costs the
+  trade earned roughly 1% a month. Round 3 tests whether a selection of contracts known in advance keeps that.
+- **C1a:** lost 6.2% in 2020; flat to down otherwise.
+- **Round 2 totals:** 6 tries, 0 sent to the frozen run. Running total for study 2: 21 tries, 2 frozen runs, 0 finalized.
