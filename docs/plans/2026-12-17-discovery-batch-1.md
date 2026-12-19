@@ -1336,3 +1336,45 @@ P3a's first development score was strong, and its book uses price returns: a sto
 against puts, lands in the short fifth, and its ex-date fall would be booked as a gain. Program `p3_diag.py` `3dd44d968b7ed40e`, 2017-2020.
 **P3aT:** P3a on names with a dividend field, scored on total returns. **P3aL / P3aS:** its long fifth and its short fifth alone,
 each hedged with SPY. **P3aD:** the signal delayed one more session. Four more tries. Borrow fees are still not charged.
+
+### Round 1 development results (2017-2020), scored after commits `cab4a725` and `21b16cd4`
+
+| Rule | % a month | t | p | At double cost | Good years | Verdict |
+|---|---|---|---|---|---|---|
+| D1a dividend month | -0.05 | -0.47 | 0.648 | -0.14 | 0/3 | Fails |
+| D1b dividend run-up | -0.29 | -0.60 | 0.554 | -0.63 | 1/4 | Fails |
+| T5a 10-year at month end | +0.16 | 1.66 | 0.103 | +0.15 | 3/4 | To the frozen run |
+| T5b 30-year at month end | +0.24 | 1.02 | 0.308 | +0.23 | 2/4 | Passes the bar; not sent (same idea as T5a, lower t) |
+| E2a earnings weeks | +0.07 | 0.12 | 0.905 | -0.25 | 2/3 | Fails |
+| E2b earnings run-up | -0.10 | -0.12 | 0.926 | -0.42 | 1/3 | Fails |
+| P3a call-put gap, weekly | +0.80 | 3.18 | 0.002 | +0.60 | 3/4 | **Struck out: dividend artifact** |
+| P3b the same monthly | +0.54 | 2.50 | 0.015 | +0.43 | 3/4 | Struck out with P3a (same book) |
+| P3c weekly change | +0.63 | 2.04 | 0.046 | +0.33 | 4/4 | Struck out with P3a (same book) |
+| V4a straddles, cheap against realized | -0.11 | -1.19 | 0.242 | -0.30 | 1/4 | Fails |
+| V4b straddles, cheap against long-dated | -0.07 | -0.64 | 0.560 | -0.17 | 1/4 | Fails |
+| P3aT P3a on total returns | +0.39 | 1.58 | 0.122 | +0.19 | 3/4 | To the frozen run |
+| P3aL its long fifth alone | +0.29 | 1.23 | 0.228 | +0.16 | 3/4 | Description of P3aT |
+| P3aS its short fifth alone | +0.10 | 0.43 | 0.674 | +0.03 | 3/4 | Description of P3aT |
+| P3aD signal one session later | +0.22 | 0.88 | 0.390 | +0.02 | 3/4 | Description of P3aT |
+
+- **P3a was half artifact.** The engine's stock books use price returns. The gap is low when a dividend is near, so the short
+  fifth held stocks about to go ex-dividend and booked their fall as a gain: 0.38% of capital a month in dividends the shorts
+  never paid. On total returns the gain is +0.39%, not +0.80%. Most of what is left sits in the long fifth and fades within a day.
+  The same flaw touches every earlier stock book that shorted on an option signal; none of those was a lead.
+- **V4:** the cheap fifth did beat the dear fifth before costs (+12.2% against +8.4% of premium a cycle), but costs were 4.6% of
+  premium a side.
+- **Fifteen tries; two pass the bar to the frozen run.** Luck alone would pass about 2 of 15 worthless rules at this bar.
+- **Rebuild (Sonnet), from raw files and the rule text:** T5a equal to 5e-7 on every day, same mean and t. P3aT correlation
+  0.99999, +0.3925% against +0.3913%; the stored book takes beta at the trade close, the text said the signal close (+0.40%, t 1.61 as written).
+- Borrow fees are not charged; the stock universe is the 655 names of `daily-closes`, of which about 130 have a gap each session.
+
+### Round 1 frozen run: plan fixed before any 2021-2023 result is seen
+
+Program `frozen1.py` `d61af0f97661f8c7`; `d1.py`, `p3.py`, `t5.py` and the engine unchanged, run with `HI=2023-12-31`. The gap table was
+extended to 2021-2023 with `p3_extract.py` unchanged (extraction only).
+- **Sent: P3aT and T5a,** one per idea. T5b, P3b and P3c are not sent, a choice made now, before any frozen result.
+- **Statistic:** mean monthly gain over the benchmark after costs on the 36 months of 2021-2023; p one-sided from 200,000 sign
+  flips. **Holm across two:** the smaller p must be 0.025 or less, then the other 0.05 or less. Also needed: positive at double
+  cost and without the best 3 months. T5a's same-volatility constant is taken over 2017-2023, as the program does.
+- **One run, reported whatever it shows.** 2021-2023 is fresh for T5a. P3aT is near H02-H04 and O05, so not fully fresh.
+- **If one passes:** it is a candidate only; the further test would be one frozen run on 2016 and earlier or 2024-2025, which only the owner can open.
