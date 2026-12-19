@@ -1433,8 +1433,11 @@ Scored once after commit `a61ee985`.
 | C1a index against 25 stocks | -0.15 | -0.76 | 0.491 | -0.23 | 1/4 | Fails |
 
 - **W1:** no weekend effect even before costs: +0.2 basis points of capital a weekend on SPY against +0.01 on weekdays.
-- **X1b loses on costs, not on the idea.** A mean 23% of the calls were not assigned, but selling and buying back deep
-  in-the-money calls cost 0.32% of capital per event day, about 4.4% a month, against a loss of 3.3%: before option costs the
-  trade earned roughly 1% a month. Round 3 tests whether a selection of contracts known in advance keeps that.
+- **X1b: corrected 2026-12-19.** The first note here said the trade earned about 1% a month before option costs. That was a
+  wrong sum. Per contract, before option costs, the gain is 0.8 basis points of the stock bought; after them -38. A mean 23% of
+  calls were not assigned, but those are the calls with more time value left, so little dividend is captured. No selection
+  looked at in development (cheap quotes, past non-assignment of the name, volume, days left) was positive after costs. Closed.
+- **V4 looked at again in development:** buying every stock option pair made +7% of premium a cycle after costs, all of it from
+  March 2020 (the median cycle lost 7.6%); cheap beat dear only where quotes are widest. Closed.
 - **C1a:** lost 6.2% in 2020; flat to down otherwise.
 - **Round 2 totals:** 6 tries, 0 sent to the frozen run. Running total for study 2: 21 tries, 2 frozen runs, 0 finalized.
