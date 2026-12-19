@@ -1270,3 +1270,18 @@ The owner left the choice of price source to the lead ("Your call", 2026-12-19).
   (from 1999-11-01). The 19 disputed days are 0.4% of sessions; if the two runs disagree on pass or fail, R01 is reported as unsettled.
 - **Pass:** one-sided p of 0.0167 or less, since A172 and R05 failed. One run of each. Then a Sonnet rebuild.
 - **Programs:** `test3.py` unchanged; `prep_r01.py` `93921386b99311b6`, `run_r01.py` `42c8c349355eadcf`.
+
+### Follow-up 3, part two result: R01 fails; all three frozen tests failed
+
+Run once on each source after commit `b32f5d38`. 201 months, April 2000 to December 2016.
+
+| Source | % a month | t | p, one-sided | Good years | At double cost | 2017-2023 |
+|---|---|---|---|---|---|---|
+| Yahoo (for the verdict) | +0.02 | 0.07 | 0.471 | 9/17 | +0.02 | +0.71 |
+| Local closes where it has them | +0.02 | 0.08 | 0.470 | 9/17 | +0.02 | |
+
+- **Verdict:** fail (0.0167 needed). The two sources agree, so the 19 disputed days do not matter.
+- **Rebuild (Sonnet):** from the input files and the rule text; every one of 4,484 daily values equal, the same months, mean and t.
+- **Close of the frozen test:** A172, R05 and R01 all failed on years they had not seen. Their 2017-2023 gains do not carry
+  over. S09 (volume surge) and the other batch 3 leads were not tested and stay unproven.
+- **Evidence:** `followups/test3_part2/`.
