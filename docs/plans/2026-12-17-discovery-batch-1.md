@@ -1463,3 +1463,19 @@ Programs: `m1.py` `4a0337b03044133b`, `m1_extract.py` `e31f745d38f0a991`, `i1.py
   2021, as batch 1 found. Entries from 2020-08-01 to 2021-12-31 are excluded, decided before scoring. A frozen run would
   therefore have 24 months (2022-2023) only. 569 trades in development.
 - **Checks before scoring:** both ran blind; cut at 2019-06-30, trades before May 2019 are identical.
+
+### Round 3 development results (2017-2020): none passes the bar; no frozen run
+
+Scored once after commit `1de154db`.
+
+| Rule | % a month | t | p | At double cost | Good years | Verdict |
+|---|---|---|---|---|---|---|
+| M1a forecast decides, whole contracts by MIO | +0.12 | 0.54 | 0.823 | +0.09 | 1/3 | Fails (all of it from 2020) |
+| M1b the same, logged inputs | -0.25 | -1.87 | 0.059 | -0.28 | 0/3 | Fails |
+| M1s always sell, same limits | -0.03 | -0.17 | 0.902 | -0.06 | 1/3 | Fails |
+| I1a one-day S&P straddle sale | -0.18 | -1.03 | 0.324 | -0.30 | 2/4 | Fails |
+
+- **I1a:** the premium collected was 0.98 of the move paid out. There was no one-day premium to sell in 2017-2020.
+- **M1:** the better forecast (M1b) did worse than the worse one, and neither beat always selling by a margin that means anything.
+  The optimizer did its job (whole contracts, crash-loss limit binding in most months); the forecast gave it nothing to size.
+- **Round 3 totals:** 4 tries, 0 sent to the frozen run. Study 2 so far: 25 tries, 2 frozen runs, 0 finalized.
