@@ -1479,3 +1479,25 @@ Scored once after commit `1de154db`.
 - **M1:** the better forecast (M1b) did worse than the worse one, and neither beat always selling by a margin that means anything.
   The optimizer did its job (whole contracts, crash-loss limit binding in most months); the forecast gave it nothing to size.
 - **Round 3 totals:** 4 tries, 0 sent to the frozen run. Study 2 so far: 25 tries, 2 frozen runs, 0 finalized.
+
+## Round 4: rules fixed on 2026-12-19, before scoring
+
+**Not a new idea: a pattern in the earlier 620.** Four related stock rules lost in nearly every year of 2017-2023 (S25 falling
+volatility 0/7, C17 calm week 1/7, H06 cheap options against realized 0/7, O04 against open-interest growth 0/7) and S09
+(volume surge) gained. Reversed, all say the same thing: stocks whose volatility, option pricing or trading has just risen
+against their own recent past did better. Named payer: investors slow to notice a stock that has become active (the
+high-volume return premium of the literature). **The components were picked from full 2017-2023 results, so no part of
+2017-2023 is fresh for this rule; a pass here can only nominate it for a test on other years.**
+
+Program `round4/k1.py` `a8f7ab5f03cdd10d` (written by the lead; it holds the full rule text). Total returns, so dividends are
+charged to shorts. Top 300 names with a dividend field; long the top fifth, short the bottom fifth, beta hedged, 5 basis points a side.
+
+| Rule | Signal | Traded |
+|---|---|---|
+| K1 | mean of three standardized measures: 22-day against 66-day volatility; 5-day against 63-day volatility; 5-day against 60-day trading value | monthly |
+| K2 | the same | weekly |
+| K3 | those three plus implied against 66-day realized volatility and 21-day growth of open interest | monthly, about 50 names |
+| K1L | K1's long fifth alone, hedged | monthly |
+
+- **Order of work:** development score on 2017-2020; if it passes the bar, an independent rebuild, then one run on 2021-2023
+  reported as not fresh. Checks before scoring: blind runs; cut at 2019-06-30, positions before May 2019 identical.
