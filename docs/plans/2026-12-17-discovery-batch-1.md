@@ -1501,3 +1501,23 @@ charged to shorts. Top 300 names with a dividend field; long the top fifth, shor
 
 - **Order of work:** development score on 2017-2020; if it passes the bar, an independent rebuild, then one run on 2021-2023
   reported as not fresh. Checks before scoring: blind runs; cut at 2019-06-30, positions before May 2019 identical.
+
+### Round 4 development results (2017-2020), scored after commit `1383cd33`
+
+| Rule | % a month | t | p | At double cost | Good years | Verdict |
+|---|---|---|---|---|---|---|
+| K1 three price and volume measures, monthly | +0.13 | 0.48 | 0.635 | +0.03 | 3/4 | Fails |
+| K2 the same weekly | -0.05 | -0.24 | 0.810 | -0.31 | 2/4 | Fails |
+| K3 five measures, monthly | +0.36 | 1.32 | 0.195 | +0.27 | 4/4 | Passes the bar; to the 2021-2023 run |
+| K1L K1's long fifth | +0.18 | 1.01 | 0.329 | +0.13 | 3/4 | Passes the bar; not sent (K1 itself fails) |
+
+- **Much weaker than the earlier losses suggested.** Picked with hindsight and still only t 1.3: with dividends charged and
+  the universe cut to names with a dividend field, most of the old pattern is gone.
+
+### Round 4 run on 2021-2023: plan fixed before any result is seen
+
+`k1.py` unchanged (`a8f7ab5f03cdd10d`), `HI=2023-12-31`, after the independent rebuild of K3 on 2017-2020. **Sent: K3 only.**
+Mean monthly gain after costs on the 36 months of 2021-2023, one-sided p from 200,000 sign flips; pass at 0.05 or less with a gain
+at double cost and without the best 3 months. **Not fresh:** K3's components were chosen knowing their 2017-2023 results, so a
+pass would only nominate K3 for one frozen test on years never seen (2024-2025, or stocks before 2017 if such data is added),
+which is the owner's decision. Scored by `frozen4.py` `617002c465f9b914`.
