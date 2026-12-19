@@ -1441,3 +1441,25 @@ Scored once after commit `a61ee985`.
   March 2020 (the median cycle lost 7.6%); cheap beat dear only where quotes are widest. Closed.
 - **C1a:** lost 6.2% in 2020; flat to down otherwise.
 - **Round 2 totals:** 6 tries, 0 sent to the frozen run. Running total for study 2: 21 tries, 2 frozen runs, 0 finalized.
+
+## Round 3: rules fixed on 2026-12-19, before scoring
+
+Three Opus scouts (intraday files; carry and costs avoided; ML and MIO) each judged that nothing in their lens is likely to
+pass, and why: ETF option costs are small (about 1% of premium), but a 36-month frozen run needs a Sharpe ratio near 1.3 a
+year and plain risk premia run 0.3 to 0.9. The two best were taken anyway. Full text `round3/RULES.md` `b33eae68120252c9`.
+Programs: `m1.py` `4a0337b03044133b`, `m1_extract.py` `e31f745d38f0a991`, `i1.py` `ee9f97df138b118d`, `i1_extract.py` `05af8da2ccbc48ed`. Four tries.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| M1a | Monthly: a ridge forecast of each ETF's next-month volatility (SPY, QQQ, IWM) against the option-implied one decides to sell or buy 30-day straddles; whole contracts chosen by a mixed-integer program under three crash-loss limits, $100,000; hedged daily, held to expiry | buyers of index protection when it is dear |
+| M1b | The same with logged inputs | the same |
+| M1s | The same program told to always sell | the same; the closed selling idea in hedged form, as the comparison |
+| I1a | Each session before an SPXW expiration: sell the at-the-money S&P straddle, no hedge, cash-settled next day, no exit cost | buyers of one-day index protection |
+
+- **M1a's forecast is poor as written:** raw inputs blow up in March 2020. Out of sample its correlation with realized
+  volatility is 0.44 against 0.72 for implied volatility alone. **M1b was added before any scoring** for that reason
+  (correlation 0.64). Neither beats implied volatility as a forecast, so the forecast is not expected to add much.
+- **I1a data:** SPXW quotes in the store are unreliable from August 2020 (asks zero on 28% to 73% of rows) and all zero in
+  2021, as batch 1 found. Entries from 2020-08-01 to 2021-12-31 are excluded, decided before scoring. A frozen run would
+  therefore have 24 months (2022-2023) only. 569 trades in development.
+- **Checks before scoring:** both ran blind; cut at 2019-06-30, trades before May 2019 are identical.
