@@ -1285,3 +1285,47 @@ Run once on each source after commit `b32f5d38`. 201 months, April 2000 to Decem
 - **Close of the frozen test:** A172, R05 and R01 all failed on years they had not seen. Their 2017-2023 gains do not carry
   over. S09 (volume surge) and the other batch 3 leads were not tested and stay unproven.
 - **Evidence:** `followups/test3_part2/`.
+
+# Study 2 (session `discovery-study-2`, from 2026-12-19)
+
+The owner asked for a second, self-running study: ideas with a stated payer, Opus builders in workflows, loop until one idea is
+finalized or six rounds pass. Evidence: `/home/russell/data/dskit/runs/discovery-study-2/v20261219`.
+
+- **Split against luck:** rules are developed on 2017-2020 and then run once, frozen, on 2021-2023.
+- **Sent to the frozen run:** gain above 0 at double cost and t of 1.0 or more on the development months; at most four a
+  round, highest t first. **Finalized:** one-sided p of 0.05 or less on 2021-2023 (Holm across those sent), positive at
+  double cost and without the best 3 months, rebuilt independently, with a plan for a further frozen test on other years.
+- **Builders work blind:** they write the program and see positions and counts only. The lead scores, after this commit.
+- Costs, timing, benchmarks and the monthly unit are those of batches 2 and 3 unless stated.
+
+## Round 1: rules fixed on 2026-12-19, before scoring
+
+Programs (SHA-256, first 16): `d1.py` `b330e0dc2737d6c2`, `t5.py` `4dd93d9849227700`, `e2.py` `bd57557fa47fd8c2`,
+`p3_extract.py` `7015b00a255a4168`, `p3.py` `a52e91b35ace7c81`, `v4_extract.py` `8d640526fe2a46d1`, `v4.py` `cc19dff8a3435c5b`;
+engine copy `eng.py` `74ab06eed751b19e`, `common.py` `b4f639b53976ef37`, `book.py` `b3499ef274daae33`. Full rule text:
+`round1/RULES.md` `a25ccc5cae590721`. Eleven tries.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| D1a | Monthly: long stocks with an ex-dividend date in the coming month a year ago, short other dividend payers; total returns, beta hedged | income buyers bidding before the ex-date |
+| D1b | Long each such stock from 10 sessions to 1 session before last year's ex-date plus 364 days, hedged | the same |
+| T5a | 10-year Treasury for the last 5 sessions of each month, against the same Treasury at the same volatility | index bond funds lengthening at month end |
+| T5b | The same with the 30-year | the same |
+| E2a | Long each stock from 6 sessions before to 5 after its expected report day, hedged | holders shedding risk before a report |
+| E2b | The same from 11 sessions to 1 session before | the same |
+| P3a | Weekly: long stocks whose calls are dearest against puts at the same strike, short the reverse, hedged | constrained or informed traders using options first |
+| P3b | The same monthly | the same |
+| P3c | Weekly, on the week's change in that gap | the same |
+| V4a | After each monthly expiration: buy the fifth of stock option pairs cheapest against one-year realized volatility, sell the dearest fifth, equal premium, held to expiry | option buyers chasing a story |
+| V4b | The same, cheapness against the stock's own 75 to 150 day options | holders who fear near-term news |
+
+- **E2 report days** are read from option prices (no announcement dates are held): a fall of more than 10% in at-the-money
+  volatility that is the largest within 30 sessions either side. Only 47% of predicted days have a detected day within 5
+  sessions the next year, so the windows are noisy.
+- **V4 changed before scoring:** the 598-stock option table holds only out-of-the-money options, so no call and put share a
+  strike. V4 trades the call and the put nearest the price instead (strikes a median 1.1% apart). Chosen from the data layout,
+  no result seen. Median cost 3.2% of premium a side. V4b has names for only 29 of 46 cycles.
+- **P3** has about 130 names a session (Theta roots that are also in the stock table), about 26 a side. It is near H02-H04 and
+  O05 of batch 3, so 2021-2023 is not fully fresh for it.
+- **Checks before scoring:** every program ran blind; with data cut at 2019-06-30 all eleven give identical positions before
+  May 2019. The engine tables hold 2021-2023 rows that a development run loads and discards; no 2024 row exists in them.
