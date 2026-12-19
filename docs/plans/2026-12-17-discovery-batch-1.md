@@ -1329,3 +1329,10 @@ engine copy `eng.py` `74ab06eed751b19e`, `common.py` `b4f639b53976ef37`, `book.p
   O05 of batch 3, so 2021-2023 is not fully fresh for it.
 - **Checks before scoring:** every program ran blind; with data cut at 2019-06-30 all eleven give identical positions before
   May 2019. The engine tables hold 2021-2023 rows that a development run loads and discards; no 2024 row exists in them.
+
+### Round 1, four checks on P3a fixed before running (after its first score was seen)
+
+P3a's first development score was strong, and its book uses price returns: a stock about to pay a dividend has cheap calls
+against puts, lands in the short fifth, and its ex-date fall would be booked as a gain. Program `p3_diag.py` `3dd44d968b7ed40e`, 2017-2020.
+**P3aT:** P3a on names with a dividend field, scored on total returns. **P3aL / P3aS:** its long fifth and its short fifth alone,
+each hedged with SPY. **P3aD:** the signal delayed one more session. Four more tries. Borrow fees are still not charged.
