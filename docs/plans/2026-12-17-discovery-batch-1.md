@@ -1259,3 +1259,14 @@ Run once after commit `7e95f2fb`. One-sided p from 200,000 sign flips of months.
 - **R01 not run.** Three free sources of QQQ history (Stooq, MarketWatch, Nasdaq) refused automated downloads, so the 19 disputed
   days are unsettled. By the plan R01 waits for the owner. It would now need p of 0.0167 or less.
 - **Evidence:** `followups/test3_part1/` under the evidence folder.
+
+### Follow-up 3, part two plan: R01 (written before any run)
+
+The owner left the choice of price source to the lead ("Your call", 2026-12-19). No third source could be downloaded.
+
+- **Source for the verdict:** the Yahoo download for the whole span from 1999-03-10, as the plan of `494576e6` named the
+  downloads the one source. Chosen without running R01 on either source. The two Yahoo-only QQQ dividends stay dropped.
+- **Shown beside it, not for the verdict:** the same run with the local file's closes and dividends on every date it has
+  (from 1999-11-01). The 19 disputed days are 0.4% of sessions; if the two runs disagree on pass or fail, R01 is reported as unsettled.
+- **Pass:** one-sided p of 0.0167 or less, since A172 and R05 failed. One run of each. Then a Sonnet rebuild.
+- **Programs:** `test3.py` unchanged; `prep_r01.py` `93921386b99311b6`, `run_r01.py` `42c8c349355eadcf`.
