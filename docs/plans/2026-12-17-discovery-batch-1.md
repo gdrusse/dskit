@@ -2033,3 +2033,47 @@ with the engine (Z24 and Z25 are shown from 2018-12-14 on, as fixed before scori
   2020 (gaps are logged); the networks' development rows are checked to reproduce before the new months are read.
 - **Luck count:** with these eight, study 3 has sent 13 rules to 2021-2023; about 0.65 would pass at 5% by luck before
   Holm. 2021-2023 was already seen by the 620 earlier rules and by study 2.
+
+## Study 3 round 4: rules fixed on 2026-12-20, before scoring
+
+Programs (SHA-256, first 16): `gbook4.py` `e224bddeb15666b3`, `gnn4.py` `f74a4a8fd46ca341`, `fundopt4a.py`
+`f04ea4f8e1df7613`, `fundopt4b.py` `407b9b3210fac95a`, `cal4.py` `6ad8284ded5d5376`. Full rule text: `round4/RULES.md`
+`ca92202ec15be64e` (chosen and written before round 3 was scored); the builders' stated readings are in
+`round4/builders_result.json`. Twenty-five tries, the last of the study. Accounting as in round 3.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| W01 | Mixed-integer book on peer-relative yield: no two same-side names adjacent in the graph | income buyers who ignore peers |
+| W02 | Monthly residual reversal only where the stock's neighbour set stayed the same | liquidity takers, not news |
+| W03 | Long dividend payers whose neighbours raised and they have not yet | slow reaction to peers' payout news |
+| W04 | Graph communities: long those with the highest median yield, short the lowest | income rotation |
+| W05 | Stock-to-factor graph network (10 principal factors); ridge twin W05t as a reference | none claimed |
+| W06 | Best rule list by full enumeration: one long and one short rule of at most two tercile flags | none claimed |
+| W07 | Temporal graph network over three monthly graphs; ridge twin W07t as a reference | none claimed |
+| W08 | Small graph network classifies shocks as continue or reverse; logistic twin W08t as a reference | news against noise |
+| W09 | Weekly ridge on own and neighbour lagged features; message-passing twin W09t as a reference | slow readers of linked news |
+| W10 | Mixed-integer sparse lead-lag: at most 3 leaders per follower, weekly book | the same |
+| W11 | Y21 reversed: buy the SPY straddle, sell QQQ and IWM straddles | sign from hindsight; only 2021-2023 tests it |
+| W12 | Sell the IWM 25-delta put, buy the QQQ put, vega matched, monthly | small-cap crash-protection buyers |
+| W13 | Weekly: buy the SPY 25-delta put, sell QQQ and IWM puts | sign from hindsight (Y23 reversed) |
+| W14 | Nasdaq implied correlation against S&P implied correlation, in QQQ and SPY straddles | index hedgers |
+| W15 | Expiry week in all three funds: sell the monthly straddle, buy the next weekly | expiry-week option buyers |
+| W16 | Roll day: buy the QQQ call, sell the SPY call at each monthly expiry, one week | covered-call funds rolling |
+| W17 | Calendar spreads: front month richest against its norm sold, poorest bought | short-dated protection buyers |
+| W18 | Mixed-integer volatility book in whole contracts across six straddles, with stress limits | the same |
+| W19 | SPY and QQQ: long overnight, short in the day | daytime sellers; cost is the test |
+| W20 | Fade last month's residual after three fund factors, monthly fifths | liquidity takers |
+| W21 | Fade last month's residual winners in the first week of the month | month-end window dressers |
+| W22 | Fade expiry-week moves in stocks with heavy expiring open interest (from 2018-12-14 on) | dealers unwinding hedges |
+| W23 | Fade wide-range days that closed at the extreme | capitulating sellers and chasers |
+| W24 | Fade the month's residual winners in its last four sessions | rebalancers |
+| W25 | Short stocks for ten sessions after a large ex-dividend date | dividend capturers leaving |
+
+- **Checks before scoring:** every program ran blind; with data cut at 2019-06-30 all 25 and the four references give
+  the same positions before May 2019 (gap 0, the lead's own check). W09 starts 2019-05-13 and was checked through
+  2019-06-21 (gap 0). No held position has a missing total return. Every mixed-integer solve ended optimal.
+- **Thin books:** W03 is flat from August 2020; W04 holds two communities a side; W08 holds 10 names on average from
+  April 2019; W14 has 23 trades; W22 has 25 cohorts.
+- **W15** skips 17 of 144 fund-months where the strike does not exist at the weekly expiry, and uses SPY's Wednesday
+  weekly in 41 trades (the text read literally).
+- **W25** is short only against a SPY hedge; borrow fees are not charged.
