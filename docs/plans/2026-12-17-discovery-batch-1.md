@@ -1892,3 +1892,21 @@ with the engine.
 - **Weekly lead-lag loses after costs** in every form (Y16 to Y19); gross it is near zero.
 - **Fund options:** the S&P is not the dear index. Selling SPY straddles or puts against QQQ and IWM lost in every year
   (Y21, Y23). The reverse is a new idea for a later round, not a pass.
+
+### Study 3 round 2 run on 2021-2023: plan fixed before any result is seen
+
+- **Independent rebuilds (four Sonnet agents, own code, 2017-2020):** Y05, Y12 and Y15 match the builders exactly on all
+  1,007 daily rows and every position row; Y22 matches to 4e-13 a day with the same 136 option legs. Each rebuild followed
+  the builder's stated readings, so it checks the program, not those readings. The lead ran the comparisons.
+- **Sent: Y05, Y12, Y15, Y22.** Programs unchanged on disk, `HI=2023-12-31`, caches keyed by the end date so no development
+  cache is reused, scored once by `round2/lead/frozen2.py` `3d7d30702fa19444` on January 2021 to December 2023 (36 months,
+  flat months as zero). `leadlag.py` holds a development-only check that the end date is 2020 or earlier; the scoring
+  script relaxes that one literal in memory and changes nothing else.
+- **Pass rule:** one-sided p by sign flips on months, Holm across the four (limits 0.0125, 0.0167, 0.025, 0.05 from the
+  smallest p up), positive at double cost and without the best 3 months.
+- **Not fresh:** 2021-2023 was seen by the 620 earlier rules and by study 2; Y12 leans on report-day rules run there (E2,
+  EV1) and its sign was chosen in hindsight on 2017-2020. **Luck:** four rules sent give 0.2 passes by chance without
+  Holm, 0.05 with it.
+- **Who pays, if any passes:** Y05 slow rebalancers between close substitutes; Y12 traders who over-react to reports;
+  Y15 traders who buy or sell a neighbour of a stock in the news on no volume of its own; Y22 buyers of crash protection
+  on one index.
