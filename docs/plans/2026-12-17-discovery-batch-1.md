@@ -1578,3 +1578,24 @@ K3's, imported unchanged. Five tries. **Nothing built on K3 is fresh on 2021-202
 - **Seen before scoring (forecast checks, allowed):** the ridge's rank correlation with next-month hedged returns out of
   sample is 0.03, 0.00, 0.06 by year (2018-2020); the trees' 0.00, 0.00, 0.01; K3's plain average -0.01, 0.03, 0.03. Small.
 - **Comparison rule:** K4 and K6 start in June 2018, so K3 is reported on the same months beside them.
+
+### Round 5 development results (2017-2020), scored after commit `0d269711`
+
+| Rule | % a month | t | At double cost | Good years | Months | Verdict |
+|---|---|---|---|---|---|---|
+| K4a ridge weighting | +0.56 | 1.64 | +0.47 | 2/3 | 31 | Passes the bar; 2020 gave +18.9% of it, 2018 -2.0%, 2019 +0.3% |
+| K4b boosted trees | +0.10 | 0.49 | -0.00 | 1/3 | 31 | Fails |
+| K5a mixed-integer book | +0.08 | 0.57 | +0.04 | 2/4 | 43 | Fails |
+| K5b inverse-volatility fifths | +0.36 | 1.36 | +0.26 | 3/4 | 43 | Passes the bar; the same as K3 (+0.36, t 1.32) |
+| K6 mixed-integer book on the ridge signal | -0.15 | -0.73 | -0.20 | 0/3 | 31 | Fails |
+
+- **Same months (June 2018 on):** K3 +0.33 (t 0.97), K5b +0.35, K5a +0.18, K4a +0.56. The ridge is ahead of K3 only through 2020.
+- **The mixed-integer book hurt.** Its turnover limit bound every month, so it held stale names (122 name-months on K3's
+  opposite side) and cut the gain to a quarter. Costs fell (turnover 6.9 a year against 19) but K3's costs were already small.
+- **Round 5 totals:** 5 tries; K4a and K5b go to one run on 2021-2023 after an independent rebuild. Study 2: 34 tries.
+
+### Round 5 run on 2021-2023: plan fixed before any result is seen
+
+`k4.py`, `k5.py` unchanged, `HI=2023-12-31`, scored by `round5/frozen5.py` `a2724832679d5031`. **Sent: K4a, K5b.** Same pass rule as round 4, Holm
+across the two. Also reported: each rule's gain over K3 on the same months, since only that says the ML or the weighting adds
+anything. **Not fresh**, as for K3; a pass only adds the rule to K3's further frozen test.
