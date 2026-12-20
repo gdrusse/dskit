@@ -1693,3 +1693,44 @@ Programs (SHA-256, first 16): `pairs.py` `cd8eec60b0282253`, `baskets.py` `0eb83
 - **One reading differs between programs:** Q07 and Q08 require option data on the formation day (207 to 263 names), Q01
   to Q04 do not (about 250). Left as built; no result was seen when this was found.
 - **Luck:** with 24 tries at the development bar, a few pass by chance alone; the frozen run and Holm are the guard.
+
+### Round 1 development results (2017-2020), scored after commit `d47f4426`
+
+Percent of capital a month over cash, after costs. The lead recomputed every row from the stored daily rows with its own
+arithmetic; all 24 agree with the engine to the last digit shown. Months run from each rule's first position.
+
+| Rule | % a month | t | At double cost | Without best 3 | Months | Verdict |
+|---|---|---|---|---|---|---|
+| Q01 quiet pairs, both filters | +0.00 | 0.00 | -0.01 | -0.02 | 32 | Fails |
+| Q02 quiet pairs, volume filter | -0.00 | -0.07 | -0.02 | -0.03 | 32 | Fails |
+| Q03 pairs baseline | +0.02 | 0.59 | -0.00 | -0.01 | 32 | Fails |
+| Q04 mixed-integer pair book | +0.00 | 0.01 | -0.05 | -0.09 | 32 | Fails |
+| Q05 option-linked pairs | -0.01 | -0.52 | -0.02 | -0.03 | 32 | Fails |
+| Q06 slow stable pairs | +0.04 | 1.82 | +0.04 | +0.01 | 23 | Passes the bar; tiny: at most 12.5% of capital is ever held |
+| Q07 five-stock copies | -0.13 | -1.71 | -0.25 | -0.21 | 32 | Fails |
+| Q08 sparse baskets | -0.02 | -0.63 | -0.05 | -0.04 | 32 | Fails |
+| Q09 QQQ copy against QQQ | -0.00 | -0.06 | -0.07 | -0.05 | 34 | Fails |
+| Q10 neighbours' momentum | +0.06 | 0.17 | -0.02 | -0.38 | 32 | Fails |
+| Q11 neighbour-hedged momentum | -0.00 | -0.02 | -0.08 | -0.19 | 32 | Fails |
+| Q12 community momentum | +0.11 | 0.22 | +0.03 | -0.55 | 32 | Fails |
+| Q13 mixed-integer neutral book | -0.15 | -0.51 | -0.23 | -0.48 | 32 | Fails |
+| Q14 periphery against hubs | +0.21 | 0.86 | +0.17 | -0.13 | 32 | Fails; 2020 alone (+8.7%) |
+| Q15 component momentum | +0.19 | 0.64 | +0.12 | -0.09 | 35 | Fails; 2020 alone (+7.4%) |
+| Q16 volume spillover | -0.16 | -0.89 | -0.26 | -0.32 | 34 | Fails |
+| Q17 volatility-shock spillover | +0.10 | 0.29 | -0.01 | -0.16 | 35 | Fails |
+| Q18 graph-smoothed ridge | +0.40 | 0.75 | +0.33 | -0.33 | 19 | Fails; 2020 alone (+9.2%) |
+| Q19 earnings news to neighbours | -0.19 | -1.63 | -0.25 | -0.32 | 32 | Fails |
+| Q20 drift after report days | -0.66 | -2.90 | -0.76 | -0.85 | 36 | Fails; the sign is reversed (2020 -17.6%) |
+| Q21 relative option premium | -0.15 | -0.84 | -0.15 | -0.31 | 37 | Fails |
+| Q22 relative skew | +0.12 | 0.58 | +0.11 | -0.11 | 33 | Fails |
+| Q23 gated weekly reversal | +0.27 | 0.66 | +0.08 | -0.33 | 38 | Fails; 2020 alone (+20.1%) |
+| Q24 members against SPY | -0.11 | -1.01 | -0.13 | -0.21 | 36 | Fails |
+
+- **One of 24 passes the bar: Q06.** Its book is very small (2 to 10 names, 1.25% a leg), so +0.04% a month of capital is
+  about +0.9% a month on the money actually held; by year +0.6% and +0.3% of capital. It goes to an independent rebuild.
+- **Pairs and baskets earn nothing after costs.** The five ordinary pair books sit within 0.02% of zero; the mixed-integer
+  book and the "no news" filters add nothing; five-stock copies lose.
+- **Graph signals are 2020 only.** Every graph rule with a positive mean owes it to 2020 and is negative without its best
+  three months. The mixed-integer neutral book is worse than the plain fifths it was built on.
+- **Q20's reversed sign** (stocks that jumped on a report fall back) is a new idea, not a pass; it may be tried once as its
+  own rule in a later round.
