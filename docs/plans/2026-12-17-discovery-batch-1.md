@@ -1628,3 +1628,68 @@ anything. **Not fresh**, as for K3; a pass only adds the rule to K3's further fr
 - **K5b:** daily rows identical to the stored run (largest gap 1e-17 over 753 sessions): +0.749% a month, t 2.28; without
   January 2021 +0.63%, t 2.01; by year +5.7, +14.4, +6.8.
 - **K4a:** identical too: +0.302% a month, t 0.70. Its fail stands.
+
+# Study 3 (session `statarb-study-3`, lead Claude Fable 5.2, from 2026-12-20)
+
+The owner asked for a third self-running study: about 100 statistical-arbitrage ideas (relative-value books), with
+mixed-integer optimization and graph methods as modeling tools, a simpler method welcome if it wins. It runs beside study 2.
+Evidence: `/home/russell/data/dskit/runs/statarb-study-3/v20261220`.
+
+- **Split against luck:** developed on 2017-2020. A rule is sent on only if its gain is above 0 at double cost with t of 1.0
+  or more on the development months. Each rule sent is run once, unchanged, on 2021-2023: one-sided p by sign flips on
+  months, Holm across all sent in the round, positive at double cost and without its best 3 months.
+- **2021-2023 is not fresh:** the 620 earlier rules and study 2 saw those years. A pass is a candidate that needs an
+  independent rebuild, a written payer and a planned further frozen test on years never seen.
+- **Builders work blind** (Opus; positions and counts only). The lead scores, after the commit that fixes the rules.
+- **Not repeated:** M01-M03, M07, M10, S21, S23, the E series, R01, R02, R10, X07, X08, C1a, P3, V4 and the K series.
+- **Data limits found:** only SPY, QQQ and IWM are held as funds (IWM without dividends), there is no sector file and no
+  share-class pair, so sector-fund and fund-against-fund ideas beyond QQQ and SPY cannot be tested here.
+- Engine: study 2's, copied unchanged (`eng.py` `74ab06eed751b19e`, `common.py` `b4f639b53976ef37`, `book.py`
+  `b3499ef274daae33`, `d1_study2.py` `b330e0dc2737d6c2`). Stock books use total returns under a causal dividend rule (a name
+  is usable only if its dividend field is non-null on every row of the trailing 252 sessions), hedged with SPY by beta.
+  Costs: stocks 5 bp a side, funds 0.5 bp. Borrow fees are not charged.
+
+## Round 1: rules fixed on 2026-12-20, before scoring
+
+Programs (SHA-256, first 16): `pairs.py` `cd8eec60b0282253`, `baskets.py` `0eb832e3cf1af16d`, `gmom.py` `6b6520fcff9fb69d`,
+`gother.py` `1656cd9832ad0e8d`, `events.py` `b66d1e3220251b9b`, `etf.py` `f475f5972fc9e7b3`. Full rule text: `round1/RULES.md`
+`f238cf8fd7109ca7`; each builder's stated readings of it are in the workflow result kept beside it. Twenty-four tries.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| Q01 | Matched pairs with a mean-reverting spread (residual correlation 0.5 or more, ADF t of -3.4 or less, half-life 3 to 30 sessions), entered beyond 2 sd only when option volatility and volume are both quiet | sellers of one leg who need cash, not news |
+| Q02 | The same with the volume filter only | the same |
+| Q03 | The same with no filter (the baseline) | the same |
+| Q04 | Daily mixed-integer book of the open spreads: at most 30 pairs, gross 100%, turnover 20% a day, cost in the objective | the same |
+| Q05 | Pairs linked both by residual returns and by option-volatility changes net of VIX | the same; the link is confirmed by option traders |
+| Q06 | Slow pairs cointegrated in two separate years, monthly, entered beyond 1.25 sd | slow rebalancers |
+| Q07 | Each stock against its best five-stock copy (mixed-integer least absolute deviations), entered beyond 2 sd | sellers of one name against close substitutes |
+| Q08 | Sparse mean-reverting four-stock baskets (Box-Tiao) inside graph communities | the same, inside a group |
+| Q09 | A 20-stock mixed-integer copy of QQQ against QQQ, trading the 10-session tracking gap | fund flows pushing the index against its members |
+| Q10 | Monthly: long stocks whose graph neighbours rose last month, short the reverse; partial-correlation graph (graphical lasso) | investors slow to read news of linked firms |
+| Q11 | 12-1 momentum of the return left after hedging with graph neighbours | slow reaction to firm-specific news |
+| Q12 | One-month momentum of graph communities | slow reaction to group news |
+| Q13 | Mixed-integer 30 long, 30 short book on the Q10 signal: community neutral, no linked names on opposite sides | the same as Q10 |
+| Q14 | Long peripheral stocks, short central ones (spanning-tree degree and eigenvector centrality) | holders crowded into central names |
+| Q15 | 12-month momentum of principal components 2 to 10 | slow factor rotation |
+| Q16 | Stocks whose volume neighbours drew unusual volume, on a co-volume graph | attention spilling to linked names late |
+| Q17 | Short stocks whose option-volatility neighbours had a volatility shock they did not share | option traders pricing shared risk first |
+| Q18 | Ridge on 11 graph-smoothed inputs (two-hop smoothing, no trained network) | none stated: a modeling test |
+| Q19 | After a large report-day move, trade graph neighbours that have not yet reported, for 10 sessions | investors slow to carry earnings news across linked firms |
+| Q20 | Monthly drift after report days read from option prices | slow reaction to earnings |
+| Q21 | QQQ against SPY in shares, by which index has the dearer options against its realized volatility | option sellers demanding more for one index |
+| Q22 | QQQ against SPY in shares, by relative put skew | buyers of crash protection |
+| Q23 | Weekly residual reversal, only when an implied-correlation proxy is above its yearly median | liquidity takers when index risk dominates |
+| Q24 | Equal-weight member basket against SPY after a wide gap between the index and the median stock | flows into the largest names |
+
+- **Checks before scoring:** every program ran blind. With data cut at 2019-06-30 all 24 give identical positions before
+  May 2019 (the lead's own comparison of the stored positions; Q18 holds nothing before June 2019, so its check is empty).
+  No held position has a missing total return or beta. Program hashes recomputed by the lead.
+- **Graph gaps:** the graphical lasso did not converge at 9 of 33 month ends, 5 of them in June to November 2020. Q10 to
+  Q13, Q18 and Q19 are flat in the following months, so they have about 24 traded months (Q18 about 17).
+- **Thin books:** the pair screens keep 3 to 12 pairs a month before 2020 and 23 to 31 after March 2020, never the 40 or 50
+  allowed; Q06 holds nothing in 8 of 24 months; Q24 trades in 13 months. Q09's solver stops at its node limit with gaps of
+  48% to 79%, so its copies are feasible, not proven best.
+- **One reading differs between programs:** Q07 and Q08 require option data on the formation day (207 to 263 names), Q01
+  to Q04 do not (about 250). Left as built; no result was seen when this was found.
+- **Luck:** with 24 tries at the development bar, a few pass by chance alone; the frozen run and Holm are the guard.
