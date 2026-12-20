@@ -1805,3 +1805,47 @@ Programs (two Opus builders, blind): `ev1_extract.py` `7ef64c802be5cdb3`, `ev1.p
   mixed-integer sizing, a volume-persistence ridge. Option-implied volatility beat each fitted volatility forecast.
 - **What would be needed:** years never seen (2024 on, the owner's decision) for the one committed test of K3 and K5b;
   or new data (borrow fees, earnings dates, sector maps, bond and credit ETF prices); or a different question.
+
+## Study 3 round 2: rules fixed on 2026-12-20, before scoring
+
+Programs (SHA-256, first 16): `spairs.py` `e5ca43fd5fa71d33`, `sbask.py` `e7f4bf14988384f7`, `leadlag.py` `573dfe22804a64e9`,
+`fundopt.py` `64638993b0c4a70b`, `mio2.py` `66ad2e905c3b5d55`. Full rule text: `round2/RULES.md` `b8c45201f45c29a1`; the
+builders' stated readings are in `round2/builders_result.json`. Twenty-six tries. Stock books: total returns, SPY beta
+hedge, 5 bp a side. Fund options: about 1% of premium a side, delta hedged daily.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| Y01 | Q06 widened: pairs cointegrated in two separate years at a looser test (t of -2.0), every passing pair, book scaled to full capital, monthly | slow rebalancers leaving month-long gaps |
+| Y02 | Y01 held three months in three overlapping thirds | the same |
+| Y03 | One-year pairs: looser test, hedge ratio stable across the two half years, 12 or more crossings, every pair | the same |
+| Y04 | Mixed-integer pair book on Y03's candidates: up to 40 spreads, each name in at most two and on one side only | the same |
+| Y05 | Pairs only along the spanning tree of the correlation graph, cointegration filtered | the same |
+| Y06 | Distance pairs (Gatev) decided at month ends, 20-pair groups held six months | the same |
+| Y07 | Pairs with a stable correlation in four quarters: fade last month's gap, no cointegration test | sellers of one leg |
+| Y08 | Stock against its ten nearest neighbours: cointegrated level gap, held three months | slow correction against substitutes |
+| Y09 | Stock against SPY plus its closest peer, three-asset spread, monthly | the same |
+| Y10 | Residual s-score after ten principal components, monthly, with a reversion-speed filter | liquidity takers |
+| Y11 | Level gap to the ten-neighbour basket, monthly fifths, about 80 names | the same |
+| Y12 | Q20 reversed: fade stocks that jumped on a report day read from options | over-reaction to reports; sign chosen after Q20's result, so only 2021-2023 tests it |
+| Y13 | Matched twins: short the one whose put wing got dearer than its price move explains | put buyers who know something first |
+| Y14 | Long stocks whose overnight gains were most often sold in the day (published sign) | overnight noise buyers against daytime arbitrage |
+| Y15 | After a leader's high-volume shock, fade neighbours that moved with it on no volume of their own | sympathy traders |
+| Y16 | Weekly: followers trade on their lag-chosen leaders' last-week move | slow readers of linked news |
+| Y17 | Weekly: heavily traded neighbours lead lightly traded ones | the same |
+| Y18 | Weekly: short stocks whose neighbours' put skew rose while their own did not | option traders pricing shared risk first |
+| Y19 | Weekly: followers trade on neighbours' overnight gaps | the same |
+| Y20 | Sell the fund straddle (SPY, QQQ, IWM) with the richest premium against its norm, buy the poorest, vega matched | buyers of protection on one index |
+| Y21 | Every month sell the SPY straddle, buy QQQ and IWM straddles, vega matched | S&P hedgers |
+| Y22 | Sell the dearest put skew among the three funds, buy the cheapest, in options | crash-protection buyers |
+| Y23 | Every month sell the SPY 25-delta put, buy QQQ and IWM puts, vega matched | S&P hedgers |
+| Y24 | Fade last month's residual move only where option volatility did not move | liquidity takers, not news |
+| Y25 | Mixed-integer book (cost in the objective, beta and group limits) on within-group 6-month momentum; plain fifths scored beside it as a reference | slow reaction; the signal (E03) was seen on 2017-2023 |
+| Y26 | The same mixed-integer book on weekly residual reversal; plain weekly fifths as a reference | liquidity takers |
+
+- **Checks before scoring:** every program ran blind; with data cut at 2019-06-30 all 26 (and both references) give the
+  same positions before May 2019 (largest gap 1e-16; Y01 and Y02 start in May 2019, checked to June by the builder). No
+  held position has a missing total return or beta. All mixed-integer solves ended optimal.
+- **Books are fuller than round 1** (Y03 to Y07 hold 23 to 64 names on average) but still flat in some months: Y01 holds
+  a position in 11 months, Y03 in 22 of 35.
+- **Weekly books trade a lot:** Y16 to Y19 turn over 50 to 85 times capital a year, about 0.3% to 0.4% a month in costs.
+- **Y14's sign** was set by the lead from the published paper, against the scout's reading, before any result.
