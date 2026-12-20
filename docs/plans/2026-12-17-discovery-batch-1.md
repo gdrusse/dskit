@@ -1558,3 +1558,23 @@ which is the owner's decision. Scored by `frozen4.py` `617002c465f9b914`.
 - **One run.** A fail closes K3. A pass makes it a candidate for a small paper book, still not proof.
 
 **Study 2 totals at this stop:** 4 rounds, 29 tries, 3 rules run on 2021-2023, 1 pass (K3, not fresh).
+
+## Round 5: ML and MIO on K3, rules fixed on 2026-12-20 before scoring (the owner's instruction that day)
+
+Full text `round5/RULES.md` `7872c1083f085984`. Programs (two Opus builders, blind; `k6.py` by the lead): `k4.py`
+`1c700260de3c2159`, `k5.py` `cefb500f9c676a84`, `k6.py` `175c9e8797c877a0`. Universe, measures, total returns and costs are
+K3's, imported unchanged. Five tries. **Nothing built on K3 is fresh on 2021-2023.**
+
+| Rule | What changes against K3 |
+|---|---|
+| K4a | Ridge regression weights the five measures: fitted each month end on past 21-session hedged returns only, first fit after 12 months (first position June 2018) |
+| K4b | Boosted trees (LightGBM, 200 trees of depth 3, never tuned) on the same rows |
+| K5a | Book by mixed-integer program: up to 40 names a side, each 0.5% to 2% with a lower cap for volatile names, beta within 0.01, at most half the book traded a month |
+| K5b | Comparison without an optimizer: K3's fifths weighted by 1/volatility |
+| K6 | The K5a program on the K4a signal |
+
+- **Checks before scoring:** blind runs; cut at 2019-06-30, positions before May 2019 identical for all five (K5a needed its
+  inputs rounded to 10 digits to make the solver repeatable). All 42 programs solved to within 0.1% in under 2 seconds.
+- **Seen before scoring (forecast checks, allowed):** the ridge's rank correlation with next-month hedged returns out of
+  sample is 0.03, 0.00, 0.06 by year (2018-2020); the trees' 0.00, 0.00, 0.01; K3's plain average -0.01, 0.03, 0.03. Small.
+- **Comparison rule:** K4 and K6 start in June 2018, so K3 is reported on the same months beside them.
