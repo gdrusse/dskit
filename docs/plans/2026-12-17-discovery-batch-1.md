@@ -1758,3 +1758,24 @@ arithmetic; all 24 agree with the engine to the last digit shown. Months run fro
 - The run reproduced the stored 2017-2020 daily rows exactly before scoring the new years; 24 of 36 months held a position.
 - **Reading:** slow pairs kept a positive sign in every year but the gain is too small and too thin to tell from luck.
 - **Round 1 totals:** 24 tries, 1 run on 2021-2023 (0.05 passes expected by luck), 0 passes. Study 3 so far: 24 tries.
+
+# Study 2, round 6 (the last): rules fixed on 2026-12-20, before scoring
+
+Three Opus scouts (scheduled events; allocation across a few ETFs; what follows from K3's mechanism) again expected nothing
+to pass. On every volatility target they measured, option-implied volatility beat the fitted models. The allocation ideas
+were not built (3% at best; no bond, credit or gold ETF prices on disk). Full text `round6/RULES.md` `5fa40f77909c32ef`.
+Programs (two Opus builders, blind): `ev1_extract.py` `7ef64c802be5cdb3`, `ev1.py` `f6f87b0bb045b127`, `p1.py` `3994f63612a4fe12`. Four tries.
+
+| Rule | What is traded | Who pays | Fresh on 2021-2023 |
+|---|---|---|---|
+| EV1p | Sell the at-the-money straddle of a stock just before its earnings report, held to expiry, no hedge. Report dates are found from the option term structure (no download): 213 names, about 340 trades a year | buyers of short-dated stock options before a report | Yes |
+| EV1m | The same with a logistic classifier timing the report and a mixed-integer program choosing whole contracts under two crash-loss limits ($1,000,000) | the same | Yes |
+| P1a | Among the fifth of stocks with the largest volume surge: long the half a ridge model says will keep its volume, short the other half, hedged | investors slow to price lasting new attention | No (K3's payer) |
+| P1p | The same book sorted on the surge alone | the same | No |
+
+- **Choices fixed before scoring:** EV1 sells at the close after the signal (the study's shared rule), at that day's quotes.
+- **Seen before scoring (allowed checks):** the hard earnings flag is right 71% to 85% of the time but catches only a third
+  of reports (15% in 2020); the classifier's AUC is 0.81 to 0.91. EV1 costs a median 3.4% of premium a side (EV1m 5.1%).
+- **Data gap found:** stock features are missing for about a third of names on 2019-08-27 to 08-30, so K3, its variants and
+  P1 hold nothing in September 2019 (nothing was filled). Report-day detection finds too many reports in 2020.
+- **Checks before scoring:** blind runs; cut at 2019-06-30, trades and positions before May 2019 identical for all four.
