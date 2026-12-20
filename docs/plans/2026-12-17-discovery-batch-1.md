@@ -1599,3 +1599,23 @@ K3's, imported unchanged. Five tries. **Nothing built on K3 is fresh on 2021-202
 `k4.py`, `k5.py` unchanged, `HI=2023-12-31`, scored by `round5/frozen5.py` `a2724832679d5031`. **Sent: K4a, K5b.** Same pass rule as round 4, Holm
 across the two. Also reported: each rule's gain over K3 on the same months, since only that says the ML or the weighting adds
 anything. **Not fresh**, as for K3; a pass only adds the rule to K3's further frozen test.
+
+### Round 5 run on 2021-2023 (run once, 2026-12-20; not fresh for either rule)
+
+| Rule | % a month | t | One-sided p | Holm limit | At double cost | Without best 3 | By year (%) | Over K3, same months | Verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| K4a ridge weighting | +0.30 | 0.70 | 0.246 | 0.05 | +0.21 | -0.13 | +0.2, +5.0, +5.7 | -0.83 (t -1.66) | Fails |
+| K5b inverse-volatility fifths | +0.75 | 2.28 | 0.014 | 0.025 | +0.65 | +0.40 | +5.7, +14.4, +6.8 | -0.38 (t -1.49) | Passes |
+
+- **Independent rebuild (Sonnet, own code) on 2017-2020:** both rules match the stored daily rows exactly (largest gap
+  1e-17) with the same names and weights on every rebalance date, once beta follows the engine's convention; with the
+  reviewer's first reading of beta the gap is 0.007% a day at most and the means agree (+0.558 and +0.357). The lead recomputed both.
+  Two engine quirks found, neither a look ahead: beta's four rolling means each use their own valid days, and SPY's
+  first-session return is 0 instead of missing.
+- **Rebuild on 2021-2023: not done.** The reviewer's run on those years was stopped by the permission check (its first brief
+  capped dates at 2020). K5b's 2021-2023 figures above are therefore from the lead's program only until the owner allows that run.
+- **Reading:** no ML or MIO version of K3 holds up. The ridge's development edge was 2020 alone. K5b is K3 with less
+  weight in the wildest names: steadier (median month +0.67%), without the GameStop month, and behind K3 by 0.38% a month.
+  K5b is added to K3's planned further frozen test as a second variant (Holm across the two).
+- **Study 2 totals:** 5 rounds, 34 tries, 5 rules run on 2021-2023 (0.25 passes expected by luck), 2 passes: K3 and K5b,
+  which are one idea and not fresh.
