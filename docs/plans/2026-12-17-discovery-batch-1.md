@@ -2018,3 +2018,18 @@ with the engine (Z24 and Z25 are shown from 2018-12-14 on, as fixed before scori
 - **Mixed-integer again adds nothing over the plain form** (Z22 against Z21; Z05 loses).
 - **Next:** independent rebuilds of Z02, Z04, Z08, Z10, Z16, Z23 (Z11 and Z12 are checked as exact negations of round
   2's Y23 and Y20 positions under the accounting rebuilt for Y22), then one run each on 2021-2023.
+
+### Study 3 round 3: rebuilds and the plan for the 2021-2023 run, fixed on 2026-12-20 before it
+
+- **Rebuilds (Sonnet, own code, builder's program not read):** Z02, Z04, Z08, Z10, Z16 and Z23 each match the builder
+  on all 1,007 development days and every position row (largest daily gap 5e-17, largest weight gap 4e-16), the two
+  fitted ones (Z08 mixed-integer, Z10 network) included. Evidence: `round3/rebuild_<id>/`, `round3/lead/cmp_rebuilds.py`.
+- **Z11 and Z12:** the lead checked their positions as the exact negation of round 2's Y23 and Y20 (141 and 132 legs,
+  gap 0); the option accounting is the code rebuilt for Y22 in round 2.
+- **Plan:** `round3/lead/frozen3.py` (`787dff3aac257ca2`) loads each unchanged program after a hash check with data to
+  2023-12-31 and scores 2021-01 to 2023-12, once: Z02, Z04, Z08, Z10, Z11, Z12, Z16, Z23. One-sided sign-flip p on the
+  36 months, Holm across the eight. A pass also needs a gain above zero at double cost and without its best 3 months.
+- **Known before the run:** Z08's solves carry a 120-second limit that may bind as the training window grows after
+  2020 (gaps are logged); the networks' development rows are checked to reproduce before the new months are read.
+- **Luck count:** with these eight, study 3 has sent 13 rules to 2021-2023; about 0.65 would pass at 5% by luck before
+  Holm. 2021-2023 was already seen by the 620 earlier rules and by study 2.
