@@ -2116,3 +2116,19 @@ with the engine.
 - **Mixed-integer books:** W01, W10 and W18 all lose; W18 is the worst of the round.
 - **Next:** independent rebuilds of the six, then one run each on 2021-2023. `engine/oi.parquet` has 36 dates in
   2021-2023 with 0.2% null open interest, so W22 can be run there.
+
+### Study 3 round 4: rebuilds and the plan for the 2021-2023 run, fixed on 2026-12-20 before it
+
+- **Rebuilds (Sonnet, own code, builder's program not read):** W06, W12 and W14 match the builder on all 1,007
+  development days and every position (largest daily gap 5e-13). W22, W05 and W07 differed at first and match exactly
+  (gap 0) once the rebuild takes the builder's stated reading, changed by the lead in a copy (`round4/lead/w22b`,
+  `w05b`, `w07b`): W22, the dividend rule counts only rows that exist (the study's convention since round 2; the
+  rebuilder also counted missing rows, which drops recent listings); W05, the order in which the layers are created;
+  W07, initial weights drawn in single precision and then cast.
+- **What that shows about the networks:** with every input equal, a different draw of the starting weights moves W05's
+  development gain from +0.30% to +0.46% a month and changes about half the positions. The network rules are fragile.
+- **Plan:** `round4/lead/frozen4.py` (`930778ca1efcb23f`) loads each unchanged program after a hash check with data to
+  2023-12-31 and scores 2021-01 to 2023-12, once: W05, W06, W07, W12, W14, W22. One-sided sign-flip p on the 36 months,
+  Holm across the six. A pass also needs a gain above zero at double cost and without its best 3 months.
+- **Luck count:** with these six, study 3 has sent 19 rules to 2021-2023; about 0.95 would pass at 5% by luck before
+  Holm. 2021-2023 was already seen by the 620 earlier rules and by study 2.
