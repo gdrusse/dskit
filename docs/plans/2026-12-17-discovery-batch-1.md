@@ -1619,3 +1619,12 @@ anything. **Not fresh**, as for K3; a pass only adds the rule to K3's further fr
   K5b is added to K3's planned further frozen test as a second variant (Holm across the two).
 - **Study 2 totals:** 5 rounds, 34 tries, 5 rules run on 2021-2023 (0.25 passes expected by luck), 2 passes: K3 and K5b,
   which are one idea and not fresh.
+
+### Round 5 rebuild on 2021-2023: matches (2026-12-20, after the owner's yes to the read)
+
+- The reviewer's own run was stopped twice by the permission check, so the lead ran the reviewer's independent script
+  (`round5/rebuild/code/r5_rebuild_long.py`: the reviewer's file plus one guard for a month end where no name has all five
+  measures) to 2023-12-31. The reviewer did not see 2021-2023.
+- **K5b:** daily rows identical to the stored run (largest gap 1e-17 over 753 sessions): +0.749% a month, t 2.28; without
+  January 2021 +0.63%, t 2.01; by year +5.7, +14.4, +6.8.
+- **K4a:** identical too: +0.302% a month, t 0.70. Its fail stands.
