@@ -1977,3 +1977,44 @@ premium a side, delta hedged daily.
   there with gaps up to 12%. Z08 and Z22 solved to optimality every time.
 - **Slips by builders:** one grep printed a single OEX close from 1983 (closed data; the program never reads it); one
   empty stdin python call. No result was affected.
+
+### Study 3 round 3 development results (2017-2020), scored after commit `b8b3e131`
+
+Percent of capital a month over cash, after costs. The lead recomputed every row from the stored daily rows; all agree
+with the engine (Z24 and Z25 are shown from 2018-12-14 on, as fixed before scoring).
+
+| Rule | % a month | t | At double cost | Without best 3 | Months | Verdict |
+|---|---|---|---|---|---|---|
+| Z01 peer-relative yield | -0.15 | -0.86 | -0.20 | -0.33 | 35 | Fails |
+| Z02 payout composite | +0.20 | 1.16 | +0.15 | +0.02 | 34 | Passes the bar; by year +4.9, +4.2, -2.2 |
+| Z03 dividend raisers against neighbours | +0.01 | 0.08 | -0.05 | -0.11 | 35 | Fails |
+| Z04 peer-relative dividend growth | +0.32 | 1.84 | +0.27 | +0.12 | 34 | Passes the bar; by year +0.7, +3.3, +6.9 |
+| Z05 yield against mixed-integer twin basket | -0.09 | -0.95 | -0.13 | -0.18 | 35 | Fails |
+| Z06 dividend growth fifths, no graph | +0.21 | 0.87 | +0.17 | -0.06 | 34 | Fails (t under 1) |
+| Z07 graph network | +0.20 | 0.77 | +0.11 | -0.12 | 29 | Fails; its ridge twin made +1.02 (t 2.22), all of it in 2020 |
+| Z08 mixed-integer best-subset regression | +0.48 | 1.35 | +0.40 | +0.08 | 29 | Passes the bar; by year -2.0, -1.0, +16.8 |
+| Z09 rising comovement | -0.46 | -2.36 | -0.52 | -0.62 | 32 | Fails |
+| Z10 graph attention network | +0.57 | 1.57 | +0.49 | +0.11 | 29 | Passes the bar; by year -1.4, -3.4, +21.4; its ridge twin made +0.91 (t 1.93) |
+| Z11 buy SPY puts, sell QQQ and IWM puts | +0.05 | 1.77 | +0.03 | +0.01 | 48 | Passes the bar, as known in advance (Y23 reversed) |
+| Z12 buy richest straddle, sell poorest | +0.14 | 1.17 | +0.09 | -0.02 | 34 | Passes the bar, as known in advance (Y20 reversed) |
+| Z13 dealer-gamma straddles | -0.06 | -1.08 | -0.09 | -0.12 | 35 | Fails |
+| Z14 index against member skew | -0.03 | -0.70 | -0.03 | -0.07 | 23 | Fails; 10 trades |
+| Z15 fund-flow sympathy fade | +0.11 | 0.32 | +0.03 | -0.30 | 36 | Fails |
+| Z16 mega caps against the rest | +0.25 | 1.16 | +0.20 | -0.04 | 35 | Passes the bar; by year +0.4, -1.3, +9.6 |
+| Z17 month-end SPY against Treasury | +0.22 | 0.62 | +0.18 | -0.17 | 45 | Fails |
+| Z18 basket-flow days | -0.06 | -0.12 | -0.34 | -0.66 | 36 | Fails |
+| Z19 volume split of shocks | -0.10 | -0.54 | -0.24 | -0.30 | 36 | Fails |
+| Z20 isolated no-volume shock | +0.05 | 0.94 | -0.01 | -0.02 | 33 | Fails |
+| Z21 buffered 5-day reversal | +0.16 | 0.47 | -0.31 | -0.20 | 36 | Fails at double cost |
+| Z22 mixed-integer daily reversal | +0.20 | 0.35 | -0.38 | -0.47 | 36 | Fails at double cost; no better than Z21, its plain form |
+| Z23 option-silent shock reversal | +0.13 | 1.29 | +0.10 | -0.01 | 36 | Passes the bar; by year +0.5, -1.1, +5.1 |
+| Z24 expiry hedge unwind | -0.14 | -0.92 | -0.23 | -0.29 | 25 | Fails |
+| Z25 expiry pinning | -0.09 | -1.06 | -0.18 | -0.17 | 25 | Fails |
+
+- **Eight clear the bar:** Z02, Z04, Z08, Z10, Z16, Z23, and Z11 and Z12 whose signs were chosen in hindsight. Five of
+  the eight (Z08, Z10, Z16, Z23, Z12) made their gain in 2020 alone.
+- **Networks lose to their ridge twins** again (Z07 +0.20 against +1.02; Z10 +0.57 against +0.91). The twins are
+  references by the rules fixed before scoring and are not sent to 2021-2023; their gain is one year (2020: +35%, +32%).
+- **Mixed-integer again adds nothing over the plain form** (Z22 against Z21; Z05 loses).
+- **Next:** independent rebuilds of Z02, Z04, Z08, Z10, Z16, Z23 (Z11 and Z12 are checked as exact negations of round
+  2's Y23 and Y20 positions under the accounting rebuilt for Y22), then one run each on 2021-2023.
