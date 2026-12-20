@@ -2077,3 +2077,42 @@ Programs (SHA-256, first 16): `gbook4.py` `e224bddeb15666b3`, `gnn4.py` `f74a4a8
 - **W15** skips 17 of 144 fund-months where the strike does not exist at the weekly expiry, and uses SPY's Wednesday
   weekly in 41 trades (the text read literally).
 - **W25** is short only against a SPY hedge; borrow fees are not charged.
+
+### Study 3 round 4 development results (2017-2020), scored after commit `605cd48b`
+
+Percent of capital a month over cash, after costs. The lead recomputed every row from the stored daily rows; all agree
+with the engine.
+
+| Rule | % a month | t | At double cost | Without best 3 | Months | Verdict |
+|---|---|---|---|---|---|---|
+| W01 mixed-integer independent-set yield book | -0.23 | -1.44 | -0.30 | -0.39 | 35 | Fails |
+| W02 reversal where neighbours stayed | -0.42 | -1.02 | -0.52 | -0.73 | 32 | Fails |
+| W03 neighbours raised, stock has not | -0.12 | -0.76 | -0.16 | -0.30 | 35 | Fails |
+| W04 community yield rotation | -0.31 | -1.02 | -0.36 | -0.58 | 35 | Fails |
+| W05 stock-to-factor network | +0.30 | 1.38 | +0.21 | +0.05 | 29 | Passes the bar; by year -1.4, -1.1, +11.1; ridge twin +0.86 (t 2.01) |
+| W06 enumerated two-flag rule list | +0.54 | 1.62 | +0.47 | +0.15 | 29 | Passes the bar; by year +1.1, -5.4, +20.0 |
+| W07 temporal graph network | +0.38 | 1.25 | +0.30 | -0.04 | 27 | Passes the bar; by year +0.4, -1.7, +11.7; ridge twin +0.92 (t 1.94) |
+| W08 shock classifier network | +0.15 | 0.45 | +0.06 | -0.25 | 21 | Fails; logistic twin +0.39 (t 1.07) |
+| W09 weekly ridge, own and neighbour lags | -0.18 | -0.22 | -0.50 | -1.07 | 20 | Fails; message-passing twin -1.26 |
+| W10 mixed-integer sparse lead-lag | -0.15 | -0.45 | -0.43 | -0.42 | 32 | Fails |
+| W11 buy SPY straddle, sell QQQ and IWM | -0.01 | -0.12 | -0.06 | -0.06 | 48 | Fails (costs: both directions of Y21 lose) |
+| W12 sell IWM put, buy QQQ put | +0.07 | 1.33 | +0.05 | +0.00 | 48 | Passes the bar; by year +0.4, +0.9, -0.1, +2.1 |
+| W13 weekly put-wing spread | -0.00 | -0.06 | -0.03 | -0.01 | 48 | Fails |
+| W14 Nasdaq against S&P implied correlation | +0.07 | 1.16 | +0.02 | -0.02 | 24 | Passes the bar; 23 trades |
+| W15 expiry-week calendar | -0.03 | -0.73 | -0.07 | -0.05 | 48 | Fails |
+| W16 roll-day call spread | -0.01 | -0.68 | -0.04 | -0.03 | 48 | Fails |
+| W17 calendar relative value | -0.04 | -0.63 | -0.15 | -0.09 | 35 | Fails |
+| W18 mixed-integer whole-contract volatility book | -0.26 | -2.46 | -0.35 | -0.34 | 36 | Fails |
+| W19 overnight against daytime, SPY and QQQ | +0.38 | 0.73 | +0.07 | -0.13 | 46 | Fails; by year +10.9, +11.7, -2.8, -2.5 |
+| W20 fund-factor residual reversal | -0.23 | -0.88 | -0.33 | -0.47 | 35 | Fails |
+| W21 turn-of-month reversal | -0.07 | -0.37 | -0.17 | -0.30 | 35 | Fails |
+| W22 post-expiry unwind | +0.24 | 1.36 | +0.15 | +0.06 | 25 | Passes the bar; by year +0.3 (one month), +3.9, +1.8 |
+| W23 capitulation into the close | +0.03 | 0.18 | -0.11 | -0.13 | 36 | Fails |
+| W24 pre-month-end reversal | +0.07 | 0.65 | -0.02 | -0.02 | 36 | Fails at double cost |
+| W25 post-ex-date short | +0.09 | 0.44 | -0.01 | -0.18 | 36 | Fails at double cost |
+
+- **Six clear the bar:** W05, W06, W07 (all three on 2020 alone), W12, W14 and W22.
+- **Every network again loses to its plain twin** (W05, W07, W08); the twins stay references and are not sent on.
+- **Mixed-integer books:** W01, W10 and W18 all lose; W18 is the worst of the round.
+- **Next:** independent rebuilds of the six, then one run each on 2021-2023. `engine/oi.parquet` has 36 dates in
+  2021-2023 with 0.2% null open interest, so W22 can be run there.
