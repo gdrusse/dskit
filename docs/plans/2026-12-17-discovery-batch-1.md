@@ -1734,3 +1734,17 @@ arithmetic; all 24 agree with the engine to the last digit shown. Months run fro
   three months. The mixed-integer neutral book is worse than the plain fifths it was built on.
 - **Q20's reversed sign** (stocks that jumped on a report fall back) is a new idea, not a pass; it may be tried once as its
   own rule in a later round.
+
+### Round 1 run on 2021-2023: plan fixed before any result is seen
+
+- **Independent rebuild of Q06 (Sonnet, own code, 2017-2020):** matches the builder exactly, 1,007 daily rows and 1,708
+  position rows with a largest gap of 0. It followed the builder's stated readings of the rule, so it checks the program,
+  not those readings. The lead ran the comparison.
+- **Sent: Q06 only.** `pairs.py` unchanged, `HI=2023-12-31`, a fresh cache, scored once by `round1/lead/frozen1.py`
+  `45bd385937a1aa4d` on January 2021 to December 2023 (36 months, flat months count as zero).
+- **Pass rule:** one-sided p of 0.05 or less by sign flips on months (one rule sent, so Holm's limit is 0.05), positive at
+  double cost and without its best 3 months. No other round 1 rule is run on those years.
+- **Not fresh:** 2021-2023 was seen by the 620 earlier rules and study 2 (M01 traded closest pairs there). **Luck:** one
+  rule sent gives 0.05 passes by chance.
+- **Known before the run:** even a pass is too small to matter as it stands (at most 12.5% of capital held); it would
+  be a lead for round 2's larger slow-pair books, not a product.
