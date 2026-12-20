@@ -1926,3 +1926,54 @@ with the engine.
   (one good year, 2022), and it is negative without its best three months.
 - **Round 2 totals:** 26 tries, 4 run on 2021-2023, 0 passes. **Study 3 so far:** 50 tries, 5 run on 2021-2023 (0.25
   passes expected by luck before Holm), 0 passes.
+
+## Study 3 round 3: rules fixed on 2026-12-20, before scoring
+
+Programs (SHA-256, first 16): `divg.py` `8a2bc3dfe28d761c`, `gnn.py` `f969202fc5333935`, `fundopt3.py` `e1ec89d2102bd4d7`,
+`flowidx.py` `bfd8a1da38772f2c`, `shocks.py` `220487bb4b3a028f`, `expiry.py` `af9d12ea50982099`. Full rule text:
+`round3/RULES.md` `7f52c51a791513ad`; the builders' stated readings are in `round3/builders_result.json`. Twenty-five
+tries. Stock books: total returns, SPY beta hedge, 5 bp a side, borrow fees not charged. Fund options: about 1% of
+premium a side, delta hedged daily.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| Z01 | Dividend yield against the stock's ten graph neighbours, monthly fifths | income buyers who ignore peers |
+| Z02 | Composite of peer-relative yield, peer-relative dividend growth and a recent increase | the same |
+| Z03 | Long stocks that raised their dividend in the last quarter, hedged with their graph neighbours | slow reaction to payout news |
+| Z04 | Year-on-year dividend growth against graph neighbours, monthly fifths | the same |
+| Z05 | Yield gap between a stock and its mixed-integer 5-name replicating basket | income buyers who ignore substitutes |
+| Z06 | Dividend growth fifths, no graph (plain form of Z04) | slow reaction to payout news |
+| Z07 | Two-layer graph network on the neighbour graph, eight features, refit monthly; ridge twin Z07t as a reference | whoever the features find; none claimed |
+| Z08 | Mixed-integer best-subset regression: at most 3 of 16 own and neighbour features, monthly | the same |
+| Z09 | Short stocks whose correlation with their neighbours rose most (crowding), long the fallers | crowded holders unwinding |
+| Z10 | Graph attention network on the implied-volatility graph; ridge twin Z10t as a reference | none claimed |
+| Z11 | Y23 reversed: buy the SPY 25-delta put, sell QQQ and IWM puts, vega matched | sign from hindsight; only 2021-2023 tests it |
+| Z12 | Y20 reversed: buy the fund straddle with the richest premium against its norm, sell the poorest | sign from hindsight; only 2021-2023 tests it |
+| Z13 | Buy the straddle of the fund whose dealers are shortest gamma against its norm, sell the longest | dealers forced to chase moves |
+| Z14 | SPY risk reversal when index put skew is far from member put skew | index hedgers against single-stock sellers |
+| Z15 | After an SPY volume shock, fade members that moved beyond their beta, five days | index-fund flow pushing members |
+| Z16 | Mega caps against the rest, sign from the 3-month move of OEX against SPX | slow flows into concentration |
+| Z17 | SPY against the 10-year Treasury in the last four sessions, against the month's move | month-end rebalancers |
+| Z18 | Fade each stock's residual move on days SPY moved 1.5 of its own deviation or more | basket traders |
+| Z19 | Follow large residual moves made on heavy volume, fade those on normal volume | news against noise |
+| Z20 | Fade a large no-volume move when the ten neighbours did not move | liquidity takers |
+| Z21 | 5-day residual reversal, volatility scaled, with a holding buffer, daily | liquidity takers |
+| Z22 | Mixed-integer daily reversal book: cost in the objective, at most 60 names (Z21 is its plain form) | the same |
+| Z23 | Fade a large residual move that option traders did not trade | noise, not news |
+| Z24 | Expiry week: long stocks whose expiring options force hedgers to buy back shares | dealers unwinding hedges |
+| Z25 | Expiry week: trade each stock toward its largest nearby open-interest strike | dealers pinning the close |
+
+- **Checks before scoring:** every program ran blind; with data cut at 2019-06-30 all 25 and both references give the
+  same positions before May 2019 (largest gap 0, the lead's own check). No held position has a missing total return.
+- **Late starts:** the causal dividend rule gives an empty stock universe before 2018-01-02, so stock rules have about
+  35 development months, the networks 29.
+- **Thin books:** Z14 has 10 trades and Z13 has 42; both lose 12 months because the IWM option file has no rows on
+  2019-08-29 (nothing filled). Z23 holds 5 names on average, 61% of its triggers in 2020.
+- **Data doubt, Z24 and Z25:** open interest is null on a third to a half of rows on every date before 2018-12-14 and on
+  almost none after (the lead's count; zero appears as a value only from 2018). Fixed now, before scoring: both are
+  scored from the 2018-12-14 date on only; the lead sets the daily rows before 2018-12-17 to zero (cohorts last four
+  days and do not overlap). Nothing is filled.
+- **Mixed-integer solves:** Z05 stops at a fixed node count so that it repeats exactly; 388 of 2,223 solves stopped
+  there with gaps up to 12%. Z08 and Z22 solved to optimality every time.
+- **Slips by builders:** one grep printed a single OEX close from 1983 (closed data; the program never reads it); one
+  empty stdin python call. No result was affected.
