@@ -1849,3 +1849,46 @@ hedge, 5 bp a side. Fund options: about 1% of premium a side, delta hedged daily
   a position in 11 months, Y03 in 22 of 35.
 - **Weekly books trade a lot:** Y16 to Y19 turn over 50 to 85 times capital a year, about 0.3% to 0.4% a month in costs.
 - **Y14's sign** was set by the lead from the published paper, against the scout's reading, before any result.
+
+### Study 3 round 2 development results (2017-2020), scored after commit `1f1a8a67`
+
+Percent of capital a month over cash, after costs. The lead recomputed every row from the stored daily rows; all agree
+with the engine.
+
+| Rule | % a month | t | At double cost | Without best 3 | Months | Verdict |
+|---|---|---|---|---|---|---|
+| Y01 two-year pairs, widened | +0.17 | 0.65 | +0.12 | -0.18 | 20 | Fails |
+| Y02 the same held three months | +0.14 | 0.76 | +0.11 | -0.11 | 20 | Fails |
+| Y03 one-year stable pairs | +0.09 | 0.51 | +0.03 | -0.10 | 34 | Fails |
+| Y04 mixed-integer pair book | +0.00 | 0.02 | -0.07 | -0.17 | 34 | Fails; worse than Y03, its plain twin |
+| Y05 spanning-tree pairs | +0.24 | 1.96 | +0.17 | +0.11 | 34 | Passes the bar; by year +0.0, +1.8, +6.2 |
+| Y06 distance pairs, six months | +0.13 | 0.80 | +0.08 | -0.09 | 34 | Fails |
+| Y07 stable-correlation pairs | +0.18 | 0.93 | +0.11 | -0.08 | 32 | Fails |
+| Y08 neighbour basket, three months | -0.02 | -0.21 | -0.07 | -0.12 | 35 | Fails |
+| Y09 SPY plus closest peer | -0.03 | -0.13 | -0.12 | -0.18 | 35 | Fails |
+| Y10 monthly s-score | +0.03 | 0.14 | -0.08 | -0.23 | 35 | Fails |
+| Y11 basket level gap, fifths | -0.25 | -0.94 | -0.33 | -0.59 | 35 | Fails |
+| Y12 report-jump reversal | +0.46 | 2.05 | +0.36 | +0.19 | 36 | Passes the bar, as known in advance (Q20 reversed); 2020 gave +14.6% |
+| Y13 twin put-skew gap | -0.02 | -0.15 | -0.11 | -0.15 | 32 | Fails |
+| Y14 overnight sold in the day | -0.11 | -0.40 | -0.21 | -0.39 | 32 | Fails |
+| Y15 sympathy-move reversal | +0.80 | 1.79 | +0.73 | +0.22 | 32 | Passes the bar; by year +3.0, +2.9, +19.8 |
+| Y16 lag-chosen leaders, weekly | -0.33 | -1.04 | -0.65 | -0.65 | 32 | Fails |
+| Y17 big lead small, weekly | -0.48 | -1.20 | -0.81 | -0.87 | 32 | Fails |
+| Y18 neighbours' put skew, weekly | -0.43 | -2.11 | -0.81 | -0.65 | 32 | Fails |
+| Y19 neighbours' overnight gaps | -0.67 | -1.24 | -1.00 | -1.40 | 32 | Fails |
+| Y20 relative straddle premium | -0.25 | -1.99 | -0.31 | -0.34 | 34 | Fails |
+| Y21 sell SPY, buy QQQ and IWM straddles | -0.09 | -1.87 | -0.14 | -0.13 | 48 | Fails |
+| Y22 fund skew spread in options | +0.11 | 1.85 | +0.08 | +0.04 | 35 | Passes the bar; by year +0.4, +0.1, +3.4 |
+| Y23 sell SPY put, buy QQQ and IWM puts | -0.08 | -2.97 | -0.10 | -0.10 | 48 | Fails; negative in all four years |
+| Y24 option-quiet reversal | -0.56 | -1.65 | -0.67 | -0.87 | 38 | Fails; 2020 -19.3% |
+| Y25 mixed-integer momentum book | +0.29 | 0.77 | +0.22 | -0.18 | 36 | Fails; its plain twin made +0.37 (t 1.28) |
+| Y26 mixed-integer weekly reversal | +0.39 | 0.80 | +0.07 | -0.18 | 36 | Fails; its plain twin made +0.25 (t 0.62, negative at double cost) |
+
+- **Four of 26 pass the bar:** Y05, Y12, Y15, Y22. With 26 tries at this bar about four passes are expected from luck
+  alone (a one-sided t of 1.0 is passed about 16% of the time), so the count by itself says nothing. Each of the four
+  made most of its gain in 2020. They go to independent rebuilds, then one run on 2021-2023.
+- **Wider pair books stay positive but weak** (Y01 to Y07 all at or above zero, t under 1 except Y05).
+- **Mixed-integer books:** worse than the plain book twice (Y04, Y25), better once (Y26, where costs matter most).
+- **Weekly lead-lag loses after costs** in every form (Y16 to Y19); gross it is near zero.
+- **Fund options:** the S&P is not the dear index. Selling SPY straddles or puts against QQQ and IWM lost in every year
+  (Y21, Y23). The reverse is a new idea for a later round, not a pass.
