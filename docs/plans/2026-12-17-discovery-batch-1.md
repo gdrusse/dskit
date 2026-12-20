@@ -1779,3 +1779,29 @@ Programs (two Opus builders, blind): `ev1_extract.py` `7ef64c802be5cdb3`, `ev1.p
 - **Data gap found:** stock features are missing for about a third of names on 2019-08-27 to 08-30, so K3, its variants and
   P1 hold nothing in September 2019 (nothing was filled). Report-day detection finds too many reports in 2020.
 - **Checks before scoring:** blind runs; cut at 2019-06-30, trades and positions before May 2019 identical for all four.
+
+### Study 2, round 6 development results (2017-2020): all four fail; no run on 2021-2023
+
+| Rule | % a month | t | At double cost | Good years | Verdict |
+|---|---|---|---|---|---|
+| EV1p sell straddles before earnings | -0.20 | -2.76 | -0.35 | 0/4 | Fails |
+| EV1m the same with classifier and mixed-integer sizing | -0.20 | -0.94 | -0.61 | 1/3 | Fails |
+| P1a lasting attention, ridge on volume | -0.30 | -1.05 | -0.41 | 1/3 | Fails |
+| P1p the same sorted on the surge alone | +0.01 | 0.03 | -0.10 | 1/3 | Fails |
+
+- **Order of events (a slip of mine):** the rules commit was made at 13:54:08 and the scores ran at 13:54:50, but the push
+  of that commit had failed on a merge conflict with study 3's appended section and the scores ran before I saw it. The
+  commit, the hashes and the programs are unchanged; it reached main after the scores.
+- **EV1:** selling earnings straddles lost in every year: buyers of options before a report were not overpaying after costs.
+- **P1:** the model forecasts which surges keep their volume (it does that well) but the stocks it picks did worse, so
+  lasting attention is not what pays in K3. That leans toward the rival reading of K3: a premium for holding the wildest names.
+
+## Study 2: close after six rounds (2026-12-20)
+
+- **Counted:** 38 tries in 6 rounds; 5 rules run on 2021-2023 (0.25 passes expected by luck); 2 passes, K3 and K5b, one
+  idea, picked with hindsight from the earlier 620 and so not fresh. Nothing is finalized under the study's own rule.
+- **ML and MIO:** every version tried lost to its plain comparison or to nothing: ridge and trees on K3's measures, two
+  mixed-integer stock books, a volatility forecast with mixed-integer option sizing, an earnings classifier with
+  mixed-integer sizing, a volume-persistence ridge. Option-implied volatility beat each fitted volatility forecast.
+- **What would be needed:** years never seen (2024 on, the owner's decision) for the one committed test of K3 and K5b;
+  or new data (borrow fees, earnings dates, sector maps, bond and credit ETF prices); or a different question.
