@@ -1748,3 +1748,13 @@ arithmetic; all 24 agree with the engine to the last digit shown. Months run fro
   rule sent gives 0.05 passes by chance.
 - **Known before the run:** even a pass is too small to matter as it stands (at most 12.5% of capital held); it would
   be a lead for round 2's larger slow-pair books, not a product.
+
+### Round 1 run on 2021-2023 (run once, 2026-12-20, after commit `4c36e854`): Q06 fails; nothing passes round 1
+
+| Rule | % a month | t | One-sided p | Holm limit | At double cost | Without best 3 | By year (%) | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| Q06 slow stable pairs | +0.02 | 0.94 | 0.179 | 0.05 | +0.01 | -0.01 | +0.1, +0.5, +0.0 | Fails |
+
+- The run reproduced the stored 2017-2020 daily rows exactly before scoring the new years; 24 of 36 months held a position.
+- **Reading:** slow pairs kept a positive sign in every year but the gain is too small and too thin to tell from luck.
+- **Round 1 totals:** 24 tries, 1 run on 2021-2023 (0.05 passes expected by luck), 0 passes. Study 3 so far: 24 tries.
