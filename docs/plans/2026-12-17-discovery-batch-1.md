@@ -1910,3 +1910,19 @@ with the engine.
 - **Who pays, if any passes:** Y05 slow rebalancers between close substitutes; Y12 traders who over-react to reports;
   Y15 traders who buy or sell a neighbour of a stock in the news on no volume of its own; Y22 buyers of crash protection
   on one index.
+
+### Study 3 round 2 run on 2021-2023 (run once, 2026-12-20, after commit `eb4422b0`): all four fail
+
+| Rule | % a month | t | One-sided p | Holm limit | At double cost | Without best 3 | By year (%) | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| Y15 sympathy-move reversal | +0.23 | 0.98 | 0.185 | 0.0125 | +0.15 | -0.08 | -3.6, +12.3, -0.5 | Fails |
+| Y22 fund skew spread in options | +0.02 | 0.34 | 0.370 | 0.0167 | -0.01 | -0.04 | +0.9, +0.9, -1.2 | Fails |
+| Y12 report-jump reversal | +0.10 | 0.34 | 0.372 | 0.025 | -0.00 | -0.20 | +2.8, +2.0, -1.3 | Fails |
+| Y05 spanning-tree pairs | +0.01 | 0.05 | 0.478 | 0.05 | -0.07 | -0.16 | -4.2, +2.3, +2.3 | Fails |
+
+- Each run reproduced its stored 2017-2020 daily rows through October 2020 (largest gap 7e-18) before the new years were
+  scored; the last weeks of 2020 differ only because positions no longer stop at the end of the data.
+- **Reading:** the four development passes were what luck gives at that bar. Y15 is the only one with any sign of life
+  (one good year, 2022), and it is negative without its best three months.
+- **Round 2 totals:** 26 tries, 4 run on 2021-2023, 0 passes. **Study 3 so far:** 50 tries, 5 run on 2021-2023 (0.25
+  passes expected by luck before Holm), 0 passes.
