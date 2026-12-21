@@ -2132,3 +2132,49 @@ with the engine.
   Holm across the six. A pass also needs a gain above zero at double cost and without its best 3 months.
 - **Luck count:** with these six, study 3 has sent 19 rules to 2021-2023; about 0.95 would pass at 5% by luck before
   Holm. 2021-2023 was already seen by the 620 earlier rules and by study 2.
+
+### Study 3 rounds 3 and 4 on 2021-2023: all fourteen fail (run once each, 2026-12-20)
+
+Percent of capital a month over cash, after costs, 36 months. Development rows reproduced first (largest gap through
+October 2020: 9e-19). The lead recomputed every row from the stored daily rows (`round4/lead/recheck_frozen.py`).
+
+| Rule | % a month | t | p one-sided | At double cost | Without best 3 | By year | Verdict |
+|---|---|---|---|---|---|---|---|
+| Z23 option-silent shock reversal | +0.06 | 1.29 | 0.104 | +0.04 | +0.01 | +1.6, +0.2, +0.3 | Fails (Holm 0.83) |
+| W12 sell IWM put, buy QQQ put | +0.04 | 1.12 | 0.134 | +0.02 | +0.01 | +0.6, +1.8, -0.9 | Fails (Holm 0.81) |
+| Z11 buy SPY puts, sell QQQ and IWM | +0.01 | 0.68 | 0.250 | -0.00 | -0.01 | +0.6, +0.2, -0.4 | Fails |
+| W22 post-expiry unwind | -0.08 | -0.52 | 0.69 | -0.17 | -0.21 | -2.0, +1.2, -2.1 | Fails |
+| Z12 buy richest straddle, sell poorest | -0.09 | -0.87 | 0.81 | -0.13 | -0.18 | +0.2, -3.7, +0.3 | Fails |
+| Z04 peer-relative dividend growth | -0.09 | -0.51 | 0.69 | -0.14 | -0.24 | -0.9, -1.7, -0.7 | Fails |
+| W14 Nasdaq against S&P implied correlation | -0.11 | -1.66 | 0.95 | -0.14 | -0.16 | -1.2, -1.7, -1.0 | Fails |
+| Z16 mega caps against the rest | -0.12 | -0.49 | 0.69 | -0.16 | -0.38 | -1.1, -8.5, +5.4 | Fails |
+| Z02 payout composite | -0.21 | -1.56 | 0.94 | -0.27 | -0.36 | -3.4, -2.3, -1.9 | Fails |
+| W05 stock-to-factor network | -0.35 | -1.15 | 0.87 | -0.44 | -0.69 | -1.0, -4.8, -7.0 | Fails |
+| W07 temporal graph network | -0.36 | -1.20 | 0.88 | -0.44 | -0.65 | -7.8, -7.5, +2.1 | Fails |
+| Z08 mixed-integer best-subset regression | -0.59 | -1.79 | 0.96 | -0.66 | -0.86 | -14.2, -4.5, -2.5 | Fails |
+| W06 enumerated rule list | -0.81 | -1.81 | 0.96 | -0.89 | -1.23 | -13.5, -8.1, -7.7 | Fails |
+| Z10 graph attention network | -0.82 | -2.20 | 0.98 | -0.90 | -1.19 | -17.7, -8.9, -2.9 | Fails |
+
+- **W22** was refused twice by the storage guard on memory and run once it admitted the same declaration; no result
+  existed before that run.
+- **Every fitted model lost money out of sample** (Z08, Z10, W05, W06, W07: -0.35% to -0.82% a month). Their
+  development gains were 2020 alone.
+- **Z23 and W12** are the only two positive at double cost and without their best three months; neither is near
+  significance, and each trades small (Z23 holds about 5 names; W12 earns 0.04% a month on capital).
+
+## Study 3: closing count (100 tries, 2026-12-20)
+
+- **Tried:** 100 rules in four rounds (24, 26, 25, 25), every one fixed in writing with its program hash before scoring,
+  built blind, checked for look-ahead by cutting the data, and logged above with its losers.
+- **Cleared the development bar (2017-2020):** 19. All 19 were independently rebuilt or checked to match, then run once
+  on 2021-2023.
+- **Passed 2021-2023:** 0 of 19. Luck alone would give about 0.95 passes at 5% before Holm; the lowest p was 0.104.
+- **By method:** mixed-integer books (12 tries: Q07-Q09, Y04, Y25, Y26, Z05, Z08, Z22, W01, W10, W18) never beat their
+  plain form after costs; graph networks (Z07, Z10, W05, W07, W08) lost to ridge or logistic twins on development and
+  lost money on 2021-2023; pairs and cointegration earn about zero; fund-option relative value is too small to clear
+  costs in either direction.
+- **What is left standing:** nothing passes. Two small rules were positive in both periods without being significant
+  (Z23, W12); a claim on either would need a frozen test on years never seen, and 2021-2023 has now been used by 720
+  rules.
+- **Data limits that bound the search:** three funds only, no sector or supply-chain file, no borrow fees, no earnings
+  calendar, open interest clean only from December 2018, one missing IWM option day (2019-08-29).
