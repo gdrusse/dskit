@@ -2289,3 +2289,26 @@ Percent a month over cash, after costs, 83 months. The lead recomputed the means
   missing, like the 81, and never substituted. Decided on the error text alone; no price of any ticker has been read.
 - **What it costs:** 100 of 551 names are absent, all of them names that left the market later; that adds to the
   survivorship lean already stated. `dl.py`, `prep_s09.py` and `s09.py` are unchanged.
+
+### Study 4 lane L3 frozen result (run once, 2026-12-21, after commit `a98037d3`): S09 fails on 1999-2016
+
+- **Data checks, all twelve passed:** SPY 4,529 sessions 1999-01-04 to 2016-12-30, equal sessions and dividends to the local
+  file, closes within 0.25% (2 days over 0.1%, the two Follow-up 3 found). 403 of 451 stored names pass every check (29
+  fail identity, the rest adjustment or bad-print checks; none repaired). Names with rows: 238 in 1999, 300 in 2006, 403
+  in 2016, so before 2006 every checked name is eligible. 211 of 215 month ends traded.
+
+| Form | Months | % a month | t | One-sided p | At double cost | Without best 3 | Good years | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| Total returns, hedge financed at cash (the verdict) | 211 | -0.04 | -0.30 | 0.614 | -0.14 | -0.14 | 7/18 | Fails |
+| Price returns, the engine's form (description) | 211 | -0.06 | -0.45 | 0.670 | -0.15 | -0.16 | 7/18 | |
+
+- **By year (%):** +6.7, +0.8, -8.7, -0.8, +3.8, -0.9, -2.2, -0.6, +9.8, +0.9, -6.2, -4.4, +0.5, -1.2, -1.8, -6.8, +5.0, -2.1.
+- **Reading:** the volume surge earned nothing in 18 years before 2017, on a sample of survivors that leans toward a
+  pass. Its +0.33% a month on 2017-2023 came from 2021-2023 and does not carry back. S09 is closed.
+- **What it says about K3:** S09 is one of K3's five measures and shares its payer (slow notice of a stock that has
+  become active). The price-and-volume part of that story has no support outside 2021-2023. K3's option measures could
+  not be tested before 2017; its one committed run on 2024 onward is still the only test of K3 itself.
+- **Recomputed by the lead** from the daily rows with its own arithmetic: -0.038%, t -0.30, p 0.62 on 211 months.
+  An independent rebuild from the raw files is ordered. Inputs: `frozen/bars_s09_pre2017.parquet` `3f0cdb793b67c474`,
+  positions `a3ac3476797f6d67`.
+- **Study 4 so far:** 4 scored (L4a, L4b, L4c, S09 frozen), 1 frozen run (0.05 passes expected by luck), 0 passes.
