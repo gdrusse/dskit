@@ -2277,3 +2277,15 @@ Percent a month over cash, after costs, 83 months. The lead recomputed the means
   positions file without the hedge row and did not match; the engine, rerun today, equals the stored rows exactly.
 - **Step 3:** the download of 552 tickers to 2016-12-31 runs under the storage guard into
   `dskit:raw:s09-pre2017-bars:v20261221`. No value dated before 2017 has been read by the lead or any agent.
+
+### Study 4 lane L3: download done; one amendment to the plan, fixed before any pre-2017 value is read
+
+- **Downloaded:** 452 of 552 tickers (SPY and 451 stocks), 61 MB. Yahoo answered "No data found, symbol may be delisted"
+  (HTTP 404) for 81 and "Data doesn't exist" for the requested dates (HTTP 400) for 19, on two passes and a third
+  request that printed only the error text (`L3/lead/why400.json`): AMTD APC BBBY BK EA EXAS FOXA HBI IRBT K LB MPW PLCE
+  QRVO S SHLD SPR SPWR STI.
+- **Amendment (lead):** the plan stops the test on tickers "neither stored nor recorded missing", meant for network
+  failures. A fixed HTTP 400 that says the data does not exist is the same answer as a 404, so the 19 are recorded as
+  missing, like the 81, and never substituted. Decided on the error text alone; no price of any ticker has been read.
+- **What it costs:** 100 of 551 names are absent, all of them names that left the market later; that adds to the
+  survivorship lean already stated. `dl.py`, `prep_s09.py` and `s09.py` are unchanged.
