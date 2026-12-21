@@ -2254,3 +2254,26 @@ Four Opus builders worked blind (positions, counts and data checks only; no retu
 - **Environment:** the engine's `common.py` needs `PYTHONPATH` set to the study worktree (the venv's editable dskit lacks
   `sign_flip_test`).
 - **Disk:** C: fell from 10.8 to 8.7 GiB free during the round (the study's folders hold 1.3 MB); the stop line is 7 GiB.
+
+### Study 4 round 1, lane L4 development results (2017-2023), scored after commit `de123803`: all three fail
+
+Percent a month over cash, after costs, 83 months. The lead recomputed the means and t from the stored daily rows.
+
+| Rule | % a month | t | At double cost | Good years | Without best 3 | Verdict |
+|---|---|---|---|---|---|---|
+| L4a 1-year Treasury over the 3-month bill | -0.03 | -1.46 | -0.03 | 2/7 | -0.06 | Fails |
+| L4b long 2-year, short 10-year, equal rate risk | -0.14 | -1.00 | -0.14 | 2/7 | -0.24 | Fails |
+| L4c curve carry and roll-down | -0.05 | -2.42 | -0.05 | 2/7 | -0.06 | Fails |
+
+- **None goes to 1993-2016.** All three lean on the short end of the curve, and short yields rose from 2017 to 2023; the
+  three are one bet seen three ways. Seven years that hold one rate cycle are a poor filter for premia measured over
+  decades, in either direction; the rule fixed before scoring stands and the three are closed.
+- **Tries added: 3.** Study 4 so far: 3 scored, 0 sent on.
+
+### Study 4 round 1, lane L3: the program reproduces the stored S09 rows; download started
+
+- **Step 1 of the plan (lead):** `s09.py score --returns price` on 2017-2023 with the engine's positions equals the stored
+  batch 2 rows on all 1,760 days (largest gap 1e-16; +0.327% a month, t 1.61, as logged). The lead's first attempt used a
+  positions file without the hedge row and did not match; the engine, rerun today, equals the stored rows exactly.
+- **Step 3:** the download of 552 tickers to 2016-12-31 runs under the storage guard into
+  `dskit:raw:s09-pre2017-bars:v20261221`. No value dated before 2017 has been read by the lead or any agent.
