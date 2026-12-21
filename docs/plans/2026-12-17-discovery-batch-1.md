@@ -2178,3 +2178,6 @@ October 2020: 9e-19). The lead recomputed every row from the stored daily rows (
   rules.
 - **Data limits that bound the search:** three funds only, no sector or supply-chain file, no borrow fees, no earnings
   calendar, open interest clean only from December 2018, one missing IWM option day (2019-08-29).
+- **Correction to "by method" above:** the mixed-integer line is too strong. Of the 12 mixed-integer tries, none
+  passed: 11 failed the development bar and Z08 cleared it and then lost on 2021-2023. Against a plain twin, Y26 was
+  ahead on development (+0.39 against +0.25, both under t 1) and Y04, Y25 and Z22 were level or behind.
