@@ -2181,3 +2181,35 @@ October 2020: 9e-19). The lead recomputed every row from the stored daily rows (
 - **Correction to "by method" above:** the mixed-integer line is too strong. Of the 12 mixed-integer tries, none
   passed: 11 failed the development bar and Z08 cleared it and then lost on 2021-2023. Against a plain twin, Y26 was
   ahead on development (+0.39 against +0.25, both under t 1) and Y04, Y25 and Z22 were level or behind.
+
+# Study 4 (session `methods-review-7d`, lead Claude Fable 5.2, from 2026-12-21)
+
+The owner read the seven-day review of 2026-12-21 (758 logged rules, no proven lead) and asked to pursue all four leads in
+parallel, Opus workflows, on a loop. Evidence: `/home/russell/data/dskit/runs/discovery-study-4/v20261221`
+(`dskit:runs:discovery-study-4:v20261221`). Nothing below is scored yet.
+
+- **Owner's decisions of 2026-12-21 (multiple choice, recorded as answered):**
+  1. **2024 onward is opened for K3 and K5b only:** to build their inputs, pass the data checks and run the committed test
+     once ("Plan for the one further frozen test of K3", study 2 round 4, with K5b added in round 5, Holm across the two).
+     No other rule reads those years. 2026 stays sealed.
+  2. **2016 and earlier is opened for frozen tests only**, with free downloads (Yahoo, FRED) of daily prices and volumes up
+     to 2016-12-31 for stocks and for bond, credit and gold funds; no personal details sent; data checks before any score.
+  3. **Loop rules:** those of studies 2 and 3. Own worktree; rules and program hashes committed and pushed before each
+     score; Opus builders work blind; Sonnet rebuilds; two agents at once; stop after six rounds or when every lead has
+     passed or been dropped; then one short report.
+- **Lanes:**
+
+| Lane | Lead | Rests on | Test it can get |
+|---|---|---|---|
+| L1 | K3 and K5b (rising activity, hedged fifths) | a result: +1.13% and +0.75% a month on 2021-2023, not fresh | the one committed frozen run on 2024 onward |
+| L2 | No-news shock reversal: Z23, Y15 and Y12 as one pooled rule | weak results: positive in both periods, none significant | none on fresh years yet (2024 onward is open for K3 only); the rule is written and committed, then waits |
+| L3 | S09 volume surge | a gap: +0.31% a month on 2017-2023 (t 1.61), never tested elsewhere | one frozen run on 2016 and earlier, price and volume only |
+| L4 | Long-history fund and rate rules, new ideas with a named payer | a gap: only A172, R05 and R01 were ever tested on 20 years, and failed | developed on 2017-2023, then one frozen run on 1993-2016 |
+
+- **Found before any work, from file footers only (no row read):** K3's stock inputs end in December 2023
+  (`daily-closes v20261208` 2023-12-29, `ml-dataset-itm v20261211` 2023-12-21). The Theta option store reaches 2025-12-31
+  and the SPY file 2025-12-12. So L1 must first rebuild closes, dividends, volume and the volatility features for 2024
+  onward; where they can come from is the first task of L1, and any download for those years needs the owner's yes.
+- **Not repeated:** every rule logged above. Stopped lines (fitted and optimized overlays, pairs, fund-option spreads,
+  option selling) are not reopened.
+- **Luck is counted as before:** every rule scored is logged with its losers; each report gives the passes luck alone gives.
