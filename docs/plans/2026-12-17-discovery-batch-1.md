@@ -2213,3 +2213,44 @@ parallel, Opus workflows, on a loop. Evidence: `/home/russell/data/dskit/runs/di
 - **Not repeated:** every rule logged above. Stopped lines (fitted and optimized overlays, pairs, fund-option spreads,
   option selling) are not reopened.
 - **Luck is counted as before:** every rule scored is logged with its losers; each report gives the passes luck alone gives.
+
+## Study 4 round 1: rules and plans fixed on 2026-12-21, before scoring
+
+Four Opus builders worked blind (positions, counts and data checks only; no return of any rule). Full texts:
+`L1/RULES.md` `9990f0255ea82779`, `L2/RULES.md` `d4dd7a53ed31f6d5`, `L3/RULES.md` `9cb8fc8968b50ff3`, `L4/RULES.md`
+`ccb2d185a4b42d58` under the evidence folder (SHA-256, first 16). The lead checked every program hash against the files.
+
+| Lane | Rule or plan | Programs | Tries |
+|---|---|---|---|
+| L1 | Inputs for the committed K3 and K5b run rebuilt for 2024-01 on: Yahoo bars, volatility and dollar volume from the bars, at-the-money implied volatility by Black-76 from Theta mids, open interest from Theta; the dividend repair as `dividend_repair.diff` `5c72474d96a00f1c` | `l1lib.py` `30bd0d757cedba9e`, `build_2024.py` `b80b560afb89084d` (not run) | 0 new (the run is the one already planned) |
+| L2 | L2P: Z23, Y15 and Y12 as one book; each open event is one vote of direction over volatility, netted per name, half of capital a side times the volatility scaler, 4% cap a name; each sleeve keeps its own trigger and holding period | `pooled.py` `444d2a8e971897f0` | 1, not scored: it waits for fresh years |
+| L3 | S09 unchanged on 1999-2016 from Yahoo bars; total returns, hedge financed at cash; one-sided p of 0.05 or less, positive at double cost and without the best 3 months; data checks that stop the test | `s09.py` `e18c79727345f933`, `dl.py` `77a3d123894dfb37`, `prep_s09.py` `09b94dacb5fd3950` | 1 frozen run |
+| L4 | L4a hold the 1-year Treasury over the 3-month bill; L4b long the 2-year, short the 10-year at equal rate risk; L4c long the tenor with the most carry and roll-down per unit of duration, short the least (1, 2, 5, 10 years); all monthly, over cash, 0.5 bp a side | `l4.py` `13ada7dbd57017b7` | 3 |
+
+- **L1, checked on 2023 only (no 2024 row decoded):** rebuilt volatility and dollar volume equal the stored values (largest
+  gap 4e-12); open interest equal on all 55,857 symbol-days; Yahoo closes, volumes and dividends equal except HUT (another
+  security after its merger). The rebuilt implied volatility differs by a median 0.32%. K3's fifths at seven 2023 month
+  ends share 28-33 of 30-33 long names and 27-32 of 30-32 short names with the stored book.
+- **L1, the lead's choices, fixed now:** HUT is dropped. Two deviations are accepted and are part of the test as it will be
+  run: dollar volume on every session (the stored one existed only on days with an option row, so 25-34 of the 300
+  eligible names differ a month), and implied volatility by the method above. SPY stays the engine's file, so the scored
+  months are 2024-01 to 2025-11 (23). Reads of the Yahoo files are bounded at 2025-12-31 in the read call (they reach 2026).
+- **L1 is blocked on one download:** bars for 287 of K3's 537 names for 2023-07 to 2025-12 are not on disk. None has
+  options, but they enter the top-300 ranking and the standardization. The owner's yes is needed (2024 was opened; a
+  download for those years was not). Cutting the universe to the 250 names on disk would change the rule.
+- **L2 is mostly Y12:** 79% of held name-rows have the Y12 sleeve open. Pooling raises the name count of Z23 and Y15 only.
+  Each sleeve's stored positions were rebuilt exactly (gap 0); the cut check passed. Not fresh on any year to 2023.
+- **L3:** the standalone program's positions equal the engine's on 2017-2023 (1,760 days by 669 names, gap 0). The option
+  feature equals log(close x volume) wherever both exist (611,035 cells, gap 0), but 132 names have no volume in the stock
+  file, so about 20% of the book's names differ between the two forms. **Survivorship:** only names alive in January 2017
+  can be downloaded (551); names that died before are missing, which favours a pass. A fail is the trustworthy outcome.
+- **L4:** developed on 2017-2023 (the lane's development years); a rule with a gain at double cost and t of 1.0 or more
+  goes to one frozen run on 1993-2016, one-sided, Holm across those sent. Four more ideas (currency carry, announcement
+  days, Treasury auctions, hedged high-yield) need downloads beyond the owner's allowance and are not built.
+  `bond()` credits no roll-down, so L4c's measured gain is less than its own theory predicts.
+- **Builders' slips, as they reported them:** `python -c` used for version prints and small config reads; one cache folder
+  deleted inside a builder's own lane folder; two 1999 rows of a FRED yield file printed while checking its format (lane
+  L4; nothing was computed from them); earliest-date footer statistics printed (2016-01-04). No result file was opened.
+- **Environment:** the engine's `common.py` needs `PYTHONPATH` set to the study worktree (the venv's editable dskit lacks
+  `sign_flip_test`).
+- **Disk:** C: fell from 10.8 to 8.7 GiB free during the round (the study's folders hold 1.3 MB); the stop line is 7 GiB.
