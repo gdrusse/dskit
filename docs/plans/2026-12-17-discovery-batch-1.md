@@ -2312,3 +2312,7 @@ Percent a month over cash, after costs, 83 months. The lead recomputed the means
   An independent rebuild from the raw files is ordered. Inputs: `frozen/bars_s09_pre2017.parquet` `3f0cdb793b67c474`,
   positions `a3ac3476797f6d67`.
 - **Study 4 so far:** 4 scored (L4a, L4b, L4c, S09 frozen), 1 frozen run (0.05 passes expected by luck), 0 passes.
+- **Independent rebuild of the S09 frozen run (Sonnet, own code from `L3/RULES.md` and the raw files; the original's
+  programs and results not read):** `rebuild/rebuild_s09.py` `ba2c8a38f037261e`. Same 211 months, -0.0383% a month, t
+  -0.297, p 0.614, the same year figures. The lead compared the daily rows: 4,529 days, largest gap 3e-6 on 23 days
+  (correlation 0.9999999996), the rest equal to 1e-12. The fail stands.
