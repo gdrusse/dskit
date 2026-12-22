@@ -2537,3 +2537,22 @@ L4d and L4e were not built (FRED unreachable) and are not counted. Study 4 so fa
   (`/mnt/d/Storage/projects/dskit/raw/{k3-2024-2025-bars,elig-names-2024-2025-bars,l4-free-public}` and
   `/mnt/d/Storage/projects/dskit/runs/discovery-study-4/v20261221`) are not in the storage catalog, whose register
   command derives a C: path. 2024-2025 was read for K3, K5b and L2P only; 2026 was never read.
+
+## Study 4 reopened: round 3, the owner's word of 2026-12-22 (nothing scored)
+
+After the closing count the owner asked what else could be looped on and answered "Do all with an opus swarm" to three
+options. What the lead does with each:
+
+- **B, the two unbuilt rules (L4d currency carry, L4e release days):** read as the owner's yes to a free public source
+  other than FRED, on the terms of the earlier yes (keyless, 1993-01-01 to 2023-12-31, under 1 GiB, on D:, nothing
+  personal sent). FRED is tried first. Substitutes are official primary sources only (Federal Reserve Board H.10 for
+  spot rates, the OECD's data service for the 3-month rates, the Bureau of Labor Statistics for release dates), named in
+  `L4/RULES3.md` before any value is fetched. Nothing else of either rule changes; the "no other source is substituted"
+  line of `RULES2.md` is lifted by the owner's word, not by the lead.
+- **C, new ideas (lane L5):** six new rules with a named payer, built blind on 2017-2023 from data on disk, no download.
+  Bar fixed now: positive at double cost, positive without the best 3 months, and t >= 2.0 on 2017-2023 sends a rule to
+  one frozen run on years the owner would have to open. Every rule scored is counted.
+- **A, the option mispricing study: not started.** The lead's description of it was wrong: its 94-name check finished on
+  2026-12-02 and the stage was wrapped on 2026-12-05 in another session's lane. Option selling is also a stopped line
+  of this log. It is reopened only on the owner's explicit word, and the owner is told so.
+- **Agents:** still two at once (the standing limit); "swarm" is not read as lifting it. Workflow `wf_69bd11cd-08e`.
