@@ -2679,3 +2679,25 @@ Rule text `L6/RULES.md` `6c903baaa1521d8d`, written before any 2023 quote was re
   and a put of one security and expiry can enter on the same session, so the join is many bets to one row, not one to
   one. `validate="one_to_one"` became `validate="many_to_one"` on that line; nothing else. Program now
   `os1.py` `17dcc9781c58bcd9`; the builder's file is kept as `os1_as_built_6889e892.py`. Bet lists unchanged.
+
+## Study 4 round 4: OS1 result on 2023 (scored once by the lead, 2026-12-22, after commit `0e81f203`)
+
+Files: `L6/scored_bets_2023.parquet`, `scored_bet_months_2023.parquet`, `scored_months_2023.csv` and the same for the
+stress window. Gains in % of the $40 million capital, over cash, months marked at mid.
+
+| | Gain a month | t | At double cost | Without best 3 | Verdict |
+|---|---|---|---|---|---|
+| OS1, 2023 (12 months) | -0.332 | -0.72 | -0.764 | -0.933 | FAIL |
+
+- **By month (base cost):** -1.38, +0.87, +0.27, +0.83, -0.54, -1.29, -2.78, +2.71, +0.24, +0.72, -0.97, -2.66.
+- **Lead's recomputation from the per-bet rows:** every bet's final result recomputed (largest gap 0). The 15,205 bets
+  expiring in 2023 lost 4.35% of capital in all. Sold calls lost $2.00 million (premium $3.69 million, paid out $5.37
+  million; 4.3% finished in the money); sold puts made $0.26 million. Mean result per option -0.08% of spot. Worst
+  names: TGTX, UPST, OPEN, DG, NCLH. The loss is the 2023 rally running over sold calls, with single-name jumps.
+- **Stress line (not reached, reported):** February-March 2020 lost 0.39% of capital (1.04% at double cost), 0.79% when
+  scaled to the 2023 book. With a negative 2023 mean the stress test fails as well.
+- **Why this differs from the earlier study's +0.14% of spot for 2023:** that figure is a mean over every quote row of
+  the confirmed cells; OS1 takes one bet per security, side and expiry at the first tradable session, sizes by notional,
+  caps names and pays fees. The flags are a statement about average mispricing, not a sized book.
+- No frozen run is asked for. Option selling is closed again. **Count:** study 4 has scored 14 new rules plus the
+  K3/K5b run; all studies 772 logged rules, no proven lead. Round 4 closed; the loop is stopped.
