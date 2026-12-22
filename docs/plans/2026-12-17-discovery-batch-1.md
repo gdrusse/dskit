@@ -2485,3 +2485,15 @@ L4d and L4e were not built (FRED unreachable) and are not counted. Study 4 so fa
 - **Runner:** `L2/lead/run_l2p.py` `5f83f7609f9458f6`: scores the full run's daily series on 2024-01 to 2025-11 only,
   one-sided p, double cost, without the best 3 months; refuses a second run. No return computed yet.
 - **Before the run:** a Sonnet rebuild of the pooling step from the event file.
+
+### Study 4 lane L4 frozen result (run once, 2026-12-22, after commit `7cc342b6`): L4g fails on 1999-2016
+
+- **Rebuild first:** a Sonnet program written from the rule text gave the builder's 2017-2023 positions on 8,793 of
+  8,800 cells. The 7 others are L4f edge cells (one auction announced in December 2016, which the builder's 2017
+  start does not see, and the last two closes of 2023). L4g's cells all match.
+- **Result:** 215 months, **+0.179% a month, t 0.99, one-sided p 0.164**; +0.178% at double cost; +0.077% without
+  the best 3 months; 130 months up; 12 of 18 years up. By year: 2000 -12.5%, 2002 -8.6%, 2008 -33.7%, 2009 +35.9%.
+  Monthly gains are autocorrelated (0.25), so even this t is too high. The lead recomputed mean and t from the daily
+  rows. **Fail** (p above 0.05). L4g is closed.
+- **Lane L4 closes** with 5 rules scored (L4a, L4b, L4c, L4f, L4g), one frozen run, no pass. L4d and L4e stay
+  unbuilt while FRED does not answer.
