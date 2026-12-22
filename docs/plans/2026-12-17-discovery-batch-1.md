@@ -2639,3 +2639,37 @@ one lane, L6, and nothing else changes.
   t >= 2.0; and the same sizing rule applied to February-March 2020 must not lose more than 12 months of the 2023 mean
   gain. A pass goes, after a Sonnet rebuild, to one frozen run on 2024-01 to 2025-11, which needs the owner's yes.
 - **Builder:** one blind Opus agent (workflow `study4-round4-option-selling`); the lead scores. Counted as 1 try.
+
+## Study 4 round 4, lane L6: rule OS1 fixed and built blind; lead's choices before the score (2026-12-22)
+
+Rule text `L6/RULES.md` `6c903baaa1521d8d`, written before any 2023 quote was read; program `os1.py`
+`6889e892cd97f5ec`; bets `bets_2023.parquet` `88fbda128a9b6dc5`, `bets_stress.parquet` `66b67f6feebdc7b8`
+(evidence root `discovery-study-4/v20261221/L6`). No return of OS1 has been computed by anyone.
+
+- **OS1 in short:** the 1,959 flagged sell cells less the 26 of 8 doubtful names: 1,933 cells in 420 securities. One bet
+  per security, side and expiry, on the first session a flagged cell has a tradable contract (8 to 60 days to expiry);
+  the strike nearest the bin centre is sold at the bid and held to expiry, settled at intrinsic value from the close.
+  $100,000 of notional a bet on fixed capital of $40 million; capital in force is a regulation-T style requirement set
+  at entry; caps of 10 open bets a name, 500 an expiry date, and total requirement within capital. Fee $0.65 a contract,
+  5 bp on assigned shares; double cost gives up a further half-spread and doubles both. Every open bet is marked at mid at
+  each month end, so a loss shows in the month the market moved. Gains in % of the $40 million, over cash.
+- **Counts (lead's recount from the bet lists equals the handback):** 2023: 15,833 candidate bets, 15,205 sold in 364
+  names (8,908 calls, 6,297 puts), 609 refused by the name cap, 19 too dear for one contract; capital in force at most
+  36% of capital. Stress window 2020-01 to 2020-06: 4,584 sold in 310 names, capital in force at most 20%.
+- **Lead's checks:** contracts and capital recomputed for every sold bet (0 differ); no bet is in the money at entry, none
+  has a zero bid, none is duplicated; at most 10 open a name; 334 entry quotes compared with the raw chain, 0 differ; no
+  doubtful name; nothing dated after 2023-12-29. Builder's cut check at 2023-06-30 identical on 13,334 bets; its loader
+  reproduces the earlier study's own bets on two selection ranges (4,158 of 4,158 and 6,481 of 6,481). Program read line
+  by line: an entry uses that session's quotes and the fixed flag list only; closes at expiry enter only the score.
+- **One change to the bar, made stricter before the score:** the 2020 book under the same rule is about half the size of
+  the 2023 book (median capital in force 14.7% against 29.7% of capital), so its loss in % of capital understates the
+  risk of the 2023 book. Binding test, fixed now: the February-March 2020 loss **multiplied by 29.7 / 14.7** must not
+  exceed 12 months of the 2023 mean gain. The unscaled figure is reported beside it. Base cost on both sides.
+- **Known weaknesses, stated before the score:** 2023 is a development year (the earlier study used it as a sign check);
+  the 2020 months are inside the sample that chose the flags; margin is not re-marked daily; early assignment is not
+  modelled; a takeover settles at the last close.
+- **A frozen run on 2024-2025 is not buildable from disk:** option quotes exist for 173 of the 420 names and expiry
+  closes for 351; the entry rows would have to be rebuilt. If OS1 passes, the owner is asked before anything is read.
+- **Slips reported by the builder:** a `head` of the flag file showed the earlier study's 2023 sign-check values for two
+  cells before the rules were written (later reads left those columns out); one `python3 -c`; its data check loads expiry
+  closes to count gaps without printing them; scratch scripts outside the lane folder.
