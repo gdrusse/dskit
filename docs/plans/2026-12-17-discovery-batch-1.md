@@ -2556,3 +2556,49 @@ options. What the lead does with each:
   2026-12-02 and the stage was wrapped on 2026-12-05 in another session's lane. Option selling is also a stopped line
   of this log. It is reopened only on the owner's explicit word, and the owner is told so.
 - **Agents:** still two at once (the standing limit); "swarm" is not read as lifting it. Workflow `wf_69bd11cd-08e`.
+
+## Study 4 round 3: handbacks and the lead's choices, fixed on 2026-12-22 before any score
+
+Two blind Opus builders (workflow `wf_69bd11cd-08e`). No return of any rule below has been computed by anyone.
+
+**Lane L4 (carry and release days).** FRED still does not answer (4 tries).
+
+- **L4e (release days): NOT BUILDABLE, 0 tries.** bls.gov answered HTTP 403 to all four requests; the builder did not send
+  contact details or change headers. Closed unless the owner supplies the release dates or another route.
+- **L4d (currency carry): built as fixed in `RULES2.md`**, sources named in `L4/RULES3.md` `1755e7d9357ca69a` before any
+  value was fetched: Federal Reserve Board H.10 daily rates (spot; score only) and the OECD's own IR3TIB monthly rates
+  (positions). Files on D: `raw/l4-free-public/v20261222/round3`: H.10 `871685b46385fbc0`, German mark `0f3dd2d305877204`,
+  OECD `67e118fe24339a93` (10 MB in all). Programs: `dl5.py` `dd0c0f80a1b69a1f`, `l4c.py` `81ee806f96b5c6ff`,
+  `check5.py` `3ba6f29e523aacdc`; positions `3816a83920cfc3dc`.
+- **Lead's check from raw rows:** L4d weights rebuilt from the OECD file by a separate script: 84 month-ends, 81 held, 0
+  differ; 13 weight-change sessions, all on month-ends. The OECD's USA series has no 2020-04 value, so the 2020-06-30
+  month-end holds nothing (no imputation). Accepted as built; it is a source difference from FRED, found by the data
+  checks and not before them.
+- **L4d bar (round 1, unchanged):** positive at double cost and t >= 1.0 on 2017-2023 sends it to one frozen run. That
+  run would cover 2002-06 to 2016-12 only (OECD's Japan series starts 2002-04, Switzerland 1999-07), fixed now, so the
+  1999 euro splice day does not arise. Holm with L4g already run (p 0.164): L4d would need p <= 0.025.
+
+**Lane L5 (new ideas): five rules, not six** (the builder found no sixth that was new and buildable). Rule text
+`L5/RULES.md` `316b78594f1a7773`, fixed before any input value was read; program `l5.py` `3dfc1aee9573fb61`;
+`check5.py` `167e9422a731f759`; positions `4c61708a0f8e555c`. Engine of study 2 imported unchanged and hash-pinned.
+
+| Rule | What it does | Payer | Positions on 2017-2023 (lead's recount) |
+|---|---|---|---|
+| TY1 | Late December: long the year's worst fifth, short the best fifth, to mid-January, hedged | tax-loss sellers and gain deferrers | 90 sessions, 13 months, 87-115 names |
+| LK1 | Short a new listing for a week either side of day 180, hedged | insiders released from lock-up | 53 sessions, 6 names, 6 months |
+| VT1 | SPY long or short on the known roll-off of the 21-day volatility window | volatility-target funds | 391 long, 361 short sessions, 82 months |
+| BB1 | Short weeks 6 to 2.5 before a predicted report, long weeks 1 to 6 after, hedged | sellers in buyback blackouts | 1,079 sessions, median 112 names, 70 months |
+| DV1 | Short a regular payer for 126 sessions after a missed dividend, hedged | dividend-mandate holders | 572 sessions, 24 names (20 flagged in 2020), 30 months |
+
+- **Lead's recount** from `positions.parquet` equals the handback on every figure above; no doubtful name is held; cut
+  check at 2021-06-30 identical before the cut. The program was read line by line: no later data enters a weight.
+- **Lead's choices:** all five are scored as fixed, LK1 and DV1 included although thin, so that they count as tries.
+  Bar (fixed at the opening of round 3): positive at double cost, positive without the best 3 months, t >= 2.0.
+  A pass goes to one frozen run after a Sonnet rebuild: VT1 on 1993-2016 (already open for frozen tests); the others
+  need the owner's yes for their years, with the survivor-only bars and the eligibility deviation stated first.
+- **Tries this round:** 6 (L4d, TY1, LK1, VT1, BB1, DV1). At 6 tries luck alone gives about 0.14 rules with t >= 2.0.
+- **Slips reported by the builders:** the RAM-freeing script was not run (the classifier refused it; jobs declared 1 GiB
+  or less and were admitted); `dl5.py` was edited between runs (final hash above); the H.10 package and two German mark
+  pages were fetched whole and cut by date text before parsing; L5 ran two small reads outside the guard and wrote extra
+  inventory and log files; the engine's alarm list parses a whole metadata file (no prices). New D: folders
+  (`round3`, `round3-fred-try`) are not in the storage catalog.
