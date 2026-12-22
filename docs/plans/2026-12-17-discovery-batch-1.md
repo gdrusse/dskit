@@ -2602,3 +2602,23 @@ Two blind Opus builders (workflow `wf_69bd11cd-08e`). No return of any rule belo
   pages were fetched whole and cut by date text before parsing; L5 ran two small reads outside the guard and wrote extra
   inventory and log files; the engine's alarm list parses a whole metadata file (no prices). New D: folders
   (`round3`, `round3-fred-try`) are not in the storage catalog.
+
+## Study 4 round 3: results on 2017-2023 (scored once by the lead, 2026-12-22, after commit `76e00429`)
+
+Daily rows: `L5/score/<rule>_daily.parquet` and `L4/score3/l4d_daily_2017_2023.parquet`. Unit: the calendar month from
+the first position; months without a position count as 0. One-sided p by 200,000 sign flips. Gains in % a month.
+
+| Rule | Months (with a position) | Gain | t | p | At double cost | Without best 3 | Years up | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| TY1 turn-of-year losers | 73 (13) | +0.058 | 0.85 | 0.229 | +0.047 | -0.030 | 4 of 7 | FAIL |
+| LK1 lock-up expiry | 46 (6) | -0.017 | -0.26 | 0.594 | -0.018 | -0.074 | 1 of 4 | FAIL |
+| VT1 volatility-window roll-off | 83 (82) | +0.184 | 0.64 | 0.265 | +0.163 | -0.118 | 3 of 7 | FAIL |
+| BB1 buyback blackout | 70 (70) | -0.031 | -0.22 | 0.585 | -0.277 | -0.165 | 3 of 6 | FAIL |
+| DV1 dividend omission | 62 (30) | -0.286 | -0.87 | 0.800 | -0.297 | -0.545 | 2 of 6 | FAIL |
+| L4d currency carry | 81 (81) | +0.027 | 0.14 | 0.446 | +0.024 | -0.121 | 3 of 7 | FAIL (bar t >= 1.0) |
+
+- No rule reaches its bar, so no frozen run and no rebuild is ordered. VT1's gain is one year (2020: +21.8% of its
+  +15.3% total); DV1 lost 25% in 2020, shorting the names that cut dividends at the bottom.
+- L4e (release days) stays unbuilt: FRED does not answer and the Bureau of Labor Statistics refuses automated requests.
+- **Count:** study 4 has now scored 13 new rules plus the K3/K5b run, 5 frozen runs, no pass. All studies: 771 logged
+  rules, no proven lead. Round 3 is closed; the loop is stopped.
