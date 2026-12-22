@@ -2497,3 +2497,13 @@ L4d and L4e were not built (FRED unreachable) and are not counted. Study 4 so fa
   rows. **Fail** (p above 0.05). L4g is closed.
 - **Lane L4 closes** with 5 rules scored (L4a, L4b, L4c, L4f, L4g), one frozen run, no pass. L4d and L4e stay
   unbuilt while FRED does not answer.
+
+### Study 4 lane L2 result (run once, 2026-12-22, after commit `7cc342b6`): L2P fails on 2024-01 to 2025-11
+
+- **Rebuild first:** a Sonnet program written from the rule text (`L2/rebuild2/rebuild_l2p.py` `1f5df8edf5fabb4e`)
+  gave the builder's positions on all 15,338 cells of the scored window, hedge included (largest gap 0; the lead
+  repeated the comparison). Z23 events 224 of 224, Y15 events 967 of 967.
+- **Result:** 23 months, **-0.342% a month, t -1.27, one-sided p 0.89**; -0.579% at double cost; -0.638% without the
+  best 3 months; 9 months up; 2024 -6.4%, 2025 -1.5%. **Fail.** L2P is closed, and with it the no-news reversal
+  line (Z23, Y15, Y12), under the stated limits: Y12 on about 60% of its names, 274 of 300 eligible names in common
+  with the stored rule, a universe of names still listed.
