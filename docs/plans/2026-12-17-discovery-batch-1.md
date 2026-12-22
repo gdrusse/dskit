@@ -2391,3 +2391,60 @@ No return of K3 or K5b on 2024 onward has been computed. Everything below is cou
   runner refuses a second run. A fail closes the rule.
 - **Before the run:** a Sonnet rebuild of both position files from the inputs, by its own program; the run goes ahead
   only if they match.
+
+## Study 4 round 2: handbacks and the lead's choices, fixed on 2026-12-22 before any score
+
+Two Opus builders, blind. The lead checked every hash below against the files and recounted the auctions (253).
+
+**Lane L1, two notes added before the run (the plan above is unchanged):**
+- One session is missing inside a series: FISV on 2025-11-12 (the source has no bar). Neither K3 nor K5b holds FISV
+  in November 2025; nothing is filled.
+- **Eligibility differs from the stored rule.** The stored universe also ranked 54 names with no dividend field (never
+  tradable; they only take places among the 300). They are absent here. Yahoo was asked for the 51 not on disk
+  (owner's yes of 2026-12-22, written to `/mnt/d/Storage/projects/dskit/raw/elig-names-2024-2025-bars/v20261222`):
+  46 no longer exist there (BK, EA, K, ROKU, SQ, WBA and others) and of the 5 found two tickers have new owners
+  (SPWR, VRM). None is added. So about 26 of the 300 eligible names a month differ from the stored rule (13 from
+  these names, 13 from dollar volume on every session). This and the implied-volatility source are the test as run.
+
+**Lane L2 (L2P on 2024-01 to 2025-11), `pooled.py` `444d2a8e971897f0` unchanged:**
+- Programs: `build_2024_l2p.py` `f79388da432f62b0` (option volume from the Theta store; equal to the stored values on
+  all 81,303 symbol-days of 2023), `datacheck_2024.py` `79622a2c8e70bf6c`, `frozen/` copies with paths and dates only:
+  `common.py` `fcc4c537de50a798`, `eng.py` `838529f82f697aaa`, `book.py` `b3499ef274daae33`, `d1_study2.py`
+  `af3d419e2ac8f4ff`, `shocks.py` `119914c91202acac`, `sbask.py` `93765fb4bc295b42`, `pooled_f.py`
+  `0bb489a2250709a9` (three lines differ from `pooled.py`: import path, output folder, date check),
+  `runner_blind.py` `cab9ebdbe5247c32`. On the stored 2017-2020 inputs the copies give the round 1 positions exactly.
+- **Warm-up:** the rule needs about 17 months of history, so the run reads the stored inputs from 2022-01 to 2023-06
+  joined to the rebuilt ones from 2023-07. On 2023 the joined run equals the stored run through July; later
+  differences are the deviations below.
+- **The lead's choices:** (1) FISV 2025-11-12: the engine's no-fill handling, nothing fetched. (2) Y12's implied
+  volatility comes from the Theta store for about 222 names against about 400 stored, so Y12 trades about 60% of the
+  names it did (20 against 33 in November 2023, 32 against 53 in December). Accepted and stated: the run tests this
+  narrower rule. (3) Eligibility as in L1 above (274 of 300 names in common); accepted for the same reason.
+  (4) HUT out. (5) Scored months 2024-01 to 2025-11 (23) of the full run's daily series, so positions carried in from
+  December 2023 count; earlier months are not scored.
+- **Pass:** as committed in `L2/RULES.md`: one-sided p of 0.05 or less (200,000 sign flips on months), positive at
+  double cost, positive without the best 3 months. One run. Before it: the blind run with data checks, and a rebuild.
+
+**Lane L4 round 2:** rules `L4/RULES2.md` `a626ab570cd88997`, written before the data; program `l4b.py`
+`deff3836b2c34505` (imports `l4.py` unchanged); downloader `dl4.py` `65c369d53d0989a0` (edited after its run to list
+more FRED series; the parts that ran are unchanged); checks `check4.py` `6a0b28b1d39e9cad`.
+
+| Rule | Text | State | Tries |
+|---|---|---|---|
+| L4d | Currency carry: 9 currencies against the dollar ranked by 3-month rate gap two months old; top 3 long, bottom 3 short; 2 bp a side | not buildable: FRED does not answer from this machine (the lead's own request also failed) | 0 |
+| L4e | Hold SPY only on CPI and payroll release days (Fed meeting days dropped: their calendar is outside the allowance) | not buildable: needs FRED | 0 |
+| L4f | Treasury auctions of 2, 5 and 10 years: short the auctioned tenor from the announcement (at most 5 sessions) to the auction, long for the 5 sessions after; one 10-year unit of rate risk each; 0.5 bp a side | built: 253 auctions, 1,263 sessions held | 1 |
+| L4g | Hold Vanguard High-Yield Corporate (VWEHX), short 5-year Treasuries for a duration of 4, hedge reset monthly; 0.5 bp a side | built: held at all 84 month ends | 1 |
+
+- Downloads (0.94 MB, `/mnt/d/Storage/projects/dskit/raw/l4-free-public/v20261222`): Yahoo SPY and VWEHX 1993-2023,
+  Treasury note auctions 1993-2023 (1,685 records). Nothing after 2023 requested or returned.
+- Positions `positions_l4b.parquet` `a44269999a4de3ac`; cut check at 2021-06-30 identical on 1,089 rows.
+- Stated before scoring: L4f's short lasts about 2 sessions, not 5, because announcements come about 4 sessions
+  before the auction; kept as written. VWEHX's net asset values are stale, which overstates t; Yahoo shows no
+  capital-gain payments for it. The on-disk yields start in 1999, so a frozen run would cover 1999-2016.
+- **Bar, as logged in round 1:** on 2017-2023 a gain at double cost and t of 1.0 or more sends a rule to one frozen
+  run, one-sided, Holm across those sent.
+- **Builders' slips, as reported:** system python and `-c` used four times to read a builder's own json; venv python
+  once on stdin (empty) and once with `-m json.tool`; repeated probes to Yahoo, Treasury and FRED, some by curl
+  outside the guard (nothing written); whole Yahoo files decoded in memory before the date cut (no frozen value
+  printed); the lead's seam-check header read by the L2 builder; D: folders not in the storage catalog.
