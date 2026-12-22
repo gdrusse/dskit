@@ -2350,3 +2350,44 @@ Percent a month over cash, after costs, 83 months. The lead recomputed the means
      on 1993-2016, one-sided, Holm across those sent. No paid data; nothing dated 2024 or later for these.
 - **Round 2 (two Opus builders at once, blind):** L2 builds the 2024-2025 inputs plan and download list for L2P; L4 writes
   the four rules and programs and their download lists. Nothing is scored before its rules and hashes are pushed here.
+
+## Study 4 lane L1: inputs built, data checks, and the final plan for the one K3 and K5b run (fixed 2026-12-22, before it)
+
+No return of K3 or K5b on 2024 onward has been computed. Everything below is counts and positions.
+
+- **Inputs** (`build_2024.py` `b80b560afb89084d`, unchanged, modes bars, feat, checks), at
+  `/mnt/d/Storage/projects/dskit/runs/discovery-study-4/v20261221/L1/inputs-2024`: `stk.parquet` `1244247a9a714501`
+  (537 names, 337,235 rows, 2023-07-03 to 2025-12-31, no null close, volume or dividend, no zero volume, 33 split rows),
+  `feat.parquet` `9090a057281c59eb`, `optagg.parquet` `2f2c1ac85188ba5c` (140,172 symbol-days, 225 names with options,
+  23 alarmed or excluded, no duplicate symbol-day). Names with options a month: 221 to 225.
+- **Slip:** the feature step peaked at 2.53 GiB of RAM against the 2 GiB limit (declared 2 to the guard).
+- **Seam check on 2023-07 to 2023-12** (`lead/seam_2023h2.py` `6f6c5046554be73b`, against the stored inputs): closes and
+  volumes equal on 67,662 cells but for CAN, whose series is the stored one times exactly 0.04 with dollar volume equal
+  (a later share-ratio change; returns unaffected). Dividends equal but for IP (two payments 0.414 against the stored
+  0.463). Volatility and dollar volume equal (gap under 1e-12); open interest equal on all 27,971 symbol-days; implied
+  volatility differs by a median 0.6% and covers half the stored cells, as on the 2023 overlap already accepted.
+  Nothing is altered for CAN or IP.
+- **Large moves:** 85 one-day total moves over 40% in 50 names (64 up, 21 down); two reverse the next day (SFIX
+  2024-12-11, TCRT 2025-04-03); one sits on a split row (CORT 2025-12-31, outside the scored months); six dividends
+  exceed 10% of price (HUYA three, ZIM two, WB one). Listed, never altered.
+- **Known weakness, stated before the run:** all 537 names have a bar on 2025-12-31. The universe is the stored one,
+  made of names still listed, so 2024-2025 has no delisting in it. A fail is trustworthy; a pass carries this caveat.
+- **Programs:** `lead/make_frozen.py` `df3818e27b6c5af7` writes `L1/frozen/` from the study 2 files by exact
+  replacements only: `common.py` `2d93c5df3852953b` (dates 2023-07-01 to 2025-12-31 at most), `book.py`
+  `b3499ef274daae33` (unchanged), `eng.py` `02256b4a944f8ccd` (inputs folder; QQQ, IWM, Treasury yields and CBOE
+  indexes not loaded, K3 reads none), `d1.py` `b420d080b7805004` and `k1.py` `c4d62d81308619c7` (paths and the
+  dividend repair `5c72474d96a00f1c`), `k5.py` `c6dad21de28b0ba8` (paths). Runner `lead/run_frozen.py`
+  `f271d43ee05ce360`.
+- **Blind run:** 616 sessions (2023-07-03 to 2025-12-12, the engine's SPY file); 300 eligible names every month; the
+  five measures cover 162 to 300 eligible names at month ends. K3 and K5b each: first position 2023-12-01, 24
+  rebalances, 65 to 73 names (median 34 long, 33 short), 207 distinct names, turnover about 20 a year, a position in
+  all 23 scored months, no held name without beta, **`held_missing_total_return` 0**. Largest weight 1.56% (K3) and
+  3.91% (K5b). Positions: `frozen-out/K3_positions.parquet` `20803532f9191730`, `K5b_positions.parquet`
+  `cc014bd83ea2e36c`.
+- **The run, once:** months 2024-01 to 2025-11 (23); December 2023 positions are warm-up and are not scored. Gain over
+  cash after 5 bp a side on stocks and 0.5 bp on the hedge, total returns. Pass: mean above zero; one-sided p by
+  200,000 sign flips, Holm across K3 and K5b (smaller p at most 0.025, larger at most 0.05); positive at double cost;
+  positive without the best 3 months; positive with any single name's weight set to zero over the whole run. The
+  runner refuses a second run. A fail closes the rule.
+- **Before the run:** a Sonnet rebuild of both position files from the inputs, by its own program; the run goes ahead
+  only if they match.
