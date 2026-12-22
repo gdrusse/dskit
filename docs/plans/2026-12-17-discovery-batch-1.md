@@ -2448,3 +2448,40 @@ more FRED series; the parts that ran are unchanged); checks `check4.py` `6a0b28b
   once on stdin (empty) and once with `-m json.tool`; repeated probes to Yahoo, Treasury and FRED, some by curl
   outside the guard (nothing written); whole Yahoo files decoded in memory before the date cut (no frozen value
   printed); the lead's seam-check header read by the L2 builder; D: folders not in the storage catalog.
+
+### Study 4 round 2, lane L4 development results (2017-2023), scored after commit `3e8efa23`
+
+| Rule | Months | Mean a month | t | Double cost | Without best 3 | Years up | Bar (double cost above 0, t 1.0) |
+|---|---|---|---|---|---|---|---|
+| L4f Treasury auction cycle | 84 | +0.229% | 0.82 | +0.081% | +0.064% | 5 of 7 | **fail** (2020 alone is +20.1%; 2022 and 2023 lose) |
+| L4g high-yield, rate-hedged | 83 | +0.266% | 1.12 | +0.266% | +0.113% | 4 of 7 | **sent to one frozen run** |
+
+L4d and L4e were not built (FRED unreachable) and are not counted. Study 4 so far: 6 rules scored.
+
+### Study 4 lane L4: plan for the one frozen run of L4g, fixed on 2026-12-22 before it
+
+- **Program:** `L4/lead/l4g_frozen.py` `9bc952ba32c9b302`, standalone, the engine's formulas written out. On 2017-2023
+  it gives the table's numbers exactly (+0.266%, t 1.12, +0.113% without the best 3).
+- **Years:** 1999-01 to 2016-12 (the on-disk yields start 1999-01-04; 1993-1998 is not run). Sessions are Yahoo SPY's.
+- **Blind counts:** 4,529 sessions, 216 month ends, none without a fund value or a 5-year yield; first position
+  1999-01-29; 210 weight changes; 214 distributions; 34 sessions without a yield value (return booked on the next
+  session, as the engine does); the fund's value is unchanged on 1,981 sessions (stale values, stated before).
+  Positions `L4g_positions_1999_2016.parquet` `9578334daf2de96b`.
+- **Pass:** mean above zero with one-sided p of 0.05 or less (200,000 sign flips on months; one rule sent, so Holm
+  changes nothing), positive at double cost, positive without the best 3 months. The program refuses a second run.
+- **Read with care, said now:** this is the credit premium, a known reward for a known risk, with deep losses in
+  2000-2002 and 2008. A pass would not be a new method. Stale values make t too high.
+- **Before the run:** the Sonnet rebuild of the 2017-2023 positions must match.
+
+### Study 4 lane L2: blind run and the final plan for the one L2P run, fixed on 2026-12-22 before it
+
+- **Inputs** (`inputs-joined` on D:): `stk.parquet` `e6b808a53c7f276a`, `feat.parquet` `3bfcc0ec6daea413`,
+  `optagg.parquet` `504e7b7040ca0850`. Data checks pass but for the one FISV session (choice 1 above).
+- **Blind run** (2022-01 to 2025-12-12): 300 eligible names and all 300 in the rule's universe every month from
+  2023-08; 117 to 135 of them without implied volatility (deviation 2 above); 166 to 184 with options. In the scored
+  months: a position on 478 of 480 sessions and in all 23 months, 14,860 held name-days, 302 distinct names, median 33
+  names a day, median gross 0.85, largest weight 4%, **no held name without a total return or beta**. Positions
+  `frozen-out/L2P_positions.parquet` `cc60ab21139bd9ec`.
+- **Runner:** `L2/lead/run_l2p.py` `5f83f7609f9458f6`: scores the full run's daily series on 2024-01 to 2025-11 only,
+  one-sided p, double cost, without the best 3 months; refuses a second run. No return computed yet.
+- **Before the run:** a Sonnet rebuild of the pooling step from the event file.
