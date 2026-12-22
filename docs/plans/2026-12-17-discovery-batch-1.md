@@ -2507,3 +2507,33 @@ L4d and L4e were not built (FRED unreachable) and are not counted. Study 4 so fa
   best 3 months; 9 months up; 2024 -6.4%, 2025 -1.5%. **Fail.** L2P is closed, and with it the no-news reversal
   line (Z23, Y15, Y12), under the stated limits: Y12 on about 60% of its names, 274 of 300 eligible names in common
   with the stored rule, a universe of names still listed.
+
+### Study 4 lane L1 frozen result (run once, 2026-12-22, after commits `82894309` and `3e8efa23`): K3 and K5b fail on 2024-01 to 2025-11
+
+- **Rebuild first:** a Sonnet program written from the rule text (`L1/rebuild/rebuild.py` `0e16ed92d3c3c04a`) gave the
+  builder's positions on all 34,927 cells of each variant, hedge included (largest gap 0; the lead repeated the
+  comparison). The first rebuild agent hung on a permission prompt and was stopped by its task id; this is the second.
+  Inputs, positions and programs had the committed hashes at the run.
+
+| Rule | Months | Mean a month | t | One-sided p | Double cost | Without best 3 | Months up | 2024 | 2025 (to Nov) | Worst with one name removed |
+|---|---|---|---|---|---|---|---|---|---|---|
+| K3 | 23 | -0.115% | -0.32 | 0.624 | -0.214% | -0.520% | 10 | -2.35% | -0.30% | -0.165% (BE) |
+| K5b | 23 | -0.052% | -0.18 | 0.571 | -0.150% | -0.378% | 10 | -1.31% | +0.11% | -0.098% (UNH) |
+
+- **Both fail** every part of the bar. The lead recomputed mean, t and the yearly sums from the daily rows. K3 and K5b
+  are closed. Their +1.13% and +0.75% a month on 2021-2023 did not carry to fresh years, on a universe of names still
+  listed and with the two stated input changes (eligibility on 274 of 300 names, implied volatility from the Theta
+  store).
+
+## Study 4: closing count (2026-12-22)
+
+- **Lanes:** L1 K3 and K5b: frozen fail. L2 pooled no-news reversal: frozen fail. L3 S09 volume surge: frozen fail on
+  1999-2016. L4: five rules scored, one sent on (L4g), frozen fail; two not built because FRED does not answer.
+- **Count:** 7 new rules scored (L4a, L4b, L4c, L4f, L4g, S09 and L2P on fresh years) plus the committed K3 and K5b
+  run; 5 frozen runs over 6 rules; **no pass**. At a 5% bar luck alone gives 0.3 passes in 6.
+- **All studies:** 765 logged rules, no proven lead. Every candidate that looked good on 2017-2023 failed on years it
+  had not seen.
+- **Left open:** L4d (currency carry) and L4e (release days) need FRED. D: folders of this study
+  (`/mnt/d/Storage/projects/dskit/raw/{k3-2024-2025-bars,elig-names-2024-2025-bars,l4-free-public}` and
+  `/mnt/d/Storage/projects/dskit/runs/discovery-study-4/v20261221`) are not in the storage catalog, whose register
+  command derives a C: path. 2024-2025 was read for K3, K5b and L2P only; 2026 was never read.
