@@ -2316,3 +2316,15 @@ Percent a month over cash, after costs, 83 months. The lead recomputed the means
   programs and results not read):** `rebuild/rebuild_s09.py` `ba2c8a38f037261e`. Same 211 months, -0.0383% a month, t
   -0.297, p 0.614, the same year figures. The lead compared the daily rows: 4,529 days, largest gap 3e-6 on 23 days
   (correlation 0.9999999996), the rest equal to 1e-12. The fail stands.
+
+## Study 4 lane L1: the owner's yes to the K3 download (2026-12-21)
+
+- **Owner's answer:** "Yes" to the free Yahoo download of daily bars for K3's 287 missing names, 2023-07 to 2025-12
+  (under 20 MB, nothing personal sent). It joins decision 1: these years feed the one committed K3 / K5b run only.
+- **Downloader (lead):** `L1/lead/dl_k3.py` `6d914e8c931b9473`. Same request and reshaping rules as `L3/dl.py` and
+  `index_options.stock_bars:StockDailyBars`; any bar or event stamped outside 2023-07-01..2025-12-31 makes a file
+  invalid; the response's current-quote block and adjusted close are never stored. Destination
+  `dskit:raw:k3-2024-2025-bars:v20261221`.
+- **Order from here:** download, build inputs (`build_2024.py`), data checks (counts only), then the final plan with
+  every program hash committed here, an independent rebuild of the inputs, and the one run. No return is computed
+  before that commit.
