@@ -2673,3 +2673,9 @@ Rule text `L6/RULES.md` `6c903baaa1521d8d`, written before any 2023 quote was re
 - **Slips reported by the builder:** a `head` of the flag file showed the earlier study's 2023 sign-check values for two
   cells before the rules were written (later reads left those columns out); one `python3 -c`; its data check loads expiry
   closes to count gaps without printing them; scratch scripts outside the lane folder.
+
+- **OS1 score program, one word changed before any score (2026-12-22):** the first score run stopped at the join of bets to
+  expiry closes with "merge keys are not unique", before any gain was computed and with no score file written: a call
+  and a put of one security and expiry can enter on the same session, so the join is many bets to one row, not one to
+  one. `validate="one_to_one"` became `validate="many_to_one"` on that line; nothing else. Program now
+  `os1.py` `17dcc9781c58bcd9`; the builder's file is kept as `os1_as_built_6889e892.py`. Bet lists unchanged.
