@@ -2622,3 +2622,20 @@ the first position; months without a position count as 0. One-sided p by 200,000
 - L4e (release days) stays unbuilt: FRED does not answer and the Bureau of Labor Statistics refuses automated requests.
 - **Count:** study 4 has now scored 13 new rules plus the K3/K5b run, 5 frozen runs, no pass. All studies: 771 logged
   rules, no proven lead. Round 3 is closed; the loop is stopped.
+
+## Study 4 round 4: option selling reopened on the owner's word (2026-12-22; nothing scored)
+
+The owner answered "Yes" to "reopen option selling as a new lane in this study". So the stopped line is open again for
+one lane, L6, and nothing else changes.
+
+- **L6, rule OS1:** sell the option cells the option mispricing study flagged as overpriced (1,959 sell cells in 428
+  securities, chosen on 2017-2022 at a false discovery rate of 10%; main `bd9b5e0d`, research note of 2026-12-05), as
+  one tradeable rule with a fixed sizing and capital rule, which that study did not have. That study's files are read
+  only; nothing of it is changed.
+- **What is known before the build:** it is a short-tail trade. The COVID window took back about 59% of what was earned
+  outside it; 48% of flagged cells never had a losing expiry in the selection window; 2023 was already used as a sign
+  check (80% kept the sign), so 2023 is a development year here, not a fresh one.
+- **Bar, fixed now:** on 2023, mean monthly gain on capital above 0 at double cost, above 0 without the best 3 months,
+  t >= 2.0; and the same sizing rule applied to February-March 2020 must not lose more than 12 months of the 2023 mean
+  gain. A pass goes, after a Sonnet rebuild, to one frozen run on 2024-01 to 2025-11, which needs the owner's yes.
+- **Builder:** one blind Opus agent (workflow `study4-round4-option-selling`); the lead scores. Counted as 1 try.
