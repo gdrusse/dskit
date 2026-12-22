@@ -2328,3 +2328,25 @@ Percent a month over cash, after costs, 83 months. The lead recomputed the means
 - **Order from here:** download, build inputs (`build_2024.py`), data checks (counts only), then the final plan with
   every program hash committed here, an independent rebuild of the inputs, and the one run. No return is computed
   before that commit.
+
+## Study 4: the owner's decisions of 2026-12-22 and the K3 download
+
+- **Disk:** C: fell to 2.7 GiB free (cause on the Windows side). The owner chose to lower the storage guard's C: reserve
+  from 5 to 2 GiB for the K3 job with outputs on D: only; it was set back to 5 the same hour, once C: stood at 16.6 GiB
+  (backup `storage-policy.json.before-owner-reserve2-20261222`). The owner: "Work on D if needed too".
+- **K3 download done** (owner's yes of 2026-12-21): 287 of 287 names stored, none missing, 17 MB, at
+  `/mnt/d/Storage/projects/dskit/raw/k3-2024-2025-bars/v20261221` (the first 25 files were copied from the registered
+  folder on C:, which keeps them). The converter stopped on four dividends dated 2023-06-30, the day before the window
+  (CAH, IVR, STT, VTR; Yahoo returns them, no bar exists). `L1/lead/dl_k3_v2.py` `035acfb19c41861f` drops and counts
+  events before 2023-07-01 and still stops on any event without a bar inside the window: 287 files, 180,236 rows, no
+  row dropped for a null open or close. No return computed.
+- **Owner's decisions of 2026-12-22 (multiple choice, recorded as answered):**
+  4. **2024-01 to 2025-12 is opened for one committed run of L2P** (`pooled.py` `444d2a8e971897f0`), on K3's terms:
+     inputs built, data checks, the plan pushed first, run once; free Yahoo bars for missing names, written to D:.
+     2026 stays sealed.
+  5. **L4's four unbuilt ideas** (currency carry, announcement days, Treasury auctions, hedged high-yield) **may use free
+     public downloads**: FRED, US Treasury and Yahoo daily data, 1993 to 2023, under 1 GiB, written to D:, nothing
+     personal sent. Developed on 2017-2023; a rule with a gain at double cost and t of 1.0 or more gets one frozen run
+     on 1993-2016, one-sided, Holm across those sent. No paid data; nothing dated 2024 or later for these.
+- **Round 2 (two Opus builders at once, blind):** L2 builds the 2024-2025 inputs plan and download list for L2P; L4 writes
+  the four rules and programs and their download lists. Nothing is scored before its rules and hashes are pushed here.
