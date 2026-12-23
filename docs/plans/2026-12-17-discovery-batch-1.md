@@ -3118,3 +3118,19 @@ under `frozen/` in the evidence root, unrun: `nfci_frozen.py` `2f6c3e39729c5963`
     printed beside it and decides nothing. Before 2004 the reconstitution took effect at the end of June, not on a
     Friday rule; the rule text is kept as fixed.
 - **Count:** two frozen runs, one bar each; a worthless rule passes the p part one time in ten.
+
+### Frozen run F1 (2026-12-23, run once after commit `42dddf67`): the NFCI rule fails on 1999-2016
+
+File: `frozen/nfci_frozen.json`. 215 months from 1999-02, 2,497 sessions held, 87 changes.
+
+| Rule | Gain a month | t | p | At double cost | Without best 3 | Years above 0 | Verdict |
+|---|---|---|---|---|---|---|---|
+| CA-NFCI-SPY-chg, 1999-2016 | +0.165% | 1.09 | 0.138 | +0.163% | +0.070% | 11 of 18 | fails (p above 0.10) |
+
+- The sign is right and it survives cost and the best-3 cut, but the size is half of 2017-2023 (+0.35%) and the p
+  misses. 2008 alone gives +15.4% of the +35.7% total; it lost in 1999-2001, 2003, 2007, 2009 and 2014.
+- **Not a lead.** With today's revised NFCI (which favours the rule) it still misses; no further run is proposed.
+
+**Change before F2, with no F2 figure seen:** the download stopped at 2005 on its own check "split in window" (IWM
+split in June 2005) after storing nothing. `dl_iwm.py` now allows a split and checks instead that no close jumps 20%
+(Yahoo closes are split-adjusted): new hash `f82f85b6ab9cd91b`, old kept as `dl_iwm_v1.py`. `rr1_frozen.py` is unchanged.
