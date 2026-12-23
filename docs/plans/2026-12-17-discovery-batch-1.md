@@ -3134,3 +3134,36 @@ File: `frozen/nfci_frozen.json`. 215 months from 1999-02, 2,497 sessions held, 8
 **Change before F2, with no F2 figure seen:** the download stopped at 2005 on its own check "split in window" (IWM
 split in June 2005) after storing nothing. `dl_iwm.py` now allows a split and checks instead that no close jumps 20%
 (Yahoo closes are split-adjusted): new hash `f82f85b6ab9cd91b`, old kept as `dl_iwm_v1.py`. `rr1_frozen.py` is unchanged.
+
+### Frozen run F2 (2026-12-23, run once after commit `f2cddd2f`): RR1 passes on the Junes of 2001-2016
+
+Files: `frozen/rr1_frozen.json`, `frozen/rr1_events.csv`, download log `frozen/dl_iwm.log` (16 requests, 20 May to
+30 June of each year, IWM only; nothing else requested).
+
+| Version | Events | Gain an event | t | p (exact) | At double cost | Without best 3 | Events above 0 | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| Total return (decides) | 16 | +0.810% | 2.18 | 0.023 | +0.790% | +0.378% | 11 of 16 | **passes** |
+| Price only (as 2017-2023 was scored) | 16 | +1.174% | 3.13 | 0.004 | +1.154% | +0.709% | 14 of 16 | (for comparison) |
+
+- **By year, total return, %:** 2001 +0.59, 2002 +1.62, 2003 +0.42, 2004 +1.81, 2005 +1.68, 2006 -2.28, 2007 -0.19,
+  2008 +2.27, 2009 +2.39, 2010 -1.38, 2011 -0.18, 2012 -0.14, 2013 +0.55, 2014 +2.69, 2015 +3.02, 2016 +0.41.
+- **Lead's check:** a separate script rebuilt the 16 events from the raw files: +0.810%, 11 above 0. The same script
+  rebuilt F1 by hand: +0.171% a month against +0.165% (one session's difference in the count of days held), same verdict.
+- **What it is:** the first rule of 851 to clear the bar on 2017-2023, match a rebuild, and pass a frozen run on other
+  years. It earns about 0.8% of capital once a year (a long-short pair held 16 to 20 sessions), that is about 0.07% a month.
+- **What still weighs against it:**
+  - Dividends cut the gain by about a third (1.17% to 0.81%); the 2017-2023 figure (+0.92% an event, price only)
+    carries the same flattery and four of its seven years were under 0.4% before that cut. The IWM file for
+    2017-2023 has no dividend rows, so the corrected figure for those years is not known.
+  - 23 events in all. The effect is a published one (buying ahead of index funds at the Russell reconstitution),
+    crowded since; the last seven years are weaker than the sixteen before.
+  - Two frozen runs were made; at p 0.023 the chance that one of two worthless rules passes is about 5%.
+- **Nothing is authorized.** Next steps are the owner's: a corrected 2017-2023 figure needs IWM's dividends for those
+  years (a free download); a fresh test needs the Junes of 2024-2026, which are closed.
+
+## Study 5: closing count, revised 2026-12-23
+
+79 rules scored on 2017-2023, 3 cleared the bar (luck: about 8), 2 ideas rebuilt, 2 frozen runs: the NFCI rule failed
+(p 0.14 on 1999-2016), **RR1 passed** (p 0.023 on 16 Junes). All studies: 851 rules, one candidate that has passed a
+frozen run, small in size (about 0.8% of capital a year). Slips by the lead on 2026-12-23: one `python -m py_compile`
+left a `__pycache__` folder in `frozen/`; one empty `python -` call hung and was stopped by task id (it read nothing).
