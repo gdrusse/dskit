@@ -2933,3 +2933,30 @@ been computed by anyone. **8 tries.** Round 4's rule text `round4/RULES.md` `324
   0.5 a side times the scale; no doubtful name; nothing dated outside 2017-2023. Cut checks identical (gap 0).
 - **Luck:** of 8 worthless tries about 0.8 clear the p part.
 - **Builders' slips, as reported:** none of substance (an unused shell variable; one pandas warning fixed).
+
+### Study 5 round 3 results on 2017-2023 (scored once by the lead, 2026-12-22, after commit `74c8e89a`): all eight fail
+
+Files: `round3/A/scores.csv`, `round3/B/scores.csv`. Gain in % a month over cash after costs.
+
+| Rule | Gain a month | t | p | At double cost | Without best 3 | Years above 0 | Verdict |
+|---|---|---|---|---|---|---|---|
+| VM4 momentum, off after a market fall | +0.298 | 0.90 | 0.19 | +0.252 | -0.062 | 3 of 6 | fails |
+| VM1 momentum at constant risk | +0.184 | 0.41 | 0.34 | +0.122 | -0.337 | 2 of 6 | fails |
+| FX4 flight to safety | +0.013 | 0.11 | 0.46 | -0.026 | -0.074 | 5 of 7 | fails |
+| FX3 currency reversal | +0.008 | 0.07 | 0.47 | -0.018 | -0.077 | 4 of 7 | fails |
+| FX1 currency trend | -0.021 | -0.10 | 0.54 | -0.028 | -0.202 | 3 of 6 | fails |
+| VM3 low beta when funding is easy | -0.064 | -0.23 | 0.59 | -0.095 | -0.280 | 2 of 7 | fails |
+| VM2 reversal sized by VIX | -0.320 | -0.83 | 0.79 | -0.438 | -0.642 | 4 of 7 | fails |
+| FX2 currency relative strength | -0.282 | -2.76 | 1.00 | -0.299 | -0.372 | 0 of 7 | fails |
+
+- **None of 8 clears the bar** (luck gives about 0.8).
+- **Lead's check against earlier rows:** the unscaled reference books reproduce the logged batch 2 results (S01 +0.166
+  against +0.17, S02 -0.131 against -0.13), so the engine and the books are the same ones. Scaling changed little:
+  plain momentum +0.17, at constant risk +0.18, switched off after a market fall +0.30, none near the bar.
+- **FX2 loses in all seven years** (-0.28% a month, t -2.76, -0.27% before costs). Its reverse is not scored: the sign
+  would come from this result, and a 3-month currency reversal has no payer we could name beforehand.
+- **Not independently rebuilt from the raw currency file:** the lead's check of lane A is positions against the Cboe
+  file (FX4) and the builder's line-by-line accounting, which is L4d's; all four fail, so no rebuild was spent.
+- **Closed:** currency trend, relative strength, reversal and the flight-to-safety switch; momentum, reversal and low
+  beta scaled or switched by a state.
+- **Count:** study 5 has scored 63 rules; all studies 835.
