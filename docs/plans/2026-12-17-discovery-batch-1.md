@@ -2960,3 +2960,37 @@ Files: `round3/A/scores.csv`, `round3/B/scores.csv`. Gain in % a month over cash
 - **Closed:** currency trend, relative strength, reversal and the flight-to-safety switch; momentum, reversal and low
   beta scaled or switched by a state.
 - **Count:** study 5 has scored 63 rules; all studies 835.
+
+## Study 5 round 4: rules fixed on 2026-12-22, before scoring
+
+Families U8 (Cboe series never used) and U9 (thin stock facts). Rule text `round4/RULES.md` `324ab4ce2cc8783f`,
+written before round 3 was scored. Two blind Opus builders (workflow `wf_6c5c6762-83d`). Programs: `A/u8.py`
+`0d74ed6608498d41`, `B/u9.py` `83466e4efb5174eb`. No return of any rule has been computed by anyone. **12 tries.**
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| CS-TERM-SPY, -T10 | Hold SPY when VIX6M over VIX3M is above its one-year median; the 10-year Treasury when below; against the same market at the same volatility | sellers in fear |
+| CS-DOW-SPY, -T10 | The same on Dow volatility (VXD) over VIX | the same |
+| CS-SLV-SPY, -T10 | Hold SPY when silver volatility is below its one-year median; the Treasury when above (the series ends 2022-02-11) | the same |
+| DJ1 | Dow against the S&P 500 (index price returns), in the direction of the past year, monthly | late trend followers between large-stock styles |
+| OE1 | The same for the S&P 100 | the same |
+| VX1 | Of AAPL, AMZN, GOOGL, GS, IBM: hold those whose own Cboe volatility index is above its one-year median, hedged | frightened sellers of one name |
+| PR1 | Stocks with an unadjusted price (Theta names): long the highest-priced fifth, short the lowest, hedged | buyers who prefer cheap-looking shares |
+| SP1 | Long a stock for 60 sessions after a forward split, hedged | investors slow to price what a split signals |
+| NL1 | Short a new listing from session 190 to 500 after its first row, hedged | buyers of new issues at optimistic prices |
+
+- **Not buildable, 0 tries:** OF1 (option trade flow). The trade-feature file holds no line dated 2017-2023; none was parsed.
+- **Counts (lead's recount):** CS rules hold 518 to 899 sessions; DJ1 and OE1 trade from 2018-01-31 (8 and 11
+  changes); VX1 holds 1 to 5 names in 55 months. PR1 about 30 names a side of about 150 ranked (152 ever held). SP1 21
+  events in 19 names, at most 5 open. NL1 69 names shorted of 115 new ones (46 turned away by the cap), 17 open at the median.
+- **Lead's checks:** CS-TERM-SPY and CS-DOW-T10 rebuilt from the raw Cboe file (0 of 1,760 sessions differ); side sums
+  and date ranges recounted; no doubtful name; cut checks identical (gap 0).
+- **Stated before the score, kept as built:** (1) three of SP1's 21 events are not splits but one-day mismatches
+  between the two price sources on crash days (PCG 2019-01-24, EQT 2020-03-09, CCL 2020-03-13); a pass would be rebuilt
+  without them before anything else. One real split is missed (GEO 2017) and every split of a name without a Theta
+  price (NVDA). (2) About 29 of NL1's 115 "new listings" are blank-cheque shells, spin-offs or renamed tickers, not
+  first offerings; only survivors are on disk. (3) VX1 adds the dividend field to closes as earlier total-return rules did.
+  (4) DJ1 and OE1 trade index levels, not funds: no dividends on either side and no fund exists on disk to trade them.
+- **Luck:** of 12 worthless tries about 1.2 clear the p part.
+- **Builders' slips, as reported:** one program edited between blind runs (final hash above); a folder listing showed
+  that round 2 score files exist (not opened); the unchanged engine reads its tables without date filters.
