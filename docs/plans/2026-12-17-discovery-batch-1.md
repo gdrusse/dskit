@@ -3167,3 +3167,22 @@ Files: `frozen/rr1_frozen.json`, `frozen/rr1_events.csv`, download log `frozen/d
 (p 0.14 on 1999-2016), **RR1 passed** (p 0.023 on 16 Junes). All studies: 851 rules, one candidate that has passed a
 frozen run, small in size (about 0.8% of capital a year). Slips by the lead on 2026-12-23: one `python -m py_compile`
 left a `__pycache__` folder in `frozen/`; one empty `python -` call hung and was stopped by task id (it read nothing).
+
+## Study 5, RR1 follow-up: plan fixed on 2026-12-23, before any new row is read
+
+The owner chose B on 2026-12-23: correct the 2017-2023 score for dividends, and open the Junes of 2024-2026 for one
+fresh run. Programs under `frozen/`, unrun: `dl_june.py` `04ab45865c7dadd3`, `rr1_more.py` `f9e3f2fb77c7aa1d`. Rule and arithmetic
+are those of `rr1_frozen.py`, unchanged. Run once.
+
+- **Download (free, Yahoo), 20 May to 30 June of each year only:** IWM for 2017-2026 (closes and dividends); SPY for
+  2024-2026, because those years are read from nowhere on disk. SPY for 2017-2023 comes from the bars on disk.
+  The SPY windows of 2024-2026 are needed for the run the owner opened and were not named in the question: stated here.
+- **Part 1, correction of 2017-2023 (7 events, not a new try):** the same four conditions as before, on total return.
+  The price-only figure is printed to tie back to the logged score.
+- **Part 2, fresh run on 2024, 2025, 2026 (3 events):** three events cannot reach p 0.10 (the smallest possible is
+  0.125), so no pass or fail is claimed from them alone. Stated in advance: "consistent" if the mean is above 0 at
+  double cost and at least 2 of 3 are above 0; otherwise "not consistent".
+- **Part 3, all 26 events of 2001-2026 together:** mean, exact one-sided sign-flip p, at double cost, without best 3.
+  This pooled figure includes the 7 events that chose the rule, so it flatters; it is printed for size, not as a test.
+- **Known before the run:** from 2026 the Russell indexes are rebuilt twice a year (June and November); the rule text
+  (June only) is kept.
