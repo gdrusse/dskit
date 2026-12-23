@@ -2831,3 +2831,49 @@ benchmark after costs; p one-sided, 200,000 sign flips on months.
   quarterly expiry, both weekday stock books (cost alone takes 0.46% a month), funding and stress states other than
   NFCI's change. The credit-spread states stay unbuilt for lack of data.
 - **Count:** study 5 has scored 46 rules; all studies 818.
+
+### Study 5 round 1: the Sonnet rebuild matches (2026-12-22)
+
+A Sonnet agent rebuilt the NFCI-change position and RR1 from the rule text alone (`round1/rebuild/rebuild.py`
+`c9b7dfb13c8b8560`; it did not read the builders' programs or any score). The lead's comparison of the two position
+files: CA-NFCI-SPY-chg, -QQQ-chg and -IWM-chg 0 of 1,760 sessions differ (991 held, 33 changes); RR1 0 differ (125
+held). So the two ideas are leads in this study's sense (bar cleared, rebuilt). A frozen run of either on other years
+needs the owner's yes, asked once per test; nothing outside 2017-2023 is read before that.
+
+## Study 5 round 2: rules fixed on 2026-12-22, before scoring
+
+Families U4 (option returns in single stocks) and U5 (trades at the open). Rule text `round2/RULES.md`
+`2ac8860094cb3319`, written before any program. Two blind Opus builders (workflow `wf_ffacee1a-8c5`). Programs
+(SHA-256, first 16): `A/u4.py` `70df6ae2340d931b`, `B/u5.py` `e0f977095312f799`. No return of any rule has been
+computed by anyone. **9 tries.** Round 3's rule text `round3/RULES.md` `81e894826644be62` was also written before this score.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| OM1 | Monthly: buy the fifth of stock option pairs (call and put nearest the price) whose pairs paid most over the 11 earlier cycles, sell the fifth that paid least; equal premium, held to expiry | option sellers slow to reprice stocks whose options keep paying |
+| OM2 | The same on last cycle's payoff, reversed (buy the worst, sell the best) | option buyers chasing last month's payoff |
+| OM3 | OM1's bought fifth alone | as OM1 |
+| ER1 | Buy a stock's straddle 10 sessions before its predicted report day, sell it 2 sessions before; 1% of capital each, at most 30 open | buyers who bid options up as a report nears |
+| ER1h | ER1 with the delta hedged in shares daily | the same |
+| OC1 | Stocks: buy the fifth with the best daytime returns last month and short the worst, each day from open to close | day traders leaning one way |
+| OC2 | The same on overnight returns, held from each close to the next open | overnight holders |
+| GP1 | Stocks: each day buy the fifth that gapped down most and short the fifth that gapped up most, open to close | sellers in a hurry at the open |
+| GF1 | SPY, QQQ, IWM: fade an opening gap beyond half its usual size, open to close | the same |
+
+- **Counts (lead's recount from the files equals the handbacks):** OM1 7,140 pairs in 72 cycles (first expiry
+  2018-01-19), OM2 8,672 in 82, OM3 3,600 in 72; about 52 names a side; cost a median 2.7% to 2.9% of premium a side.
+  ER1 2,783 trades in 209 names from 2018-02 (Theta store, same-strike straddles; 574 turned away by the cap; cost a
+  median 3.2% of premium each way). OC1, OC2 and GP1 182,592 round trips each, about 54 names a side on 1,740
+  sessions; GF1 3,083 fund round trips.
+- **Lead's checks:** GF1's SPY leg rebuilt from raw bars by a separate script (436 long and 605 short sessions, 0
+  differ); no doubtful name in any file; no date outside 2017-2023; both score paths read line by line. Cut checks at
+  2021-06-30 identical (gap 0).
+- **Stated before the score:** (1) the option pairs are strangles around the price, as in V4, because the 598-stock
+  table holds out-of-the-money options only. (2) ER1's report days are predictions from option prices a year earlier
+  (study 2 found under half land within 5 sessions), so some trades hold through a report and some miss it. (3) GP1
+  and GF1 trade at the opening print that defines the gap; a pass is a reason for a test on minute data, not a lead.
+  (4) 132 of 669 names have no open price, so the open-traded books rank about 270 names. (5) The three daily stock
+  books pay 0.2% of capital a day in costs at the base rate, about 4% a month: cost is the test.
+- **Luck:** of 9 worthless tries about 0.9 clear the p part.
+- **Builders' slips, as reported:** one extraction peaked at 2.12 GiB of RAM (limit 2); one `du` on the Theta folder;
+  parquet footer dates reaching 2025 printed (no row read); one empty stdin python call; scratch scripts outside the
+  lane folder; one own probe file deleted.
