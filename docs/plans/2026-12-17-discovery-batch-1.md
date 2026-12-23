@@ -2701,3 +2701,47 @@ stress window. Gains in % of the $40 million capital, over cash, months marked a
   caps names and pays fees. The flags are a statement about average mispricing, not a sized book.
 - No frozen run is asked for. Option selling is closed again. **Count:** study 4 has scored 14 new rules plus the
   K3/K5b run; all studies 772 logged rules, no proven lead. Round 4 closed; the loop is stopped.
+
+# Study 5 (session `discovery-study-5`, lead Claude Fable 5.2, from 2026-12-22)
+
+The owner's words: "exhaustively search within any other leads". Find leads that are not among the 772 rules above, family
+by family, until no unlogged family is left or six rounds are done. Evidence:
+`/home/russell/data/dskit/runs/discovery-study-5/v20261222` (`dskit:runs:discovery-study-5:v20261222`). Nothing below is scored yet.
+
+- **Years:** 2017-01-01 to 2023-12-31 only. No other year is read; openings granted to earlier studies do not carry over.
+  A frozen test on any other year needs the owner's yes, asked once per test, after the rule is committed and rebuilt.
+- **Bar, fixed now:** unit the calendar month; mean monthly gain over the benchmark after costs above 0; one-sided p of
+  0.10 or less by 200,000 sign flips; above 0 at double cost; above 0 without its best 3 months. A rule that clears all
+  four is a lead only after a Sonnet rebuild from the rule text gives the same positions.
+- **Luck:** one worthless rule in ten clears the p part alone. Each report gives the tries and that number.
+- **Work:** Opus builders in workflows, blind (positions and counts only); the lead scores after the commit that fixes the
+  rules and program hashes is on main. Engine of study 2, copied unchanged: `eng.py` `74ab06eed751b19e`, `common.py`
+  `b4f639b53976ef37`, `book.py` `b3499ef274daae33`. Costs and benchmarks are those of batches 2 and 3 unless stated.
+- **Not repeated:** every rule logged above.
+
+## Study 5: idea families the data on disk can support (listed 2026-12-22, before any work)
+
+| Family | Data | Logged already | State |
+|---|---|---|---|
+| Index timing on volatility, rate, dollar, oil and policy states | Cboe indices, FRED files | T, A (22 states by 4 markets), M08, M09, follow-up 1 | closed |
+| Index calendar: month turn, weekend, holiday, expiry week, Fed day, winter | fund bars | 2, 4, T17-T20, T26, K01-K08, W19, VT1 | closed |
+| Stock rankings on price, volume, volatility | 598 daily stocks | S, C, D, E, F, G, K1-K3, TY1 | closed |
+| Stock rankings on option prices, volume, open interest | option panel, Theta store | 8, 9, O, H, I, P3, Y13, Y18 | closed |
+| Pairs, baskets, graphs, networks, mixed-integer books, blends | the same | 10, M, Q, Y, Z, W, K4-K6, follow-ups 1-2 | closed |
+| Dividends and predicted report days | dividend field, option prices | 5, 6, D1, E2, X1, Z01-Z06, W25, DV1, BB1, Q19, Q20, Y12, EV1 | closed |
+| Fund option structures, option selling, boxes | SPY, QQQ, IWM, SPX chains | 1, X, J, W1, F1, C1a, M1, I1a, Y20-Y23, Z11-Z14, W11-W18, V4, OS1 and the closed tests | closed |
+| Treasury trend, curve, month end, auctions; currency carry; high yield | yields, auctions, H.10, OECD, VWEHX | R05-R09, T5, Z17, L4a-L4g | closed |
+| Expiry-week pinning and hedging flows in stocks | Theta open interest | 8, Z24, Z25, W22 | closed |
+| **U1 Credit and funding stress as a state** (high-yield, investment-grade and CCC spreads, financial-conditions indices, TED, SOFR against fed funds), timing funds, Treasuries and the high-yield fund, and followed into credit-sensitive stocks | FRED files on disk, VWEHX | only the commercial-paper spread (T16, A149-A156, B37-B38) | open |
+| **U2 The Fed-meeting cycle beyond the meeting day** (weeks of the cycle, drift after the decision, in stocks and Treasuries) | meeting dates of batch 1 | 4 and F1a hold the day itself only | open |
+| **U3 Dates known by rule** (Russell reconstitution, quarterly index rebalance and triple witching, quarter-end in Treasuries, weekday patterns across stocks) | bars, yields | none (T20 holds expiry week in SPY) | open |
+| **U4 Option returns in single stocks, bought not sold** (straddle momentum and reversal, volatility run-up before a predicted report) | Theta store, about 213 names | V4 ranks cheapness; EV1 sells through the report | open |
+| **U5 Trades at the open** (follow or fade the overnight gap to the close, stocks and funds) | open prices | W19 holds every day; C22, C23, S26, Y14 rank monthly | open |
+| **U6 Currencies beyond carry** (trend, reversal, dollar states) | H.10 daily rates on D:, 2017-2023 lines only | L4d carry | open |
+| **U7 Logged stock rules scaled or switched by a state** (momentum sized by its own variance, reversal sized by VIX, low-risk sized by funding stress) | as the stock rules | Q23 and Q01 only | open |
+| **U8 Unused Cboe series** (VIX6M, Dow volatility VXD, silver volatility, the five single-stock volatility indices against their own stocks, Dow and S&P 100 against S&P 500) | Cboe index file | Z16 used OEX once | open |
+| **U9 Thin stock facts** (share price level, splits, new listings beyond the lock-up, option trade-flow features if they cover the years) | stock file, trade-feature file | LK1 | open, data to be checked |
+| Value, quality, analyst, short-interest, sector, fund-flow, futures, VIX futures, crypto before 2024 | none on disk | none | not buildable without a download |
+
+- **Order:** round 1 U1 and U2 with U3; round 2 U4 and U5; round 3 U6 and U7; round 4 U8 and U9; rounds 5 and 6 for
+  what the builders' scouts find unlogged, if anything.
