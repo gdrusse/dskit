@@ -2745,3 +2745,46 @@ by family, until no unlogged family is left or six rounds are done. Evidence:
 
 - **Order:** round 1 U1 and U2 with U3; round 2 U4 and U5; round 3 U6 and U7; round 4 U8 and U9; rounds 5 and 6 for
   what the builders' scouts find unlogged, if anything.
+
+## Study 5 round 1: rules fixed on 2026-12-22, before scoring
+
+Families U1 (credit and funding stress), U2 (Fed-meeting cycle) and U3 (dates known by rule). Rule text
+`round1/RULES.md` `ae306427fd152b0d`, written before any program. Two blind Opus builders (workflow `wf_4e93e5d3-0aa`).
+Programs (SHA-256, first 16): `A/u1.py` `d7bc79a8562b94f3`, `B/u23.py` `33530c4cc95b9d39`, the lead's
+`A/lead_filter.py` `d2621f3b415963f1` and `lead_score.py` `e85f0613da66b8de`; positions `A` `c80929824bd15939`,
+`B` `50c43fcd02ccc6f8`. No return of any rule has been computed by anyone. **46 tries.**
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| CA (32) | For each of four states (NFCI, adjusted NFCI, St. Louis stress index, SOFR less fed funds), each of SPY, QQQ, IWM and the 10-year Treasury, and each of two tests (against its one-year median; against its level a month ago): hold the stock fund when stress is low or falling, the Treasury when high or rising; against the same market at the same volatility | holders repricing slowly as stress eases |
+| CB-NFCI-own, CB-FUND-own | Stock fifths: own the side hurt by a rise in the state, sell the side that hedges it (batch 3 B pattern) | buyers of insurance |
+| CB-NFCI-fol, CB-FUND-fol | Follow last month's change in the state into the stocks that react to it | slow spread of news |
+| FC1, FC2 | Hold SPY (FC2: IWM) in weeks 0, 2, 4 and 6 of the Fed-meeting cycle | buyers who wait for news that arrives between meetings |
+| FC3 | SPY for 5 sessions after a decision day, in the direction of that day's move | investors slow to act on the decision |
+| FC4 | The same in the 10-year Treasury, entered a session later | the same |
+| FC5 | 10-year Treasury over the 3 sessions before a decision | holders shedding rate risk |
+| RR1 | Long IWM, short SPY from the end of May to the Russell reconstitution close | index funds that must trade at that close |
+| TW1 | Short SPY for 5 sessions after each quarterly expiration | dealers and funds unwinding expiry positions |
+| ES1 | Hold SPY on sessions 10 to 30 of January, April, July and October | holders shedding risk before reports |
+| DW1 | Stocks: long the calmest fifth, short the most volatile, over the weekend and Monday only | speculative buyers who sell on Mondays |
+| DW2 | The reverse book over the week's last session only | the same buyers, bidding into the weekend |
+
+- **Not buildable, 0 tries (30 rules of the text):** the four ICE credit-spread files on disk start on 2023-09-26 (70
+  values; the lead's own count). So the high-yield, investment-grade and CCC-less-BB states, their stock rules and both
+  high-yield fund rules (CH) have nothing to trade before October 2023. No other source is substituted; a download
+  would need the owner's yes. The programs still hold them; `lead_filter.py` drops them before the score.
+- **Lead's checks from raw rows:** five CA rules rebuilt from the FRED files by a separate script (0 of 1,760 sessions
+  differ in each); FC1 rebuilt from the 55 decision days (0 differ); held sessions, first and last dates of FC3-FC5,
+  TW1, ES1, RR1 recounted and equal to the handback; DW books 0.5 a side, entered on the week's last session (DW2 the
+  session before); no doubtful name held; nothing dated outside 2017-2023. Both programs read line by line. Cut check
+  at 2021-06-30: positions before May 2021 identical in both lanes (gap 0).
+- **Lead's choices, fixed now:** (1) CB-FUND is scored from 2018-10-01 only: before that its 120-session windows hold
+  zero changes from before SOFR existed (set to zero gain, nothing filled). (2) FC3 is kept as written: it trades at
+  the decision day's close on that day's own move, which a real order could only approximate; a pass would be rebuilt
+  one session later before anything else. (3) IWM has no dividends (FC2, RR1 on price returns, as before).
+- **Thin by construction:** RR1 trades in 7 months, TW1 in 28. DW1 and DW2 trade a full book twice a week.
+- **Luck:** of 46 worthless tries about 4.6 clear the p part; the 32 CA rules are few independent ideas (SPY, QQQ and
+  IWM share each test).
+- **Builders' slips, as reported:** one no-op `python -c 1`; the single-line Yahoo file and the Fed calendar page were
+  read whole and cut by date in memory (a grep showed the headings of later years, no dates); the unchanged engine reads
+  its three tables without date filters (their footers are inside 2017-2023); extra small files in the lane folders.
