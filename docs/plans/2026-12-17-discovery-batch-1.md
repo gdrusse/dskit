@@ -3053,3 +3053,18 @@ text `round5/RULES.md` `f7c88a4ca81844f3`. Two blind Opus builders (workflow `wf
 - **Luck:** of 4 worthless tries about 0.4 clear the p part.
 - **Builders' slips, as reported:** the copied VWEHX loader converts every date in the one-line file before keeping
   2017-2023 (no value outside it is converted or printed).
+
+### Study 5 round 5 results on 2017-2023 (scored once by the lead, 2026-12-22, after commit `15d1b58e`): all four fail
+
+File: `round5/A/scores.csv`. Gain in % a month over the benchmark after costs.
+
+| Rule | Gain a month | t | p | At double cost | Without best 3 | Years above 0 | Verdict |
+|---|---|---|---|---|---|---|---|
+| LE1 overnight fade of the day's move | +0.172 | 0.58 | 0.32 | +0.110 | -0.180 | 6 of 7 | fails |
+| BF1 Treasury bend | -0.017 | -1.27 | 0.90 | -0.018 | -0.027 | 2 of 7 | fails |
+| CR1-IWM high-yield state | -0.320 | -0.82 | 0.79 | -0.331 | -0.695 | 3 of 7 | fails |
+| CR1-SPY high-yield state | -0.347 | -1.29 | 0.90 | -0.359 | -0.578 | 2 of 7 | fails |
+
+- **None of 4 clears the bar** (luck gives about 0.4). The lead recomputed LE1 from raw fund bars by a separate script:
+  +0.172% a month (SPY +5.6%, QQQ +4.7%, IWM +3.7% over the seven years), equal to the score.
+- **CR1 does not support the NFCI rule of round 1:** the one credit state that could be built loses on both funds.
