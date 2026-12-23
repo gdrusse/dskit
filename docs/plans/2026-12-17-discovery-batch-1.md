@@ -2903,3 +2903,33 @@ Files: `round2/A/scores.csv`, `round2/B/scores.csv`. Gain in % of capital a mont
 - **Closed:** option-return momentum and reversal, the bought run-up before a report, daytime and overnight
   persistence, gap fades in stocks and funds. A version of the open-traded rules with a tenth of the cost would still lose.
 - **Count:** study 5 has scored 55 rules; all studies 827.
+
+## Study 5 round 3: rules fixed on 2026-12-22, before scoring
+
+Families U6 (currencies beyond carry) and U7 (logged stock rules scaled or switched by a state). Rule text
+`round3/RULES.md` `81e894826644be62`, written before round 2 was scored. Two blind Opus builders (workflow
+`wf_b2154e8c-6fc`). Programs: `A/u6.py` `a2090ef4c4192b99`, `B/u7.py` `9e9f9fc6231638bb`. No return of any rule has
+been computed by anyone. **8 tries.** Round 4's rule text `round4/RULES.md` `324ab4ce2cc8783f` was written before this score.
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| FX1 | Nine currencies against the dollar, each long or short by the sign of its 12-month move | slow central-bank and hedger flows |
+| FX2 | Long the 3 strongest over 3 months, short the 3 weakest | investors slow to follow relative news |
+| FX3 | Long the 3 weakest over 1 month, short the 3 strongest | hurried month-end hedgers |
+| FX4 | Long yen and franc, short Australian and New Zealand dollars when VIX is above VIX3M; the reverse otherwise | carry traders forced out in a panic |
+| VM1 | Momentum (S01) sized to 12% volatility from its own last 126 sessions, at most twice | momentum holders who must cut after volatile months |
+| VM2 | Monthly reversal (S02) sized by VIX over its one-year median, at most twice | liquidity takers when dealers are short of capacity |
+| VM3 | Low beta (S06) held only when the Chicago Fed index is below its one-year median | buyers who cannot borrow |
+| VM4 | Momentum (S01) held only when SPY's last 252 sessions were positive | slow reaction, minus the rebound after a fall |
+
+- **Accounting:** currencies as L4d of study 4 (H.10 spot, OECD 3-month rate gap two months late, 2 bp a side, loaders
+  copied from `l4c.py`); stock books through the engine's `sbook`, the scale applied to the whole book at the monthly
+  rebalance. The unscaled S01, S02 and S06 are written as references only (logged rules, not counted).
+- **Counts (lead's recount):** FX1 from 2018-01-31, FX2 to FX4 from spring 2017; no book at 2020-06-30 (the OECD's US
+  rate has no April 2020 value) nor, for FX1 to FX3, at 2021-12-31 (no H.10 value); FX4 is in its panic state on 138
+  of 1,677 sessions. VM1 holds from 2018-09 (scale 0.45 to 2, median 0.90), VM2 from 2017-11 (0.64 to 2), VM3 in 35
+  months, VM4 in 57; about 60 names a side.
+- **Lead's checks:** FX4's yen leg rebuilt from the raw Cboe file (1,677 of 1,677 sessions agree); stock books sum to
+  0.5 a side times the scale; no doubtful name; nothing dated outside 2017-2023. Cut checks identical (gap 0).
+- **Luck:** of 8 worthless tries about 0.8 clear the p part.
+- **Builders' slips, as reported:** none of substance (an unused shell variable; one pandas warning fixed).
