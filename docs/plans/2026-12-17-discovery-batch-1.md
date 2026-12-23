@@ -3020,3 +3020,36 @@ Files: `round4/A/scores.csv`, `round4/B/scores.csv`. Gain in % a month over the 
   volatility indices, share price level, splits and the long-run short of new listings. Option trade flow has no data.
 - **Count:** study 5 has scored 75 rules; all studies 847. The open families of the opening list (U1 to U9) are all
   worked through; rounds 5 and 6 depend on what a scout finds that is both new and buildable.
+
+## Study 5 round 5: rules fixed on 2026-12-22, before scoring
+
+An Opus scout read the whole log and the data layout (no rows, no results) and found five candidates that are new
+and buildable, each with a stated prior of 10% or less; its judgement: "close to nothing left". Four are taken; the
+fifth (month-end currency hedging, FM1) is Z17's signal carried to another market and is dropped as a repeat. Rule
+text `round5/RULES.md` `f7c88a4ca81844f3`. Two blind Opus builders (workflow `wf_74310686-297`). Programs: `A/u10.py`
+`d878215117f2a150`, `B/u11.py` `5e1f2155dbbe8857`. No return of any rule has been computed by anyone.
+**4 tries in lane A; RT1 (lane B) is written but not run.**
+
+| Rule | What is traded | Who pays |
+|---|---|---|
+| CR1-SPY, CR1-IWM | Hold the fund when the high-yield fund VWEHX beat rate-matched Treasuries over the last 21 sessions (used 2 sessions late); against the same market at the same volatility | stock holders who reprice after credit has moved |
+| BF1 | Treasury 2-5-10 bend against its one-year median, monthly: long the 5-year against both wings when it is cheap, the reverse when dear, no net rate risk | hedgers and leveraged funds pushing the 5-year |
+| LE1 | SPY, QQQ, IWM: after a day's move beyond one deviation, take the other side from that close to the next open | leveraged and inverse funds that must trade with the day's move at the close |
+| RT1 | Stocks: long the fifth with the largest average option trade, short the smallest, hedged, monthly | small option buyers whose demand lifts a stock and fades |
+
+- **RT1 is blocked, not scored:** its extract from the Theta store was refused by the storage guard ("Windows RAM: 5.0
+  GiB available; 8.8 GiB required"; the lead's own check a quarter of an hour later gave the same answer). Part of the
+  requirement is a reservation of another session dated 2026-12-20 whose process is no longer running; it is not ours
+  and is left alone. Nothing is launched on a refusal. RT1 runs if the guard admits it before the wrap; otherwise it
+  stays unbuilt with its program and repeat test (rank correlation with share price above 0.6 means a repeat of PR1) on file.
+- **Counts (lead's recount):** CR1 holds 1,010 sessions in 77 months (190 changes); BF1 from 2017-11, 5-year leg half
+  of capital, long it at 30 month ends and short at 45; LE1 490 to 520 nights a fund.
+- **Lead's checks from raw rows:** LE1's SPY leg rebuilt from raw bars (211 long and 279 short nights, 0 differ);
+  BF1's sign rebuilt from the three yield files (1,550 of 1,550 held sessions agree); cut check identical (gap 0).
+- **Stated before the score:** LE1 trades at the close whose move decides it (as GP1: a pass is a reason for a test on
+  closing-auction data, not a lead). On 16 ex-dividend nights the open falls by the dividend, which the score does not
+  add back (against longs, for shorts). CR1 is likely close to the NFCI-change rule of round 1 and would not be an
+  independent confirmation. BF1 uses fitted constant-maturity yields, not bonds.
+- **Luck:** of 4 worthless tries about 0.4 clear the p part.
+- **Builders' slips, as reported:** the copied VWEHX loader converts every date in the one-line file before keeping
+  2017-2023 (no value outside it is converted or printed).
