@@ -2877,3 +2877,29 @@ computed by anyone. **9 tries.** Round 3's rule text `round3/RULES.md` `81e89482
 - **Builders' slips, as reported:** one extraction peaked at 2.12 GiB of RAM (limit 2); one `du` on the Theta folder;
   parquet footer dates reaching 2025 printed (no row read); one empty stdin python call; scratch scripts outside the
   lane folder; one own probe file deleted.
+
+### Study 5 round 2 results on 2017-2023 (scored once by the lead, 2026-12-22, after commit `0c4eaf83`): all nine fail
+
+Files: `round2/A/scores.csv`, `round2/B/scores.csv`. Gain in % of capital a month over cash after costs.
+
+| Rule | Gain a month | t | p | At double cost | Before costs | Years above 0 | Verdict |
+|---|---|---|---|---|---|---|---|
+| OM3 bought option pairs with momentum | +0.028 | 0.20 | 0.45 | -0.044 | +0.101 | 4 of 6 | fails |
+| OM2 option reversal | -0.113 | -1.97 | 0.97 | -0.278 | +0.052 | 1 of 7 | fails |
+| OM1 option momentum | -0.181 | -2.61 | 1.00 | -0.336 | -0.026 | 1 of 6 | fails |
+| GF1 fade fund gaps | -0.202 | -0.52 | 0.69 | -0.326 | -0.079 | 2 of 7 | fails |
+| GP1 fade stock gaps | -1.692 | -6.42 | 1.00 | -3.788 | +0.404 | 0 of 7 | fails |
+| OC2 overnight winners overnight | -1.833 | -11.57 | 1.00 | -3.929 | +0.264 | 0 of 7 | fails |
+| OC1 daytime winners in the day | -1.871 | -9.30 | 1.00 | -3.967 | +0.226 | 0 of 7 | fails |
+| ER1 straddle before a report | -3.385 | -6.32 | 1.00 | -7.479 | +0.709 | 0 of 6 | fails |
+| ER1h the same, hedged | -4.115 | -10.02 | 1.00 | -8.573 | +0.342 | 0 of 6 | fails |
+
+- **None of 9 clears the bar** (luck gives about 0.9). Every one is a cost result: the three daily stock books earn
+  0.2% to 0.4% a month before costs and pay 2.1%; the pre-report straddle gains 1.85% of premium a trade at mid and
+  pays 10.4% of premium for the round trip.
+- **Lead's recomputation from the rows:** ER1 from its 2,781 trade rows: +0.725% a month at mid, 4.09% in costs, net
+  -3.37% (the score adds forgone cash). GF1 from raw fund bars: -0.202%, equal to the score.
+- **Option momentum does not exist here even before costs** (OM1 -0.03% a month at mid).
+- **Closed:** option-return momentum and reversal, the bought run-up before a report, daytime and overnight
+  persistence, gap fades in stocks and funds. A version of the open-traded rules with a tenth of the cost would still lose.
+- **Count:** study 5 has scored 55 rules; all studies 827.
