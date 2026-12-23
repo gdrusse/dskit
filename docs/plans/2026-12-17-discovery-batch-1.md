@@ -3068,3 +3068,30 @@ File: `round5/A/scores.csv`. Gain in % a month over the benchmark after costs.
 - **None of 4 clears the bar** (luck gives about 0.4). The lead recomputed LE1 from raw fund bars by a separate script:
   +0.172% a month (SPY +5.6%, QQQ +4.7%, IWM +3.7% over the seven years), equal to the score.
 - **CR1 does not support the NFCI rule of round 1:** the one credit state that could be built loses on both funds.
+
+## Study 5: closing count (2026-12-22)
+
+- **Rounds:** five. The sixth was not opened: after round 5 no family is left that is both unlogged and buildable from
+  the data on disk (the scout's and the lead's judgement).
+- **Tries:** 79 rules scored on 2017-2023 (46, 9, 8, 12, 4). Three cleared the bar, all in round 1, where luck alone
+  gives about 7.9 clearing the p part over the 79. They are two ideas, both rebuilt by a Sonnet agent with identical positions:
+  - **NFCI falling** (hold SPY or IWM when the Chicago Fed index, 5 sessions late, is below its level 21 sessions
+    earlier): +0.35% and +0.51% a month over the same market at the same volatility, p 0.092 and 0.080. A gain from
+    risk avoided; a third of it is 2020; the one credit state built later (CR1) loses.
+  - **RR1** (IWM over SPY from the end of May to the Russell reconstitution close): +0.08% a month of capital, p 0.008,
+    7 of 7 years, but seven events and four of them under 0.4%.
+- **Neither is a proven lead.** Each needs one frozen run on years outside 2017-2023, which only the owner opens; the
+  two questions were put to the owner on 2026-12-22 and are unanswered at the wrap. Nothing outside 2017-2023 was read.
+- **Not built:** 30 credit-spread rules and both high-yield fund rules (the ICE files on disk start 2023-09-26); option
+  trade flow OF1 (the file holds nothing before 2024); option trade size RT1 (the storage guard refused its extract
+  three times over half an hour for lack of Windows RAM; program `round5/B/u11.py` `5e1f2155dbbe8857` is on file, unrun).
+- **What failed and why, in one line each:** stress and funding states other than NFCI's change, the Fed-meeting cycle,
+  earnings-season and expiry-week holding, weekday stock books (cost); option momentum (absent before costs) and the
+  bought run-up before a report (10% of premium a round trip); every open-traded book (2% a month in costs against 0.2%
+  to 0.4% earned); currencies beyond carry; momentum, reversal and low beta scaled by a state; the unused Cboe series;
+  share price, splits, new listings; high-yield as a state, the Treasury bend, the overnight fade.
+- **All studies:** 851 logged rules, no proven lead.
+- **Slips by the lead:** one `python3 -c` on the storage catalog's JSON at the start (no market data); one attempt to
+  print the head of the H.10 file, which holds earlier years, was stopped before it ran (nothing was read).
+- **Left for a later session:** the two frozen runs if the owner opens the years; RT1 when RAM allows; the stale
+  reservation of 2026-12-20 in the storage guard (another session's, not touched).
