@@ -3095,3 +3095,26 @@ File: `round5/A/scores.csv`. Gain in % a month over the benchmark after costs.
   print the head of the H.10 file, which holds earlier years, was stopped before it ran (nothing was read).
 - **Left for a later session:** the two frozen runs if the owner opens the years; RT1 when RAM allows; the stale
   reservation of 2026-12-20 in the storage guard (another session's, not touched).
+
+## Study 5 frozen runs: plan fixed on 2026-12-23, before any row outside 2017-2023 is read
+
+The owner answered "A for both" on 2026-12-23: one frozen run of each round 1 candidate on earlier years. Programs
+under `frozen/` in the evidence root, unrun: `nfci_frozen.py` `2f6c3e39729c5963`, `rr1_frozen.py` `88bf1b24b4990da0`,
+`dl_iwm.py` `776ebb66a6e808b5`. Each runs once; nothing is tuned after it.
+
+| Run | Rule, unchanged | Years | Data | Passes if |
+|---|---|---|---|---|
+| F1 | CA-NFCI-SPY-chg: hold SPY when the NFCI, 5 sessions late, is below its level 21 sessions earlier; against SPY at the same volatility | 1999-01 to 2016-12 | NFCI and 3-month yield files on disk; SPY bars from the S09 download on disk | gain above 0, one-sided p at most 0.10 (200,000 sign flips on months), above 0 at double cost and without the best 3 months |
+| F2 | RR1: long IWM, short SPY from the last close of May to the close of the fourth Friday of June | the 16 Junes of 2001-2016 | SPY as above; IWM by a free Yahoo download of 20 May to 30 June of each year only | the same four conditions on the 16 events (exact sign flip), on total return |
+
+- **Limits of what was opened:** the NFCI file on disk starts 1999-01-01, so 1993-1998 cannot be run. IWM before 2017
+  is not on disk, so the IWM form of the NFCI rule is not run (its download was not asked of the owner). Only coverage
+  facts were looked at before this commit: key names of the two SPY files and the first and last dates of two series.
+- **Stated before the runs:**
+  - F1 uses today's NFCI, which the Chicago Fed re-estimates every week: its history was not known in this form at
+    the time. The same holds for 2017-2023. A pass would still need a run on first-release values.
+  - F2: the 2017-2023 score used prices without dividends on both funds (SPY pays inside the window every year,
+    which flattered the rule by SPY's dividend less IWM's). The frozen run counts dividends; the price-only figure is
+    printed beside it and decides nothing. Before 2004 the reconstitution took effect at the end of June, not on a
+    Friday rule; the rule text is kept as fixed.
+- **Count:** two frozen runs, one bar each; a worthless rule passes the p part one time in ten.
