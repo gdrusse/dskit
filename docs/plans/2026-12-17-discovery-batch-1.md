@@ -2994,3 +2994,29 @@ written before round 3 was scored. Two blind Opus builders (workflow `wf_6c5c676
 - **Luck:** of 12 worthless tries about 1.2 clear the p part.
 - **Builders' slips, as reported:** one program edited between blind runs (final hash above); a folder listing showed
   that round 2 score files exist (not opened); the unchanged engine reads its tables without date filters.
+
+### Study 5 round 4 results on 2017-2023 (scored once by the lead, 2026-12-22, after commit `a521d74c`): all twelve fail
+
+Files: `round4/A/scores.csv`, `round4/B/scores.csv`. Gain in % a month over the benchmark after costs.
+
+| Rule | Gain a month | t | p | At double cost | Without best 3 | Years above 0 | Verdict |
+|---|---|---|---|---|---|---|---|
+| CS-SLV-T10 | +0.131 | 0.96 | 0.17 | +0.125 | +0.022 | 4 of 7 | fails |
+| CS-TERM-T10 | +0.106 | 0.88 | 0.19 | +0.098 | +0.008 | 5 of 7 | fails |
+| SP1 after a split | +0.097 | 0.68 | 0.26 | +0.092 | -0.078 | 4 of 7 | fails |
+| CS-TERM-SPY | +0.161 | 0.63 | 0.26 | +0.152 | -0.015 | 5 of 7 | fails |
+| DJ1 Dow against S&P 500 | +0.088 | 0.47 | 0.32 | +0.086 | -0.074 | 4 of 6 | fails |
+| CS-DOW-SPY | +0.110 | 0.37 | 0.36 | +0.095 | -0.128 | 5 of 7 | fails |
+| CS-SLV-SPY | +0.041 | 0.17 | 0.44 | +0.036 | -0.122 | 4 of 7 | fails |
+| PR1 share price level | -0.137 | -0.37 | 0.64 | -0.172 | -0.441 | 4 of 7 | fails |
+| CS-DOW-T10 | -0.065 | -0.46 | 0.68 | -0.081 | -0.179 | 3 of 6 | fails |
+| VX1 five stocks by own volatility index | -0.174 | -0.51 | 0.69 | -0.218 | -0.413 | 2 of 7 | fails |
+| OE1 S&P 100 against S&P 500 | -0.068 | -0.83 | 0.79 | -0.071 | -0.161 | 2 of 6 | fails |
+| NL1 short new listings | -1.485 | -1.56 | 0.94 | -1.523 | -2.159 | 3 of 6 | fails |
+
+- **None of 12 clears the bar** (luck gives about 1.2). The lead recomputed CS-TERM-SPY from raw closes and the Cboe
+  file by a separate script: +0.161% a month on 75 months, equal to the score.
+- **Closed:** the last unused Cboe series as states, Dow and S&P 100 against the S&P 500, the five single-stock
+  volatility indices, share price level, splits and the long-run short of new listings. Option trade flow has no data.
+- **Count:** study 5 has scored 75 rules; all studies 847. The open families of the opening list (U1 to U9) are all
+  worked through; rounds 5 and 6 depend on what a scout finds that is both new and buildable.
