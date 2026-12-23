@@ -2788,3 +2788,46 @@ Programs (SHA-256, first 16): `A/u1.py` `d7bc79a8562b94f3`, `B/u23.py` `33530c4c
 - **Builders' slips, as reported:** one no-op `python -c 1`; the single-line Yahoo file and the Fed calendar page were
   read whole and cut by date in memory (a grep showed the headings of later years, no dates); the unchanged engine reads
   its three tables without date filters (their footers are inside 2017-2023); extra small files in the lane folders.
+
+### Study 5 round 1 results on 2017-2023 (scored once by the lead, 2026-12-22, after commit `3f60a874`)
+
+Files: `round1/A/scored/scores.csv`, `round1/B/scores.csv` and the daily gains beside them. Gain in % a month over the
+benchmark after costs; p one-sided, 200,000 sign flips on months.
+
+| Rule | Gain a month | t | p | At double cost | Without best 3 | Years above 0 | Verdict |
+|---|---|---|---|---|---|---|---|
+| RR1 June small stocks before reconstitution | +0.081 | 1.89 | 0.008 | +0.079 | +0.009 | 7 of 7 | clears the bar; 7 events |
+| CA-NFCI-IWM-chg | +0.505 | 1.43 | 0.080 | +0.503 | +0.185 | 5 of 7 | clears the bar |
+| CA-NFCI-SPY-chg | +0.351 | 1.34 | 0.092 | +0.349 | +0.171 | 6 of 7 | clears the bar |
+| CA-NFCI-QQQ-chg | +0.411 | 1.29 | 0.101 | +0.409 | +0.186 | 6 of 7 | fails (p) |
+| CA-NFCI-T10-chg | +0.138 | 1.06 | 0.147 | +0.136 | +0.026 | 5 of 7 | fails |
+| CA-ANFCI-QQQ-med | +0.380 | 1.02 | 0.156 | +0.379 | +0.101 | 5 of 7 | fails |
+| The other 30 CA and CB rules | -0.48 to +0.30 | -1.43 to 0.62 | 0.27 or more | | | | fail |
+| FC3 | +0.019 | 0.09 | 0.47 | +0.012 | -0.126 | 3 of 7 | fails |
+| ES1 | -0.004 | -0.01 | 0.51 | | | 2 of 7 | fails |
+| TW1 | -0.140 | -0.67 | 0.74 | | | 4 of 7 | fails |
+| FC2 | -0.315 | -0.93 | 0.82 | | | 2 of 7 | fails |
+| FC4 | -0.131 | -1.51 | 0.93 | | | 2 of 7 | fails |
+| FC5 | -0.118 | -1.79 | 0.96 | | | 2 of 7 | fails |
+| FC1 | -0.572 | -2.11 | 0.98 | | | 1 of 7 | fails |
+| DW1 | -0.610 | -2.90 | 1.00 | -1.069 | | 0 of 7 | fails |
+| DW2 | -0.745 | -3.99 | 1.00 | -1.203 | | 0 of 7 | fails |
+
+- **Three of 46 clear the bar; luck alone gives about 4.6 on the p part.** They are two ideas: the two NFCI rules are
+  one test on two markets (QQQ just misses). Nothing here is above what chance produces.
+- **Lead's recomputation from raw rows** (separate script, closes and the NFCI file only): CA-NFCI-SPY-chg +0.351 and
+  CA-NFCI-IWM-chg +0.505 a month, equal to the scores. RR1 by year, IWM less SPY from the end of May to the
+  reconstitution close, after 2 bp: +2.63, +1.65, +0.18, +0.13, +1.46, +0.09, +0.33 (% of capital); four of the seven
+  are under 0.4%.
+- **What the NFCI rule is:** hold the fund when the Chicago Fed index (used 5 sessions late) is below its value 21
+  sessions earlier, 56% of sessions. Its gain is risk avoided, not return added: SPY earned 0.89% a month while held
+  against 1.03% always held, at 55% of the volatility; 2020 gives a third of the total. It is close in kind to the
+  volatility states of batch 3, which failed on 1993-2016.
+- **RR1** has seven events and no stress test; IWM has no dividends on disk (SPY's June dividend is ignored on both
+  sides, which favours the short leg by about 0.3% a year, the wrong way for the rule, so it is not flattered).
+- **Next for these two ideas:** a Sonnet rebuild from the rule text. If it matches, the owner is asked, once per test,
+  whether to open other years for one frozen run each. No other year is read before that.
+- **Closed:** the Fed-cycle weeks, the drift after and before decisions, earnings-season holding, the week after
+  quarterly expiry, both weekday stock books (cost alone takes 0.46% a month), funding and stress states other than
+  NFCI's change. The credit-spread states stay unbuilt for lack of data.
+- **Count:** study 5 has scored 46 rules; all studies 818.
