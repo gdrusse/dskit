@@ -3218,3 +3218,28 @@ anything was logged. Its event file `rr1_more_events.csv` (`c338bae3387ed9f1`) w
   other nine years keep their sign.
 - **Standing:** RR1 remains the one candidate of 851 rules; size about 0.8% of capital a year, with single years from
   -4.5% to +7%. The lead's check script was run from the scratchpad and is not kept. Nothing is authorized.
+
+### RT1 closed without a score (2026-12-24, lead of session methods-review-7d, on the owner's "finish this study")
+
+- **Extract:** the storage guard admitted it (declared 1.5 GiB, measured peak 1,090 MiB): 465,979 symbol-days in 333
+  symbols, 2017-2023 only, trade count present on 99.96% or more of symbol-days each year, no symbol-day in two files.
+  `rt_agg.parquet` `1b40ff12499d8403`, `extract.json` `9dc6406149d4d240`, log `extract_20261224.log`.
+- **Program fault found on its first run:** the engine import in `u11.py` also defines `Q` (the QQQ fund), which
+  replaced the rule's fifth (0.2) and stopped the position step. One line added after the import sets the four
+  constants again to the values in the rule text (40, 0.2, 21, 15). New hash `d8b1d707f3697220`; the committed text is
+  kept as `u11_as_built_5e1f2155.py`.
+- **Positions (no return computed):** 225 names with a root, 1,656 sessions held from 2017-06-02, median 30 names a
+  side (least 24), 80 changes; 4 month ends had under 40 ranked names. Cut check at 2021-06-30: 54,536 rows, gap 0.
+- **Repeat test, as fixed before the build:** the median rank correlation between the signal and the share price over
+  79 month ends is -0.83 (range -0.89 to -0.73). Above 0.6 in absolute value, so **RT1 is a repeat of PR1 with the sign
+  turned and is not scored.** The lead's own recomputation on four month ends from `rt_agg.parquet` and the engine's
+  price column, over all names with a signal: -0.75, -0.78, -0.71, -0.72.
+- **Count unchanged:** 79 rules scored in Study 5, 851 in all.
+
+## Study 5: final close (2026-12-24)
+
+Nothing buildable is left unrun. One candidate, RR1: +0.81% an event on the Junes of 2001-2016 (p 0.023), +0.70% on
+2017-2023 with dividends (p 0.039), and -4.5%, +0.7%, +6.9% on the fresh Junes of 2024-2026; about 0.8% of capital a
+year against roughly 10% a year for holding the S&P 500. The NFCI rule failed its frozen run. Nothing is authorized.
+Not built for lack of data: 30 credit-spread rules, both high-yield fund rules, option trade flow OF1. Left alone: the
+storage guard's stale reservation of 2026-12-20 (another session's) and the Study 5 worktree and branch.
