@@ -3186,3 +3186,35 @@ are those of `rr1_frozen.py`, unchanged. Run once.
   This pooled figure includes the 7 events that chose the rule, so it flatters; it is printed for size, not as a test.
 - **Known before the run:** from 2026 the Russell indexes are rebuilt twice a year (June and November); the rule text
   (June only) is kept.
+
+### RR1 follow-up result (2026-12-24, logged by the lead of session methods-review-7d on the owner's yes)
+
+The Study 5 session ended on 2026-12-23 at about 13:45, after the download and the run wrote their files and before
+anything was logged. Its event file `rr1_more_events.csv` (`c338bae3387ed9f1`) was read on the owner's yes of 2026-12-24.
+
+- **Program changed after its hash was committed:** `rr1_more.py` is now `a97772336052c113`; the committed text
+  (`f9e3f2fb77c7aa1d`) is kept as `rr1_more_v1.py`. The only difference is the type of the two date bounds in the read
+  of the bars on disk (text in place of a timestamp). No rule or arithmetic line differs. The run did not write its
+  summary file `rr1_more.json`, so the figures below come from this lead's own script, not the session's.
+- **Check:** a separate script rebuilt all ten events from `june_2017_2026.json` (`2538f030924cc920`) and the SPY bars
+  on disk (read with both date bounds): dates and session counts equal, largest gap to the session's file 0.
+  The price-only figure for 2017-2023 (+0.924%) ties to the logged score (+0.92%).
+
+| Part | Events | Mean after cost | t | p (exact sign flip) | At double cost | Without best 3 | Above 0 |
+|---|---|---|---|---|---|---|---|
+| 1. 2017-2023 with dividends (correction) | 7 | +0.695% | 2.15 | 0.039 | +0.675% | +0.059% | 6 of 7 |
+| 1. 2017-2023 price only (as scored) | 7 | +0.924% | 2.45 | 0.008 | +0.904% | +0.183% | 7 of 7 |
+| 2. Fresh 2024-2026 with dividends | 3 | +1.030% | 0.31 | 0.375 | +1.010% | n/a | 2 of 3 |
+| 3. All 2001-2026 with dividends (for size) | 26 | +0.804% | 2.01 | 0.025 | +0.784% | +0.362% | 19 of 26 |
+
+- **By year, with dividends, before cost, %:** 2017 +2.16, 2018 +1.22, 2019 +0.06, 2020 +0.05, 2021 +1.30, 2022 -0.06,
+  2023 +0.26, 2024 -4.54, 2025 +0.75, 2026 +6.95.
+- **Part 1:** the corrected 2017-2023 score still meets the four conditions, by a thin margin without its best three
+  years; four of the seven years are within 0.3% of zero.
+- **Part 2:** "consistent" by the wording fixed in advance (mean above 0 at double cost, 2 of 3 above 0). It carries
+  little weight: the three years are -4.5%, +0.7% and +6.9%, and the mean is positive only because of 2026.
+  The fresh years swing five to ten times wider than any year of 2017-2023.
+- **Bought and held from start to end (not the rule's daily arithmetic), for comparison:** 2020 turns to -0.32%; the
+  other nine years keep their sign.
+- **Standing:** RR1 remains the one candidate of 851 rules; size about 0.8% of capital a year, with single years from
+  -4.5% to +7%. The lead's check script was run from the scratchpad and is not kept. Nothing is authorized.
