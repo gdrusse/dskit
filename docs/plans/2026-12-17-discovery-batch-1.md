@@ -4093,3 +4093,26 @@ Positions on the joined history to 2023 `M/positions.parquet` `a3f26475caa68ecc`
   The test on the 50 fittest books after the search is unchanged. Nothing had been evaluated.
 - Lane E's repeat of the old search finished with the same `finalists.json` (`13f43753cddde34e`): the search is
   repeatable.
+
+### Study 6 round 6, lane E2: handback and lead's checks (2026-12-27), before the score
+
+- **Files (SHA-256, first 16), folder `round6/E2`:** `RULES.md` `db7b3e49037ae5d5`, `sx.py` `bf4b5aa124f16952`,
+  `scale_check.json` `08c67692b9f69cd9`, `search_log.json` `b989bef458297f5d`, `finalists.json` `cf1ba76436244897`,
+  `positions_dev.parquet` `d808231770ea889d`, `counts_dev.json` `109a92aaa1a363f4`, `dev_table.json`
+  `350d529780a89f95`. Lead's `round6/lead/sxchk.py` `c0f71cd4169bea19`.
+- **Search:** 20,000 formulas, 346 invalid. Of the 50 fittest, 46 stay above 0 at double cost on 2011-2016; 45 of
+  those are dropped as copies. **One finalist: SX1 = the lowest dollar volume of the last 5 sessions, divided by
+  the sum of two distance-from-high terms (a number near 2); long the lowest, short the highest.** In plain words:
+  long the least-traded fifth of the 300 most-traded names, short the most-traded fifth.
+- **Development figures:** 1999-2010 +1.046% a month, t 6.19 (double cost +1.009%); 2011-2016 +0.183%, t 1.44
+  (double cost +0.141%). By year: +9% to +28% in 2000-2006 and 2009-2011, about 0 in 2007-2008, +3%, +2%, +1%, -5%,
+  +2% in 2012-2016.
+- **Guard:** with every name rescaled, no input cell fails, the universe and betas are the same, and none of the 50
+  fittest books moves by a cell. The search cannot have used later splits.
+- **Lead's rebuild:** `sxchk.py`, written before the handback with plain pandas frames, rebuilt SX1 on 1999-2016:
+  478,416 cells, none different, hedge equal; 204 month ends traded.
+- **Stated before the score:** SX1 is a size rule. Its 1999-2010 result leans on the file holding only names that
+  survived to 2017 (weakness 1 of round 3): a small name that survived did well by definition. The gain fades to
+  nothing by 2012-2016. Nothing is expected on 2017-2023, when the largest names led.
+- **Builder's slips, as reported:** the old lane's repeat log opened twice after the new limits; the guard run three
+  times; `sx.py` copied from `sh.py` and edited; C: fell to 4.7 GiB free during the run (the lane wrote about 1 MB).
