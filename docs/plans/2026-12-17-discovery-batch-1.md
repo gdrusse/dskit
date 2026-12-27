@@ -3760,3 +3760,24 @@ scores `score/scores_2017_2023.csv` `acc6ee805bf60e02`.
 - **4 tries** (luck alone: 0.4). Scored on 2018-02 to 2023-12, 71 months.
 - **Lead's program hashes for lanes G and H, fixed before any fund score:** `round4/lead/xachk.py` `6fe0d392bf5aac82`,
   `round4/lead/score8.py` `ddceed413c09d348`. (The message of commit `8c3a1682` carries a garbled line about these; this is the record.)
+
+### Study 6 round 4, lane G results on 2018-02 to 2023-12 (scored once by the lead, 2026-12-26, after commit `3d868ad0`): all four fail
+
+Positions to 2023 `positions.parquet` `2328b621776430f0` (71 month ends); scores `score/scores_2017_2023.csv`
+`f244f4c43f05bed7`.
+
+| Rule | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| XA1 trend | -0.082% | -0.43 | 0.665 | -0.104% | -0.244% | 31 of 71 | -3.9% | -0.4% | -3.9% | +3.4% | +5.2% | -6.1% | **fail** |
+| XA2 relative strength | -0.031% | -0.29 | 0.613 | -0.064% | -0.125% | 31 | -3.7% | +0.8% | +1.3% | -2.3% | +4.2% | -2.5% | **fail** |
+| XA3 yield | -0.055% | -0.69 | 0.750 | -0.071% | -0.127% | 32 | -1.0% | +0.8% | -5.6% | +1.1% | +5.1% | -4.3% | **fail** |
+| XA4 mean of the three | -0.051% | -0.54 | 0.703 | -0.069% | -0.129% | 32 | -2.8% | +0.4% | -2.7% | +0.8% | +4.9% | -4.2% | **fail** |
+
+- **Lead's checks:** the full run equals the builder's cut file on every cell to 2020-12-31, and `xachk.py` rebuilt
+  all four rules to 2023 with no cell different (91,902, 61,008, 46,128 and 91,902 non-zero cells; largest gap 3e-17).
+  `score8_test.py` `e9ffbe95cb42752d` checked the scorer on two books with a known answer (all in SPY; half SPY against
+  half IEF, set once): mean and t equal to four decimals. Those two are tests of arithmetic, not rules.
+- **Reading:** per unit of gross capital these books move little (costs 0.02% to 0.03% a month), and none earned
+  anything. All four gained in 2022 and gave it back in 2018, 2020 and 2023. Trend, relative strength and yield
+  across asset classes are published and crowded; on 62 liquid funds over these six years they paid nothing.
+- **Count:** Study 6: 25 tries, none clears. All studies: 876.
