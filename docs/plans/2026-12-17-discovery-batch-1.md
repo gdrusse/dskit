@@ -4116,3 +4116,39 @@ Positions on the joined history to 2023 `M/positions.parquet` `a3f26475caa68ecc`
   nothing by 2012-2016. Nothing is expected on 2017-2023, when the largest names led.
 - **Builder's slips, as reported:** the old lane's repeat log opened twice after the new limits; the guard run three
   times; `sx.py` copied from `sh.py` and edited; C: fell to 4.7 GiB free during the run (the lane wrote about 1 MB).
+
+### Study 6 round 6, lane E2 result (scored once by the lead, 2026-12-27, after commit `04bcd1b4`): fails
+
+`E2/positions_2017_2023.parquet` `f9e2f35b2ce27580` (rebuilt by `sxchk.py`: 177,815 cells, none different; 72 month
+ends traded from 2017-12-29); `E2/score/scores_2017_2023.csv` `380be4f8f5b708bc`; 2018-01 to 2023-12, 72 months.
+
+| Rule | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| SX1 least-traded long, most-traded short | -0.205% | -1.06 | 0.848 | -0.263% | -0.314% | 37 of 72 | -0.3% | -4.3% | -1.9% | -2.5% | +1.6% | -7.4% | **fail** |
+
+- **Reading:** with later splits shut out, the best the search could find on 18 years was a size rule, and that was
+  the survivor lean of the old file. It lost in five of six years. Largest correlation with a stored rule: 0.47.
+
+### Study 6 closed (2026-12-27): six rounds, 41 tries, no lead
+
+| Round | Method | Tries | Best | Outcome |
+|---|---|---|---|---|
+| 1-2 | Combinations of the 600 stored rules, formula search, learner on 46 features, regime models; fitted 2017-2020, scored 2021-2023 | 18 | change-point rule on QQQ, p 0.17 | none clears |
+| 3 | Learner on 34 features, developed on 1999-2016 | 3 | -0.05% a month | none clears |
+| 3 | Formula search on 1999-2016 and its control | 3 | +0.41% a month, p 0.06, void | split hindsight; +0.22% (p 0.27) without it |
+| 4 | Four published cross-asset rules on 62 funds; two rules on CFTC positioning | 6 | +0.02% a month | none clears |
+| 5 | Mirrors of steady losers; four regime models for SPY | 7 | +0.15% a month, p 0.29 | none clears |
+| 6 | Long-term reversal, seasonality, dividend growth on the joined history; formula search on split-proof inputs | 4 | -0.01% a month | none clears |
+
+- **All studies: 892 logged rules. One small candidate, unchanged: RR1, about 0.8% of capital a year.**
+- **What the study adds:** a longer history and other asset classes do not help. Rules that looked strong on
+  1999-2016 (t of 3 to 9) made nothing on 2017-2023, the learner included. The one pass on paper was a data trap.
+- **Data traps for later work:** (1) in both stock files the close, share volume and dividend amount of a row are
+  adjusted for splits dated after it, up to the day the file was made; never compare them across names. (2) The
+  1999-2016 file holds only names alive in January 2017; size and distress rules look good there for that reason.
+  (3) The yield file under `followups/test3_inputs` ends in 2016; the engine's `fred_graph` file covers 2017-2023.
+- **Open, unchanged:** release-day rule L4e, credit-spread, high-yield and option-flow rules unbuilt for lack of
+  data; the two CFTC publication-delay dates in lane H's rule are from the lead's memory; the study-4 folders on D:
+  are not in the storage catalog; 15 unmerged branches left as they are.
+- **Storage:** C: fell to 4.7 GiB free during the last round, under the guard's 5 GiB reserve. The study's lane
+  folders hold a few MB; the downloads (40 MB) are on D:. Nothing was deleted and no reserve was changed.
