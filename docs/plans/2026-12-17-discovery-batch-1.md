@@ -4065,3 +4065,21 @@ names (a median of 160 ranked, 32 a side), same 68 months; the two books differ 
 - **Builder's slips, as reported:** the storage guard's status run with the system python; `RULES.md` amended after
   the first self-test (the rounding); two runs wrapped in `/usr/bin/time`; one run that failed on a syntax error; a
   temporary diagnostic option, removed.
+
+### Study 6 round 6, lane M results (scored once by the lead, 2026-12-27, after commit `18339943`): all three fail
+
+Positions on the joined history to 2023 `M/positions.parquet` `a3f26475caa68ecc` (seam session 2017-01-03);
+`M/score/scores_2017_2023.csv` `4e2f96c1a00075f0`; 2017-01 to 2023-12, 84 months.
+
+| Rule | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2020 | 2021 | 2022 | 2023 | Nearest stored rule | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LM1 long-term reversal | -0.090% | -0.31 | 0.621 | -0.129% | -0.379% | 36 of 84 | -13.1% | +9.7% | +27.0% | -7.2% | 0.55 (O09) | **fail** |
+| LM2 ten-year seasonality | -0.119% | -0.65 | 0.739 | -0.216% | -0.272% | 38 | +5.1% | -5.4% | -11.0% | +6.5% | 0.50 (C41) | **fail** |
+| LM3 five-year dividend growth | -0.011% | -0.06 | 0.523 | -0.044% | -0.135% | 41 | -3.0% | +0.7% | -4.0% | -6.0% | 0.48 (G08) | **fail** |
+
+- **Lead's checks:** the frozen `lm.py` (`5b7b7eff03d5b948`) run to 2023 equals the builder's file on every row to
+  2016-12-29 (345,641, 345,641 and 209,890 rows); `lmchk.py` rebuilt all three on the joined history to 2023:
+  519,470, 519,470 and 331,449 cells, none different, hedges equal.
+- **Reading:** long-term reversal is the value trade under another name: it lost four years running and won 2021
+  and 2022. Seasonality and dividend growth are noise around zero. Long history adds nothing here.
+- **Count:** Study 6: 40 tries, none a lead. All studies: 891. Lane E2 is still running.
