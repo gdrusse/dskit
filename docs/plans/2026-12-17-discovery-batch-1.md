@@ -4044,3 +4044,24 @@ names (a median of 160 ranked, 32 a side), same 68 months; the two books differ 
   that starts in 2017. Four shared names do not meet cleanly at the seam; LM3's ratio is wrong for them in the
   months that span it. 132 names of the 2017-2023 file have no dividend field and are never ranked.
 - **Tries:** at most 5 and 3. After this round the study stops.
+
+### Study 6 round 6, lane M: handback and lead's checks (2026-12-27), before the score
+
+- **Files (SHA-256, first 16), folder `round6/M`:** `RULES.md` `bfaaf3ac3a0981a4`, `lm.py` `5b7b7eff03d5b948`,
+  `positions_dev.parquet` `0e2af5efa2f94f0a`, `counts_dev.json` `279a53dcefe40981`, `selftest.json`
+  `8343b500cb039c20`. Lead's `round6/lead/lmchk.py` `ec0701c310603743`.
+- **Built on 1999-2016, no gain computed:** LM1 and LM2 trade 155 month ends from 2004-01 (a median of 268 names
+  ranked, 54 a side); LM3 trades 143 from 2005-01 (178 ranked, 36 a side).
+- **Builder's self-tests:** with the seam moved to 2011 on the old file, no cell differs before it; with every
+  name's prices and dividends rescaled, no cell differs in any rule; a run past 2016 without the lead's flag is
+  refused before any read.
+- **Amendment, adopted before the score:** LM3's ratio is rounded to 10 significant digits before ranking. Names
+  with unchanged dividends have a ratio of exactly 1, and without the rounding their order hung on the last bit of
+  the arithmetic (the rescaling test showed 69 cells moving). It changes only how exact ties are ordered.
+- **Lead's checks:** `lm.py` read: both files are read with their own date bounds, the seam session carries no
+  return, month sums and windows are as the rule text. `lmchk.py`, written before the handback from the rule text
+  with month-by-month sums, rebuilt all three rules on 1999-2016: 342,389, 342,389 and 206,890 cells, none
+  different, hedges equal.
+- **Builder's slips, as reported:** the storage guard's status run with the system python; `RULES.md` amended after
+  the first self-test (the rounding); two runs wrapped in `/usr/bin/time`; one run that failed on a syntax error; a
+  temporary diagnostic option, removed.
