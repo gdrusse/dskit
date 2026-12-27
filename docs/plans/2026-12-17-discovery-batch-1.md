@@ -3526,3 +3526,35 @@ check against the builder's file to 2020-12-30: 341,139 rows each, gap 0; no dou
   **4 tries** (luck alone: 0.4).
 - **Builder's slips, as reported:** one `python3 -c` on its own two JSON files (no market data); three copies of
   check files kept in the lane folder; `RULES.md` restates the method text because it could not see the log.
+
+### Study 6 round 2, lane C results on 2021-2023 (scored once by the lead, 2026-12-26, after commit `a78c1a79`): all four fail
+
+Full build `positions.parquet` `5311691c11aa995d` (313 weekly decisions, 753 sessions in 2021-2023); cut check against
+the builder's file to 2020-12-31: 3,024 rows each, 0 differ. Scores `scores_2021_2023.csv` `025dc67aba1c91fa`.
+
+| Candidate | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2021 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| RG1 two-state hidden Markov, IWM | +0.149% | 0.29 | 0.387 | +0.143% | -0.371% | 16 of 36 | +4.7% | +10.1% | -9.4% | **fail** |
+| RG2 three-state with VIX term, IWM | -0.603% | -0.99 | 0.835 | -0.608% | -1.165% | 17 | -19.6% | -8.8% | +6.7% | **fail** |
+| RG3 switching variance, SPY | +0.112% | 0.27 | 0.397 | +0.108% | -0.291% | 20 | +1.9% | +1.9% | +0.2% | **fail** |
+| RG4 change-point alarm, QQQ | +0.457% | 0.95 | 0.174 | +0.457% | +0.006% | 18 | -3.4% | +14.2% | +5.7% | **fail** (p) |
+
+- **Lead's check after the score:** the separate rebuild of RG4 from the raw QQQ file over 2018-2023 has 0 of 1,505
+  sessions different and gives the same mean (+0.457%), t (0.95) and benchmark share (0.389).
+- **Reading:** the one candidate above 0 in development (RG2) was the worst on fresh years. RG4 came closest by
+  staying out of QQQ for most of 2022 after one alarm; three switches in three years is one event, not a rule.
+- **Round 2 closed:** 9 tries, none clears.
+
+## Study 6: state after two rounds (2026-12-26)
+
+- **Tries:** 18 candidates from four methods, each scored once on 2021-2023: combinations of the logged rules (5),
+  machine search of formulas (4), a learner on every stored feature (5), regime models (4). None clears the bar;
+  luck alone gives about 1.8 clearing the p part, and none did. All studies: 869 logged rules, one small candidate (RR1).
+- **What the four share:** each fits something on at most four years and is judged on three. With 36 to 48 months to
+  learn from, a search or a learner cannot tell a pattern from luck, and none of the fitted patterns carried over.
+- **Nothing else is buildable from the data on disk under the present limits.** Two ways on, both put to the owner on
+  2026-12-26 and unanswered: opening the 1999-2016 daily stock bars already on disk for development, with 2017-2023
+  kept as the test; and free downloads of other asset classes (about 60 funds from Yahoo, the CFTC's weekly futures
+  positioning), 2017-2023 only. The loop is stopped until the owner answers; rounds 3 to 6 are unused.
+- **Storage:** C: stayed at 5.8 to 6.0 GiB through the study; the evidence folder holds under 10 MiB; nothing was
+  deleted and the storage guard's reserve was not changed.
