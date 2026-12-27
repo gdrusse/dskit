@@ -3243,3 +3243,63 @@ Nothing buildable is left unrun. One candidate, RR1: +0.81% an event on the June
 year against roughly 10% a year for holding the S&P 500. The NFCI rule failed its frozen run. Nothing is authorized.
 Not built for lack of data: 30 credit-spread rules, both high-yield fund rules, option trade flow OF1. Left alone: the
 storage guard's stale reservation of 2026-12-20 (another session's) and the Study 5 worktree and branch.
+
+# Study 6 (session `methods-review-7d`, lead Claude Fable 5.2, from 2026-12-26)
+
+The owner's words (2026-12-26): "Can you loop on several different methods and search for an edge". Studies 1 to 5
+tried 851 rules one at a time, and study 5 found no unlogged rule family left on the data on disk. Study 6 tries
+methods of search and combination instead of single rules. Evidence:
+`/home/russell/data/dskit/runs/discovery-study-6/v20261226` (`dskit:runs:discovery-study-6:v20261226`), bulk on
+`/mnt/d/Storage/projects/dskit/runs/discovery-study-6/v20261226`. Nothing below is scored yet.
+
+- **Years and split:** 2017-01-01 to 2023-12-31 only. Builders read 2017-2020 only (every read ends at 2020-12-31)
+  and may compute returns there. Each method hands back at most five frozen candidates. The lead scores each
+  candidate once on 2021-01 to 2023-12, after the commit that fixes the method text and program hashes is on main.
+  No other year is read; a test on any other year needs the owner's yes, asked per test.
+- **Bar on 2021-2023, fixed now:** unit the calendar month (36); mean monthly gain after costs above 0; one-sided p
+  of 0.10 or less by 200,000 sign flips; above 0 at double cost; above 0 without its best 3 months. A candidate that
+  clears all four is a lead only after a Sonnet rebuild from the method text gives the same positions.
+- **Luck:** one worthless candidate in ten clears the p part alone. Each report gives the tries and that number.
+- **Known weakness, stated now:** 2021-2023 is not untouched. 851 rules were scored on 2017-2023 and the log says
+  which ideas held up there. Builders are told to read neither this log nor any score file; the lead knows those results.
+- **Storage (owner, 2026-12-26):** "I give you permission to go over or please clear any space needed". C: had
+  6.0 GiB free at the start, under the 7 GiB stop line of the earlier studies; work goes on, nothing is deleted,
+  each lane writes at most 50 MiB to the evidence folder and anything larger to D:. The storage guard's own reserve
+  (5 GiB) is not changed.
+- **Work:** two Opus builders at once, the engine of study 2 unchanged (`eng.py` `74ab06eed751b19e`), Sonnet rebuilds.
+- **Methods planned:** round 1, A machine search of formulas and B combinations of the logged rules; round 2,
+  C regime models for fund timing and D a learner that ranks stocks on every stored feature; later rounds need data
+  that is not on disk (other asset classes, futures positioning) and wait for the owner's yes to free downloads.
+
+## Study 6 round 1: methods fixed on 2026-12-26, before any program is written
+
+**Lane A, SG: formulas found by machine search.**
+- Inputs for each name and session: the engine's stock file (open, high, low, close, volume), feature file
+  (`momentum_5`, `momentum_22`, `rv_22`, `rv_66`, `vl_log_dollar_volume`, `atm`, `cfar`, `pfar`, `spr`) and option file
+  (`vol`, `oi`, `cvol`, `coi`, `gx`, `iv_n`, `iv_f`, `iv_c25`, `iv_p25`, `short_vol`). A missing input gives a missing
+  value; nothing is filled.
+- A formula is a tree of depth 4 or less over those inputs: the four arithmetic operations, log, absolute value, sign,
+  rank across names, and change, mean, deviation, minimum and maximum over 5, 21, 63 or 126 sessions. The builder
+  writes the exact grammar and the search settings to `round1/A/RULES.md` before the first evaluation.
+- Book of a formula: `stocks(signal, +1 or -1, "M", 0.2, 50)`: each month end, among the month's 300 names, long the
+  top fifth and short the bottom fifth, half of capital a side, beta hedged, costs as the engine charges them.
+- Search: genetic or random, one fixed seed, at most 20,000 formulas evaluated. Fitness is the t of monthly gains on
+  2017-01 to 2019-12 less a penalty for size. Finalists, by a rule written before the search: from the 50 fittest,
+  keep those above 0 at double cost in 2020, order by their 2020 t, drop any whose 2017-2020 daily gains correlate
+  above 0.7 in absolute value with a finalist ranked higher, or above 0.8 with any of the 600 stored series of logged
+  rules (a repeat). At most five: SG1 to SG5. Fewer, or none, is a valid result.
+
+**Lane B, CB: combinations of the 600 logged rules of batches 2 and 3.**
+- Inputs: the stored daily net gains of those rules (`batch-2-3/daily_b2.parquet`, 100 rules; `daily_b3.parquet`,
+  500 rules), each already after its own costs and over its own benchmark.
+- A combination sets weights on the rules at each month end from the series up to that month end only, and holds
+  them for the next month; weights are 0 or more and sum to 1 or less. The first 12 months are warm-up.
+- At most five methods, each written to `round1/B/RULES.md` before any combined gain is computed, of these kinds:
+  rule momentum (hold what has worked lately), family momentum (the same by rule family), a shrunk mean-variance
+  mix, an online-learning mix, and risk weighting. Settings are chosen on 2017-2020 only. CB1 to CB5.
+- Cost of switching: 10 bp of the absolute change in weight at each month end, on top of the rules' own costs; 20 bp
+  for the double-cost line. The rules' own costs cannot be doubled from the stored series unless a double-cost file
+  is found; the builder reports which.
+- Printed beside them, not a try: CB0, the equal-weight mix of all 600.
+
+**Tries in round 1: at most 10** (luck alone: about 1 clears the p part).
