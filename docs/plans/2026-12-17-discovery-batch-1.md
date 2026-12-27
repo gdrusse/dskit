@@ -3558,3 +3558,70 @@ the builder's file to 2020-12-31: 3,024 rows each, 0 differ. Scores `scores_2021
   positioning), 2017-2023 only. The loop is stopped until the owner answers; rounds 3 to 6 are unused.
 - **Storage:** C: stayed at 5.8 to 6.0 GiB through the study; the evidence folder holds under 10 MiB; nothing was
   deleted and the storage guard's reserve was not changed.
+
+## Study 6: the owner's answers of 2026-12-26, and round 3 fixed before any program is written
+
+- **The owner's answer to both questions: "1 and 2".** Recorded as:
+  1. **The 1999-2016 daily stock bars already on disk are opened for development** in Study 6: the Yahoo bars of the
+     S09 frozen test (`dskit:raw:s09-pre2017-bars:v20261221`; prepared files `L3/frozen/bars_s09_pre2017.parquet`
+     `3f0cdb793b67c474`, 403 checked names, and `spy_pre2017.parquet` `e2629499cec76633`) and the 3-month yield file
+     `followups/test3_inputs/dgs3mo.csv`. 2017-2023 is kept as the test. No download. Every other pre-2017 file stays
+     closed, including `raw/frozen-test-pre2017-inputs` and the pre-2017 rows of the study 4 and 5 downloads.
+  2. **Free downloads, 2017-2023 only, under 1 GiB, onto D:** daily bars for about 60 funds from Yahoo and the CFTC's
+     weekly futures-positioning files. Nothing personal is sent; nothing dated 2024 or later is requested or stored.
+- **Split for lanes that develop before 2017:** builders read 1999-01-01 to 2016-12-31 only and may compute returns
+  there. The lead scores each frozen candidate once on 2017-2023 with the candidate's own program on the 2017-2023
+  files (`batch-1/stk.parquet`, the local SPY file, the same yield file). Months run from the first month with a
+  non-zero daily result to 2023-12. The bar is the study's: mean a month above 0; one-sided p of 0.10 or less by
+  200,000 sign flips; above 0 at double cost; above 0 without the best 3 months; a lead only after a Sonnet rebuild.
+- **Book for these lanes, fixed:** the S09 standalone book (`L3/s09.py` `e18c79727345f933`, proven equal to the engine
+  on 2017-2023) with the signal replaced. Universe: the top 300 names by the previous month's mean dollar volume. At
+  each month end, with at least 50 names, long the top fifth and short the bottom fifth, half of capital a side; SPY
+  hedge by 120-session beta; total returns; hedge financed at cash; costs 5 bp a side, the drift charge and 0.5 bp on
+  the hedge. Inputs are closes, volumes and dividends only. Nothing is filled.
+- **Weaknesses, stated now:** (1) the 1999-2016 file holds only names that still traded in January 2017, so
+  development leans toward patterns that reward holding names in trouble. The 2017-2023 test has no such lean, so
+  the lean can cause a fail, not a pass. (2) 2017-2023 is not untouched: studies 1 to 5 scored hundreds of price and
+  volume rules there. After a score the lead correlates the candidate's daily gains with the 600 stored series; a
+  pass correlated above 0.8 in absolute value with one of them is a repeat, not a new lead. (3) Nasdaq volume before
+  about 2004 was counted on a different basis.
+
+**Lane E, SH: formulas found by machine search on 1999-2016.**
+- Lane A's grammar and search (trees of depth 4 or less, the same operators and windows, one fixed seed, at most
+  20,000 formulas) over five inputs: close, volume, dollar volume, the daily total return and the dividend.
+- Fitness: t of monthly gains on 1999-2010 less a penalty for size. Finalists, by a rule written before the search:
+  from the 50 fittest, keep those above 0 at double cost on 2011-2016, order by their 2011-2016 t, drop any whose
+  1999-2016 daily gains correlate above 0.7 in absolute value with a finalist ranked higher. At most five: SH1 to
+  SH5. Fewer, or none, is a valid result.
+
+**Lane F, LE: a learner fitted on 1999-2016.**
+- At most 40 features from closes, volumes and dividends (returns, volatility, dollar-volume and volume changes,
+  distance from highs and lows, beta, residual volatility, dividend yield, over 5 to 252 sessions), each turned into
+  its rank across the month's names. The builder writes the exact list to `round3/F/RULES.md` before any fit.
+- Target: the next month's return less beta times SPY's, ranked across names. Learners: a ridge model, a boosted-tree
+  model and their mix. Settings are chosen by walk-forward inside 1999-2016 only (fit on the months up to year Y-1,
+  predict year Y, for Y from 2005 to 2016), by a rule written before the fits.
+- Each candidate is then fitted once on all of 1999-2016, saved to a file whose hash is logged, and applied unchanged
+  to 2017-2023 by the lead. At most five: LE1 to LE5.
+
+**Tries in round 3: at most 10** (luck alone: about 1 clears the p part).
+
+**Downloads (the lead, while the builders work; no rule on these data is written before the data checks):**
+- Downloader `round3/lead/dl6.py`, standard library only, a generic browser User-Agent, one request at a time.
+  Destination `/mnt/d/Storage/projects/dskit/raw/study6-free-public/v20261226`
+  (`dskit:raw:study6-free-public:v20261226`).
+- **Yahoo daily bars, 2017-01-01 to 2023-12-31** (`period2` = 2024-01-01 00:00 UTC, so the last bar is 2023-12-29; a
+  timestamp at or after it voids the file; the current-quote block and adjusted close are never stored), 64 funds:
+  sectors XLB XLC XLE XLF XLI XLK XLP XLRE XLU XLV XLY; countries and regions EFA EEM VGK EWJ EWG EWU EWC EWA EWZ
+  EWW EWY EWT EWH FXI INDA EWL EWS; bonds BIL SHY IEI IEF TLH TLT TIP LQD HYG EMB MUB MBB BNDX AGG; commodities GLD
+  SLV USO UNG DBC DBA DBB CPER PPLT; currencies UUP FXE FXY FXB FXA FXC; others SPY QQQ IWM MDY VNQ MTUM USMV.
+- **CFTC yearly files of the weekly Commitments of Traders, 2017 to 2023** (futures only): financial futures by
+  trader class, commodities by trader class, and the legacy report. A row dated outside 2017-2023 voids its file.
+- **Checks before use:** Yahoo's SPY, QQQ and IWM against the local files (sessions equal, closes within 0.25%); for
+  every fund no duplicate or unordered date, null closes counted, dividends on session dates, bad prints listed;
+  for the CFTC files one row a market and week, weeks in order, counts by year. A fund that fails is dropped, never
+  repaired.
+
+**Received from session `intraday-entry-exit` (2026-12-26, a suggestion, nothing scored there):** the mirror image
+of logged stock rules that lost steadily, chosen on 2017-2020 and held over 2021-2023. Kept as a possible lane for a
+later round. Its unrun program `meta1/meta1.py` in this study's D: folder belongs to that session and is left as it is.
