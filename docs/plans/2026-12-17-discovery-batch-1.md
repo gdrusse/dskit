@@ -3889,3 +3889,33 @@ Positions to 2023 `positions.parquet` `94d609ba7bdf75fa` (364 rebalances); score
   held before; the engine's own function would start flat. Cash and returns for 2017-2023 are the engine's.
 - **Builders' slips:** lane K edited `rh.py` after the development run to silence a warning (same behaviour; the
   positions were made with the edited file, whose hash is the one above) and left rerun and log files in its folder.
+
+### Study 6 round 5 results (scored once by the lead, 2026-12-27, after commit `7912d97e`): all seven fail
+
+**Lane J on 2021-01 to 2023-12** (`J/score/scores_2021_2023.csv` `c34e209c23613a07`):
+
+| Book | Rules held | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2021 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ML1 mirrors of steady losers | 13 | -0.156% | -0.45 | 0.672 | -0.237% | -0.531% | 17 of 36 | -2.9% | -10.0% | +7.3% | **fail** |
+| ML2 steady winners | 6 | -0.290% | -1.57 | 0.937 | -0.360% | -0.489% | 12 | -3.6% | -3.3% | -3.5% | **fail** |
+| ML3 both | 19 | -0.198% | -0.75 | 0.769 | -0.276% | -0.489% | 16 | -3.1% | -7.9% | +3.9% | **fail** |
+
+**Lane K on 2017-01 to 2023-12** (positions to 2023 `K/positions.parquet` `41b0627ac08b5a06`; scores
+`K/score/scores_2017_2023.csv` `79ac39eafea31df3`):
+
+| Candidate | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | Days in SPY | 2020 | 2022 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| RH1 two-state hidden Markov | +0.154% | 0.54 | 0.294 | +0.153% | -0.077% | 50 of 84 | 64% | -8.9% | +6.7% | **fail** (p, best 3) |
+| RH2 three-state hidden Markov | -0.186% | -0.89 | 0.724 | -0.186% | -0.239% | 57 | 97% | -21.5% | -0.7% | **fail** |
+| RH3 switching variance | -0.329% | -1.02 | 0.842 | -0.330% | -0.578% | 48 | 68% | -38.4% | +11.4% | **fail** |
+| RH4 change-point alarm | +0.128% | 0.44 | 0.332 | +0.128% | -0.115% | 51 | 66% | -14.5% | +0.7% | **fail** (p, best 3) |
+
+- **Lead's checks:** lane K's run to 2023 equals the builder's file on all 4,529 sessions to 2016 for all four
+  candidates; `rhchk.py` rebuilt RH4 to 2023 with no day of 6,289 different; `score9_test.py` `509f1873ace6d1b9`
+  recomputed all four scores by plain loops: same mean, t and k. Lane J's selection was rebuilt before the score and
+  its three books are plain averages of the stored months.
+- **Reading, lane J:** rules that lost steadily in 2017-2020 did not go on losing, and rules that won steadily did
+  not go on winning: both books lost. A rule's past record, either way up, says nothing about its next three years.
+- **Reading, lane K:** every model was caught by 2020, in SPY for the fall and out for the rebound. Sixteen years of
+  development did not help; the two that ended above 0 owe it to 2017 and 2021-2022 and fail without three months.
+- **Round 5 closed:** 7 tries, none clears. Study 6: 34 tries. All studies: 885. Lane E (round 3) is still running.
