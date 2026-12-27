@@ -3719,3 +3719,42 @@ FXY, 096742 FXB, 232741 FXA, 090741 FXC, 098662 UUP, 088691 GLD, 084691 SLV, 085
   lines outside 2017-2023 skipped by their date text). The lane G builder found this; no score had been run.
 - **Slips:** the builder ran `python -c 1` once (a no-op) and left check files in its folder. The lead started python
   on standard input once to edit a script; the compute gate blocked it and nothing ran.
+
+### Study 6 round 3, lane F results on 2017-2023 (scored once by the lead, 2026-12-26, after commit `aa4cc73d`): all three fail
+
+Positions `positions_2017_2023.parquet` `2a2d977b3cbdce66` (669 names, 1,760 sessions, 77 to 79 month ends traded);
+scores `score/scores_2017_2023.csv` `acc6ee805bf60e02`.
+
+| Candidate | Months | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2018 | 2020 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LE1 ridge | 77 | -0.054% | -0.22 | 0.588 | -0.136% | -0.246% | 38 | -6.3% | +11.2% | -5.5% | -15.1% | **fail** |
+| LE2 boosted trees | 79 | -0.061% | -0.30 | 0.616 | -0.142% | -0.202% | 34 | -6.9% | +11.3% | +2.9% | -11.5% | **fail** |
+| LE3 mix | 77 | -0.051% | -0.21 | 0.584 | -0.131% | -0.223% | 42 | -7.1% | +8.3% | +0.8% | -14.9% | **fail** |
+
+- **Lead's check after the score:** `lechk.py` rebuilt LE1's positions on 2017-2023: 192,191 non-zero cells each, none
+  different. The largest correlation of a candidate's daily gains with a stored rule is 0.64 (S06), under the 0.8 line.
+- **Data note:** 149,272 of 1,036,837 rows of the 2017-2023 stock file have no dividend field. A name with such a row
+  in a window has no feature and no position; no held name lacked a return, and about 300 names a month were ranked.
+- **Reading:** a learner with 18 years to learn from and a walk-forward t of 3.4 earned nothing on the next seven
+  years. The development sample holds survivors only, and the pattern it found (buy what fell, on short windows) is
+  the one that sample flatters. More years did not fix what four years could not.
+- **Count:** Study 6: 21 tries, none clears. All studies: 872.
+
+### Study 6 round 4, lane G: handback and lead's checks (2026-12-26), before the score
+
+- **Files (SHA-256, first 16), folder `round4/G`:** `RULES.md` `0b42beb6f24e846b`, `xa.py` `61e47be9d883a5ff`,
+  `positions_cut.parquet` `e6ae850bd4e3f466`, `counts_cut.json` `476c3b504a0f2c58`. Inputs made by the lead with
+  `round4/lead/prep6.py` `fbd015bf74ddb705`: `inputs/funds_to_2020.parquet` `6fb886fe1cc7b8a7` (the builder's),
+  `funds_2017_2023.parquet` `faef574438db4c95`, `cot_to_2020.parquet` `606912588a255b15`, `cot_2017_2023.parquet`
+  `80e5c89e5a6ed96d`. Lead's rebuild `xachk.py` and scorer `score8.py`, hashes in the commit that carries the results.
+- **Built (rows to 2020-12-31, no return computed):** 35 month ends from 2018-01, positions from 2018-02-01. XA1
+  holds a median 34 funds long and 27 short (net +0.22 of capital); XA2 22 and 19; XA3 17 and 14; XA4 31 and 30 at
+  gross 0.65. Every rule's absolute weights sum to 1 (XA4 at most 1); XA2 and XA3 are dollar-neutral in each class.
+- **Builder's readings:** a sign of exactly 0 counts in its class's number but gets no weight; rank ties are broken by
+  symbol; weights are not rescaled when a fund is zeroed for a missing close; cash at a session is the last yield
+  published on or before the session before it.
+- **The cash file:** the builder found that the yield file named in the plan ends in 2016 and stopped; the lead named
+  the engine's file and the builder finished XA1 and XA4. No other change.
+- **Lead's checks:** `xachk.py`, written from the rule text, rebuilt all four rules on rows to 2020: 45,216, 30,135,
+  22,785 and 45,216 non-zero cells, none different (largest gap 3e-17).
+- **4 tries** (luck alone: 0.4). Scored on 2018-02 to 2023-12, 71 months.
