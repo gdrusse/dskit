@@ -3423,3 +3423,56 @@ Full weights `weights.parquet` `529ea6ac655609b3` (73 month ends); cut check aga
 - **Builder's slips, as reported:** one start of python with an empty input (it ran nothing); a helper script and a
   fourth mode (`check`) beyond the brief; `RULES.md` edited once before any formula was evaluated.
 - **Tries:** at most 4 in this lane (luck alone: 0.4).
+
+### Study 6 round 1, lane A results on 2021-2023 (scored once by the lead, 2026-12-26, after commit `0fe278d0`): all four fail
+
+- **Repeat test, computed after the commit that fixed it:** median rank correlation with the share price over the
+  month ends of 2017-10 to 2020-11: SG1 +0.49, SG2 +0.48, SG3 +0.43, SG4 +0.46 (largest single month 0.60). Under
+  0.6, so none is a repeat of PR1 and all four are scored.
+- **Full build:** `positions.parquet` `43859d71085e83f4` (274,939 rows to 2023-12-28, 752 sessions held in 2021-2023,
+  25 to 30 names a side); cut check against the builder's file to 2020-12-30: 121,583 rows each, gap 0; no doubtful
+  name held. Scores `scores_2021_2023.csv` `7342ed502ea9a03a`.
+
+| Finalist | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2021 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| SG1 | -0.237% | -0.57 | 0.713 | -0.288% | -0.608% | 20 of 36 | -6.5% | -7.5% | +5.5% | **fail** |
+| SG2 | +0.029% | 0.06 | 0.478 | -0.014% | -0.518% | 16 | -0.7% | -16.0% | +17.7% | **fail** |
+| SG3 | -0.195% | -0.42 | 0.661 | -0.243% | -0.613% | 18 | -1.7% | -17.3% | +12.1% | **fail** |
+| SG4 | +0.220% | 0.51 | 0.309 | +0.177% | -0.128% | 19 | +1.6% | -8.2% | +14.5% | **fail** |
+
+- **Lead's check after the score:** a separate script rebuilt the four signals over 2017-2023 with plain table
+  operations: every weight equal to the program's (gap 0), and the same means, t and month counts on 2021-2023.
+- **Reading:** a t of 4 on the search years and of 2 to 2.8 on 2020 fell to between -0.6 and +0.5 on fresh years.
+  The search found a pattern in which rows have open interest, not a trade. A formula search over these inputs with
+  36 months to fit on cannot be told from luck; a longer history, not a cleverer search, is what is missing.
+- **Round 1 closed:** 9 tries (luck alone: 0.9), none clears. All studies: 860.
+- **Slips by the lead on 2026-12-24 and 2026-12-26:** python was started four times on an empty input by habit while
+  chaining commands (it ran nothing each time); the rule is a script file only.
+
+### Study 6 round 2, lane D: handback and lead's checks (2026-12-26), before the score
+
+- **Files (SHA-256, first 16), folder `round2/D`:** `RULES.md` `14bc44908160b9fd`, `ld.py` `e149db17353f1c2a`,
+  `settings.json` `975bd0844733334a`, `develop_log.json` `120567d9a552840d`, `positions_cut.parquet`
+  `4da741727aea4e16`, `counts_cut.json` `b92f1d177006f10a`. Scorer `lead_score.py` `93bee93fb91dd86d`.
+- **Features:** 46 (17 from prices and volume, 9 from the feature file, 10 option columns and their 21-session
+  changes), each ranked across the month's names. 36 settings tried, the best t of each grid kept; seed 20261226.
+
+| Candidate | Learner, chosen settings | 2018-2020 mean a month | t | At double cost | Without best 3 | 2018 | 2019 | 2020 | Names a side |
+|---|---|---|---|---|---|---|---|---|---|
+| LD1 | ridge, alpha 10, 38 features, rank target | +0.641% | 1.58 | +0.548% | +0.169% | -1.9% | -0.2% | +25.3% | 25 / 24 |
+| LD2 | boosted trees on the return, 4 leaves, 300 rounds | +0.271% | 1.21 | +0.188% | +0.033% | -4.1% | -0.7% | +14.6% | 59 / 59 |
+| LD3 | boosted trees on the rank, 4 leaves, 300 rounds | +0.383% | 1.57 | +0.300% | +0.093% | -4.1% | -0.1% | +17.9% | 59 / 59 |
+| LD4 | mix of LD2 and LD3 | +0.377% | 1.52 | +0.295% | +0.109% | -4.6% | -0.2% | +18.4% | 59 / 59 |
+| LD5 | mix of LD1, LD2 and LD3 | +0.471% | 1.29 | +0.383% | +0.068% | -4.2% | +0.7% | +20.5% | 25 / 24 |
+
+- **Repeat test:** largest correlation with the 600 stored series 0.55 to 0.79 (LD5 0.789 with S04, LD1 0.775 with
+  C09); none above 0.8, none dropped.
+- **Lead's checks:** `ld.py` read: at a month end the fit uses only earlier month ends whose next-month return is
+  complete, and the forecast opens positions one session later. A separate script rebuilt LD1 from the engine's
+  tables (38 features, ranks, target, monthly refits): 36,621 rows, every weight equal (gap 0), no doubtful name
+  held. LD2 to LD5 were checked by reading the code and by the builder's determinism and cut checks.
+- **Stated before the score:** every candidate lost in 2018 and 2019; all of the 2018-2020 gain is 2020. The ridge
+  candidates trade only the names the option file covers. **5 tries** (luck alone: 0.5).
+- **Builder's slips, as reported:** one start of python on an empty input from inside the lane folder; four copies of
+  the positions file and run logs written to the session scratchpad instead of the lane folder; a data probe ran
+  before `RULES.md` was written (no fit), after which one planned ridge feature set was replaced.
