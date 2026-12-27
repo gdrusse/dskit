@@ -3977,3 +3977,21 @@ ends traded from 2018-05-01.
   this lean. PR1 used the option file's as-traded price and is clean. No rule that leaned on it is carried as a
   lead: RR1 is built on fund returns.
 - **Fixed before the score:** SH1's number is a measure of the trap, not a candidate result.
+
+### Study 6 lane E result (scored once by the lead, 2026-12-27, after commit `ca980447`): a pass on paper, void
+
+`E/score/scores_2017_2023.csv` `64f9600fe4a1edc8`, 2018-05 to 2023-12, 68 months:
+
+| Rule | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | Bar | Standing |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| SH1 lowest smoothed price long, highest short | +0.410% | 1.58 | 0.060 | +0.377% | +0.203% | 39 of 68 | -1.0% | +0.5% | +2.2% | +5.8% | +16.2% | +4.3% | clears all four | **void: hindsight** |
+
+- **Standing, as fixed before the score:** not a lead and not a candidate. Both price files rank a share lower if it
+  split later, so the long side holds names already known to have risen. PR1, the same idea on as-traded prices
+  with the sign turned, made -0.137% a month. Largest correlation with a stored rule: 0.59 (B20).
+- **Control, fixed now, before it is run** (`round3/lead/shdiag.py` `e5ccbf62ad433524`): on the names that have an as-traded
+  price in the option file at the month end, two books with the same names and months: **SHb**, SH1's signal as it
+  is, and **SHa**, the same signal times as-traded price over file close, which is the price level a trader saw
+  that day. Scored once each with `score7.py`. The gap SHb less SHa is what hindsight added. These are two more
+  looks at 2017-2023 and are counted as tries; neither can be a lead from this study (SHa is PR1 turned over).
+- **Count:** Study 6: 35 tries. All studies: 886.
