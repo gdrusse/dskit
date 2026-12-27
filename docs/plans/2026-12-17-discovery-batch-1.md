@@ -3851,3 +3851,41 @@ Positions to 2023 `positions.parquet` `94d609ba7bdf75fa` (364 rebalances); score
   the lead knows SPY's course in 2017-2023.
 
 **Tries in round 5: at most 7** (luck alone: 0.7 clear the p part).
+
+### Study 6 round 5, lanes J and K: handbacks and lead's checks (2026-12-27), before the scores
+
+**Lane J (mirror images).**
+- **Files (SHA-256, first 16), folder `round5/J`:** `RULES.md` `2807da869351239a`, `ml.py` `fa1792855d2aa406`,
+  `selection.json` `835936d455cdaa7f`; the lead's `inputs/costdrag.csv` `5fc6d4e03f4eda09` (330 rules, every cost
+  above 0) and `round5/lead/mlchk.py` `21a6dd636feaca6d` (own selection, and the scorer).
+- **Selection on 2017-2020:** 330 rules read over 1,007 sessions; 6 have fewer than 24 live months; of the 324, 13
+  mirrors reach t 1.66 (ids C 1, F 1, G 3, H 4, I 2, O 2) and 6 unmirrored rules do (B 1, C 2, E 1, H 1, S 1); none
+  is in both lists.
+- **Lead's check:** `mlchk.py select` rebuilt both lists from the raw series: equal, name for name.
+- **Stated before the score:** luck alone puts about 16 of 324 above t 1.66 on each side. 13 mirrors and 6 winners
+  are fewer than that, so 2017-2020 shows no surplus of steady losers once the mirror pays its costs. **3 tries.**
+
+**Lane K (regime models for SPY).**
+- **Files, folder `round5/K`:** `RULES.md` `efd1748130c3d693`, `rh.py` `89b9bc18b74d56c2`, `settings.json`
+  `b8539af84249a2f9`, `develop_log.json` `444d6766c2818470`, `positions_dev.parquet` `c132749605c08740`,
+  `counts_dev.json` `14fa1c7d3891891a`, `dev_table.json` `f41ad3ac858f7108`. Lead's `round5/lead/rhchk.py`
+  `9affcd24fbd33648` and scorer `score9.py` `e086e735e610382e`.
+- **Built:** 48 settings (12 a model), every refit on earlier days only, no random numbers; the chosen setting of
+  each model is the one with the largest t on 2001-2016 among those in SPY 5% to 95% of days.
+
+| Candidate | Chosen | 2001-2016 mean a month | t | At double cost | Days in SPY | Switches | Benchmark share k |
+|---|---|---|---|---|---|---|---|
+| RH1 two-state hidden Markov, weekly | sticky prior 10,000, 5-day average | +0.134% | 0.82 | +0.133% | 70% | 29 | 0.59 |
+| RH2 three-state hidden Markov, monthly | prior 3,000, 21-day average, out when the wild state leads | +0.117% | 0.76 | +0.117% | 87% | 9 | 0.74 |
+| RH3 switching variance, weekly | two regimes, 21-day average | -0.005% | -0.03 | -0.006% | 77% | 27 | 0.65 |
+| RH4 change-point alarm, weekly | rise of 1.5 in variance, bar 10, out 63 sessions | +0.145% | 0.87 | +0.144% | 77% | 18 | 0.69 |
+
+- **Lead's checks:** `rh.py` read: reads carry both date bounds, the history is joined at the end of 2016 only when
+  the lead's flag is set, each decision uses days up to its own close. `rhchk.py` rebuilt RH4 decision by decision
+  from `RULES.md` on 1999-2016: 4,529 sessions, 3,298 in SPY in both, no day different.
+- **Stated before the score:** with 16 years that hold two crashes, the best of 48 settings reaches a t of 0.87.
+  Nothing here was strong even in development. **4 tries.**
+- **Scoring note:** the scorer joins the history at 2016-12-30, so the first two sessions of 2017 carry the share
+  held before; the engine's own function would start flat. Cash and returns for 2017-2023 are the engine's.
+- **Builders' slips:** lane K edited `rh.py` after the development run to silence a warning (same behaviour; the
+  positions were made with the edited file, whose hash is the one above) and left rerun and log files in its folder.
