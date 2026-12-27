@@ -3919,3 +3919,38 @@ Positions to 2023 `positions.parquet` `94d609ba7bdf75fa` (364 rebalances); score
 - **Reading, lane K:** every model was caught by 2020, in SPY for the fall and out for the rebound. Sixteen years of
   development did not help; the two that ended above 0 owe it to 2017 and 2021-2022 and fail without three months.
 - **Round 5 closed:** 7 tries, none clears. Study 6: 34 tries. All studies: 885. Lane E (round 3) is still running.
+
+### Study 6 round 3, lane E: handback, lead's checks and a data trap (2026-12-27), before any score
+
+- **Files (SHA-256, first 16), folder `round3/E`:** `RULES.md` `60cd9b9273126160`, `sh.py` `c5ac882c577087c9`,
+  `finalists.json` `13f43753cddde34e`, `search_log.json` `4e0e31c1eb9feb14`, `positions_dev.parquet`
+  `1e0e6506eb8d0b19`, `counts_dev.json` `42a8372bdf9b2dfd`, `dev_table.json` `b8e898c6ba4714c3`. Lead's
+  `round3/lead/shchk.py` `770719364a0a4e2f`.
+- **Search:** 20,000 formulas, 50 generations, one seed. All 50 of the fittest stay above 0 at double cost on
+  2011-2016; 49 are dropped as copies (daily gains correlated above 0.7 with one ranked higher). **One finalist:
+  SH1 = the highest, over 126 sessions, of the lowest, over 63, of the 126-session high of the close; long the lowest
+  fifth, short the highest.** It is the share-price level, smoothed.
+- **Development figures:** 1999-2010 +1.280% a month, t 8.73 (double cost +1.254%); 2011-2016 +0.432%, t 3.60
+  (double cost +0.411%); above 0 in every year from 2000.
+- **Lead's rebuild:** `shchk.py` rebuilt SH1's positions on 1999-2016 with plain pandas and the fixed book: 470,065
+  cells, none different, hedge equal; 201 month ends traded from 2000-04-03.
+- **The trap, found by the builder and confirmed by the lead from the rows:** the Yahoo closes are adjusted for
+  every later split up to the day of the download (December 2026). In the file Apple closes 2016 at 28.955 and
+  Nvidia at 2.6685; as traded they closed near 115.82 and 106.74 (the lead's memory, not a file), exactly 4 and 40
+  times more: Apple's split of 2020, Nvidia's of 2021 and of 2024. A low price in this file marks a share that went
+  on to split, that is, one that went on to rise. All 50 of the fittest formulas use the close level. **SH1's
+  development result is hindsight, not a finding.**
+- **What this does and does not touch:** returns, dollar volume (close times volume) and dividend yield do not change
+  when both sides are adjusted alike, so rules built on those are not affected: the S09 book, lane F's 34 features
+  (none is a price or share-volume level) and lane K. A rule that ranks names on a raw close, a raw share volume or
+  a raw dividend amount is affected. The development file also carries facts dated after 2023 this way (the 2024
+  split); no row dated after 2016 was read from it.
+- **Decision, fixed before any score:** SH1 cannot be a lead whatever it scores. It is still run once on 2017-2023
+  as the method text says, and the number is logged as a measure of the trap in the 2017-2023 file, with two checks
+  made first and logged: how many names' closes in that file differ from the as-traded price in the option file
+  (`S`), and the rank correlation of SH1's signal with the as-traded price (the PR1 repeat test, line 0.6).
+- **Round 6 planned:** the same search with inputs that later splits cannot move; its method text follows before
+  any program is written.
+- **Builder's slips, as reported:** one empty `python -c`; `jq` tried (not installed); a repeat of the search still
+  running at the hand-back, which will rewrite `finalists.json` and `search_log.json` in place (the lead compares
+  the hashes); a cache size changed before the search; two extra modes in `sh.py`; no file hashes handed back.
