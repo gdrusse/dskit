@@ -3687,3 +3687,35 @@ FXY, 096742 FXB, 232741 FXA, 090741 FXC, 098662 UUP, 088691 GLD, 084691 SLV, 085
 - The two bet opposite ways at extremes; both count as tries.
 
 **Tries in round 4: 6** (luck alone: 0.6 clear the p part).
+
+### Study 6 round 3, lane F: handback and lead's checks (2026-12-26), before the score
+
+- **Files (SHA-256, first 16), folder `round3/F`:** `RULES.md` `8cf2c0fe53481900`, `le.py` `b9bea500d65258b6`,
+  `settings.json` `efd3bf0dbf508bc9`, `develop_log.json` `314fd062d28fdb3b`, `dev_table.json` `129123ac61057337`,
+  `positions_dev.parquet` `bfd93e175b18081b`, `counts_dev.json` `ab171ac21c3f5037`, `models/ridge.json`
+  `95043f28b94e8e46`, `models/lgb.txt` `6bff51cd82628c07`. Lead's files in `round3/lead`: `lechk.py`
+  `7078c4b64635a598`, `lewf.py` `3a5069c67e8cdaa2`, the scorer `score7.py` `4e2da23e376fcb19`.
+- **Built:** 34 features from closes, volumes and dividends, ranked across the month's names; 60,892 name-months,
+  59,212 with a target. 21 settings (8 ridge, 12 boosted trees, 1 mix), each judged by the t of its walk-forward
+  book on 2005-2016 (fit to year Y-1, predict year Y). Three candidates, fitted once on 1999-2016 and saved as text.
+
+| Candidate | Chosen | Walk-forward 2005-2016, mean a month | t | At double cost | Months above 0 | Years above 0 |
+|---|---|---|---|---|---|---|
+| LE1 ridge | alpha 10, the 24 features without a 252-session window | +0.438% | 3.45 | +0.362% | 90 of 144 | 10 of 12 |
+| LE2 boosted trees | 16 leaves, 300 rounds, 200 rows a leaf | +0.309% | 2.74 | +0.234% | 86 | 10 |
+| LE3 mix | mean of the two ranks | +0.399% | 3.32 | +0.325% | 90 | 10 |
+
+- **Lead's checks:** `le.py` read line by line: features use closes up to the month end, a training row is used only
+  when its target ended by the cutoff, the positions mode reads the saved models and the given files alone and
+  refuses a date after 2016 without the lead's flag. `lechk.py` rebuilt LE1's positions on 1999-2016 with its own
+  feature code (window by window, from `RULES.md` and the saved coefficients): 492,505 non-zero cells each, none
+  different, gap 0. `lewf.py` reran LE1's walk-forward with its own features, targets and fits: +0.437% a month, t
+  3.44, +0.362% at double cost on the same 144 months (the builder: +0.438%, 3.45).
+- **Stated before the score:** the development figure is on names that survived to 2017. LE1 leans on short windows
+  (reversal and volume), the kind of pattern a survivors-only sample flatters most: a fallen name that is still in the
+  file is one that recovered. 2017-2023 has no such lean. **3 tries** (luck alone: 0.3 clear the p part).
+- **Correction to the plan:** the yield file named for these lanes (`followups/test3_inputs/dgs3mo.csv`) ends in 2016.
+  The 2017-2023 score uses the engine's own file of the same series (`index_options/features/fred_graph/dgs3mo.csv`,
+  lines outside 2017-2023 skipped by their date text). The lane G builder found this; no score had been run.
+- **Slips:** the builder ran `python -c 1` once (a no-op) and left check files in its folder. The lead started python
+  on standard input once to edit a script; the compute gate blocked it and nothing ran.
