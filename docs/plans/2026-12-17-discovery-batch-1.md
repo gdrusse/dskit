@@ -3497,3 +3497,32 @@ check against the builder's file to 2020-12-30: 341,139 rows each, gap 0; no dou
   2020. With 46 noisy features and at most 70 months of history there is nothing stable for it to learn; its one good
   year in development was the 2020 rebound.
 - **Count:** 14 tries in Study 6 (luck alone: 1.4), none clears. All studies: 865.
+
+### Study 6 round 2, lane C: handback and lead's checks (2026-12-26), before the score
+
+- **Files (SHA-256, first 16), folder `round2/C`:** `RULES.md` `1cacfd420fbbf1b9`, `rg.py` `69a0e1ee40435c6b`,
+  `settings.json` `a006da4dd589e79e`, `develop_log.json` `4f04e4ba5f06403f`, `positions_cut.parquet`
+  `e727ec935ae68ff2`, `counts_cut.json` `dc8b35a25d7dadde`. Scorer `lead_score.py` `93bee93fb91dd86d`.
+- **Models:** each is refitted at every week end on all days from 2017-01-03 to that day and holds the fund when the
+  filtered state on that day is the low-variance one. Hidden Markov fits are the builder's own (4 restarts, 150
+  steps, seed 20261226). 48 settings tried (12 a model), the largest t kept among those in the fund on 5% to 95% of
+  days. Four candidates; a fifth was not used.
+
+| Candidate | Model and fund | 2018-2020 mean a month | t | At double cost | Without best 3 | 2018 | 2019 | 2020 | Days in fund | Switches |
+|---|---|---|---|---|---|---|---|---|---|---|
+| RG1 | two-state hidden Markov on returns, IWM | -0.225% | -0.37 | -0.229% | -0.944% | +9.2% | -7.4% | -9.9% | 61% | 35 |
+| RG2 | three-state hidden Markov on returns and VIX over VIX3M, IWM | +0.426% | 1.02 | +0.423% | -0.069% | +4.9% | -1.7% | +12.1% | 20% | 22 |
+| RG3 | switching variance, two regimes, SPY | -0.293% | -0.58 | -0.297% | -0.823% | +2.0% | -1.9% | -10.7% | 51% | 31 |
+| RG4 | change-point alarm on variance, 63-day look-back, QQQ | +0.059% | 0.22 | +0.058% | -0.309% | -0.1% | +0.2% | +2.0% | 7% | 4 |
+
+- **Gain as scored:** the rule's gain less cost, less the same fund held at the constant share that gives the rule's
+  own volatility, that share taken over the scored months only (2021-2023 in the lead's run).
+- **Lead's checks:** `rg.py` read: every fit ends at the decision day, the state is read from the forward filter on
+  that day, labels are set again at each refit, and the position is reached at the next close. A separate script
+  rebuilt RG4 from the raw QQQ file and the cash rate: 756 sessions, 0 differ. RG1 to RG3 were checked by reading the
+  code and by the builder's determinism and cut checks (the fits depend on its random starts).
+- **Stated before the score:** every setting of RG1 and RG3 had a negative t in development and they are scored only
+  because the method text asks for each model's best; RG4 is in the fund on 7% of days and is barely a timing rule.
+  **4 tries** (luck alone: 0.4).
+- **Builder's slips, as reported:** one `python3 -c` on its own two JSON files (no market data); three copies of
+  check files kept in the lane folder; `RULES.md` restates the method text because it could not see the log.
