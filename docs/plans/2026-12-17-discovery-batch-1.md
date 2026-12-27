@@ -3303,3 +3303,35 @@ methods of search and combination instead of single rules. Evidence:
 - Printed beside them, not a try: CB0, the equal-weight mix of all 600.
 
 **Tries in round 1: at most 10** (luck alone: about 1 clears the p part).
+
+### Study 6 round 1, lane B: handback and lead's checks (2026-12-26), before the score
+
+- **Files (SHA-256, first 16), folder `round1/B`:** `RULES.md` `66b2ae82ab9c3b4e`, `cb.py` `69a65960b1c8f184`,
+  `settings.json` `bcc06c2744bfd1d2`, `develop_log.json` `8e39e06e88817089`, `weights_cut.parquet` `3f1f6582288ba42c`,
+  `counts_cut.json` `474354200c6e9908`. The lead's scorer for both lanes: `lead_score.py` `93bee93fb91dd86d`.
+- **Data, 2017-2020:** 600 rules in 17 families, 1,007 sessions, no missing cell, no two columns equal. No series at
+  double cost is stored, so the double-cost line doubles the switching cost only. `daily.parquet` differs from
+  `daily_b2.parquet` in 13 columns and is not used.
+- **Settings:** 60 tried (12 a method), each chosen by the largest t on 2018-2020, the same months the figures below
+  come from. No position before 2018-01.
+
+| Method | Chosen | 2018-2020 mean a month | t | Without best 3 | Rules held (median) |
+|---|---|---|---|---|---|
+| CB0 equal weight of all (not a try) | none | -0.176% | -3.46 | -0.228% | 599 |
+| CB1 rule momentum | top 5 over 3 months | -0.100% | -0.30 | -0.481% | 5 |
+| CB2 family momentum | top 2 families over 12 months | -0.060% | -0.37 | -0.264% | 20 |
+| CB3 shrunk mean-variance | 24 months, shrink 0.9 | -0.087% | -2.02 | -0.132% | 230 |
+| CB4 Hedge weights with a cash arm | eta 100, 12 months | +0.420% | 0.98 | -0.047% | 3 above 0.1% |
+| CB5 risk weighting | 12 months, 50 calmest | -0.057% | -1.12 | -0.118% | 50 |
+
+- **Lead's checks:** `cb.py` read line by line: weights at a month end use rows up to that month end, are held for
+  the next month, and the cost falls on its first session. A separate script rebuilt CB0, CB1, CB4 and CB5 from the
+  raw files (read to 2020-12-31): every weight equal (gap 0) and the same mean, t and month counts. CB2 and CB3 were
+  checked by reading the code only.
+- **Stated before the score:** the plain average of the 600 rules loses 0.18% a month, so most rules lose after
+  costs; only CB4 is above 0 on 2018-2020, in-sample, and it is at times wholly in one rule (largest weight 0.99999).
+  **5 tries** (luck alone: 0.5 clear the p part).
+- **Builder's slips, as reported:** each stored file is one row group, so the reading library decodes every row
+  before it applies the date bound (the bounds were in every read call; no row after 2020 reached the program); the
+  data checks ran before `RULES.md` was written (no combined gain existed then); a test started the score mode without
+  the lead's flag to confirm it refuses (it exited at once and read nothing); helper scripts sit in the lane folder.
