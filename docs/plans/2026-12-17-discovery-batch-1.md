@@ -3758,3 +3758,5 @@ scores `score/scores_2017_2023.csv` `acc6ee805bf60e02`.
 - **Lead's checks:** `xachk.py`, written from the rule text, rebuilt all four rules on rows to 2020: 45,216, 30,135,
   22,785 and 45,216 non-zero cells, none different (largest gap 3e-17).
 - **4 tries** (luck alone: 0.4). Scored on 2018-02 to 2023-12, 71 months.
+- **Lead's program hashes for lanes G and H, fixed before any fund score:** `round4/lead/xachk.py` `6fe0d392bf5aac82`,
+  `round4/lead/score8.py` `ddceed413c09d348`. (The message of commit `8c3a1682` carries a garbled line about these; this is the record.)
