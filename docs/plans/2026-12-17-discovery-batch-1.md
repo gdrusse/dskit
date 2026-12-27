@@ -3995,3 +3995,52 @@ ends traded from 2018-05-01.
   that day. Scored once each with `score7.py`. The gap SHb less SHa is what hindsight added. These are two more
   looks at 2017-2023 and are counted as tries; neither can be a lead from this study (SHa is PR1 turned over).
 - **Count:** Study 6: 35 tries. All studies: 886.
+
+### Study 6 lane E control (run once by the lead, 2026-12-27, after commit `3bac5917`): the pass was hindsight
+
+`round3/lead/diag/positions.parquet` `bafa957891e6ee2c`, `diag/score/scores_2017_2023.csv` `6d2fdfd03bbee26d`. Same
+names (a median of 160 ranked, 32 a side), same 68 months; the two books differ in 38,059 of 90,701 cells.
+
+| Book | Mean a month | t | p | At double cost | Without best 3 | 2020 | 2021 | 2022 | 2023 | Bar |
+|---|---|---|---|---|---|---|---|---|---|---|
+| SHb, the file's price level (knows later splits) | +0.693% | 2.55 | 0.006 | +0.661% | +0.474% | +4.2% | +9.5% | +18.8% | +11.0% | clears |
+| SHa, the price level seen that day | +0.217% | 0.61 | 0.274 | +0.185% | -0.036% | -13.1% | +12.8% | +18.4% | -0.9% | **fails** |
+
+- **Reading:** knowing later splits adds about 0.48% a month. Without it the formula is "buy low-priced shares",
+  which fails, as PR1 already showed. **SH1 is void and lane E found nothing.**
+- **Rule for every later lane:** no raw close, raw share volume or raw dividend amount may be compared across names.
+  Returns, close times volume, dividend over price, and a price over its own past price are safe.
+- **Count:** Study 6: 37 tries (SH1 and the two control books included), none a lead. All studies: 888.
+
+### Study 6 round 6 (the last), fixed before any program is written (2026-12-27)
+
+**Lane E2, SX: the formula search again, on inputs later splits cannot move.**
+- Everything as lane E (`round3/E/RULES.md` `60cd9b9273126160`: book, operators, windows, depth, seed, 20,000
+  formulas, fitness on 1999-2010, finalist rule on 2011-2016, at most five) except the five inputs: the daily total
+  return; close times volume; the dividend over the previous close; the close over its 126-session high; the close
+  over its 126-session low.
+- A guard the program must pass before the search and again on the 50 fittest: with every name's closes and
+  dividends multiplied by a different constant and its volumes divided by it, every input and every book is
+  unchanged.
+- The lead runs the frozen finalists on the 2017-2023 files and scores from the first month with a position
+  (about January 2019, since a formula can look back 504 sessions) to 2023-12, on the study's bar.
+
+**Lane M, LM: three long-memory rules, fixed here from published or common practice; nothing is fitted.**
+- History: the 1999-2016 file and the 2017-2023 file joined name by name (checked above: 399 of 403 shared names
+  meet within 10%, dollar volume agrees). The two files are not chained: the first session of 2017 has no return
+  for any name, so January 2017's month return lacks that one session for all. A month's return is the sum of its
+  daily log total returns and is missing if any other session lacks one.
+- At each month end, for the month that follows (S09 book: top 300 by dollar volume, at least 50 ranked, long the
+  top fifth, short the bottom fifth, SPY hedge):
+  - **LM1 long-term reversal:** long the lowest return over the 48 months that end 12 months back (months 13 to 60
+    before the holding month), short the highest. All 48 needed.
+  - **LM2 seasonality:** long the highest average return in the holding month's calendar month over the previous 10
+    years, short the lowest. At least 5 of the 10 needed.
+  - **LM3 dividend growth:** among names that paid a dividend in the 12 months that ended five years ago, long the
+    highest ratio of the last 12 months' dividends to those, short the lowest. Both 12-month spans complete.
+- The builder reads 1999-2016 only, computes no gain, and proves the join on that file alone with the seam moved to
+  2011. The lead runs to 2023 and scores 2017-01 to 2023-12, 84 months, with `score7.py`, on the study's bar.
+- **Weaknesses, stated now:** the history holds only names alive in January 2017, which is the right set for a book
+  that starts in 2017. Four shared names do not meet cleanly at the seam; LM3's ratio is wrong for them in the
+  months that span it. 132 names of the 2017-2023 file have no dividend field and are never ranked.
+- **Tries:** at most 5 and 3. After this round the study stops.
