@@ -3335,3 +3335,52 @@ methods of search and combination instead of single rules. Evidence:
   before it applies the date bound (the bounds were in every read call; no row after 2020 reached the program); the
   data checks ran before `RULES.md` was written (no combined gain existed then); a test started the score mode without
   the lead's flag to confirm it refuses (it exited at once and read nothing); helper scripts sit in the lane folder.
+
+### Study 6 round 1, lane B results on 2021-2023 (scored once by the lead, 2026-12-26, after commit `f295f6cc`): all five fail
+
+Full weights `weights.parquet` `529ea6ac655609b3` (73 month ends); cut check against the builder's file to 2020-11:
+54,177 rows each, gap 0. Scores `scores_2021_2023.csv` `6bb02ff389d94244`.
+
+| Method | Mean a month | t | p | At double switching cost | Without best 3 | Months above 0 | 2021 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| CB0 equal weight (not a try) | -0.053% | -0.62 | 0.731 | -0.053% | -0.130% | 16 of 36 | -2.0% | +2.4% | -2.3% | (comparison) |
+| CB1 rule momentum | -0.239% | -0.53 | 0.698 | -0.385% | -0.664% | 18 | +5.5% | +3.9% | -18.0% | **fail** |
+| CB2 family momentum | -0.355% | -2.62 | 0.993 | -0.421% | -0.465% | 14 | -1.1% | -3.3% | -8.4% | **fail** |
+| CB3 shrunk mean-variance | -0.065% | -0.97 | 0.831 | -0.093% | -0.115% | 19 | -1.0% | +0.6% | -2.0% | **fail** |
+| CB4 Hedge weights | -0.252% | -0.37 | 0.640 | -0.354% | -0.855% | 19 | -19.8% | +3.4% | +7.4% | **fail** |
+| CB5 risk weighting | -0.042% | -1.32 | 0.902 | -0.078% | -0.080% | 15 | +0.4% | -1.6% | -0.4% | **fail** |
+
+- **Lead's check after the score:** a separate script recomputed CB0, CB1, CB4 and CB5 on 2021-2023 from the raw
+  series: same means, t and month counts, weights equal (gap 0).
+- **Reading:** no way of leaning on what worked lately among the 600 rules beats their plain average, and the plain
+  average loses. Past gains of these rules say nothing about their next month. The only method above 0 in
+  development (CB4) lost 19.8% in 2021 by sitting in one rule.
+- **Count:** 5 tries in Study 6 (luck alone: 0.5), none clears. All studies: 856.
+
+## Study 6 round 2: methods fixed on 2026-12-26, before any program is written
+
+**Lane D, LD: a learner that ranks stocks on every stored feature.**
+- Each month end, for each of the month's 300 names: features from the stock file (returns, ranges, volatility and
+  dollar volume over 5 to 252 sessions), the feature file and the option file (levels and 21-session changes), at
+  most 60 in all, each turned into its rank across names. The builder writes the exact list to `round2/D/RULES.md`
+  before any fit. A name with a missing feature keeps it missing where the learner allows it and is left out where it
+  does not; nothing is filled.
+- Target: the name's beta-hedged return over the next calendar month.
+- Learners, at most five candidates LD1 to LD5: a ridge regression (the plain comparison, and a try), boosted trees
+  fitted to the return, boosted trees fitted to the rank order, and at most two mixes of those. Each is refitted at
+  every month end on all earlier months only (the first 12 months are warm-up), and its forecast feeds
+  `stocks(forecast, +1, "M", 0.2, 50)`. Settings come from a grid of at most 12 a learner, chosen on 2018-2020.
+- Repeat test: a candidate whose 2018-2020 daily gains correlate above 0.8 in absolute value with any of the 600
+  stored series is a repeat and is dropped. On 2021-2023 the lead runs the same monthly refits with the settings frozen.
+
+**Lane C, RG: regime models that time a fund.**
+- Funds: SPY, QQQ and IWM from the engine's bars. A model reads only the fund's own daily returns and ranges, the
+  VIX family on disk and the Treasury yields on disk, up to the decision day.
+- Models, at most five candidates RG1 to RG5, of these kinds: a hidden Markov model with two or three states, a
+  Markov-switching variance model, and a change-point detector. Each is refitted on all earlier days only (the first
+  12 months are warm-up) at each decision day (weekly or monthly, fixed by the builder before any gain is computed),
+  and holds the fund when the calm state is the likelier one, cash otherwise.
+- Scored as the timing rules of study 5 were: against the same fund held at the rule's own average exposure and
+  volatility, costs as charged there. Settings from a grid of at most 12 a model, chosen on 2018-2020.
+
+**Tries in round 2: at most 10** (luck alone: about 1).
