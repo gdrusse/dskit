@@ -4083,3 +4083,13 @@ Positions on the joined history to 2023 `M/positions.parquet` `a3f26475caa68ecc`
 - **Reading:** long-term reversal is the value trade under another name: it lost four years running and won 2021
   and 2022. Seasonality and dividend growth are noise around zero. Long history adds nothing here.
 - **Count:** Study 6: 40 tries, none a lead. All studies: 891. Lane E2 is still running.
+
+### Study 6 round 6, lane E2: guard amended before any formula is evaluated (2026-12-27)
+
+- The rescaling guard stopped the search before it began: 8 cells of the return input differ by more than 1 part
+  in a billion between the two copies. All 8 are returns near 0.0000000045, where the two copies differ by 2e-16:
+  rounding, not scale. The other four inputs, the universe and the betas are identical.
+- **Amendment by the lead:** a cell passes if its absolute gap is 1e-12 or less, or its relative gap 1e-9 or less.
+  The test on the 50 fittest books after the search is unchanged. Nothing had been evaluated.
+- Lane E's repeat of the old search finished with the same `finalists.json` (`13f43753cddde34e`): the search is
+  repeatable.
