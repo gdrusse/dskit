@@ -3625,3 +3625,65 @@ the builder's file to 2020-12-31: 3,024 rows each, 0 differ. Scores `scores_2021
 **Received from session `intraday-entry-exit` (2026-12-26, a suggestion, nothing scored there):** the mirror image
 of logged stock rules that lost steadily, chosen on 2017-2020 and held over 2021-2023. Kept as a possible lane for a
 later round. Its unrun program `meta1/meta1.py` in this study's D: folder belongs to that session and is left as it is.
+
+## Study 6: downloads done and checked (2026-12-26); round 4 fixed before any program is written
+
+- **Stored** at `/mnt/d/Storage/projects/dskit/raw/study6-free-public/v20261226` (40 MB): 64 of 64 funds and 21 of 21
+  CFTC yearly files, none missing, no event or line outside its window. Lead's files in `round3/lead`: `dl6.py`
+  `cbfdcfe10588b046`, `chk6.py` `ec00215b8b091618`, `peek6.py` `aa76752c1172e9c2`, `map6.py`, `checks6.json`
+  `80c31badfd2a5d0f`. The run went through the storage guard (1 GiB on D: declared).
+- **Fund checks, all 64 pass:** 1,760 sessions each from 2017-01-03 to 2023-12-29, equal to the local SPY sessions
+  (XLC from 2018-06-19, 1,393); no duplicate, unordered or missing date; no null close; no bad print; dividends all on
+  sessions. Yahoo's SPY and QQQ closes equal the local files on every day; IWM's largest gap is 0.08%. Three splits
+  (BIL, UNG, USO), closes already adjusted. CPER has 21 days with no volume. Seven funds pay nothing (CPER FXY GLD
+  PPLT SLV UNG USO).
+- **CFTC checks:** 365 weekly reports from 2017-01-03 to 2023-12-26 in each family, 52 or 53 a year, as of a Tuesday
+  (a Monday in 6 holiday weeks), no market twice in a week. The 20 contract codes used below are present in the
+  legacy report on all 365 weeks, except the Russell 2000 code (333 weeks from 2017-08-15).
+- **No return has been computed on these data.** The rules below are the lead's, taken from published work with the
+  settings fixed here; nothing is fitted. Builders build positions blind on rows to 2020-12-31 and compute no
+  return. The lead runs each program to 2023-12-31 and scores every month with a position (71 or 72 months), on the
+  study's bar.
+- **Weaknesses, stated now:** the lead knows the broad course of markets in 2018-2023 (trend rules had a good 2022;
+  speculators were short the yen while it fell), so rules were kept to published forms and ones whose result the
+  lead could guess were left out (a sort of markets on the speculators' average position). The two publication
+  delays below are from the lead's memory and must be checked before any pass is trusted. No borrow fee is charged
+  on short fund positions.
+
+**Shared book arithmetic for fund lanes.** Calendar: the downloaded SPY's sessions. A fund's daily total return is
+(close + dividend of that day) / previous close - 1. Weights are set at the close of a rebalance session and held;
+a fund with no close on a day or the next has weight 0 that day. Daily gain = sum of yesterday's weights x (total
+return - cash), cash the 3-month yield of the day before / 100 / 252. Costs: 5 bp on every weight change, the
+engine's drift charge at 5 bp, both doubled for the double-cost line. sigma = standard deviation of a fund's last 63
+daily total returns (all present).
+
+**Lane G, XA: four published cross-asset rules on 62 funds, monthly.** Classes: sectors (XLB XLC XLE XLF XLI XLK
+XLP XLRE XLU XLV XLY); US broad (SPY QQQ IWM MDY MTUM USMV VNQ); countries (EFA EEM VGK EWJ EWG EWU EWC EWA EWZ EWW
+EWY EWT EWH FXI INDA EWL EWS); bonds (IEI IEF TLH TLT TIP LQD HYG EMB MUB MBB BNDX AGG); commodities (GLD SLV USO
+UNG DBC DBA DBB CPER PPLT); currencies (UUP FXE FXY FXB FXA FXC). BIL and SHY are left out as cash-like. At each
+month's last session e, with closes on all of the last 253 sessions; positions are reached at the next close.
+- **XA1, trend:** sign of the 252-session total return less cash over the same sessions; raw weight = sign / sigma /
+  (funds of its class with a signal); weights = raw / sum of absolute raw.
+- **XA2, relative strength inside each class:** total return from 252 to 21 sessions ago. In a class with at least 6
+  ranked funds, long those ranked above 2/3 and short those at or below 1/3 (pct rank, method first). Inside a class
+  each side's weights are in proportion to 1/sigma and sum to half the class's share; a class's share is in
+  proportion to 1 / (mean sigma of its held funds); shares sum to 1.
+- **XA3, yield:** dividends of the last 252 sessions / close, built as XA2, in the four paying classes only (sectors,
+  US broad, countries, bonds).
+- **XA4:** the mean of the weights of XA1, XA2 and XA3.
+
+**Lane H, CT: two published readings of futures positioning, weekly, 20 markets.** Legacy report codes and funds:
+13874A SPY, 209742 QQQ, 239742 IWM, 244042 EEM, 244041 EFA, 043602 IEF, 020601 TLT, 044601 IEI, 099741 FXE, 097741
+FXY, 096742 FXB, 232741 FXA, 090741 FXC, 098662 UUP, 088691 GLD, 084691 SLV, 085692 CPER, 076651 PPLT, 067651 USO,
+023651 UNG.
+- Speculators' net position NS = (non-commercial long - non-commercial short) / open interest. z = (NS - mean of the
+  market's last 52 reports, this one included) / their standard deviation; all 52 must be present.
+- A report as of day T is used from the first session at least 7 calendar days after T; that session is a rebalance.
+  Two delays: reports as of 2018-12-24 to 2019-02-26 are used from 2019-03-18, and those as of 2023-01-31 to
+  2023-03-21 from 2023-04-10. A market whose latest usable report is as of more than 35 days before the session is flat.
+- **CT1, with the speculators:** weight = clip(z, -2, 2) / 2 x (1/sigma) / (sum of 1/sigma over markets with a z).
+- **CT2, against the speculators at extremes:** -1 where z is 1.5 or more, +1 where z is -1.5 or less, else 0, times
+  the same 1/sigma share.
+- The two bet opposite ways at extremes; both count as tries.
+
+**Tries in round 4: 6** (luck alone: 0.6 clear the p part).
