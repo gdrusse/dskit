@@ -3384,3 +3384,42 @@ Full weights `weights.parquet` `529ea6ac655609b3` (73 month ends); cut check aga
   volatility, costs as charged there. Settings from a grid of at most 12 a model, chosen on 2018-2020.
 
 **Tries in round 2: at most 10** (luck alone: about 1).
+
+### Study 6 round 1, lane A: handback and lead's checks (2026-12-26), before the score
+
+- **Files (SHA-256, first 16), folder `round1/A`:** `RULES.md` `bfce17df6afb995c`, `sg.py` `f2e794d581114a58`,
+  `finalists.json` `a7bb516205704b32`, `search_log.json` `d93bce48d33a48ed`, `positions_cut.parquet`
+  `9e540b1d6ca57528`, `counts_cut.json` `397f622c9fc21ede`. Scorer `lead_score.py` `93bee93fb91dd86d`.
+- **Search as run:** genetic, seed 20261226, population 400, 49 generations, 20,000 formulas evaluated (381 invalid),
+  24 inputs, fitness the t of monthly gains on 2017-2019 less 0.05 a node. Of the 50 fittest: 5 lost in 2020 at
+  double cost, 41 were the same book as a finalist ranked higher (correlation above 0.7), none was a repeat of the
+  600 stored series (largest correlation 0.54), 4 are finalists.
+
+| Finalist | Formula | t on 2017-2019 (searched) | 2020 mean a month, t | 2020 at double cost | Names a side |
+|---|---|---|---|---|---|
+| SG1 | 63-session high of (volume / gx + 126-session deviation of the 25-delta put volatility) | 3.95 | +1.72%, 2.82 | +1.65% | 24 / 23 |
+| SG2 | 126-session high of (volume / gx / 63-session low of `spr`) | 4.27 | +0.66%, 2.74 | +0.63% | 20 / 19 |
+| SG3 | 63-session deviation of (volume / gx - 126-session high of `rv_66`) | 3.96 | +0.72%, 2.17 | +0.68% | 22 / 21 |
+| SG4 | 126-session high of ((volume - `vl_log_dollar_volume`) / gx) | 3.92 | +0.90%, 1.86 | +0.85% | 22 / 21 |
+
+- **They are one idea, not four:** each is share volume divided by `gx`, the option file's net gamma (gamma times open
+  interest, calls plus, puts minus), and the added terms are small beside it. Their daily gains correlate 0.54 to 0.69.
+- **Lead's checks:** `sg.py` read (the formula values use the same session and earlier ones only; the three open
+  reads of the engine are bounded by a wrapper, the engine itself unchanged). A separate script rebuilt the four
+  signals with plain table operations on 2017-2020 and passed them to the engine's `stocks()`: every weight equal to
+  the builder's file (gap 0; 38,204, 24,713, 26,681 and 31,985 rows), no doubtful name held.
+- **Stated before the score:**
+  - The t values of 2017-2019 are the best of 20,000 and mean nothing by themselves; 2020 is the first honest look,
+    and it was used to pick among 50, so 2021-2023 is the test.
+  - `gx` is present on under a third of name-sessions; the book holds about 22 names a side, not 60.
+  - Open interest is null on many rows before 2018-12-14, so `gx` in the search years is partly an artefact of which
+    rows have it; 2020 and 2021-2023 are clear of that.
+  - Positions on 2020-12-31 differ between the cut and the full build (the engine's last loaded session holds nothing);
+    the cut check runs to 2020-12-30.
+- **Repeat test added by the lead, fixed now, before it is computed:** share volume over net gamma may be the share
+  price under another name, as RT1 was. For each finalist, the rank correlation across the ranked names between its
+  signal and the unadjusted share price (`S` in the option file), at each month end of 2017-10 to 2020-11, and its
+  median. Above 0.6 in absolute value: a repeat of PR1, not scored (the test and line fixed for RT1).
+- **Builder's slips, as reported:** one start of python with an empty input (it ran nothing); a helper script and a
+  fourth mode (`check`) beyond the brief; `RULES.md` edited once before any formula was evaluated.
+- **Tries:** at most 4 in this lane (luck alone: 0.4).
