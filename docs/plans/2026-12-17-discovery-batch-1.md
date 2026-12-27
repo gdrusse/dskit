@@ -3818,3 +3818,36 @@ Positions to 2023 `positions.parquet` `94d609ba7bdf75fa` (364 rebalances); score
   against them at extremes lost steadily, and its mirror image after costs would have made about 0.04% a month, far
   from the bar. Weekly positioning, a week late, says nothing usable about the next week in these 20 markets.
 - **Round 4 closed:** 6 tries, none clears. Study 6: 27 tries. All studies: 878.
+
+## Study 6 round 5: methods fixed on 2026-12-27, before any program is written
+
+**Lane J, ML: mirror images of stock rules that lost steadily** (the suggestion received from session
+`intraday-entry-exit`, its rule kept as written there).
+- Data: the stored daily net gains of the 330 stock books of batches 2 and 3 (ids S and O; B to I), and each rule's
+  average monthly cost (`costdrag` of the results tables, copied by the lead to `round5/inputs/costdrag.csv`; the
+  builder sees no score). The timing rules are left out: their benchmark constant does not mirror.
+- Selection on 2017-01 to 2020-12 only: a rule's live months run from its first month with a non-zero result; at
+  least 24 are needed. Mirror month = -(stored month) - 2 x cost (3 x for the double-cost line). Keep every mirror
+  whose t over its live months is 1.66 or more.
+- **ML1:** the kept mirrors in equal parts, unchanged over 2021-01 to 2023-12, with 10 bp of capital to set up (20 bp
+  at double cost). **ML2:** the unmirrored rules with a t of 1.66 or more, held the same way (double cost: stored
+  month - cost). **ML3:** both sets together in equal parts. No rule kept means no position.
+- Weak points, stated now: the cost is an average over 2017-2023, not each day's, so a pass needs an exact rebuild
+  from positions; several ids are one signal list in different forms; the idea came from a count of losers over all
+  of 2017-2023, which includes the test years.
+
+**Lane K, RH: regime models for SPY developed on 1999-2016.**
+- Inputs: SPY's daily closes and dividends only (the pre-2017 Yahoo file; from 2017 the local file), nothing else.
+- Models, at most four candidates RH1 to RH4, of the kinds of lane C: a hidden Markov model with two or three
+  states, a Markov-switching variance model, a change-point detector. Each is refitted on all earlier days only at
+  each decision day (weekly or monthly, fixed before any gain is computed) and holds SPY when the calm state is the
+  likelier one, cash otherwise. Settings from a grid of at most 12 a model, chosen on the gains of 2001-2016 (the
+  first two years are warm-up) by a rule written before any gain is computed.
+- Scored as the engine scores SPY timing: the wanted share is reached at the next close; gain = share x (SPY total
+  return - cash) - 0.5 bp on changes - k x (SPY total return - cash), k the ratio of the two volatilities over the
+  scored span. The lead runs each frozen candidate on 1999-2023 (its history continues through 2016) and scores
+  2017-01 to 2023-12, 84 months, on the study's bar.
+- Weak points, stated now: the benchmark constant is set with hindsight, as in every timing rule of these studies;
+  the lead knows SPY's course in 2017-2023.
+
+**Tries in round 5: at most 7** (luck alone: 0.7 clear the p part).
