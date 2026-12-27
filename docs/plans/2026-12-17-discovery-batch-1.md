@@ -3476,3 +3476,24 @@ Full weights `weights.parquet` `529ea6ac655609b3` (73 month ends); cut check aga
 - **Builder's slips, as reported:** one start of python on an empty input from inside the lane folder; four copies of
   the positions file and run logs written to the session scratchpad instead of the lane folder; a data probe ran
   before `RULES.md` was written (no fit), after which one planned ridge feature set was replaced.
+
+### Study 6 round 2, lane D results on 2021-2023 (scored once by the lead, 2026-12-26, after commit `520d5b80`): all five fail
+
+Full build `positions.parquet` `cdaf97c2840c502a` (701,911 rows to 2023-12-28, 752 sessions held in 2021-2023); cut
+check against the builder's file to 2020-12-30: 341,139 rows each, gap 0; no doubtful name held. Scores
+`scores_2021_2023.csv` `ba9833baf985b475`.
+
+| Candidate | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2021 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| LD1 ridge | -0.179% | -0.36 | 0.635 | -0.271% | -0.796% | 16 of 36 | +0.8% | +5.1% | -12.4% | **fail** |
+| LD2 boosted trees on the return | -0.187% | -0.39 | 0.650 | -0.267% | -0.733% | 17 | -3.1% | +3.1% | -6.7% | **fail** |
+| LD3 boosted trees on the rank | -0.339% | -0.78 | 0.779 | -0.422% | -0.732% | 16 | -1.6% | -2.5% | -8.1% | **fail** |
+| LD4 mix of LD2 and LD3 | -0.322% | -0.65 | 0.737 | -0.402% | -0.865% | 15 | -0.7% | -2.1% | -8.8% | **fail** |
+| LD5 mix of all three | -0.252% | -0.45 | 0.670 | -0.337% | -0.859% | 17 | +3.4% | +2.6% | -15.1% | **fail** |
+
+- **Lead's check after the score:** the separate rebuild of LD1 over 2017-2023 gives every weight equal (81,983 rows,
+  gap 0) and the same mean, t and month count on 2021-2023.
+- **Reading:** a learner given every stored feature, refitted monthly, loses in five of the six calendar years outside
+  2020. With 46 noisy features and at most 70 months of history there is nothing stable for it to learn; its one good
+  year in development was the 2020 rebound.
+- **Count:** 14 tries in Study 6 (luck alone: 1.4), none clears. All studies: 865.
