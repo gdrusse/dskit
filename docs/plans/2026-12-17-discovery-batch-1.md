@@ -3781,3 +3781,23 @@ Positions to 2023 `positions.parquet` `2328b621776430f0` (71 month ends); scores
   anything. All four gained in 2022 and gave it back in 2018, 2020 and 2023. Trend, relative strength and yield
   across asset classes are published and crowded; on 62 liquid funds over these six years they paid nothing.
 - **Count:** Study 6: 25 tries, none clears. All studies: 876.
+
+### Study 6 round 4, lane H: handback and lead's checks (2026-12-26), before the score
+
+- **Files (SHA-256, first 16), folder `round4/H`:** `RULES.md` `8e3112c7e5132b4d`, `ct.py` `69a70b2d95e86561`,
+  `positions_cut.parquet` `6012f1f67bd25c1a`, `counts_cut.json` `13b5e302816eae0f`. Lead's rebuild
+  `round4/lead/ctchk.py` `24e994ab75347905`; the scorer is `score8.py` `ddceed413c09d348`, as for lane G.
+- **Built (rows to 2020-12-31, no return computed):** 208 weekly rebalances, the first with a position on
+  2018-01-02; 150 (CT1) and 147 (CT2) carry a position. Median 20 markets take part; CT1 holds 10 long and 10 short
+  at gross 0.51, CT2 3 long and 2 short at gross 0.27. Each of the 20 markets is flat for a stale report at 6
+  rebalances, all in the first quarter of 2019.
+- **Amendment to the rule, the builder's reading, adopted before the score:** a report's z uses its last 52 reports.
+  Just after a publication delay the newest report is usable while delayed ones in its window are not yet. A z now
+  counts at a session only when every report of its window is usable by then; otherwise the market is flat. This
+  affects the rebalances of 2019-03-12 and 2023-04-04 only. The builder's truncation test (rebuild with nothing known
+  after each rebalance date) shows 0 of 208 rebalances changed; with the amendment off it shows 1.
+- **Other readings:** no z where open interest is 0 or the 52 reports span more than 364 days; dates before `--lo` are
+  not read, so positions start a year after it.
+- **Lead's checks:** `ctchk.py`, written from the rule text with the amendment, rebuilt both rules on rows to 2020:
+  14,265 and 3,796 non-zero cells, none different (largest gap 2e-15); 120 stale market-weeks, as the builder counts.
+- **2 tries** (luck alone: 0.2). Scored on 2018-01 to 2023-12, 72 months.
