@@ -3801,3 +3801,20 @@ Positions to 2023 `positions.parquet` `2328b621776430f0` (71 month ends); scores
 - **Lead's checks:** `ctchk.py`, written from the rule text with the amendment, rebuilt both rules on rows to 2020:
   14,265 and 3,796 non-zero cells, none different (largest gap 2e-15); 120 stale market-weeks, as the builder counts.
 - **2 tries** (luck alone: 0.2). Scored on 2018-01 to 2023-12, 72 months.
+
+### Study 6 round 4, lane H results on 2018-01 to 2023-12 (scored once by the lead, 2026-12-26, after commit `99a665a4`): both fail
+
+Positions to 2023 `positions.parquet` `94d609ba7bdf75fa` (364 rebalances); scores `score/scores_2017_2023.csv`
+`852dfc449b4e0a4b`.
+
+| Rule | Mean a month | t | p | At double cost | Without best 3 | Months above 0 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| CT1 with the speculators | +0.024% | 0.35 | 0.365 | -0.014% | -0.049% | 32 of 72 | +2.4% | -0.3% | -0.7% | -1.5% | +3.7% | -1.8% | **fail** |
+| CT2 against them at extremes | -0.098% | -1.78 | 0.960 | -0.129% | -0.136% | 33 | -2.6% | -0.4% | -1.5% | +0.5% | -3.8% | +0.8% | **fail** |
+
+- **Lead's checks:** `ctchk.py` rebuilt both rules to 2023 with no cell different (28,845 and 7,675 non-zero cells);
+  the full run equals the builder's cut file on every cell to 2020-12-29.
+- **Reading:** following the speculators earned 0.02% a month before the double-cost line took it away; betting
+  against them at extremes lost steadily, and its mirror image after costs would have made about 0.04% a month, far
+  from the bar. Weekly positioning, a week late, says nothing usable about the next week in these 20 markets.
+- **Round 4 closed:** 6 tries, none clears. Study 6: 27 tries. All studies: 878.
