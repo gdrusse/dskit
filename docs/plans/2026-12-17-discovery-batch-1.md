@@ -3954,3 +3954,26 @@ Positions to 2023 `positions.parquet` `94d609ba7bdf75fa` (364 rebalances); score
 - **Builder's slips, as reported:** one empty `python -c`; `jq` tried (not installed); a repeat of the search still
   running at the hand-back, which will rewrite `finalists.json` and `search_log.json` in place (the lead compares
   the hashes); a cache size changed before the search; two extra modes in `sh.py`; no file hashes handed back.
+
+### Study 6 lane E: the same trap in the 2017-2023 file, measured before the score (2026-12-27)
+
+No return was computed. `sh.py positions` (frozen, `finalists.json` still `13f43753cddde34e`) wrote
+`E/positions_2017_2023.parquet` `94ab2d8e46e22724`; `shchk.py` rebuilt it: 167,072 cells, none different; 68 month
+ends traded from 2018-05-01.
+
+- **The 2017-2023 stock file is adjusted the same way.** Apple opens 2017 at 29.04 and Nvidia at 2.55 in
+  `stk.parquet`, a quarter and a fortieth of the traded price. Against the as-traded price in the option file (`S`,
+  225 names): at the end of January 2017, 21 of 174 names trade at 1.4 times the file's close or more (they split
+  later) and 4 at 0.7 times or less (later reverse splits); at the end of 2023 it is still 9 and 4 of 222, the
+  largest 50 times, so **the file's price level carries splits dated after 2023.**
+- **Repeat test (line 0.6, fixed for RT1):** the rank correlation of SH1's signal with the as-traded price is -0.71
+  at the median of 68 month ends (range -0.89 to -0.63). SH1 is PR1 with the sign turned, plus hindsight: its
+  correlation with the later-split factor is +0.15 (range +0.05 to +0.26), so its long side leans to names that
+  went on to split.
+- **The two files meet cleanly:** of the 403 names in both, the first close of 2017 is within 10% of the last close
+  of 2016 for 399 and at 1.4 times or more for one; median dollar volume in January 2017 is 0.99 of December 2016's
+  and within a factor of 3 for all 401 with volume. Returns and dollar volume can be joined across the two files.
+- **For the earlier studies:** any stored rule that ranks on the raw close or raw share volume of `stk.parquet` had
+  this lean. PR1 used the option file's as-traded price and is clean. No rule that leaned on it is carried as a
+  lead: RR1 is built on fund returns.
+- **Fixed before the score:** SH1's number is a measure of the trap, not a candidate result.
